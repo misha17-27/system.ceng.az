@@ -142,6 +142,7 @@ class Money
                 $allocations[] = ['project_id' => $advanceProject, 'amount' => (string) $rest];
             }
             $operation = $this->write($user, [...$data, 'kind' => 'supplier_payment', 'supplier_id' => $supplier->id], $allocations);
+            Notices::payments();
             journal("{$operation->title()} yazıldı: {$supplier->name}", $this->onlyProject($allocations));
 
             return $operation;
@@ -277,6 +278,7 @@ class Money
                 // The form has nothing but the reason to show the text at.
                 throw ValidationException::withMessages(['reason' => collect($refusal->errors())->flatten()->all()]);
             }
+            Notices::payments();
             journal("{$operation->title()} geri alındı: {$reason}", $operation->project ?? $this->onlyProject($operation->allocations->toArray()));
 
             return $back;

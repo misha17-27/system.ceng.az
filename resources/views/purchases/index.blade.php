@@ -1,6 +1,7 @@
 @extends('layout')
 @section('title', 'Satınalma')
 @section('content')
+@include('partials.tabs')
 <h1>Satınalma</h1>
 @can('edit-purchases')
 <section style="margin-top:16px"><h2>Qərar gözləyən materiallar</h2>

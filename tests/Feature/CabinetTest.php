@@ -1,0 +1,250 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Attachment;
+use App\Models\DailyReport;
+use App\Models\LogEntry;
+use App\Models\Project;
+use App\Support\Role;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Tests\BuildsProject;
+use Tests\TestCase;
+
+/** The customer's page: own project, percent, and only the files that the manager has opened by hand. */
+class CabinetTest extends TestCase
+{
+    use BuildsProject, RefreshDatabase;
+
+    /** Photos of an approved report. */
+    private Attachment $photo;
+
+    private Attachment $second;
+
+    private DailyReport $report;
+
+    /** Nothing of this may reach the customer: prices, the supplier, names of people, remarks. */
+    private const SECRETS = ['29,31', '17,35', '6,47', '13,57', '2931', '1735', 'Metal MMC', 'Foreman', 'Manager', 'Usta Əli', 'Usta xəstədir', 'Sabah davam', 'Dam sızır', 'Açar anbardadır', 'Gizli foto', 'Hesabat', 'Tapşırıq', 'anbar', 'İnvoys', 'mənfəət', 'maya', 'Smeta'];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo('2026-12-23 10:00');
+        $this->buildProject();
+        $this->project->update(['address' => 'Bakı, Nizami 5', 'starts_on' => '2026-10-01', 'ends_on' => '2027-06-30']);
+        $line = $this->line('14', '100', more: ['sale_price' => '29.31', 'purchase_price' => '17.35', 'labor_price' => '6.47']);
+        $this->receive($this->ordered($line, '40', '13,57'), '40');
+        $this->report = $this->report(more: ['work_date' => '2026-12-22', 'plan_tomorrow' => 'Sabah davam', 'lost_hours' => '2', 'idle_reason' => 'Usta xəstədir']);
+        $this->fill($this->report, [[$line, '25']]);
+        $this->post(route('reports.photos', $this->report->id), ['photos' => [$this->jpeg('Gizli foto 1.jpg', 9), $this->jpeg('Gizli foto 2.jpg', 10)]])->assertSessionHasNoErrors();
+        [$this->photo, $this->second] = $this->report->attachments()->get()->all();
+        $this->post(route('reports.send', $this->report->id));
+        $this->switchTo('manager')->post(route('reports.back', $this->report->id), ['reason' => 'Dam sızır']);
+        $this->switchTo('foreman')->post(route('reports.send', $this->report->id))->assertSessionHasNoErrors();
+        $this->approve($this->report)->assertSessionHasNoErrors();
+        $this->task(more: ['comment' => 'Açar anbardadır']);
+    }
+
+    private function jpeg(string $name, int $side): UploadedFile
+    {
+        ob_start();
+        imagejpeg(imagecreatetruecolor($side, $side));
+
+        return $this->upload($name, ob_get_clean());
+    }
+
+    /** @param array<Attachment> $shown @param array<Attachment> $open */
+    private function choose(array $shown, array $open, ?Project $project = null)
+    {
+        $ids = fn (array $files) => array_map(fn (Attachment $file) => $file->id, $files);
+
+        return $this->switchTo('manager')->post(route('cabinet.photos', ($project ?? $this->project)->id), ['shown' => $ids($shown), 'ticked' => $ids($open)]);
+    }
+
+    private function document(string $name = 'Müqavilə.pdf', string $content = "%PDF-1.4\nmüqavilə"): Attachment
+    {
+        $this->switchTo('manager')->post(route('cabinet.upload', $this->project->id), ['file' => $this->upload($name, $content)])->assertSessionHasNoErrors();
+
+        return $this->project->attachments()->first();
+    }
+
+    public function test_everything_is_closed_until_the_manager_opens_it(): void
+    {
+        $document = $this->document();
+        $files = [route('files.show', $this->photo->id), route('files.show', $this->second->id), route('files.show', $document->id)];
+        $this->switchTo('customer')->get(route('cabinet'))->assertOk()->assertSee('Hələ foto yoxdur')->assertSee('Hələ sənəd yoxdur')->assertDontSee('Müqavilə');
+        foreach ($files as $file) {
+            $this->get($file)->assertNotFound();
+        }
+
+        $this->choose([$this->photo, $this->second], [$this->photo])->assertSessionHas('success', 'Sifarişçi üçün 1 foto açıldı.');
+        $this->post(route('cabinet.open', [$this->project->id, $document->id]), ['open' => 1])->assertSessionHasNoErrors();
+        $page = $this->switchTo('customer')->get(route('cabinet'))->assertOk();
+        $page->assertSee($files[0])->assertDontSee($files[1])->assertSee($files[2])->assertSee('Müqavilə.pdf')->assertSee('22.12.2026, Bina B01');
+        $response = $this->get($files[0])->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        // The name was given on the site.
+        $this->assertStringContainsString("foto-{$this->photo->id}.jpg", $response->headers->get('Content-Disposition'));
+        $this->assertStringNotContainsString('Gizli', $response->headers->get('Content-Disposition'));
+        $this->get($files[1])->assertNotFound();
+        $this->get($files[2])->assertOk();
+
+        // And closed again.
+        $this->choose([$this->photo, $this->second], [$this->second])->assertSessionHas('success', 'Sifarişçi üçün 1 foto açıldı, 1 foto bağlandı.');
+        $this->post(route('cabinet.open', [$this->project->id, $document->id]), ['open' => 0]);
+        $this->switchTo('customer')->get($files[0])->assertNotFound();
+        $this->get($files[1])->assertOk();
+        $this->get($files[2])->assertNotFound();
+        $this->assertSame(3, LogEntry::where('text', 'like', 'Sifarişçi üçün fotolar%')->count() + LogEntry::where('text', 'like', 'Sənəd sifarişçi üçün açıldı%')->count());
+    }
+
+    public function test_the_customer_sees_the_project_and_nothing_of_the_work_inside(): void
+    {
+        $this->choose([$this->photo, $this->second], [$this->photo]);
+        $this->switchTo('customer');
+        foreach ([route('home'), route('cabinet'), route('cabinet.show', $this->project->id), route('projects.show', $this->project->id)] as $url) {
+            $page = $this->get($url)->assertOk();
+            foreach (['Məktəb', 'L-001', 'Bakı, Nizami 5', 'İcrada', '01.10.2026', '30.06.2027', '25%', 'Foto: 22.12.2026, Bina B01'] as $text) {
+                $page->assertSee($text);
+            }
+            foreach (self::SECRETS as $secret) {
+                $this->assertStringNotContainsStringIgnoringCase($secret, $page->getContent(), $url);
+            }
+        }
+    }
+
+    public function test_nothing_else_opens_for_the_customer(): void
+    {
+        $id = $this->project->id;
+        $this->switchTo('customer');
+        foreach ([
+            'tasks', 'notices', 'control', 'panel', 'purchases', 'suppliers', 'invoices', 'payments', 'expenses', 'cash', 'customers', 'users', 'journal',
+        ] as $name) {
+            $this->get(route($name))->assertForbidden();
+        }
+        foreach (['requests', 'stock', 'reports', 'cabinet.files', 'tasks.create', 'projects.edit'] as $name) {
+            $this->get(route($name, $id))->assertForbidden();
+        }
+        $this->get(route('reports.show', $this->report->id))->assertForbidden();
+        foreach (['cabinet.photos', 'cabinet.upload'] as $name) {
+            $this->post(route($name, $id))->assertForbidden();
+        }
+    }
+
+    public function test_a_customer_sees_only_own_projects(): void
+    {
+        $this->choose([$this->photo], [$this->photo]);
+        $document = $this->document();
+        $this->post(route('cabinet.open', [$this->project->id, $document->id]), ['open' => 1]);
+        $other = $this->makeProject('Bağça');
+        $stranger = $this->person('stranger', [Role::Customer]);
+        $this->switchTo($stranger)->get(route('home'))->assertOk()->assertSee('Hələ layihə yoxdur')->assertDontSee('Məktəb');
+        $other->members()->attach($stranger);
+        foreach ([route('home'), route('cabinet')] as $url) {
+            $this->get($url)->assertOk()->assertSee('Bağça')->assertDontSee('Məktəb');
+        }
+        foreach ([route('cabinet.show', $this->project->id), route('projects.show', $this->project->id), route('files.show', $this->photo->id), route('files.show', $document->id)] as $url) {
+            $this->get($url)->assertNotFound();
+        }
+        // With two projects there is a list first.
+        $this->project->members()->attach($stranger);
+        $this->get(route('home'))->assertSeeInOrder(['Layihələr', 'Bağça', 'Məktəb'])->assertSee(route('cabinet.show', $other->id))->assertDontSee('İcra faizi')->assertDontSee('Smeta');
+        $this->get(route('files.show', $this->photo->id))->assertOk();
+    }
+
+    public function test_only_photos_of_approved_reports_of_this_project_can_be_opened(): void
+    {
+        $draft = $this->report(more: ['work_date' => '2026-12-23']);
+        $this->post(route('reports.photos', $draft->id), ['photos' => [$this->jpeg('c.jpg', 11)]])->assertSessionHasNoErrors();
+        $unseen = $draft->attachments()->sole();
+        $this->switchTo('manager')->get(route('cabinet.files', $this->project->id))->assertSee(route('files.show', $this->photo->id))->assertDontSee(route('files.show', $unseen->id).'"', false);
+        $this->choose([$unseen], [$unseen])->assertSessionHas('success', 'Heç nə dəyişmədi.');
+        $other = $this->makeProject('Bağça');
+        $other->members()->attach($this->people['manager']);
+        $this->choose([$this->photo], [$this->photo], $other)->assertSessionHas('success', 'Heç nə dəyişmədi.');
+        // Opened by hand in the database, it would still not come out before the report is approved.
+        $unseen->forceFill(['visible_to_customer' => true])->save();
+        $this->switchTo('customer')->get(route('files.show', $unseen->id))->assertNotFound();
+        $this->get(route('cabinet'))->assertDontSee(route('files.show', $unseen->id).'"', false);
+        // A photo that was not on the page keeps its state.
+        $this->choose([$this->photo, $this->second], [$this->photo, $this->second]);
+        $this->choose([$this->photo], []);
+        $this->assertSame([false, true], [$this->photo->fresh()->visible_to_customer, $this->second->fresh()->visible_to_customer]);
+        $this->post(route('cabinet.photos', $this->project->id), ['shown' => ['x']])->assertSessionHasErrors('shown.0');
+    }
+
+    public function test_papers_with_prices_never_get_into_the_cabinet(): void
+    {
+        $line = $this->report->works()->sole()->line;
+        $invoice = $this->invoice([[$line, '40', '13.57']]);
+        $paper = $invoice->attachments()->sole();
+        $paper->forceFill(['visible_to_customer' => true])->save();
+        $this->choose([$paper], [$paper])->assertSessionHas('success', 'Heç nə dəyişmədi.');
+        $this->post(route('cabinet.open', [$this->project->id, $paper->id]), ['open' => 1])->assertNotFound();
+        $this->delete(route('cabinet.drop', [$this->project->id, $paper->id]));
+        $this->assertModelExists($paper);
+        $this->switchTo('customer')->get(route('files.show', $paper->id))->assertNotFound();
+        $this->get(route('cabinet'))->assertDontSee(route('files.show', $paper->id).'"', false);
+    }
+
+    public function test_documents_are_checked_kept_once_and_deleted_with_their_file(): void
+    {
+        $this->switchTo('manager');
+        $url = route('cabinet.upload', $this->project->id);
+        $this->post($url, [])->assertSessionHasErrors(['file' => 'Fayl seçin.']);
+        $this->post($url, ['file' => $this->upload('plan.pdf', '<html><script>alert(1)</script></html>')])->assertSessionHasErrors('file');
+        $this->assertSame(0, $this->project->attachments()->count());
+        $document = $this->document();
+        $this->post($url, ['file' => $this->upload('Müqavilə.pdf', "%PDF-1.4\nmüqavilə")])->assertSessionHas('warning', 'Bu sənəd artıq əlavə edilib.');
+        $this->assertSame([1, false], [$this->project->attachments()->count(), $document->visible_to_customer]);
+        Storage::disk('local')->assertExists($document->path);
+        $this->get(route('cabinet.files', $this->project->id))->assertSee('Müqavilə.pdf')->assertSee('Sifarişçiyə aç');
+        $this->delete(route('cabinet.drop', [$this->project->id, $document->id]))->assertSessionHas('success', 'Sənəd silindi.');
+        // A second press is no mistake.
+        $this->delete(route('cabinet.drop', [$this->project->id, $document->id]))->assertSessionHas('success', 'Sənəd silindi.');
+        Storage::disk('local')->assertMissing($document->path);
+        $this->assertSame(1, LogEntry::where('text', 'Layihənin sənədi silindi: Müqavilə.pdf')->count());
+    }
+
+    public function test_the_director_looks_and_the_manager_manages(): void
+    {
+        $document = $this->document();
+        $id = $this->project->id;
+        $this->get(route('cabinet.show', $id))->assertSee('Sifarişçi bu səhifəni belə görür.')->assertSee('Foto və sənədləri seç')->assertDontSee('Müqavilə.pdf');
+        $this->switchTo('director')->get(route('cabinet.files', $id))->assertOk()->assertSee('Müqavilə.pdf')->assertDontSee('Seçimi yadda saxla')->assertDontSee('Sənədi əlavə et')->assertDontSee('Sifarişçiyə aç');
+        $this->get(route('files.show', $document->id))->assertOk();
+        foreach ([['post', route('cabinet.photos', $id)], ['post', route('cabinet.upload', $id)], ['post', route('cabinet.open', [$id, $document->id])], ['delete', route('cabinet.drop', [$id, $document->id])]] as [$method, $url]) {
+            $this->{$method}($url)->assertForbidden();
+        }
+        foreach (['estimator', 'foreman', 'buyer', 'storekeeper', 'finance', 'admin'] as $who) {
+            $this->switchTo($who)->get(route('cabinet.show', $id))->assertForbidden();
+            $this->get(route('cabinet.files', $id))->assertForbidden();
+            $this->get(route('files.show', $document->id))->assertNotFound();
+        }
+    }
+
+    public function test_the_cabinet_of_a_closed_project_stays_as_it_was(): void
+    {
+        $this->choose([$this->photo], [$this->photo]);
+        $document = $this->document();
+        $this->project->update(['status' => 'closed']);
+        $this->switchTo('customer')->get(route('cabinet'))->assertOk()->assertSee('Bağlanıb')->assertSee(route('files.show', $this->photo->id));
+        $this->get(route('files.show', $this->photo->id))->assertOk();
+        $id = $this->project->id;
+        $this->switchTo('manager')->get(route('cabinet.files', $id))->assertOk()->assertDontSee('Seçimi yadda saxla')->assertDontSee('Sənədi əlavə et');
+        $this->choose([$this->photo], [])->assertRedirect(route('projects.show', $id));
+        $this->post(route('cabinet.open', [$id, $document->id]), ['open' => 1])->assertRedirect(route('projects.show', $id));
+        $this->delete(route('cabinet.drop', [$id, $document->id]))->assertRedirect(route('projects.show', $id));
+        $this->assertSame([true, false], [$this->photo->fresh()->visible_to_customer, $document->fresh()->visible_to_customer]);
+    }
+
+    public function test_a_customer_with_a_working_role_keeps_the_usual_pages(): void
+    {
+        $both = $this->person('both', [Role::Customer, Role::Estimator]);
+        $this->project->members()->attach($both);
+        $this->switchTo($both)->get(route('home'))->assertOk()->assertSee(route('projects.show', $this->project->id));
+        $this->get(route('projects.show', $this->project->id))->assertOk()->assertSee('Sifarişçinin kabineti');
+        $this->get(route('cabinet.show', $this->project->id))->assertOk()->assertDontSee('Foto və sənədləri seç');
+    }
+}

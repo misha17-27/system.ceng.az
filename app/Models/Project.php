@@ -2,10 +2,14 @@
 
 namespace App\Models;
 
+use App\Support\Role;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
@@ -52,6 +56,25 @@ class Project extends Model
     public function estimates(): HasMany
     {
         return $this->hasMany(Estimate::class)->orderBy('id');
+    }
+
+    /** Documents for the customer. They stay closed until the manager opens them. */
+    public function attachments(): MorphMany
+    {
+        return $this->morphMany(Attachment::class, 'attachable')->orderByDesc('id');
+    }
+
+    /**
+     * Those who have to act on something in this project. Where nobody in the team has the role, the directors answer for it.
+     *
+     * @return Collection<int, User>
+     */
+    public function inCharge(Role $role, ?int $exceptUser = null): Collection
+    {
+        $with = fn (Role $role) => fn (Builder $query) => $query->where('role', $role->value);
+        $people = $this->members()->where('is_active', true)->whereHas('roles', $with($role))->whereKeyNot($exceptUser)->get();
+
+        return $people->isNotEmpty() ? $people : User::where('is_active', true)->whereHas('roles', $with(Role::Director))->whereKeyNot($exceptUser)->get();
     }
 
     public function isClosed(): bool

@@ -1,0 +1,126 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\Project;
+use App\Models\Task;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Validation\ValidationException;
+
+/** Tasks: given out by the director or the manager, done by one person. */
+class Tasks
+{
+    /**
+     * Who can be given a task in this project: its team and the directors, who see every project.
+     *
+     * @return Collection<int, User>
+     */
+    public static function people(Project $project): Collection
+    {
+        return User::with('roles')->where('is_active', true)->orderBy('full_name')
+            ->where(fn (Builder $query) => $query->whereHas('memberProjects', fn (Builder $query) => $query->whereKey($project->id))->orWhereHas('roles', fn (Builder $query) => $query->where('role', Role::Director->value)))
+            ->get()->filter(fn (User $user) => $user->seesTasks())->values();
+    }
+
+    /** @param array{site_id: int, title: string, comment: ?string, assignee_id: int, due_on: string, form_key: string} $data */
+    public function give(Project $project, User $user, array $data): Task
+    {
+        return $project->exclusively(function () use ($project, $user, $data) {
+            if ($known = Task::firstWhere('form_key', $data['form_key'])) {
+                return $known;
+            }
+            $task = Task::create([...$data, 'project_id' => $project->id, 'user_id' => $user->id]);
+            journal("Tapşırıq verildi: {$task->title}. {$task->assignee->full_name}, {$task->due_on->format('d.m.Y')}", $project);
+            $this->tell($task);
+
+            return $task;
+        });
+    }
+
+    private function tell(Task $task): void
+    {
+        Notices::tell('task', "task:{$task->id}", $task->project, [$task->assignee], "{$task->title}. Son tarix: {$task->due_on->format('d.m.Y')}");
+    }
+
+    /** @param callable $unchanged refuses if someone else has saved this task in the meantime */
+    public function change(Task $task, array $data, callable $unchanged): void
+    {
+        $this->open($task, function () use ($task, $data, $unchanged) {
+            $unchanged();
+            $before = $task->replicate();
+            $task->update($data);
+            if (! $task->wasChanged()) {
+                return;
+            }
+            $task->unsetRelation('assignee');
+            journal("Tapşırıq dəyişdirildi: {$task->title}. {$task->assignee->full_name}, {$task->due_on->format('d.m.Y')}", $task->project);
+            if ($before->assignee_id !== $task->assignee_id) {
+                // The one who had it before has nothing to do with it any more.
+                Notices::settle("task:{$task->id}");
+                $task->status = 'new';
+                $task->save();
+                $this->tell($task);
+            }
+        });
+    }
+
+    /** What is done or cancelled does not change until it is opened again. */
+    private function open(Task $task, callable $work): void
+    {
+        $task->project->exclusively(function () use ($task, $work) {
+            if (! $task->refresh()->isOpen()) {
+                throw ValidationException::withMessages(['project' => 'Bu tapşırıq artıq bağlanıb.']);
+            }
+            $work();
+        });
+    }
+
+    /** Pressing the button twice changes nothing. */
+    public function start(Task $task): void
+    {
+        $this->open($task, function () use ($task) {
+            $task->status = 'working';
+            $task->save();
+            Notices::settle("task:{$task->id}");
+        });
+    }
+
+    public function finish(Task $task, ?string $answer): void
+    {
+        $task->project->exclusively(function () use ($task, $answer) {
+            if ($task->refresh()->status === 'done') {
+                return;
+            }
+            if (! $task->isOpen()) {
+                throw ValidationException::withMessages(['project' => 'Bu tapşırıq ləğv edilib.']);
+            }
+            $task->forceFill(['status' => 'done', 'done_at' => now(), 'answer' => $answer])->save();
+            Notices::settle("task:{$task->id}");
+            journal("Tapşırıq yerinə yetirildi: {$task->title}", $task->project);
+        });
+    }
+
+    /** It turned out not to be done after all. */
+    public function reopen(Task $task, string $reason): void
+    {
+        $task->project->exclusively(function () use ($task, $reason) {
+            if ($task->refresh()->status !== 'done') {
+                throw ValidationException::withMessages(['project' => 'Yalnız yerinə yetirilmiş tapşırığı yenidən açmaq olar.']);
+            }
+            $task->forceFill(['status' => 'new', 'done_at' => null, 'answer' => null])->save();
+            journal("Tapşırıq yenidən açıldı: {$task->title}. Səbəb: {$reason}", $task->project);
+            Notices::tell('task', "task:{$task->id}", $task->project, [$task->assignee], "{$task->title}. Yenidən açılıb: {$reason}");
+        });
+    }
+
+    public function cancel(Task $task, string $reason): void
+    {
+        $this->open($task, function () use ($task, $reason) {
+            $task->forceFill(['status' => 'cancelled', 'cancel_reason' => $reason])->save();
+            Notices::settle("task:{$task->id}");
+            journal("Tapşırıq ləğv edildi: {$task->title}. Səbəb: {$reason}", $task->project);
+        });
+    }
+}

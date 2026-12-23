@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Project;
 use App\Models\User;
+use App\Support\Duties;
 use App\Support\Role;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -62,6 +63,7 @@ class UserController extends Controller
         $person->save();
         $person->setRoles($data['roles']);
         $person->memberProjects()->sync($data['projects'] ?? []);
+        Duties::sync();
     }
 
     public function store(Request $request)

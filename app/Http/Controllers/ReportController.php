@@ -10,6 +10,7 @@ use App\Models\Site;
 use App\Models\StockMovement;
 use App\Rules\Amount;
 use App\Support\Items;
+use App\Support\Notices;
 use App\Support\Photo;
 use App\Support\Progress;
 use App\Support\Reporting;
@@ -78,6 +79,7 @@ class ReportController extends Controller
     {
         $report = $this->full($this->find($request, $id));
         $user = $request->user();
+        Notices::seen($user, "report:{$id}");
         $open = ! $report->project->isClosed();
         $lines = $report->works->pluck('estimate_line_id')->all();
 

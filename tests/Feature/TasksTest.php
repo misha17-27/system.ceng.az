@@ -1,0 +1,195 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\LogEntry;
+use App\Models\Task;
+use App\Support\Notices;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\BuildsProject;
+use Tests\TestCase;
+
+/** Tasks, from the manager's order to the foreman's answer. */
+class TasksTest extends TestCase
+{
+    use BuildsProject, RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->buildProject();
+    }
+
+    private function move(Task $task, string $action, string $who = 'foreman', ?string $answer = null)
+    {
+        return $this->switchTo($who)->post(route('tasks.move', $task->id), ['action' => $action, 'answer' => $answer]);
+    }
+
+    public function test_the_manager_gives_a_task_and_the_foreman_does_it(): void
+    {
+        $task = $this->task(more: ['comment' => 'Açar anbardadır']);
+        $this->assertSame('new', $task->status);
+        $this->switchTo('foreman')->get(route('tasks'))->assertSeeInOrder(['Mənə verilən', 'Dam örtüyünü yoxla', 'Yeni', 'Başqa əməkdaşlara verilən'])->assertDontSee('Yeni tapşırıq');
+        $this->get(route('tasks.show', $task->id))->assertSee('Açar anbardadır')->assertSee('İşə başladım')->assertSee('İşi bitirdim')->assertDontSee('Düzəliş et');
+        $this->move($task, 'start')->assertRedirect(route('tasks.show', $task->id));
+        $this->get(route('tasks.show', $task->id))->assertSee('İcrada')->assertDontSee('İşə başladım')->assertSee('İşi bitirdim');
+        $this->move($task, 'done', answer: 'İki vərəq dəyişdirildi');
+        $task->refresh();
+        $this->assertSame(['done', true, 'İki vərəq dəyişdirildi'], [$task->status, $task->isDoneInTime(), $task->answer]);
+        $this->get(route('tasks.show', $task->id))->assertSee('Yerinə yetirilib')->assertSee('İki vərəq dəyişdirildi')->assertDontSee('İşi bitirdim');
+        $this->switchTo('manager')->get(route('tasks'))->assertSeeInOrder(['Bağlanmış', 'Dam örtüyünü yoxla', 'Yerinə yetirilib']);
+        $this->assertSame(1, LogEntry::where('text', 'like', 'Tapşırıq verildi: Dam örtüyünü yoxla. Foreman%')->count());
+        $this->assertSame(1, LogEntry::where('text', 'Tapşırıq yerinə yetirildi: Dam örtüyünü yoxla')->count());
+    }
+
+    public function test_a_task_is_late_from_the_day_after_its_last_day(): void
+    {
+        $this->travelTo('2026-12-23 09:00');
+        [$first, $second] = [$this->task(more: ['due_on' => '2026-12-23']), $this->task(more: ['due_on' => '2026-12-23', 'title' => 'Boyanı sifariş et'])];
+        $this->travelTo('2026-12-23 23:50');
+        $this->assertSame('new', $first->fresh()->state());
+        $this->move($first, 'done');
+        $this->travelTo('2026-12-24 00:10');
+        $this->assertSame(['done', 'late'], [$first->fresh()->state(), $second->fresh()->state()]);
+        $this->switchTo('foreman')->get(route('tasks'))->assertSeeInOrder(['Boyanı sifariş et', 'Vaxtı keçib']);
+        $this->get(route('projects.show', $this->project->id))->assertSee('1 vaxtı keçib');
+        $this->move($second, 'done');
+        $this->assertSame([true, false], [$first->fresh()->isDoneInTime(), $second->fresh()->isDoneInTime()]);
+    }
+
+    public function test_only_people_who_work_in_the_project_can_be_chosen(): void
+    {
+        $this->people['stranger'] = $this->person('stranger', [\App\Support\Role::Foreman]);
+        $this->people['foreman']->forceFill(['is_active' => false])->save();
+        $page = $this->switchTo('manager')->get(route('tasks.create', $this->project->id))->assertOk();
+        foreach (['Stranger', 'Admin,', 'Customer,', 'Foreman,'] as $name) {
+            $page->assertDontSee($name);
+        }
+        $page->assertSee('Director, Şirkət rəhbəri')->assertSee('Buyer, Satınalma mütəxəssisi');
+        foreach (['stranger', 'admin', 'customer', 'foreman'] as $who) {
+            $this->post(route('tasks.create', $this->project->id), $this->taskForm($who))->assertSessionHasErrors(['assignee_id' => 'Bu əməkdaş layihədə deyil. Siyahıdan başqasını seçin.']);
+        }
+        $other = $this->makeProject('Bağça');
+        $this->post(route('tasks.create', $this->project->id), $this->taskForm('buyer', ['site_id' => $other->sites()->value('id')]))->assertSessionHasErrors('site_id');
+        $this->post(route('tasks.create', $this->project->id), ['form_key' => $this->key()])->assertSessionHasErrors(['title' => 'Nə etmək lazımdır? Yazın.', 'assignee_id' => 'Kim edəcək? Əməkdaşı seçin.', 'due_on' => 'Son tarixi yazın.']);
+        $this->assertSame(0, Task::count());
+        // The director sees every project without being in its team.
+        $this->project->members()->detach($this->people['director']);
+        $this->post(route('tasks.create', $this->project->id), $this->taskForm('director'))->assertSessionHasNoErrors();
+    }
+
+    public function test_the_last_day_is_not_set_in_the_past(): void
+    {
+        $this->travelTo('2026-12-23 09:00');
+        $refusal = ['due_on' => 'Son tarix bugündən əvvəl ola bilməz.'];
+        $this->switchTo('manager')->post(route('tasks.create', $this->project->id), $this->taskForm(more: ['due_on' => '2026-12-22']))->assertSessionHasErrors($refusal);
+        $task = $this->task(more: ['due_on' => '2026-12-24']);
+        $this->travelTo('2026-12-28 09:00');
+        $save = fn (array $more) => $this->switchTo('manager')->put(route('tasks.edit', $task->id), [...$this->taskForm(more: ['due_on' => '2026-12-24', ...$more]), 'version' => $this->versionOf(route('tasks.edit', $task->id))]);
+        $save(['title' => 'Damı təmir et'])->assertSessionHasNoErrors();
+        $save(['due_on' => '2026-12-26'])->assertSessionHasErrors($refusal);
+        $save(['due_on' => '2026-12-30'])->assertSessionHasNoErrors();
+        $this->assertSame(['Dam örtüyünü yoxla', '30.12.2026', 'new'], [$task->refresh()->title, $task->due_on->format('d.m.Y'), $task->state()]);
+    }
+
+    public function test_the_same_form_sent_twice_gives_one_task(): void
+    {
+        $form = $this->taskForm();
+        $this->switchTo('manager')->post(route('tasks.create', $this->project->id), $form)->assertSessionHas('success', 'Tapşırıq verildi: Foreman.');
+        $this->post(route('tasks.create', $this->project->id), $form)->assertSessionHas('warning')->assertRedirect(route('tasks.show', Task::sole()->id));
+        $this->move(Task::sole(), 'done', answer: 'Hazırdır');
+        $this->move(Task::sole(), 'done', answer: 'Başqa söz')->assertSessionHasNoErrors();
+        $this->assertSame('Hazırdır', Task::sole()->answer);
+        $this->assertSame(1, LogEntry::where('text', 'like', 'Tapşırıq yerinə yetirildi%')->count());
+    }
+
+    public function test_others_look_but_do_not_touch(): void
+    {
+        $task = $this->task();
+        foreach (['estimator', 'buyer', 'storekeeper', 'finance'] as $who) {
+            $this->switchTo($who)->get(route('tasks.show', $task->id))->assertOk()->assertDontSee('İşi bitirdim')->assertDontSee('Ləğv et');
+            $this->move($task, 'done', $who)->assertForbidden();
+        }
+        $this->switchTo('foreman');
+        $this->put(route('tasks.edit', $task->id), $this->taskForm())->assertForbidden();
+        $this->post(route('tasks.cancel', $task->id), ['reason' => 'x'])->assertForbidden();
+        $this->assertSame('new', $task->fresh()->status);
+        // The manager may say it for a foreman who has no telephone at hand.
+        $this->switchTo('manager')->get(route('tasks.show', $task->id))->assertSee('İş görülüb')->assertDontSee('İşi bitirdim')->assertDontSee('İşə başladım');
+        $this->move($task, 'done', 'manager')->assertSessionHasNoErrors();
+        $this->assertSame('done', $task->fresh()->status);
+    }
+
+    public function test_a_task_given_to_someone_else_leaves_the_first_one(): void
+    {
+        $task = $this->task();
+        $this->move($task, 'start');
+        $this->switchTo('manager')->put(route('tasks.edit', $task->id), [...$this->taskForm('storekeeper'), 'version' => $this->versionOf(route('tasks.edit', $task->id))])->assertSessionHasNoErrors();
+        $this->assertSame([$this->people['storekeeper']->id, 'new'], [$task->refresh()->assignee_id, $task->status]);
+        $this->assertSame([0, 1], [Notices::unread($this->people['foreman']), Notices::unread($this->people['storekeeper'])]);
+        $this->move($task, 'done')->assertForbidden();
+        $this->switchTo('foreman')->get(route('tasks'))->assertSeeInOrder(['Sizə verilən açıq tapşırıq yoxdur', 'Dam örtüyünü yoxla', 'Storekeeper']);
+    }
+
+    public function test_cancelling_and_opening_again_need_a_reason(): void
+    {
+        [$first, $second] = [$this->task(), $this->task(more: ['title' => 'Qapını düzəlt'])];
+        $this->switchTo('manager')->post(route('tasks.cancel', $first->id))->assertSessionHasErrorsIn('legv', ['reason' => 'Səbəbi yazın.']);
+        $this->post(route('tasks.cancel', $first->id), ['reason' => 'Artıq lazım deyil'])->assertSessionHasNoErrors();
+        $this->get(route('tasks.show', $first->id))->assertSee('Səbəb: Artıq lazım deyil')->assertDontSee('Yenidən aç')->assertDontSee('Düzəliş et');
+        // What is closed does not change any more.
+        $this->move($first, 'done')->assertSessionHasErrors(['project' => 'Bu tapşırıq ləğv edilib.']);
+        $this->move($first, 'start')->assertSessionHasErrors('project');
+        $this->switchTo('manager')->post(route('tasks.cancel', $first->id), ['reason' => 'x'])->assertSessionHasErrors('project');
+        $this->get(route('tasks.edit', $first->id))->assertRedirect(route('tasks.show', $first->id));
+
+        $this->move($second, 'done', answer: 'Bitdi');
+        $this->assertSame(0, Notices::unread($this->people['foreman']));
+        $this->switchTo('manager')->post(route('tasks.reopen', $second->id))->assertSessionHasErrorsIn('ac', 'reason');
+        $this->post(route('tasks.reopen', $second->id), ['reason' => 'Qapı bağlanmır'])->assertSessionHasNoErrors();
+        $second->refresh();
+        $this->assertSame(['new', null, null], [$second->status, $second->done_at, $second->answer]);
+        $this->switchTo('foreman')->get(route('notices'))->assertSee('Yenidən açılıb: Qapı bağlanmır');
+        $this->switchTo('manager')->post(route('tasks.reopen', $second->id), ['reason' => 'x'])->assertSessionHasErrors('project');
+    }
+
+    public function test_an_old_page_does_not_overwrite_a_colleague(): void
+    {
+        $task = $this->task();
+        $version = $this->switchTo('manager')->versionOf(route('tasks.edit', $task->id));
+        $this->switchTo('director')->put(route('tasks.edit', $task->id), [...$this->taskForm(more: ['title' => 'Rəhbərin sözü']), 'version' => $this->versionOf(route('tasks.edit', $task->id))])->assertSessionHasNoErrors();
+        $this->switchTo('manager')->from(route('tasks.edit', $task->id))->followingRedirects()->put(route('tasks.edit', $task->id), [...$this->taskForm(more: ['title' => 'Köhnə səhifə']), 'version' => $version])
+            ->assertSee('başqa əməkdaş bu məlumatı dəyişib')->assertSee('Köhnə səhifə');
+        $this->assertSame('Rəhbərin sözü', $task->fresh()->title);
+    }
+
+    public function test_in_a_closed_project_tasks_are_only_read(): void
+    {
+        $this->travelTo('2026-12-23 09:00');
+        [$task, $form] = [$this->task(more: ['due_on' => '2026-12-23']), $this->taskForm()];
+        $this->project->update(['status' => 'closed']);
+        $this->travelTo('2026-12-30 09:00');
+        $this->switchTo('manager')->get(route('tasks'))->assertSeeInOrder(['Bağlanmış', 'Dam örtüyünü yoxla']);
+        $this->get(route('tasks.show', $task->id))->assertOk()->assertDontSee('İşi bitirdim')->assertDontSee('Ləğv et');
+        $this->get(route('tasks.choose'))->assertSee('Açıq layihə yoxdur');
+        foreach ([['get', route('tasks.create', $this->project->id)], ['post', route('tasks.create', $this->project->id)], ['get', route('tasks.edit', $task->id)], ['put', route('tasks.edit', $task->id)], ['post', route('tasks.move', $task->id)], ['post', route('tasks.cancel', $task->id)], ['post', route('tasks.reopen', $task->id)]] as [$method, $url]) {
+            $this->{$method}($url, [...$form, 'action' => 'done', 'reason' => 'x'])->assertRedirect(route('projects.show', $this->project->id));
+        }
+        $this->assertSame([1, 'new', 0], [Task::count(), $task->fresh()->status, Task::late()->count()]);
+    }
+
+    public function test_the_list_can_show_one_project(): void
+    {
+        $this->task();
+        $other = $this->makeProject('Bağça');
+        $other->members()->attach([$this->people['manager']->id, $this->people['foreman']->id]);
+        $this->post(route('tasks.create', $other->id), $this->taskForm(more: ['title' => 'Hasarı boya', 'site_id' => $other->sites()->value('id')]))->assertSessionHasNoErrors();
+        $this->get(route('tasks'))->assertSee('Dam örtüyünü yoxla')->assertSee('Hasarı boya');
+        $this->get(route('tasks', ['layihe' => $other->id]))->assertDontSee('Dam örtüyünü yoxla')->assertSee('Hasarı boya')->assertSee(route('tasks.create', $other->id));
+        // With one project there is nothing to choose from.
+        $this->get(route('tasks.choose'))->assertSee('Hansı layihə üzrə?');
+        $other->members()->detach($this->people['manager']);
+        $this->switchTo('manager')->get(route('tasks.choose'))->assertRedirect(route('tasks.create', $this->project->id));
+        $this->get(route('tasks', ['layihe' => $other->id]))->assertDontSee('Hasarı boya')->assertDontSee('Bağça');
+    }
+}

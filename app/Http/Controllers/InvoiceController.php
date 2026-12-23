@@ -13,6 +13,7 @@ use App\Rules\Amount;
 use App\Support\Billing;
 use App\Support\Debts;
 use App\Support\InvoiceRows;
+use App\Support\Notices;
 use App\Support\Text;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
@@ -123,6 +124,7 @@ class InvoiceController extends Controller
     public function show(Request $request, int $id)
     {
         $user = $request->user();
+        Notices::seen($user, "invoice:{$id}");
         $invoice = $this->find($request, $id)->load(['user', 'attachments', 'lines.project', ...array_map(fn ($name) => "lines.{$name}", InvoiceLine::ITEM)]);
         $page = ['invoice' => $invoice, 'compare' => $this->billing->compare($invoice)];
         if ($invoice->isDraft()) {

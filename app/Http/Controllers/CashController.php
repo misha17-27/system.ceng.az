@@ -111,20 +111,9 @@ class CashController extends Controller
         return redirect()->to($operation->isPayment() ? route('payments.show', $id) : route('cash').'#emeliyyatlar')->with(array_filter(['success' => 'Əməliyyat geri alındı.', 'warning' => $this->money->warning($back)]));
     }
 
-    /** This month, until another period is chosen. */
-    private function period(Request $request): array
-    {
-        return ['bas' => $this->word($request, 'bas') ?: today()->startOfMonth()->format('Y-m-d'), 'son' => $this->word($request, 'son') ?: today()->format('Y-m-d')];
-    }
-
-    private function check(array $period)
-    {
-        return validator($period, ['bas' => self::DAY, 'son' => self::DAY.'|after_or_equal:bas'], ['son.after_or_equal' => 'Dövrün sonu əvvəlindən tez ola bilməz.']);
-    }
-
     public function report(Request $request)
     {
-        $check = $this->check($period = $this->period($request));
+        $check = $this->checkPeriod($period = $this->period($request));
 
         return view('cash.report', ['period' => $period, 'rows' => $check->fails() ? null : Cash::report($period['bas'], $period['son'])])->withErrors($check);
     }
@@ -132,7 +121,7 @@ class CashController extends Controller
     public function excel(Request $request)
     {
         $period = $this->period($request);
-        if ($this->check($period)->fails()) {
+        if ($this->checkPeriod($period)->fails()) {
             return redirect()->route('cash.report', $period);
         }
         $book = Cash::sheet($period['bas'], $period['son']);

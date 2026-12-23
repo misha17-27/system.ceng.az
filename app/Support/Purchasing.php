@@ -110,6 +110,8 @@ class Purchasing
             }
             $request->update(['status' => 'sent', 'sent_at' => now()]);
             journal("{$request->title()} göndərildi", $request->project);
+            Notices::tell('request', "request:{$request->id}", $request->project, $request->project->inCharge(Role::Buyer), "{$request->title()}, {$request->user->full_name}");
+            Notices::extras($request->project, $request->lines()->with('extraMaterial')->get()->pluck('extraMaterial'));
         });
     }
 
@@ -132,6 +134,7 @@ class Purchasing
                 $line->save();
             }
             $this->refresh([$request->id]);
+            Notices::extrasChecked($request->project_id);
             journal($request->title().($only ? ', bir sətir' : '')." ləğv edildi: {$reason}", $request->project);
         });
     }
@@ -285,6 +288,9 @@ class Purchasing
                 default => 'sent',
             };
             $request->save();
+            if ($active->doesntContain('status', 'waiting')) {
+                Notices::settle("request:{$request->id}");
+            }
         }
     }
 

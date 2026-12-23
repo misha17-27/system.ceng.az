@@ -162,6 +162,7 @@ class Warehouse
                 $this->purchasing->received($receipt->order);
             }
             journal("{$receipt->title()} təsdiqləndi: {$receipt->sourceText()}, {$lines->count()} sətir", $receipt->project);
+            Notices::extras($receipt->project, $lines->pluck('extraMaterial'));
 
             return true;
         });
@@ -269,6 +270,7 @@ class Warehouse
             if ($receipt->order) {
                 $this->purchasing->received($receipt->order);
             }
+            Notices::extrasChecked($receipt->project_id);
             journal("{$receipt->title()} ləğv edildi: {$reason}", $receipt->project);
         });
     }

@@ -2,7 +2,9 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
@@ -28,6 +30,20 @@ class Attachment extends Model
         static::deleted(fn (Attachment $file) => Storage::disk('local')->delete($file->path));
     }
 
+    /** What a customer may be shown of a project: its own documents and the photos of approved reports. Papers with prices never. */
+    public function scopeForCabinet(Builder $query, Project $project): void
+    {
+        $query->where(fn (Builder $query) => $query
+            ->where(fn (Builder $query) => $query->where('attachable_type', 'project')->where('attachable_id', $project->id))
+            ->orWhere(fn (Builder $query) => $query->where('attachable_type', 'report')->whereIn('attachable_id', DailyReport::where('project_id', $project->id)->where('status', 'approved')->select('id'))));
+    }
+
+    /** Whoever added it. */
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
     public function attachable(): MorphTo
     {
         return $this->morphTo();
@@ -42,7 +58,7 @@ class Attachment extends Model
     }
 
     /** @return bool false if there is nothing to keep, or the same file is here already: the button was pressed twice */
-    public static function keep(?UploadedFile $file, Receipt|MaterialRequestLine|Invoice|Expense $owner, User $user): bool
+    public static function keep(?UploadedFile $file, Receipt|MaterialRequestLine|Invoice|Expense|Project $owner, User $user): bool
     {
         if ($file === null) {
             return false;

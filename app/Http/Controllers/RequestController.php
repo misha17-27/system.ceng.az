@@ -8,6 +8,7 @@ use App\Models\MaterialRequestLine;
 use App\Models\Project;
 use App\Rules\Amount;
 use App\Support\Items;
+use App\Support\Notices;
 use App\Support\Purchasing;
 use App\Support\Supply;
 use Illuminate\Http\Request;
@@ -42,6 +43,7 @@ class RequestController extends Controller
     {
         $found = $this->find($request, $id)->load(['user', 'lines.attachments', ...array_map(fn ($name) => "lines.{$name}", MaterialRequestLine::ITEM)]);
         $ids = $found->lines->pluck('id')->all();
+        Notices::seen($request->user(), "request:{$id}");
 
         return view('requests.show', [
             'found' => $found, 'project' => $found->project,

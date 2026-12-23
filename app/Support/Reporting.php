@@ -140,6 +140,9 @@ class Reporting
             $report->sent_at = now();
             $report->save();
             journal("{$report->title()} göndərildi", $report->project);
+            Notices::settle("report:{$report->id}", 'returned');
+            // Nobody approves a report of their own, so another manager is looked for.
+            Notices::tell('report', "report:{$report->id}", $report->project, $report->project->inCharge(Role::Manager, exceptUser: $report->user_id), "{$report->title()}, {$report->user->full_name}");
         });
     }
 
@@ -153,6 +156,8 @@ class Reporting
             $report->return_reason = $reason;
             $report->save();
             journal("{$report->title()} geri qaytarıldı: {$reason}", $report->project);
+            Notices::settle("report:{$report->id}", 'report');
+            Notices::tell('returned', "report:{$report->id}", $report->project, [$report->user], "{$report->title()}. Səbəb: {$reason}");
         });
     }
 
@@ -188,6 +193,7 @@ class Reporting
             $report->approved_at = now();
             $report->save();
             journal("{$report->title()} təsdiqləndi", $report->project);
+            Notices::settle("report:{$report->id}");
         });
     }
 

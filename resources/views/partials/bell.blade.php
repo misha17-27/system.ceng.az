@@ -1,0 +1,2 @@
+@php($unread = App\Support\Notices::unread(auth()->user()))
+<a class="bell" href="{{ route('notices') }}" title="Bildirişlər" aria-label="Bildirişlər{{ $unread ? ", yeni: {$unread}" : '' }}" @if (request()->routeIs('notices*')) aria-current="page" @endif><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 9a6 6 0 0 0-12 0c0 6-3 7-3 8h18c0-1-3-2-3-8"/><path d="M10 21h4"/></svg>@if ($unread)<b>{{ $unread > 99 ? '99+' : $unread }}</b>@endif</a>

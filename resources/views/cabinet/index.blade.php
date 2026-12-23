@@ -1,0 +1,7 @@
+@extends('layout')
+@section('title', 'Layihələr')
+@section('content')
+<h1>{{ auth()->user()->isOutsider() ? 'Layihələr' : 'Sifarişçinin kabineti' }}</h1>
+<div class="cards">@forelse ($projects as $project)<a class="card" href="{{ route('cabinet.show', $project->id) }}"><span class="code">{{ $project->code }}</span><span class="tag {{ $project->status }}">{{ $project::STATUSES[$project->status] }}</span><h2>{{ $project->name }}</h2><p class="hint">{{ $project->address }}</p></a>
+@empty<div class="empty"><h2>Hələ layihə yoxdur</h2><p>Sizə layihə təyin ediləndə burada görünəcək.</p></div>@endforelse</div>
+@endsection

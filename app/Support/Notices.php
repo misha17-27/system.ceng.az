@@ -1,0 +1,102 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\ExtraMaterial;
+use App\Models\Notice;
+use App\Models\Project;
+use App\Models\User;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+
+/**
+ * Tells people inside the system what waits for them. A person has one notification about one thing:
+ * when the same happens again, it becomes new again. Once somebody has dealt with it, it is read for everyone.
+ */
+class Notices
+{
+    /** A payment is reminded of this many days ahead. */
+    public const AHEAD = 3;
+
+    private const PAYMENTS = ['due', 'late'];
+
+    /** @param iterable<User> $people the one who has just done it is left out */
+    public static function tell(string $type, string $subject, Project $project, iterable $people, string $text): void
+    {
+        $rows = collect($people)->unique('id')->where('id', '!=', auth()->id())->map(fn (User $user) => self::row($type, $subject, $project->id, $user, $text))->values()->all();
+        DB::table('notifications')->upsert($rows, ['notifiable_type', 'notifiable_id', 'type', 'subject'], ['project_id', 'data', 'read_at', 'created_at', 'updated_at']);
+    }
+
+    private static function row(string $type, string $subject, int $projectId, User $user, string $text): array
+    {
+        return [
+            'id' => (string) Str::uuid(), 'type' => $type, 'notifiable_type' => $user->getMorphClass(), 'notifiable_id' => $user->id, 'project_id' => $projectId, 'subject' => $subject,
+            'data' => json_encode(['text' => Str::limit($text, 250)], JSON_UNESCAPED_UNICODE), 'read_at' => null, 'created_at' => now(), 'updated_at' => now(),
+        ];
+    }
+
+    /** Dealt with, by whoever it was. */
+    public static function settle(string $subject, ?string $type = null): void
+    {
+        Notice::where('subject', $subject)->when($type, fn ($query) => $query->where('type', $type))->whereNull('read_at')->update(['read_at' => now()]);
+    }
+
+    /** The person has opened the page it is about, from the list or in any other way. */
+    public static function seen(User $user, string $subject): void
+    {
+        Notice::for($user)->where('subject', $subject)->whereNull('read_at')->update(['read_at' => now()]);
+    }
+
+    public static function unread(User $user): int
+    {
+        return Notice::for($user)->whereNull('read_at')->count();
+    }
+
+    /** @param iterable<?ExtraMaterial> $materials from a document that has just been sent or posted */
+    public static function extras(Project $project, iterable $materials): void
+    {
+        $waiting = collect($materials)->filter(fn (?ExtraMaterial $material) => $material && ! $material->isApproved())->unique('id');
+        if ($waiting->isNotEmpty()) {
+            self::tell('extra', "extras:{$project->id}", $project, $project->inCharge(Role::Estimator), $waiting->pluck('name')->implode(', '));
+        }
+    }
+
+    /** After a material outside the estimate was confirmed, or the document that brought it was cancelled. */
+    public static function extrasChecked(int $projectId): void
+    {
+        if (ExtraMaterial::waiting()->where('project_id', $projectId)->doesntExist()) {
+            self::settle("extras:{$projectId}");
+        }
+    }
+
+    /**
+     * Invoices that are to be paid within three days and those that should have been paid already. A reminder lives
+     * as long as something is left to pay. Nothing runs here at night, so this is called after every change of a debt
+     * and with the first page that a person who pays opens in a day.
+     */
+    public static function payments(): void
+    {
+        $wanted = [];
+        $due = DB::table('invoices')->where('status', 'posted')->whereDate('due_on', '<=', today()->addDays(self::AHEAD))->get(['id', 'number', 'due_on', 'supplier_id'])->keyBy('id');
+        if ($due->isNotEmpty()) {
+            $names = DB::table('suppliers')->pluck('name', 'id');
+            $people = [];
+            foreach (Debts::load() as $debt) {
+                foreach ($debt->left as $id => $left) {
+                    if (! $left->isPositive() || ! $invoice = $due->get($id)) {
+                        continue;
+                    }
+                    $day = substr($invoice->due_on, 0, 10);
+                    $type = $day < today()->format('Y-m-d') ? 'late' : 'due';
+                    $text = "İnvoys № {$invoice->number}, {$names[$invoice->supplier_id]}. Son tarix: ".date('d.m.Y', strtotime($day));
+                    foreach ($people[$debt->projectId] ??= Project::findOrFail($debt->projectId)->inCharge(Role::Finance) as $user) {
+                        $wanted["{$user->id} {$type} invoice:{$id}"] ??= self::row($type, "invoice:{$id}", $debt->projectId, $user, $text);
+                    }
+                }
+            }
+        }
+        $known = Notice::whereIn('type', self::PAYMENTS)->get(['id', 'type', 'notifiable_id', 'subject'])->keyBy(fn (Notice $notice) => "{$notice->notifiable_id} {$notice->type} {$notice->subject}");
+        Notice::whereKey($known->diffKeys($wanted)->pluck('id'))->delete();
+        DB::table('notifications')->insertOrIgnore(array_values(array_diff_key($wanted, $known->all())));
+    }
+}

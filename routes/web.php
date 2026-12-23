@@ -2,11 +2,15 @@
 
 use App\Http\Controllers\AttachmentController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CabinetController;
 use App\Http\Controllers\CashController;
+use App\Http\Controllers\ControlController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\EstimateController;
 use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\InvoiceController;
+use App\Http\Controllers\NoticeController;
+use App\Http\Controllers\PanelController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\ProjectController;
 use App\Http\Controllers\PurchaseController;
@@ -15,8 +19,10 @@ use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RequestController;
 use App\Http\Controllers\StockController;
 use App\Http\Controllers\SupplierController;
+use App\Http\Controllers\TaskController;
 use App\Http\Controllers\UserController;
 use App\Support\Items;
+use App\Support\Panel;
 use Illuminate\Support\Facades\Route;
 
 Route::pattern('id', '[0-9]{1,15}');
@@ -40,6 +46,42 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/', [ProjectController::class, 'index'])->name('home');
     Route::get('layihe/{id}', [ProjectController::class, 'show'])->name('projects.show');
+
+    Route::middleware('can:direct')->group(function () {
+        Route::get('panel', [PanelController::class, 'index'])->name('panel');
+        Route::get('panel/{project}/{figure}', [PanelController::class, 'show'])->whereIn('figure', array_keys(Panel::FIGURES))->name('panel.show');
+    });
+    Route::middleware('can:see-tasks')->group(function () {
+        Route::get('tapsiriqlar', [TaskController::class, 'index'])->name('tasks');
+        Route::get('tapsiriq/{id}', [TaskController::class, 'show'])->name('tasks.show');
+        Route::post('tapsiriq/{id}', [TaskController::class, 'move'])->name('tasks.move');
+        Route::get('bildirisler', [NoticeController::class, 'index'])->name('notices');
+        Route::post('bildirisler', [NoticeController::class, 'readAll'])->name('notices.read');
+        Route::get('bildiris/{notice}', [NoticeController::class, 'open'])->whereUuid('notice')->name('notices.open');
+    });
+    Route::middleware('can:edit-tasks')->group(function () {
+        Route::get('tapsiriq/yeni', [TaskController::class, 'choose'])->name('tasks.choose');
+        Route::get('layihe/{id}/tapsiriq/yeni', [TaskController::class, 'create'])->name('tasks.create');
+        Route::post('layihe/{id}/tapsiriq/yeni', [TaskController::class, 'store']);
+        Route::get('tapsiriq/{id}/duzelis', [TaskController::class, 'edit'])->name('tasks.edit');
+        Route::put('tapsiriq/{id}/duzelis', [TaskController::class, 'update']);
+        Route::post('tapsiriq/{id}/ac', [TaskController::class, 'reopen'])->name('tasks.reopen');
+        Route::post('tapsiriq/{id}/legv', [TaskController::class, 'cancel'])->name('tasks.cancel');
+        // Above the pages of the staff: emekdaslar/{user} would take this address for itself.
+        Route::get('emekdaslar/nezaret', [ControlController::class, 'index'])->name('control');
+        Route::get('emekdaslar/nezaret/{id}', [ControlController::class, 'show'])->name('control.show');
+    });
+    Route::middleware('can:see-cabinet')->group(function () {
+        Route::get('kabinet', [CabinetController::class, 'index'])->name('cabinet');
+        Route::get('kabinet/{id}', [CabinetController::class, 'show'])->name('cabinet.show');
+    });
+    Route::get('kabinet/{id}/fayllar', [CabinetController::class, 'files'])->middleware('can:edit-projects')->name('cabinet.files');
+    Route::middleware('can:edit-cabinet')->group(function () {
+        Route::post('kabinet/{id}/foto', [CabinetController::class, 'choose'])->name('cabinet.photos');
+        Route::post('kabinet/{id}/sened', [CabinetController::class, 'upload'])->name('cabinet.upload');
+        Route::post('kabinet/{id}/sened/{line}', [CabinetController::class, 'open'])->name('cabinet.open');
+        Route::delete('kabinet/{id}/sened/{line}', [CabinetController::class, 'drop'])->name('cabinet.drop');
+    });
 
     Route::middleware('can:manage-users')->group(function () {
         Route::get('emekdaslar', [UserController::class, 'index'])->name('users');

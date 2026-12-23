@@ -230,13 +230,29 @@ class SupplyRightsTest extends TestCase
 
     public function test_menu_shows_only_own_sections(): void
     {
-        $sees = ['Satınalma' => ['director', 'manager', 'buyer', 'storekeeper', 'finance'], 'Təchizatçılar' => ['director', 'manager', 'buyer', 'storekeeper', 'finance'], 'Sifarişçilər' => ['director', 'manager'], 'Əməkdaşlar' => ['director', 'admin'], 'Jurnal' => ['director']];
+        $works = ['Layihələr', 'Tapşırıqlar'];
+        $menu = [
+            'director' => ['Panel', ...$works, 'Satınalma', 'Maliyyə', 'İdarəetmə'], 'admin' => ['Layihələr', 'Əməkdaşlar'], 'manager' => [...$works, 'Satınalma', 'Maliyyə', 'Sifarişçilər'],
+            'estimator' => $works, 'foreman' => $works, 'buyer' => [...$works, 'Satınalma', 'Maliyyə'], 'storekeeper' => [...$works, 'Satınalma'], 'finance' => [...$works, 'Satınalma', 'Maliyyə'], 'customer' => ['Layihələr'],
+        ];
+        $tabs = [
+            'purchases' => ['Satınalma', 'Təchizatçılar'], 'suppliers' => ['Satınalma', 'Təchizatçılar'], 'customers' => ['Sifarişçilər', 'Əməkdaşlar', 'Jurnal'], 'journal' => ['Sifarişçilər', 'Əməkdaşlar', 'Jurnal'],
+            'tasks' => ['Tapşırıqlar', 'Nəzarət'], 'control' => ['Tapşırıqlar', 'Nəzarət'], 'cash' => ['İnvoyslar', 'Ödənişlər', 'Əlavə xərclər', 'Kassa və bank'], 'home' => [], 'panel' => [],
+        ];
+        $links = function (string $page, string $nav): array {
+            preg_match('/<nav [^>]*aria-label="'.$nav.'">(.*?)<\/nav>/su', $page, $found);
+            preg_match_all('/>([^<>]+)<\/a>/u', $found[1] ?? '', $names);
+
+            return $names[1];
+        };
         foreach (self::ROLES as $role) {
-            $page = $this->switchTo($role)->get(route('home'))->assertOk();
-            foreach ($sees as $section => $roles) {
-                in_array($role, $roles, true) ? $page->assertSee(">{$section}</a>", false) : $page->assertDontSee(">{$section}</a>", false);
-            }
+            $this->assertSame($menu[$role], $links($this->switchTo($role)->get(route('home'))->assertOk()->getContent(), 'Bölmələr'), $role);
         }
+        $this->switchTo('director');
+        foreach ($tabs as $name => $expected) {
+            $this->assertSame($expected, $links($this->get(route($name))->assertOk()->getContent(), 'Bölmənin səhifələri'), $name);
+        }
+        $this->switchTo('admin')->get(route('users'))->assertOk()->assertDontSee('Bölmənin səhifələri');
         $page = fn (string $role) => $this->switchTo($role)->get(route('projects.show', $this->project->id));
         $page('foreman')->assertSee('Material sifariş et')->assertSee('Anbar');
         $page('estimator')->assertSee('Material sifarişləri')->assertDontSee('Material sifariş et');

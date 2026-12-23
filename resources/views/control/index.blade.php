@@ -1,0 +1,30 @@
+@extends('layout')
+@section('title', 'Nəzarət')
+@section('content')
+@include('partials.tabs')
+@php($days = fn ($from) => (int) $from->copy()->startOfDay()->diffInDays(today()))
+<h1>Nəzarət</h1>
+<section style="margin-top:16px"><h2>Hesabat verməyənlər, {{ $day->format('d.m.Y') }}</h2>
+@forelse ($missing as $person)<a class="row" href="{{ route('control.show', $person->id) }}"><strong>{{ $person->full_name }}</strong><span class="hint">{{ $person->memberProjects->map->title()->implode(', ') }}</span><b>{{ $person->phone }}</b></a>
+@empty<p class="empty">{{ $expected ? 'Həmin gün üçün hamı hesabat verib.' : 'Həmin gün üçün hesabat gözlənilmirdi. Hesabat icrada olan layihədə iş icraçısından hər iş günü gözlənilir.' }}</p>@endforelse</section>
+<section><h2>Vaxtı keçmiş tapşırıqlar</h2>
+@forelse ($late as $task)<a class="row" href="{{ route('tasks.show', $task->id) }}"><strong>{{ $task->title }}</strong><span class="hint">{{ $task->assignee->full_name }}, son tarix: {{ $task->due_on->format('d.m.Y') }}, {{ $task->project->title() }}</span><span class="tag loss">{{ $days($task->due_on) }} gün gecikir</span></a>
+@empty<p class="empty">Vaxtı keçmiş tapşırıq yoxdur.</p>@endforelse</section>
+<section><h2>{{ App\Support\Control::WAITING }} gündən çox gözləyən material sifarişləri</h2>
+@forelse ($waiting as $asked)<a class="row" href="{{ route('requests.show', $asked->id) }}"><strong>{{ $asked->title() }}</strong><span class="hint">{{ $asked->user->full_name }}, göndərib: {{ $asked->sent_at->format('d.m.Y H:i') }}, {{ $asked->project->title() }}</span><span class="tag loss">{{ $days($asked->sent_at) }} gün gözləyir</span></a>
+@empty<p class="empty">Çox gözləyən sifariş yoxdur.</p>@endforelse</section>
+<section><h2>Geri qaytarılmış hesabatlar</h2>
+@forelse ($returned as $report)<a class="row" href="{{ route('reports.show', $report->id) }}"><strong>{{ $report->title() }}</strong><span class="hint">{{ $report->user->full_name }}, {{ $report->project->title() }}. Səbəb: {{ $report->return_reason }}</span><span class="tag loss">Düzəliş gözləyir</span></a>
+@empty<p class="empty">Düzəliş gözləyən hesabat yoxdur.</p>@endforelse</section>
+<section id="emekdaslar"><h2>Əməkdaşlar üzrə</h2>
+<form class="filter dates" method="get" action="{{ route('control') }}#emekdaslar">
+@include('partials.input', ['name' => 'bas', 'label' => 'Hansı tarixdən', 'type' => 'date', 'value' => $period['bas']])
+@include('partials.input', ['name' => 'son', 'label' => 'Hansı tarixə qədər', 'type' => 'date', 'value' => $period['son']])
+<button class="btn">Göstər</button></form>
+@if ($rows?->isEmpty())<p class="empty">Hələ əməkdaş yoxdur.</p>@elseif ($rows)
+<table class="grid"><thead><tr><th>Əməkdaş</th><th class="n">Hesabat verib</th><th class="n">Vaxtında görülən tapşırıq</th><th class="n">Gecikən tapşırıq</th><th class="n">Geri qaytarılan hesabat</th></tr></thead><tbody>
+@foreach ($rows as $row)<tr><td class="what"><strong><a href="{{ route('control.show', [$row->person->id, ...$period]) }}">{{ $row->person->full_name }}</a></strong><span class="hint">{{ $row->person->roleNames() }}@unless ($row->person->is_active), deaktiv @endunless</span></td>
+<td class="n" data-l="Hesabat verib">@if ($row->expected)<strong>{{ $row->expected - count($row->missing) }} / {{ $row->expected }}</strong>@else<span class="hint">gözlənilmir</span>@endif</td>
+<td class="n" data-l="Vaxtında görülən tapşırıq">{{ $row->inTime->count() }}</td><td class="n" data-l="Gecikən tapşırıq"><span class="{{ $row->late->isNotEmpty() ? 'loss' : '' }}">{{ $row->late->count() }}</span></td><td class="n" data-l="Geri qaytarılan hesabat">{{ $row->returned->count() }}</td></tr>@endforeach</tbody></table>
+<p class="hint">Hesabat hər iş günü gözlənilir: bazar ertəsindən şənbəyə qədər. Bu gün hələ sayılmır.</p>@endif</section>
+@endsection

@@ -16,7 +16,10 @@ class ProjectMoney
     /** What has left the accounts for this project, advances included. */
     public BigDecimal $paid;
 
-    /** Invoices and expenses that are still to be paid. */
+    /** Invoices that are still to be paid. */
+    public BigDecimal $owed;
+
+    /** The same together with unpaid expenses. */
     public BigDecimal $debt;
 
     public BigDecimal $advance;
@@ -43,7 +46,8 @@ class ProjectMoney
         $this->advance = Debts::sum($debts->pluck('advance'));
         $this->expenses = Debts::sum($spent);
         $this->paid = Debts::sum($debts->pluck('paid'))->plus(Debts::sum($paid));
-        $this->debt = Debts::sum($debts->map->debt())->plus($this->expenses)->minus(Debts::sum($paid));
+        $this->owed = Debts::sum($debts->map->debt());
+        $this->debt = $this->owed->plus($this->expenses)->minus(Debts::sum($paid));
         $stock = collect(Supply::stock($project->id));
         [$this->used, $this->usedUnknown] = self::known($stock, fn (ItemStock $item) => $item->usedValue());
         [$this->stock, $this->stockUnknown] = self::known($stock, fn (ItemStock $item) => $item->value());

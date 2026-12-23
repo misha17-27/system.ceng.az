@@ -175,6 +175,36 @@ class User extends Authenticatable
         return $this->hasRole(Role::Director, Role::Finance);
     }
 
+    /** Notifications are for the same people: everybody who does some of the work. */
+    public function seesTasks(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Estimator, Role::Foreman, Role::Buyer, Role::Storekeeper, Role::Finance);
+    }
+
+    /** Gives out tasks and looks at how people work. */
+    public function editsTasks(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager);
+    }
+
+    /** What the customer sees of a project. */
+    public function seesCabinet(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Customer);
+    }
+
+    /** Opens photos and documents to the customer, each of them by hand. */
+    public function editsCabinet(): bool
+    {
+        return $this->hasRole(Role::Manager);
+    }
+
+    /** A customer who does no work here. The cabinet is all they have. */
+    public function isOutsider(): bool
+    {
+        return $this->hasRole(Role::Customer) && ! $this->seesEstimates();
+    }
+
     /** Every page that opens a project goes through this query. */
     public function visibleProjects(): Builder
     {

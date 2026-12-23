@@ -1,0 +1,2 @@
+@forelse ($tasks as $task)<a class="row" href="{{ route('tasks.show', $task->id) }}"><strong>{{ $task->title }}</strong><span class="hint">{{ collect([$who ?? false ? $task->assignee->full_name : null, 'son tarix: '.$task->due_on->format('d.m.Y'), $task->project->title(), $task->site->code])->filter()->implode(', ') }}</span>@include('partials.status', ['status' => $task->state(), 'names' => $task::STATUSES])</a>
+@empty<p class="empty">{{ $empty }}</p>@endforelse

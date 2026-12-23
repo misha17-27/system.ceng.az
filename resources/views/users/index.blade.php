@@ -1,6 +1,7 @@
 @extends('layout')
 @section('title', 'Əməkdaşlar')
 @section('content')
+@include('partials.tabs')
 <div class="head"><h1>Əməkdaşlar</h1><a class="btn" href="{{ route('users.create') }}">Yeni əməkdaş</a></div>
 @foreach ($people as $person)
 @php($tag = auth()->user()->canEditUser($person) ? 'a' : 'div')

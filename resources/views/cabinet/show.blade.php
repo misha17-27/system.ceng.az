@@ -1,0 +1,15 @@
+@extends('layout')
+@section('title', $project->name)
+@section('content')
+@php($staff = ! auth()->user()->isOutsider())
+@if ($staff)<p class="crumb"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p><p class="note">Sifarişçi bu səhifəni belə görür.</p>@elseif (! request()->routeIs('home', 'cabinet'))<p class="crumb"><a href="{{ route('home') }}">Layihələr</a></p>@endif
+<div class="head"><div><span class="code">{{ $project->code }}</span> <span class="tag {{ $project->status }}">{{ $project::STATUSES[$project->status] }}</span><h1>{{ $project->name }}</h1>@if ($project->address)<p class="hint">{{ $project->address }}</p>@endif</div>
+@can('edit-projects')<a class="btn" href="{{ route('cabinet.files', $project->id) }}">Foto və sənədləri seç</a>@endcan</div>
+@if ($project->starts_on || $project->ends_on)<dl class="sums small">@if ($project->starts_on)<div><dt>Başlama tarixi</dt><dd>{{ $project->starts_on->format('d.m.Y') }}</dd></div>@endif @if ($project->ends_on)<div><dt>Bitmə tarixi</dt><dd>{{ $project->ends_on->format('d.m.Y') }}</dd></div>@endif</dl>@endif
+<section><h2>İcra faizi</h2><div class="progress">@if ($percent === null)<p>Faiz hələ hesablanmır.</p>@else<b>{{ qty($percent) }}%</b><progress max="100" value="{{ $percent }}" aria-label="İcra faizi"></progress>@endif</div></section>
+<section id="senedler"><h2>Sənədlər</h2>
+@if ($documents->isEmpty())<p class="empty">Hələ sənəd yoxdur.</p>@else @include('partials.files', ['files' => $documents])@endif</section>
+<section id="fotolar"><h2>Fotolar</h2>
+@if ($photos->isEmpty())<p class="empty">Hələ foto yoxdur.</p>@else<ul class="album">@foreach ($photos as $photo)@php($caption = $photo->attachable->work_date->format('d.m.Y').', '.$photo->attachable->site->name)<li><a href="{{ route('files.show', $photo->id) }}" target="_blank" rel="noopener"><img src="{{ route('files.show', $photo->id) }}" alt="Foto: {{ $caption }}" loading="lazy"></a><p class="hint">{{ $caption }}</p></li>@endforeach</ul>
+@include('partials.pages', ['list' => $photos])@endif</section>
+@endsection

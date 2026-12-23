@@ -1,2 +1,2 @@
-@php($here = fn (string $name) => request()->routeIs("{$name}*") ? 'aria-current=page' : '')
-<nav class="tabs" aria-label="Maliyyə"><a href="{{ route('invoices') }}" {{ $here('invoices') }}>İnvoyslar</a><a href="{{ route('payments') }}" {{ $here('payments') }}>Ödənişlər</a><a href="{{ route('expenses') }}" {{ $here('expenses') }}>Əlavə xərclər</a>@can('see-cash')<a href="{{ route('cash') }}" {{ $here('cash') }}>Kassa və bank</a>@endcan</nav>
+@php($tabs = App\Support\Menu::tabs(auth()->user()))
+@if ($tabs->isNotEmpty())<nav class="tabs" aria-label="Bölmənin səhifələri">@foreach ($tabs as $tab)<a href="{{ $tab->url }}" @if ($tab->here) aria-current="page" @endif>{{ $tab->name }}</a>@endforeach</nav>@endif

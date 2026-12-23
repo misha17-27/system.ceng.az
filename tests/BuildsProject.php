@@ -17,6 +17,7 @@ use App\Models\PurchaseOrder;
 use App\Models\Receipt;
 use App\Models\StockMovement;
 use App\Models\Supplier;
+use App\Models\Task;
 use App\Models\User;
 use App\Support\Cash;
 use App\Support\Debts;
@@ -343,6 +344,31 @@ trait BuildsProject
         $this->switchTo('finance')->post(route('expenses.create'), $form)->assertSessionHasNoErrors();
 
         return Expense::where('form_key', $form['form_key'])->sole();
+    }
+
+    protected function taskForm(string $who = 'foreman', array $more = []): array
+    {
+        return [
+            'title' => 'Dam örtüyünü yoxla', 'assignee_id' => $this->people[$who]->id, 'due_on' => today()->addDays(3)->format('Y-m-d'),
+            'site_id' => $this->project->sites()->where('code', 'UM')->value('id'), 'form_key' => $this->key(), ...$more,
+        ];
+    }
+
+    /** Given out by the manager. */
+    protected function task(string $who = 'foreman', array $more = []): Task
+    {
+        $form = $this->taskForm($who, $more);
+        $this->switchTo('manager')->post(route('tasks.create', $this->project->id), $form)->assertSessionHasNoErrors();
+
+        return Task::where('form_key', $form['form_key'])->sole();
+    }
+
+    protected function income(Account $account, string $amount, array $more = []): MoneyOperation
+    {
+        $form = ['project_id' => $this->project->id, 'to_account_id' => $account->id, 'amount' => $amount, 'happened_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
+        $this->switchTo('finance')->post(route('cash.create', 'daxilolma'), $form)->assertSessionHasNoErrors();
+
+        return MoneyOperation::where('form_key', $form['form_key'])->sole();
     }
 
     protected function reverse(MoneyOperation $operation, string $reason = 'Səhv yazılıb'): TestResponse

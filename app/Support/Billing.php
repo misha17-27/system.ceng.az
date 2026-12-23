@@ -198,6 +198,10 @@ class Billing
             $invoice->posted_at = now();
             $invoice->save();
             journal("{$invoice->title()} təsdiqləndi: {$invoice->supplier->name}, {$lines->count()} sətir", $this->onlyProject($lines));
+            foreach ($lines->groupBy('project_id') as $same) {
+                Notices::extras($same->first()->project, $same->pluck('extraMaterial'));
+            }
+            Notices::payments();
 
             return true;
         });
@@ -267,6 +271,8 @@ class Billing
             $invoice->status = 'cancelled';
             $invoice->cancel_reason = $reason;
             $invoice->save();
+            $lines->pluck('project_id')->unique()->each(fn (int $id) => Notices::extrasChecked($id));
+            Notices::payments();
             journal("{$invoice->title()} ləğv edildi: {$reason}", $this->onlyProject($lines));
         });
     }

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Project;
+use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
@@ -53,6 +54,17 @@ abstract class Controller
         $value = $request->query($key);
 
         return is_string($value) ? trim(mb_substr($value, 0, 100)) : '';
+    }
+
+    /** From the address line. The month so far, unless other days were asked for. */
+    protected function period(Request $request): array
+    {
+        return ['bas' => $this->word($request, 'bas') ?: today()->startOfMonth()->format('Y-m-d'), 'son' => $this->word($request, 'son') ?: today()->format('Y-m-d')];
+    }
+
+    protected function checkPeriod(array $period): Validator
+    {
+        return validator($period, ['bas' => self::DAY, 'son' => self::DAY.'|after_or_equal:bas'], ['son.after_or_equal' => 'Dövrün sonu əvvəlindən tez ola bilməz.']);
     }
 
     /** A mark of what the person saw when the form was opened. */

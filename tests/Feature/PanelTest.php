@@ -1,0 +1,187 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Estimate;
+use App\Models\EstimateLine;
+use App\Models\Project;
+use App\Support\Debts;
+use App\Support\Panel;
+use Brick\Math\BigDecimal;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\BuildsProject;
+use Tests\TestCase;
+
+/** The director's panel: every figure opens the operations it is made of, and they add up to it. */
+class PanelTest extends TestCase
+{
+    use BuildsProject, RefreshDatabase;
+
+    private EstimateLine $roof;
+
+    private EstimateLine $paint;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo('2026-12-23 10:00');
+        $this->buildProject();
+        $this->roof = $this->line('1', '100', more: ['sale_price' => '22']);
+        $this->paint = $this->line('2', '50', more: ['name' => 'Boya', 'unit' => 'kq', 'sale_price' => '10', 'purchase_price' => null]);
+    }
+
+    /** What the page shows: the figure and the value of every row. */
+    private function page(string $figure, ?Project $project = null): array
+    {
+        $html = $this->switchTo('director')->get(route('panel.show', [($project ?? $this->project)->id, $figure]))->assertOk()->getContent();
+        preg_match('/<dd>(.*?)<\/dd>/s', $html, $top);
+        preg_match_all('/class="row".*?<strong>(.*?)<\/strong>.*?(?:<b>(.*?)<\/b>)?<\/(?:a|div)>\s*(?=<(?:a|div) class="row"|<\/div>)/s', $html, $rows, PREG_SET_ORDER);
+
+        return [$this->text($top[1]), array_map(fn (array $row) => trim($this->text($row[1]).' '.$this->text($row[2] ?? '')), $rows)];
+    }
+
+    private function text(string $html): string
+    {
+        return trim(preg_replace('/\s+/u', ' ', str_replace("\u{00A0}", ' ', html_entity_decode(strip_tags($html)))));
+    }
+
+    private function assertAddsUp(Project $project): void
+    {
+        $panel = new Panel($project);
+        foreach (Panel::FIGURES as $what => $name) {
+            $rows = $panel->behind($what);
+            $sum = Debts::sum($rows->map(fn (array $row) => $row['value'] ?? null)->filter());
+            match ($what) {
+                'icra' => $this->assertTrue($sum->isEqualTo($panel->progress->done), $name),
+                'gecikme' => $this->assertCount($panel->figure($what), $rows, $name),
+                default => $this->assertTrue($sum->isEqualTo($panel->figure($what)), "{$name}: {$sum} and {$panel->figure($what)}"),
+            };
+        }
+    }
+
+    public function test_every_figure_is_the_sum_of_the_operations_behind_it(): void
+    {
+        // A second estimate with a line that has to be rounded: 3 × 0,335 = 1,005.
+        $more = Estimate::create(['project_id' => $this->project->id, 'number' => 'S-2', 'vat' => 'ƏDV-siz', 'file' => 'y.xlsx', 'user_id' => $this->people['director']->id]);
+        EstimateLine::forceCreate([...$this->roof->only(['site_id', 'section', 'kind', 'unit']), 'estimate_id' => $more->id, 'position' => 1, 'seq' => '1', 'name' => 'Mismar', 'quantity' => '3', 'sale_price' => '0.335']);
+        // 40 of the roof bought at 10, 20 of them used. 10 of the paint came without a price, 5 of them used.
+        $this->receive($this->ordered($this->roof, '40', '10'), '40');
+        $this->bring($this->paint, '10');
+        $this->move($this->roof, 'ver', '30')->assertSessionHasNoErrors();
+        $this->move($this->paint, 'ver', '5')->assertSessionHasNoErrors();
+        $this->approve($this->reported([[$this->roof, '60'], [$this->paint, '25']], [[$this->roof, '20'], [$this->paint, '5']], daysAgo: 2))->assertSessionHasNoErrors();
+        // 110 of 100: the estimate counts no more than 100.
+        $this->approve($this->reported([[$this->roof, '50']], daysAgo: 1))->assertSessionHasNoErrors();
+        [$bank, $yesterday] = [$this->account(), ['dated_on' => '2026-12-10', 'due_on' => '2026-12-22', 'number' => 'A-1']];
+        $first = $this->invoice([[$this->roof, '40', '10']], $yesterday);
+        $other = $this->makeProject('Bağça');
+        $other->members()->attach($this->people['finance']);
+        $second = $this->invoice([[$this->roof, '6', '10'], [$this->line('1', '50', project: $other), '4', '10']], ['number' => 'A-2']);
+        $this->paid($bank, '150', ["{$first->id}-{$this->project->id}" => '150']);
+        $this->reverse($this->paid($bank, '70', ["{$first->id}-{$this->project->id}" => '70']))->assertSessionHasNoErrors();
+        $this->switchTo('finance')->post(route('expenses.pay', $this->spend('30')->id), ['account_id' => $bank->id, 'amount' => '30', 'happened_on' => '2026-12-23', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->spend('25.50', ['payee' => 'Yanacaq MMC']);
+        $this->post(route('expenses.cancel', $this->spend('99')->id), ['reason' => 'x'])->assertSessionHasNoErrors();
+        $this->income($bank, '1000');
+        $this->reverse($this->income($bank, '500'))->assertSessionHasNoErrors();
+
+        // (100 × 22 + 25 × 10) of (100 × 22 + 50 × 10 + 1,01)
+        [$percent, $done] = $this->page('icra');
+        $this->assertSame(['90,7%', ['B01-001 Dam örtüyü 2 200,00', 'B01-002 Boya 250,00']], [$percent, $done]);
+        $this->get(route('panel.show', [$this->project->id, 'icra']))->assertSee('görülüb: 110 m²')->assertSeeInOrder(['Hesabatlar:', '21.12.2026: 60', '22.12.2026: 50'])->assertSeeInOrder(['Görülən iş, AZN', "2\u{00A0}450,00", "2\u{00A0}701,01"]);
+        $this->assertSame(['2 701,01', ['Smeta S-1 2 700,00', 'Smeta S-2 1,01']], $this->page('smeta'));
+        [$cost, $rows] = $this->page('maya');
+        $this->assertSame('255,50 natamam', $cost);
+        $this->assertSame(['B01-001 Dam örtüyü 200,00', 'B01-002 Boya qiymət məlum deyil'], array_slice($rows, 0, 2));
+        $this->assertSame(['25,50', '30,00'], array_map(fn (string $row) => substr($row, -5), array_slice($rows, 2)));
+        $this->get(route('panel.show', [$this->project->id, 'maya']))->assertSee('1 materialın alış qiyməti məlum deyil');
+        [$paid, $rows] = $this->page('odenilib');
+        $this->assertSame('180,00', $paid);
+        $this->assertSame([' 30,00', '150,00'], array_map(fn (string $row) => substr($row, -6), $rows));
+        [$owed, $rows] = $this->page('borc');
+        $this->assertSame('310,00', $owed);
+        $this->assertSame([' 250,00', ' 60,00'], array_map(fn (string $row) => strrchr($row, ' '), $rows));
+        [$income, $rows] = $this->page('daxilolma');
+        $this->assertSame(['1 000,00', 1], [$income, count($rows)]);
+        // The invoice of the 22nd is late, the one without a date is not.
+        [$late, $rows] = $this->page('gecikme');
+        $this->assertSame(['1', 1], [$late, count($rows)]);
+        $this->assertAddsUp($this->project);
+        $this->assertAddsUp($other);
+
+        // The same figures on the panel itself, and each of them leads to its operations.
+        $page = $this->get(route('panel'))->assertOk();
+        foreach (['90,7%', "2\u{00A0}701,01", '255,50', '180,00', '310,00', "1\u{00A0}000,00"] as $figure) {
+            $page->assertSee($figure);
+        }
+        foreach (array_keys(Panel::FIGURES) as $what) {
+            $page->assertSee(route('panel.show', [$this->project->id, $what]));
+        }
+        $this->assertSame('40,00', $this->page('borc', $other)[0]);
+        $this->assertSame(['100.00', '40.00'], [(string) $second->total, (string) (new Panel($other))->money->owed]);
+    }
+
+    public function test_a_price_known_only_in_part_is_said_with_the_figure(): void
+    {
+        $this->bring($this->roof, '10', '5');
+        $this->move($this->roof, 'ver', '4')->assertSessionHasNoErrors();
+        $this->useOnSite($this->roof, '4');
+        $this->assertSame('20,00', $this->page('maya')[0]);
+        $this->get(route('panel.show', [$this->project->id, 'maya']))->assertDontSee('məlum deyil');
+        $this->bring($this->roof, '10');
+        $this->assertSame('20,00 natamam', $this->page('maya')[0]);
+        $this->get(route('panel.show', [$this->project->id, 'maya']))->assertSee('1 materialın bəzi qəbullarının qiyməti məlum deyil.')->assertSee('(bəzi qəbulların qiyməti məlum deyil)')->assertDontSee('cəmə daxil edilməyib');
+        $this->get(route('panel.show', [$this->project->id, 'odenilib']))->assertDontSee('məlum deyil');
+    }
+
+    public function test_a_corrected_report_is_counted_once(): void
+    {
+        $report = $this->reported([[$this->roof, '60']]);
+        $this->approve($report)->assertSessionHasNoErrors();
+        $this->switchTo('foreman')->post(route('reports.correct', $report->id), ['reason' => 'Səhv ölçü'])->assertSessionHasNoErrors();
+        $new = $report->corrections()->sole();
+        $this->post(route('reports.work', $new->id), ['movqe' => $this->roof->ref(), 'quantity' => '50']);
+        $this->assertAddsUp($this->project);
+        $this->assertSame('1 320,00', substr($this->page('icra')[1][0], -8));
+        $this->switchTo('foreman')->post(route('reports.send', $new->id))->assertSessionHasNoErrors();
+        $this->approve($new)->assertSessionHasNoErrors();
+        $this->assertSame(['40,7%', ['B01-001 Dam örtüyü 1 100,00']], $this->page('icra'));
+        $this->get(route('panel.show', [$this->project->id, 'icra']))->assertSee(route('reports.show', $new->id))->assertDontSee(route('reports.show', $report->id));
+        $this->assertAddsUp($this->project);
+    }
+
+    public function test_what_should_have_happened_already(): void
+    {
+        $this->travelTo('2026-12-10 10:00');
+        $this->task(more: ['title' => 'Hasarı boya', 'due_on' => '2026-12-20']);
+        $this->task(more: ['title' => 'Vaxtı var', 'due_on' => '2026-12-23']);
+        $line = $this->decided($this->roof, '10');
+        $this->buy([[$line, '10', '10']], ['expected_on' => '2026-12-21']);
+        $this->project->update(['ends_on' => '2026-12-22']);
+        $this->travelTo('2026-12-23 10:00');
+        [$count, $rows] = $this->page('gecikme');
+        $this->assertSame('3', $count);
+        $this->assertSame(['Layihənin bitmə tarixi keçib', 'Tapşırıq: Hasarı boya, Foreman', 'Təchizatçıya sifariş № 1, Metal MMC'], $rows);
+        $this->get(route('panel.show', [$this->project->id, 'gecikme']))->assertSee('Son tarix: 20.12.2026')->assertSee('Material gəlməli idi: 21.12.2026')->assertSee('Bitməli idi: 22.12.2026');
+        // Handed over, the project is over in time or not, but the rest is still waited for.
+        $this->project->update(['status' => 'handed']);
+        $this->assertSame('2', $this->page('gecikme')[0]);
+        $this->project->update(['status' => 'closed']);
+        $this->assertSame(['0', []], $this->page('gecikme'));
+    }
+
+    public function test_an_empty_project_and_closed_projects(): void
+    {
+        $empty = Project::create(['name' => 'Boş layihə', 'customer_id' => $this->project->customer_id, 'status' => 'closed']);
+        $this->switchTo('director')->get(route('panel'))->assertSee('Məktəb')->assertDontSee('Boş layihə')->assertSee('Bağlanmış layihələr: 1');
+        $this->get(route('panel', ['hal' => 'bagli']))->assertSee('Boş layihə')->assertDontSee('Məktəb')->assertSee('hesablanmır');
+        foreach (array_keys(Panel::FIGURES) as $what) {
+            $this->assertSame([], $this->page($what, $empty)[1], $what);
+        }
+        $this->project->update(['status' => 'closed']);
+        $this->get(route('panel'))->assertSee('Açıq layihə yoxdur');
+        $this->get(route('panel.show', [$this->project->id, 'mənfəət']))->assertNotFound();
+        $this->get(route('panel.show', [999, 'borc']))->assertNotFound();
+        $this->assertTrue((new Panel($empty))->figure('borc')->isEqualTo(BigDecimal::zero()));
+    }
+}

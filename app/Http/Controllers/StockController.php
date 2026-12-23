@@ -10,6 +10,7 @@ use App\Models\StockMovement;
 use App\Rules\Amount;
 use App\Support\Items;
 use App\Support\ItemStock;
+use App\Support\Notices;
 use App\Support\Supply;
 use App\Support\Warehouse;
 use Brick\Math\BigDecimal;
@@ -31,6 +32,7 @@ class StockController extends Controller
     public function index(Request $request, int $id)
     {
         $project = $this->project($request, $id);
+        Notices::seen($request->user(), "extras:{$id}");
         $stock = Supply::stock($project->id);
         [$site, $query] = [$this->word($request, 'bina'), $this->word($request, 'q')];
         $items = $all = Items::many($project, array_keys($stock));
@@ -144,6 +146,7 @@ class StockController extends Controller
                 $extra->approved_at = now();
                 $extra->save();
                 journal("Smetadan kənar material təsdiqləndi: {$extra->code()} {$extra->name}", $project);
+                Notices::extrasChecked($project->id);
             }
         });
 

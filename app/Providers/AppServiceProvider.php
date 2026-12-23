@@ -6,6 +6,7 @@ use App\Models\DailyReport;
 use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\MaterialRequestLine;
+use App\Models\Project;
 use App\Models\Receipt;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
@@ -41,9 +42,13 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('see-money', fn (User $user) => $user->seesMoney());
         Gate::define('see-cash', fn (User $user) => $user->seesCash());
         Gate::define('edit-money', fn (User $user) => $user->editsMoney());
+        Gate::define('see-tasks', fn (User $user) => $user->seesTasks());
+        Gate::define('edit-tasks', fn (User $user) => $user->editsTasks());
+        Gate::define('see-cabinet', fn (User $user) => $user->seesCabinet());
+        Gate::define('edit-cabinet', fn (User $user) => $user->editsCabinet());
         Gate::define('direct', fn (User $user) => $user->isDirector());
 
-        Relation::morphMap(['receipt' => Receipt::class, 'request_line' => MaterialRequestLine::class, 'report' => DailyReport::class, 'invoice' => Invoice::class, 'expense' => Expense::class]);
+        Relation::morphMap(['receipt' => Receipt::class, 'request_line' => MaterialRequestLine::class, 'report' => DailyReport::class, 'invoice' => Invoice::class, 'expense' => Expense::class, 'project' => Project::class, 'user' => User::class]);
         // With a page number out of all bounds the query itself fails.
         Paginator::currentPageResolver(fn (string $name = 'page') => min(max((int) $this->app['request']->query($name), 1), 100000));
         Password::defaults(fn () => Password::min(8)->letters()->numbers());

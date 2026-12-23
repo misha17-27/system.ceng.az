@@ -1,0 +1,53 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/** A notification for one person. Written by App\Support\Notices. */
+class Notice extends Model
+{
+    public const TYPES = [
+        'request' => 'Yeni material sifarişi', 'report' => 'Hesabat təsdiq gözləyir', 'returned' => 'Hesabat geri qaytarılıb',
+        'due' => 'Ödəniş vaxtı yaxınlaşır', 'late' => 'Ödəniş vaxtı keçib', 'extra' => 'Material yoxlama gözləyir', 'task' => 'Yeni tapşırıq',
+    ];
+
+    protected $table = 'notifications';
+
+    protected $keyType = 'string';
+
+    public $incrementing = false;
+
+    protected function casts(): array
+    {
+        return ['data' => 'array', 'read_at' => 'datetime'];
+    }
+
+    public function project(): BelongsTo
+    {
+        return $this->belongsTo(Project::class);
+    }
+
+    /** Someone who has left the team does not read about its project any more. */
+    public function scopeFor(Builder $query, User $user): void
+    {
+        $query->where('notifiable_type', $user->getMorphClass())->where('notifiable_id', $user->id)
+            ->whereIn('project_id', $user->visibleProjects()->select('projects.id'));
+    }
+
+    /** The page it is about. That page checks the rights itself. */
+    public function url(): string
+    {
+        [$kind, $id] = explode(':', $this->subject);
+
+        return match ($kind) {
+            'request' => route('requests.show', $id),
+            'report' => route('reports.show', $id),
+            'invoice' => route('invoices.show', $id),
+            'task' => route('tasks.show', $id),
+            'extras' => route('stock', $id),
+        };
+    }
+}

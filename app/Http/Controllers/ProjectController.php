@@ -6,6 +6,8 @@ use App\Models\Customer;
 use App\Models\DailyReport;
 use App\Models\LogEntry;
 use App\Models\Project;
+use App\Models\Task;
+use App\Support\Duties;
 use App\Support\Progress;
 use App\Support\ProjectMoney;
 use App\Support\Totals;
@@ -17,6 +19,9 @@ class ProjectController extends Controller
 {
     public function index(Request $request)
     {
+        if ($request->user()->isOutsider()) {
+            return app(CabinetController::class)->index($request);
+        }
         $projects = $request->user()->visibleProjects()->with(['customer', 'estimates.lines'])->orderByDesc('id')->get();
 
         return view('projects.index', ['cards' => $projects->map(fn (Project $project) => [
@@ -26,6 +31,9 @@ class ProjectController extends Controller
 
     public function show(Request $request, int $id)
     {
+        if ($request->user()->isOutsider()) {
+            return app(CabinetController::class)->show($request, $id);
+        }
         $project = $request->user()->visibleProjects()->with(['customer', 'members.roles', 'sites', 'estimates.lines'])->findOrFail($id);
         $lines = $project->estimates->flatMap->lines;
         $bySite = $lines->groupBy('site_id');
@@ -35,6 +43,7 @@ class ProjectController extends Controller
             'total' => new Totals($lines),
             'progress' => Progress::of($project, $lines),
             'money' => $request->user()->seesCash() ? new ProjectMoney($project) : null,
+            'late' => $request->user()->seesTasks() ? Task::where('project_id', $id)->late()->count() : 0,
             'waiting' => $request->user()->approvesReports() ? DailyReport::where('project_id', $id)->where('status', 'sent')->count() : 0,
             'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => new Totals($estimate->lines)]),
             'sites' => $project->sites->map(fn ($site) => ['site' => $site, 'total' => new Totals($bySite->get($site->id, []))]),
@@ -78,6 +87,7 @@ class ProjectController extends Controller
         $project = DB::transaction(function () use ($data, $request) {
             $project = Project::create($data);
             $project->members()->attach($request->user());
+            Duties::sync();
             journal('Layihə yaradıldı', $project);
 
             return $project;
@@ -89,8 +99,12 @@ class ProjectController extends Controller
     public function update(Request $request, int $id)
     {
         $project = $request->user()->visibleProjects()->findOrFail($id);
-        $project->update($this->validated($request));
-        journal('Layihə dəyişdirildi', $project);
+        $data = $this->validated($request);
+        DB::transaction(function () use ($project, $data) {
+            $project->update($data);
+            Duties::sync();
+            journal('Layihə dəyişdirildi', $project);
+        });
 
         return redirect()->route('projects.show', $id)->with('success', 'Layihə saxlanıldı.');
     }
