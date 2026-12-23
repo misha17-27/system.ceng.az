@@ -1,0 +1,254 @@
+<?php
+
+namespace Tests;
+
+use App\Models\Customer;
+use App\Models\Estimate;
+use App\Models\EstimateLine;
+use App\Models\ExtraMaterial;
+use App\Models\MaterialRequestLine;
+use App\Models\Project;
+use App\Models\PurchaseOrder;
+use App\Models\Receipt;
+use App\Models\StockMovement;
+use App\Models\Supplier;
+use App\Models\User;
+use App\Support\ItemStock;
+use App\Support\Need;
+use App\Support\Role;
+use App\Support\Supply;
+use Brick\Math\BigDecimal;
+use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
+
+/** A project with an estimate, one person for every role, and the steps a material goes through. */
+trait BuildsProject
+{
+    protected Project $project;
+
+    protected Supplier $supplier;
+
+    /** @var array<string, User> by role; "pricer" is a storekeeper who may see purchase prices */
+    protected array $people = [];
+
+    protected function buildProject(): void
+    {
+        Storage::fake('local');
+        foreach (Role::cases() as $role) {
+            $this->people[$role->value] = $this->person($role->value, [$role]);
+        }
+        $this->people['pricer'] = $this->person('pricer', [Role::Storekeeper], costs: true);
+        $this->project = $this->makeProject('Məktəb');
+        $this->project->members()->attach(array_column($this->people, 'id'));
+        $this->supplier = Supplier::create(['name' => 'Metal MMC']);
+    }
+
+    protected function person(string $name, array $roles, bool $costs = false): User
+    {
+        $user = new User(['full_name' => ucfirst($name), 'username' => $name]);
+        $user->password = 'Korpu-tikinti-77';
+        $user->can_view_costs = $costs;
+        $user->save();
+        $user->setRoles(array_column($roles, 'value'));
+
+        return $user;
+    }
+
+    protected function makeProject(string $name): Project
+    {
+        $customer = Customer::firstOrCreate(['name' => 'Sifarişçi MMC', 'sector' => 'private']);
+        $project = Project::create(['name' => $name, 'customer_id' => $customer->id, 'status' => 'active']);
+        Estimate::create(['project_id' => $project->id, 'number' => 'S-1', 'vat' => 'ƏDV-siz', 'file' => 'x.xlsx', 'user_id' => $this->people['director']->id]);
+
+        return $project;
+    }
+
+    protected function line(string $seq, string $quantity, string $site = 'B01', array $more = [], ?Project $project = null): EstimateLine
+    {
+        $project ??= $this->project;
+        $estimate = $project->estimates()->first();
+
+        return EstimateLine::forceCreate([
+            'estimate_id' => $estimate->id, 'site_id' => $project->sites()->firstOrCreate(['code' => $site], ['name' => "Bina {$site}"])->id,
+            'position' => $estimate->lines()->count() + 1, 'seq' => $seq, 'section' => 'Dam işləri', 'name' => 'Dam örtüyü', 'kind' => 'both', 'unit' => 'm²',
+            'quantity' => $quantity, 'sale_price' => '22', 'purchase_price' => '12', 'labor_price' => '5', ...$more,
+        ])->load(['site', 'estimate']);
+    }
+
+    protected function switchTo(User|string $user): static
+    {
+        $this->flushSession();
+        $this->actingAs(is_string($user) ? $this->people[$user] : $user);
+
+        return $this;
+    }
+
+    /** The hidden mark in the form on this page: which state of the record the person has seen. */
+    protected function versionOf(string $url): ?string
+    {
+        return preg_match('/name="version" value="(\w+)"/', $this->get($url)->getContent(), $found) ? $found[1] : null;
+    }
+
+    /** What another person saves while the next request waits for its turn in the project. */
+    protected function meanwhile(callable $other): void
+    {
+        $done = false;
+        DB::listen(function (QueryExecuted $query) use (&$done, $other): void {
+            if (! $done && str_starts_with($query->sql, 'update "projects" set "status" = status')) {
+                $done = true;
+                $other();
+            }
+        });
+    }
+
+    protected function key(): string
+    {
+        return (string) Str::uuid();
+    }
+
+    protected function requestForm(EstimateLine|ExtraMaterial $item, string $quantity, array $more = []): array
+    {
+        return ['movqe' => $item->ref(), 'quantity' => $quantity, 'needed_on' => today()->addDays(3)->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
+    }
+
+    /** One material, asked for by the foreman. */
+    protected function ask(EstimateLine|ExtraMaterial $item, string $quantity, array $more = [], bool $send = true): MaterialRequestLine
+    {
+        $form = $this->requestForm($item, $quantity, $more);
+        $this->switchTo('foreman')->post(route('requests.create', $this->project->id), $form)->assertSessionHasNoErrors();
+        $line = MaterialRequestLine::where('form_key', $form['form_key'])->sole();
+        if ($send) {
+            $this->post(route('requests.send', $line->request_id))->assertSessionHasNoErrors();
+        }
+
+        return $line->refresh();
+    }
+
+    protected function decide(MaterialRequestLine $line, string $fromStock): TestResponse
+    {
+        return $this->switchTo('buyer')->post(route('purchases.decide', $line->id), ['stock' => $fromStock]);
+    }
+
+    /** @param array<array{MaterialRequestLine, string, ?string}> $lines request line, quantity, price */
+    /** Asked for by the site, and all of it is to be bought. */
+    protected function decided(EstimateLine|ExtraMaterial $item, string $quantity, array $more = []): MaterialRequestLine
+    {
+        $line = $this->ask($item, $quantity, $more);
+        $this->decide($line, '0')->assertSessionHasNoErrors();
+
+        return $line;
+    }
+
+    protected function orderForm(array $lines, array $more = []): array
+    {
+        $rows = [];
+        foreach ($lines as [$line, $quantity, $price]) {
+            $rows[$line->id] = ['on' => '1', 'quantity' => $quantity, 'price' => $price];
+        }
+
+        return array_replace_recursive(['supplier_id' => $this->supplier->id, 'form_key' => $this->key(), 'action' => 'place', 'lines' => $rows], $more);
+    }
+
+    protected function buy(array $lines, array $more = []): PurchaseOrder
+    {
+        $form = $this->orderForm($lines, $more);
+        $this->switchTo('buyer')->post(route('orders.store', $this->project->id), $form)->assertSessionHasNoErrors();
+
+        return PurchaseOrder::where('form_key', $form['form_key'])->sole();
+    }
+
+    /** From the request to the placed order in one go. */
+    protected function ordered(EstimateLine|ExtraMaterial $item, string $quantity, ?string $price = '10', array $more = []): PurchaseOrder
+    {
+        return $this->buy([[$this->decided($item, $quantity, $more), $quantity, $price]]);
+    }
+
+    protected function startReceipt(?PurchaseOrder $order, string $source = 'company', string $who = 'storekeeper'): Receipt
+    {
+        $form = ['source' => $source, 'order_id' => $order?->id, 'supplier_id' => $order || $source === 'customer' ? null : $this->supplier->id, 'received_on' => today()->format('Y-m-d'), 'waybill_number' => 'Q-7', 'form_key' => $this->key()];
+        $this->switchTo($who)->post(route('receipts.create', $this->project->id), $form)->assertSessionHasNoErrors();
+
+        return Receipt::where('form_key', $form['form_key'])->sole();
+    }
+
+    /** @param array<string> $quantities in the order of the lines */
+    protected function postReceipt(Receipt $receipt, array $quantities, array $more = []): TestResponse
+    {
+        $lines = [];
+        foreach ($receipt->lines()->get() as $index => $line) {
+            $lines[$line->id] = ['quantity' => $quantities[$index] ?? ''];
+        }
+
+        return $this->post(route('receipts.save', $receipt->id), ['action' => 'post', 'lines' => $lines, ...$more]);
+    }
+
+    protected function receive(PurchaseOrder $order, string ...$quantities): Receipt
+    {
+        $receipt = $this->startReceipt($order);
+        $this->postReceipt($receipt, $quantities)->assertSessionHasNoErrors();
+
+        return $receipt->refresh();
+    }
+
+    /** Goods without an order. Only someone who sees purchase prices can type one. */
+    protected function bring(EstimateLine|ExtraMaterial $item, string $quantity, ?string $price = null, string $source = 'company'): Receipt
+    {
+        $receipt = $this->startReceipt(null, $source, 'pricer');
+        $this->post(route('receipts.line', $receipt->id), ['movqe' => $item->ref(), 'quantity' => $quantity, 'price' => $price, 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->postReceipt($receipt, [$quantity])->assertSessionHasNoErrors();
+
+        return $receipt->refresh();
+    }
+
+    /** @param string $action ver, qaytar, techizatciya or silinme */
+    protected function move(EstimateLine|ExtraMaterial $item, string $action, string $quantity, array $more = []): TestResponse
+    {
+        return $this->switchTo('storekeeper')->post(route('stock.move', [$this->project->id, $item->ref(), $action]), [
+            'owner' => 'company', 'quantity' => $quantity, 'happened_on' => today()->format('Y-m-d'), 'given_by' => 'Anbardar', 'taken_by' => 'Usta Əli', 'form_key' => $this->key(), ...$more,
+        ]);
+    }
+
+    /** What an approved daily report will do in step 3. */
+    protected function useOnSite(EstimateLine $item, string $quantity, string $owner = 'company'): void
+    {
+        $movement = new StockMovement(['project_id' => $this->project->id, 'owner' => $owner, 'kind' => 'use', 'from_place' => 'site', 'quantity' => $quantity, 'user_id' => $this->people['director']->id, 'happened_on' => today()]);
+        $movement->setItem($item)->save();
+    }
+
+    protected function stock(EstimateLine|ExtraMaterial $item): ItemStock
+    {
+        return Supply::stockOf($item, $item instanceof ExtraMaterial ? $item->project_id : $item->estimate->project_id);
+    }
+
+    protected function need(EstimateLine|ExtraMaterial $item): Need
+    {
+        return Supply::needs($this->project, [$item])[$item->ref()];
+    }
+
+    /** @param array<string> $expected @param array<?BigDecimal> $actual */
+    protected function assertNumbers(array $expected, array $actual): void
+    {
+        $this->assertSame($expected, array_map(fn (?BigDecimal $number) => $number === null ? 'unknown' : (string) $number->strippedOfTrailingZeros()->toScale(max(0, $number->strippedOfTrailingZeros()->getScale())), $actual));
+    }
+
+    /** A real file: Laravel's fake ones report the type by name, and here the content must decide. */
+    protected function upload(string $name, string $content): UploadedFile
+    {
+        $path = tempnam(sys_get_temp_dir(), 'upl');
+        file_put_contents($path, $content);
+
+        return new UploadedFile($path, $name, null, null, true);
+    }
+
+    protected function picture(string $name = 'foto.jpg'): UploadedFile
+    {
+        ob_start();
+        imagejpeg(imagecreatetruecolor(8, 8));
+
+        return $this->upload($name, ob_get_clean());
+    }
+}

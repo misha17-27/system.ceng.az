@@ -1,0 +1,42 @@
+<?php
+
+use App\Models\LogEntry;
+use App\Models\Project;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
+
+function decimal_text(BigDecimal $value): string
+{
+    [$whole, $rest] = array_pad(explode('.', (string) $value->abs()), 2, '');
+    $whole = str_replace(' ', "\u{00A0}", strrev(implode(' ', str_split(strrev($whole), 3))));
+
+    return ($value->isNegative() ? '-' : '').$whole.($rest === '' ? '' : ','.$rest);
+}
+
+/** 1700 becomes "1 700,00". */
+function azn(BigDecimal|string|int|null $value): string
+{
+    return $value === null ? '' : decimal_text(BigDecimal::of($value)->toScale(2, RoundingMode::HalfUp));
+}
+
+/** 8.5000 becomes "8,5". */
+function qty(BigDecimal|string|int|null $value): string
+{
+    if ($value === null) {
+        return '';
+    }
+    $value = BigDecimal::of($value)->strippedOfTrailingZeros();
+
+    return decimal_text($value->toScale(max(0, $value->getScale())));
+}
+
+/** A number from the database. SQLite returns floats, and a plain (string) cast would cut long ones. */
+function decimal(mixed $value): BigDecimal
+{
+    return BigDecimal::of(is_float($value) ? var_export($value, true) : (string) $value)->toScale(4, RoundingMode::HalfUp);
+}
+
+function journal(string $text, ?Project $project = null): void
+{
+    LogEntry::create(['user_id' => auth()->id(), 'project_id' => $project?->id, 'text' => mb_substr($text, 0, 300)]);
+}

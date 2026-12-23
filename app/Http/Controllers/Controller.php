@@ -1,0 +1,77 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Project;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
+
+abstract class Controller
+{
+    /** How many documents a list shows at a time; the older ones are a button away. */
+    protected const PAGE = 50;
+
+    /** A date box in the browser turns a year typed as "26" into 0026. */
+    protected const DAY = 'date_format:Y-m-d|after:2000-01-01';
+
+    /** Someone else's project does not exist for this person. */
+    protected function project(Request $request, int $id): Project
+    {
+        return $request->user()->visibleProjects()->findOrFail($id);
+    }
+
+    /** A closed project can only be read. */
+    protected function openProject(Request $request, int $id): Project
+    {
+        return $this->mustBeOpen($this->project($request, $id));
+    }
+
+    protected function mustBeOpen(Project $project): Project
+    {
+        if ($project->isClosed()) {
+            throw new HttpResponseException(redirect()->route('projects.show', $project->id)->with('warning', Project::CLOSED));
+        }
+
+        return $project;
+    }
+
+    /** A short text from the address line; anything that is not text counts as empty. */
+    protected function word(Request $request, string $key): string
+    {
+        $value = $request->query($key);
+
+        return is_string($value) ? trim(mb_substr($value, 0, 100)) : '';
+    }
+
+    /** A mark of what the person saw when the form was opened. */
+    public static function version(Model $record): string
+    {
+        return md5(json_encode([$record->getAttributes(), collect($record->getRelations())->filter(fn ($relation) => is_iterable($relation))->map->toArray()]));
+    }
+
+    /** Someone may have saved the same record while this form was open. */
+    protected function guardVersion(Request $request, Model $record): void
+    {
+        if ($record->exists && $request->input('version') !== self::version($record)) {
+            throw ValidationException::withMessages(['project' => 'Siz yazarkən başqa əməkdaş bu məlumatı dəyişib. Sizin yazdıqlarınız aşağıda qalıb: yoxlayın və yenidən saxlayın.']);
+        }
+    }
+
+    /** On a page with several forms: shows the refusal inside its own form and opens the page at that place. */
+    protected function inBag(string $bag, callable $work): mixed
+    {
+        try {
+            return $work();
+        } catch (ValidationException $refusal) {
+            // What concerns the whole page is shown at its top.
+            throw isset($refusal->errors()['project']) ? $refusal : $refusal->errorBag($bag)->redirectTo(url()->previous()."#{$bag}");
+        }
+    }
+
+    protected function reason(Request $request, string $bag): string
+    {
+        return $this->inBag($bag, fn () => $request->validate(['reason' => 'required|string|max:300'], ['reason.required' => 'Səbəbi yazın.'])['reason']);
+    }
+}

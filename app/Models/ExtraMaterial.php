@@ -1,0 +1,73 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/** A material that is not in the estimate. It cannot be handed out until the estimator confirms it. */
+class ExtraMaterial extends Model
+{
+    protected $fillable = ['project_id', 'site_id', 'name', 'unit', 'parent_line_id', 'reason', 'user_id'];
+
+    protected function casts(): array
+    {
+        return ['approved_at' => 'datetime'];
+    }
+
+    public function site(): BelongsTo
+    {
+        return $this->belongsTo(Site::class);
+    }
+
+    public function parent(): BelongsTo
+    {
+        return $this->belongsTo(EstimateLine::class, 'parent_line_id');
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function code(): string
+    {
+        return "{$this->site->code}-ƏM{$this->id}";
+    }
+
+    public function ref(): string
+    {
+        return 'e'.$this->id;
+    }
+
+    public function hint(): string
+    {
+        return 'Smetadan kənar material';
+    }
+
+    public function isApproved(): bool
+    {
+        return $this->approved_at !== null;
+    }
+
+    /** Waiting for the estimator. Unsent drafts are nobody else's business yet, and what was cancelled needs no check. */
+    public function scopeWaiting(Builder $query): void
+    {
+        $query->whereNull('approved_at')->where(fn (Builder $query) => $query
+            ->whereIn('id', MaterialRequestLine::select('extra_material_id')->whereNotNull('extra_material_id')->where('status', '!=', 'cancelled')
+                ->whereHas('request', fn (Builder $request) => $request->where('status', '!=', 'draft')))
+            ->orWhereIn('id', StockMovement::select('extra_material_id')->whereNotNull('extra_material_id')->whereNull('reverses_id')->whereDoesntHave('reversal')));
+    }
+
+    /** Called when a draft line goes away: the material it introduced must not stay behind. */
+    public function dropIfUnused(): void
+    {
+        foreach ([MaterialRequestLine::class, ReceiptLine::class, StockMovement::class] as $model) {
+            if ($model::where('extra_material_id', $this->id)->exists()) {
+                return;
+            }
+        }
+        $this->delete();
+    }
+}

@@ -1,0 +1,26 @@
+@extends('layout')
+@section('title', $project->title())
+@section('content')
+<p class="crumb"><a href="{{ route('home') }}">Layihələr</a></p>
+<div class="head"><div><span class="code">{{ $project->code }}</span> <span class="tag {{ $project->status }}">{{ $project::STATUSES[$project->status] }}</span><h1>{{ $project->name }}</h1>
+<p class="hint">{{ collect([$project->customer->name, $project->address])->filter()->implode(', ') }}@if ($project->starts_on)<br>{{ $project->starts_on->format('d.m.Y') }}@if ($project->ends_on) – {{ $project->ends_on->format('d.m.Y') }}@endif @endif</p></div>
+@can('edit-projects')<a class="btn quiet" href="{{ route('projects.edit', $project->id) }}">Düzəliş et</a>@endcan</div>
+@can('see-estimates')
+@can('see-sale')@include('partials.totals')@endcan
+@php($asks = auth()->user()->editsRequests() && ! $project->isClosed())
+@php($first = $asks && ($estimates->isNotEmpty() || auth()->user()->cannot('import-estimates')) ? 'request' : 'estimate')
+<section><div class="head"><h2>Material və anbar</h2>@if ($asks)<a class="btn {{ $first === 'request' ? '' : 'quiet' }}" href="{{ route('requests.create', $project->id) }}">Material sifariş et</a>@endif</div>
+@can('see-requests')<a class="row" href="{{ route('requests', $project->id) }}"><strong>Material sifarişləri</strong><span class="hint">Sahədən gələn sifarişlər və onların vəziyyəti</span></a>@endcan
+@can('see-stock')<a class="row" href="{{ route('stock', $project->id) }}"><strong>Anbar</strong><span class="hint">Qalıq, qəbul və material hərəkəti</span></a>@endcan</section>
+<section><div class="head"><h2>Smetalar</h2>@can('import-estimates')<a class="btn {{ $first === 'estimate' ? '' : 'quiet' }}" href="{{ route('estimates.create', $project->id) }}">Smeta yüklə</a>@endcan</div>
+@forelse ($estimates as ['estimate' => $estimate, 'total' => $sum])
+<a class="row" href="{{ route('estimates.show', $estimate->id) }}"><strong>Smeta {{ $estimate->number }}</strong><span class="hint">{{ collect([$estimate->dated_on?->format('d.m.Y'), $sum->count.' mövqe', $estimate->vat])->filter()->implode(', ') }}</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</a>
+@empty<p class="empty">Bu layihədə hələ smeta yoxdur.</p>@endforelse</section>
+<section><div class="head"><h2>Binalar və sahələr</h2>@can('edit-projects')<a class="btn quiet" href="{{ route('sites.create', $project->id) }}">Bina əlavə et</a>@endcan</div>
+@foreach ($sites as ['site' => $site, 'total' => $sum])<div class="row"><strong><span class="code">{{ $site->code }}</span> {{ $site->name }}</strong><span class="hint">{{ $sum->count }} mövqe</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</div>@endforeach</section>
+<section><h2>Komanda</h2>
+@forelse ($project->members as $person)<div class="row"><strong>{{ $person->full_name }}</strong><span class="hint">{{ $person->roleNames() }}</span></div>@empty<p class="empty">Bu layihəyə hələ əməkdaş təyin edilməyib.</p>@endforelse</section>
+@else
+<p class="empty">Bu layihə üzrə sizə açılmış məlumat hələ yoxdur.</p>
+@endcan
+@endsection

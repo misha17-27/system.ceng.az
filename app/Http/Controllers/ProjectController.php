@@ -1,0 +1,114 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Customer;
+use App\Models\LogEntry;
+use App\Models\Project;
+use App\Support\Totals;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+
+class ProjectController extends Controller
+{
+    public function index(Request $request)
+    {
+        $projects = $request->user()->visibleProjects()->with(['customer', 'estimates.lines'])->orderByDesc('id')->get();
+
+        return view('projects.index', ['cards' => $projects->map(fn (Project $project) => [
+            'project' => $project, 'total' => new Totals($project->estimates->flatMap->lines),
+        ])]);
+    }
+
+    public function show(Request $request, int $id)
+    {
+        $project = $request->user()->visibleProjects()->with(['customer', 'members.roles', 'sites', 'estimates.lines'])->findOrFail($id);
+        $lines = $project->estimates->flatMap->lines;
+        $bySite = $lines->groupBy('site_id');
+
+        return view('projects.show', [
+            'project' => $project,
+            'total' => new Totals($lines),
+            'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => new Totals($estimate->lines)]),
+            'sites' => $project->sites->map(fn ($site) => ['site' => $site, 'total' => new Totals($bySite->get($site->id, []))]),
+        ]);
+    }
+
+    public function create()
+    {
+        if (Customer::doesntExist()) {
+            return redirect()->route('customers.create')->with('warning', 'Əvvəlcə sifarişçini əlavə edin.');
+        }
+
+        return $this->form(new Project);
+    }
+
+    public function edit(Request $request, int $id)
+    {
+        return $this->form($request->user()->visibleProjects()->findOrFail($id));
+    }
+
+    private function form(Project $project)
+    {
+        return view('projects.form', ['project' => $project, 'customers' => Customer::orderBy('name')->pluck('name', 'id')]);
+    }
+
+    private function validated(Request $request): array
+    {
+        return $request->validate([
+            'name' => 'required|string|max:200',
+            'customer_id' => 'required|integer|exists:customers,id',
+            'address' => 'nullable|string|max:250',
+            'status' => ['required', Rule::in(array_keys(Project::STATUSES))],
+            'starts_on' => 'nullable|date_format:Y-m-d',
+            'ends_on' => ['nullable', 'date_format:Y-m-d', $request->filled('starts_on') ? 'after_or_equal:starts_on' : ''],
+        ]);
+    }
+
+    public function store(Request $request)
+    {
+        $data = $this->validated($request);
+        $project = DB::transaction(function () use ($data, $request) {
+            $project = Project::create($data);
+            $project->members()->attach($request->user());
+            journal('Layihə yaradıldı', $project);
+
+            return $project;
+        });
+
+        return redirect()->route('projects.show', $project->id)->with('success', 'Layihə yaradıldı.');
+    }
+
+    public function update(Request $request, int $id)
+    {
+        $project = $request->user()->visibleProjects()->findOrFail($id);
+        $project->update($this->validated($request));
+        journal('Layihə dəyişdirildi', $project);
+
+        return redirect()->route('projects.show', $id)->with('success', 'Layihə saxlanıldı.');
+    }
+
+    public function createSite(Request $request, int $id)
+    {
+        return view('projects.site', ['project' => $request->user()->visibleProjects()->findOrFail($id)]);
+    }
+
+    public function storeSite(Request $request, int $id)
+    {
+        $project = $request->user()->visibleProjects()->findOrFail($id);
+        $request->merge(['code' => mb_strtoupper(trim((string) $request->input('code')))]);
+        $site = $project->sites()->create($request->validate([
+            'code' => ['required', 'string', 'max:12', 'regex:/^[A-Z0-9.-]+$/', Rule::unique('sites')->where('project_id', $project->id)],
+            'name' => 'required|string|max:150',
+        ]));
+        journal("Bina əlavə edildi: {$site->code}", $project);
+
+        return redirect()->route('projects.show', $id)->with('success', "{$site->code} əlavə edildi.");
+    }
+
+    public function journal()
+    {
+        return view('journal', ['entries' => LogEntry::with(['user', 'project'])->orderByDesc('id')->limit(200)->get()]);
+    }
+}

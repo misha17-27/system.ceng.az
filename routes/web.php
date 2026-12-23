@@ -1,0 +1,125 @@
+<?php
+
+use App\Http\Controllers\AttachmentController;
+use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CustomerController;
+use App\Http\Controllers\EstimateController;
+use App\Http\Controllers\ProjectController;
+use App\Http\Controllers\PurchaseController;
+use App\Http\Controllers\ReceiptController;
+use App\Http\Controllers\RequestController;
+use App\Http\Controllers\StockController;
+use App\Http\Controllers\SupplierController;
+use App\Http\Controllers\UserController;
+use App\Support\Items;
+use Illuminate\Support\Facades\Route;
+
+Route::pattern('id', '[0-9]{1,15}');
+Route::pattern('line', '[0-9]{1,15}');
+Route::pattern('item', Items::REF);
+
+Route::middleware('guest')->group(function () {
+    Route::get('qurasdirma', [AuthController::class, 'setup'])->name('setup');
+    Route::post('qurasdirma', [AuthController::class, 'finishSetup']);
+    Route::get('giris', [AuthController::class, 'form'])->name('login');
+    Route::post('giris', [AuthController::class, 'login'])->middleware('throttle:60,1');
+});
+
+Route::middleware('auth')->group(function () {
+    Route::post('cixis', [AuthController::class, 'logout'])->name('logout');
+    Route::get('parol', [AuthController::class, 'password'])->name('password');
+    Route::post('parol', [AuthController::class, 'savePassword'])->name('password.save');
+
+    Route::get('/', [ProjectController::class, 'index'])->name('home');
+    Route::get('layihe/{id}', [ProjectController::class, 'show'])->name('projects.show');
+
+    Route::middleware('can:manage-users')->group(function () {
+        Route::get('emekdaslar', [UserController::class, 'index'])->name('users');
+        Route::get('emekdaslar/yeni', [UserController::class, 'create'])->name('users.create');
+        Route::post('emekdaslar', [UserController::class, 'store'])->name('users.store');
+        Route::middleware('can:edit-user,user')->group(function () {
+            Route::get('emekdaslar/{user}', [UserController::class, 'edit'])->name('users.edit');
+            Route::put('emekdaslar/{user}', [UserController::class, 'update'])->name('users.update');
+            Route::post('emekdaslar/{user}/parol', [UserController::class, 'reset'])->name('users.reset');
+        });
+    });
+
+    Route::middleware('can:edit-projects')->group(function () {
+        Route::get('sifarisciler', [CustomerController::class, 'index'])->name('customers');
+        Route::get('sifarisciler/yeni', [CustomerController::class, 'create'])->name('customers.create');
+        Route::post('sifarisciler', [CustomerController::class, 'store'])->name('customers.store');
+        Route::get('sifarisciler/{customer}', [CustomerController::class, 'edit'])->name('customers.edit');
+        Route::put('sifarisciler/{customer}', [CustomerController::class, 'update'])->name('customers.update');
+        Route::get('layihe/yeni', [ProjectController::class, 'create'])->name('projects.create');
+        Route::post('layihe', [ProjectController::class, 'store'])->name('projects.store');
+        Route::get('layihe/{id}/duzelis', [ProjectController::class, 'edit'])->name('projects.edit');
+        Route::put('layihe/{id}', [ProjectController::class, 'update'])->name('projects.update');
+        Route::get('layihe/{id}/bina', [ProjectController::class, 'createSite'])->name('sites.create');
+        Route::post('layihe/{id}/bina', [ProjectController::class, 'storeSite'])->name('sites.store');
+    });
+
+    Route::middleware('can:import-estimates')->group(function () {
+        Route::get('layihe/{id}/smeta', [EstimateController::class, 'create'])->name('estimates.create');
+        Route::post('layihe/{id}/smeta', [EstimateController::class, 'upload'])->name('estimates.upload');
+        Route::get('smeta/yoxlama/{id}', [EstimateController::class, 'preview'])->name('estimates.preview');
+        Route::post('smeta/yoxlama/{id}', [EstimateController::class, 'store'])->name('estimates.store');
+        Route::get('smeta/sablon', [EstimateController::class, 'template'])->name('estimates.template');
+    });
+
+    Route::get('smeta/{id}', [EstimateController::class, 'show'])->middleware('can:see-estimates')->name('estimates.show');
+    Route::get('smeta/{id}/fayl', [EstimateController::class, 'file'])->middleware(['can:see-estimates', 'can:see-costs'])->name('estimates.file');
+    Route::middleware('can:see-purchases')->group(function () {
+        Route::get('techizatcilar', [SupplierController::class, 'index'])->name('suppliers');
+        Route::get('techizatci/{id}', [SupplierController::class, 'show'])->name('suppliers.show');
+        Route::get('satinalma', [PurchaseController::class, 'index'])->name('purchases');
+        Route::get('satinalma/{id}', [PurchaseController::class, 'show'])->name('orders.show');
+    });
+    Route::middleware('can:edit-purchases')->group(function () {
+        Route::get('techizatcilar/yeni', [SupplierController::class, 'create'])->name('suppliers.create');
+        Route::post('techizatcilar', [SupplierController::class, 'store'])->name('suppliers.store');
+        Route::get('techizatci/{id}/duzelis', [SupplierController::class, 'edit'])->name('suppliers.edit');
+        Route::put('techizatci/{id}', [SupplierController::class, 'update'])->name('suppliers.update');
+        Route::post('satinalma/setir/{line}', [PurchaseController::class, 'decide'])->name('purchases.decide');
+        Route::get('layihe/{id}/satinalma/yeni', [PurchaseController::class, 'create'])->name('orders.create');
+        Route::post('layihe/{id}/satinalma', [PurchaseController::class, 'store'])->name('orders.store');
+        Route::put('satinalma/{id}', [PurchaseController::class, 'update'])->name('orders.update');
+        Route::post('satinalma/{id}/legv', [PurchaseController::class, 'cancel'])->name('orders.cancel');
+    });
+
+    Route::middleware('can:see-requests')->group(function () {
+        Route::get('layihe/{id}/sifarisler', [RequestController::class, 'index'])->name('requests');
+        Route::get('sifaris/{id}', [RequestController::class, 'show'])->name('requests.show');
+    });
+    Route::middleware('can:edit-requests')->group(function () {
+        Route::get('layihe/{id}/sifaris/yeni', [RequestController::class, 'create'])->name('requests.create');
+        Route::post('layihe/{id}/sifaris/yeni', [RequestController::class, 'store']);
+        Route::get('sifaris/{id}/material', [RequestController::class, 'pickLine'])->name('requests.line');
+        Route::post('sifaris/{id}/material', [RequestController::class, 'addLine']);
+        Route::delete('sifaris/{id}/material/{line}', [RequestController::class, 'removeLine'])->name('requests.remove');
+        Route::post('sifaris/{id}/gonder', [RequestController::class, 'send'])->name('requests.send');
+        Route::post('sifaris/{id}/legv/{line?}', [RequestController::class, 'cancel'])->name('requests.cancel');
+    });
+
+    Route::middleware('can:see-stock')->group(function () {
+        Route::get('layihe/{id}/anbar', [StockController::class, 'index'])->name('stock');
+        Route::get('layihe/{id}/anbar/{item}', [StockController::class, 'show'])->name('stock.item');
+        Route::get('qebul/{id}', [ReceiptController::class, 'show'])->name('receipts.show');
+    });
+    Route::middleware('can:keep-stock')->group(function () {
+        Route::get('layihe/{id}/anbar/{item}/{action}', [StockController::class, 'form'])->name('stock.move');
+        Route::post('layihe/{id}/anbar/{item}/{action}', [StockController::class, 'store']);
+        Route::post('anbar/hereket/{id}/geri', [StockController::class, 'reverse'])->name('stock.reverse');
+        Route::get('layihe/{id}/qebul/yeni', [ReceiptController::class, 'create'])->name('receipts.create');
+        Route::post('layihe/{id}/qebul/yeni', [ReceiptController::class, 'store']);
+        Route::get('qebul/{id}/material', [ReceiptController::class, 'pickLine'])->name('receipts.line');
+        Route::post('qebul/{id}/material', [ReceiptController::class, 'addLine']);
+        Route::post('qebul/{id}', [ReceiptController::class, 'save'])->name('receipts.save');
+        Route::delete('layihe/{id}/qebul/{receipt}', [ReceiptController::class, 'destroy'])->name('receipts.drop');
+        Route::post('qebul/{id}/fayl', [ReceiptController::class, 'attach'])->name('receipts.attach');
+        Route::post('qebul/{id}/legv', [ReceiptController::class, 'cancel'])->name('receipts.cancel');
+    });
+    Route::post('elave-material/{id}/tesdiq', [StockController::class, 'approve'])->middleware('can:approve-extras')->name('extras.approve');
+    Route::get('fayl/{id}', [AttachmentController::class, 'show'])->name('files.show');
+
+    Route::get('jurnal', [ProjectController::class, 'journal'])->middleware('can:direct')->name('journal');
+});

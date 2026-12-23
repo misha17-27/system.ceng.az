@@ -1,0 +1,152 @@
+<?php
+
+namespace App\Models;
+
+use App\Support\Role;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Foundation\Auth\User as Authenticatable;
+
+class User extends Authenticatable
+{
+    protected $fillable = ['full_name', 'username', 'phone'];
+
+    protected $hidden = ['password', 'remember_token'];
+
+    protected $attributes = ['can_view_costs' => false, 'must_change_password' => false, 'is_active' => true];
+
+    protected function casts(): array
+    {
+        return ['password' => 'hashed', 'can_view_costs' => 'boolean', 'must_change_password' => 'boolean', 'is_active' => 'boolean'];
+    }
+
+    public function roles(): HasMany
+    {
+        return $this->hasMany(UserRole::class);
+    }
+
+    public function memberProjects(): BelongsToMany
+    {
+        return $this->belongsToMany(Project::class);
+    }
+
+    public function hasRole(Role ...$roles): bool
+    {
+        return $this->roles->pluck('role')->intersect(array_column($roles, 'value'))->isNotEmpty();
+    }
+
+    /** @param array<string> $roles */
+    public function setRoles(array $roles): void
+    {
+        $this->roles()->delete();
+        foreach (array_unique($roles) as $role) {
+            $this->roles()->create(['role' => Role::from($role)->value]);
+        }
+        $this->unsetRelation('roles');
+    }
+
+    public function roleNames(): string
+    {
+        return collect(Role::cases())->filter(fn (Role $role) => $this->hasRole($role))->map->label()->implode(', ');
+    }
+
+    public function isDirector(): bool
+    {
+        return $this->hasRole(Role::Director);
+    }
+
+    public function managesUsers(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Admin);
+    }
+
+    /** An administrator must not take over an account that sees more than they do. */
+    public function canEditUser(User $other): bool
+    {
+        return $this->isDirector() || ($this->managesUsers() && ! $other->isDirector() && ! $other->can_view_costs);
+    }
+
+    public function editsProjects(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager);
+    }
+
+    /** Purchase and labour prices, cost and profit. */
+    public function seesCosts(): bool
+    {
+        return $this->isDirector() || ($this->can_view_costs && ! $this->hasRole(Role::Customer));
+    }
+
+    public function seesSale(): bool
+    {
+        return $this->seesCosts() || $this->hasRole(Role::Manager, Role::Estimator, Role::Finance);
+    }
+
+    public function seesEstimates(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Estimator, Role::Foreman, Role::Buyer, Role::Storekeeper, Role::Finance);
+    }
+
+    public function importsEstimates(): bool
+    {
+        return $this->isDirector() || ($this->seesCosts() && $this->hasRole(Role::Estimator, Role::Manager));
+    }
+
+    public function seesRequests(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Estimator, Role::Foreman, Role::Buyer, Role::Storekeeper);
+    }
+
+    public function editsRequests(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Foreman, Role::Buyer);
+    }
+
+    /** Suppliers and the orders placed with them. */
+    public function seesPurchases(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Buyer, Role::Storekeeper, Role::Finance);
+    }
+
+    public function editsPurchases(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Buyer);
+    }
+
+    /** The buyer and finance see prices in the orders they work with, and nowhere else. */
+    public function seesOrderPrices(): bool
+    {
+        return $this->seesCosts() || $this->hasRole(Role::Buyer, Role::Finance);
+    }
+
+    /** A waybill has the supplier's prices on it: it opens to those who receive the goods or see order prices. */
+    public function seesWaybills(): bool
+    {
+        return $this->seesOrderPrices() || $this->keepsStock();
+    }
+
+    public function seesStock(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Estimator, Role::Foreman, Role::Buyer, Role::Storekeeper, Role::Finance);
+    }
+
+    public function keepsStock(): bool
+    {
+        return $this->hasRole(Role::Storekeeper, Role::Estimator);
+    }
+
+    /** A material outside the estimate is confirmed by the estimator. */
+    public function approvesExtras(): bool
+    {
+        return $this->hasRole(Role::Estimator);
+    }
+
+    /** Every page that opens a project goes through this query. */
+    public function visibleProjects(): Builder
+    {
+        return $this->isDirector()
+            ? Project::query()
+            : Project::query()->whereHas('members', fn (Builder $query) => $query->whereKey($this->id));
+    }
+}

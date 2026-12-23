@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Models;
+
+use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+class PurchaseOrder extends Model
+{
+    public const STATUSES = ['draft' => 'Qaralama', 'ordered' => 'Sifariş edilib', 'partial' => 'Qismən qəbul edilib', 'received' => 'Qəbul edilib', 'cancelled' => 'Ləğv edilib'];
+
+    /** Goods may still arrive. */
+    public const OPEN = ['ordered', 'partial'];
+
+    public const FIXED = 'Bu sifariş artıq təchizatçıya verilib və ya ləğv edilib. Onu dəyişmək olmur.';
+
+    protected $fillable = ['project_id', 'supplier_id', 'number', 'user_id', 'expected_on', 'delivery_cost', 'terms', 'status', 'form_key'];
+
+    protected function casts(): array
+    {
+        return ['expected_on' => 'date', 'ordered_at' => 'datetime', 'delivery_cost' => 'decimal:2'];
+    }
+
+    public function project(): BelongsTo
+    {
+        return $this->belongsTo(Project::class);
+    }
+
+    public function supplier(): BelongsTo
+    {
+        return $this->belongsTo(Supplier::class);
+    }
+
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    public function lines(): HasMany
+    {
+        return $this->hasMany(PurchaseOrderLine::class, 'order_id')->orderBy('id');
+    }
+
+    public function receipts(): HasMany
+    {
+        return $this->hasMany(Receipt::class, 'order_id')->whereNotNull('posted_at')->orderBy('id');
+    }
+
+    public function isOpen(): bool
+    {
+        return in_array($this->status, self::OPEN, true);
+    }
+
+    public function title(): string
+    {
+        return "Təchizatçıya sifariş № {$this->number}";
+    }
+
+    /** Lines with a known price plus delivery. Null: nothing of it is known, and that is not zero. */
+    public function total(): ?BigDecimal
+    {
+        $known = $this->lines->map(fn (PurchaseOrderLine $line) => $line->total())->push($this->delivery_cost)->whereNotNull();
+
+        return $known->isEmpty() ? null : $known->reduce(fn (BigDecimal $sum, BigDecimal|string $part) => $sum->plus($part), BigDecimal::zero()->toScale(2));
+    }
+
+    public function totalText(): string
+    {
+        $total = $this->total();
+
+        return $total === null ? 'məbləğ məlum deyil' : azn($total).' AZN'.($this->hasUnknownPrice() ? ' (natamam)' : '');
+    }
+
+    public function hasUnknownPrice(): bool
+    {
+        return $this->lines->contains(fn (PurchaseOrderLine $line) => $line->price === null);
+    }
+}

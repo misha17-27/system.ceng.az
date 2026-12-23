@@ -1,0 +1,28 @@
+@extends('layout')
+@section('title', $item->name)
+@section('content')
+@php($costs = auth()->user()->seesCosts())
+@php($keeps = auth()->user()->keepsStock() && ! $project->isClosed())
+<p class="crumb"><a href="{{ route('stock', $project->id) }}">{{ $project->title() }}, anbar</a></p>
+<h1>{{ $item->name }}</h1><p class="hint"><span class="code">{{ $item->code() }}</span> {{ $item->hint() }}</p>
+@unless ($item->isApproved())<p class="note warning">Bu material smetada yoxdur. Smeta mühəndisi təsdiq edənə qədər sahəyə verilmir.</p>
+@if (! $project->isClosed() && auth()->user()->approvesExtras())<form method="post" action="{{ route('extras.approve', $item->id) }}">@csrf<button class="btn">Təsdiqlə</button></form>@endif @endunless
+<dl class="sums"><div><dt>Anbarda</dt><dd>{{ qty($stock->at('stock')) }} {{ $item->unit }}</dd></div><div><dt>Sahədə</dt><dd>{{ qty($stock->at('site')) }} {{ $item->unit }}</dd></div>
+@if ($costs)@php($value = $stock->value())<div><dt>Qalığın dəyəri</dt><dd>@if ($value === null)<span class="unknown">məlum deyil</span>@else{{ azn($value) }} AZN @endif</dd></div>
+<div><dt>Orta alış qiyməti</dt><dd>@if ($stock->averagePrice() === null)<span class="unknown">məlum deyil</span>@else{{ azn($stock->averagePrice()) }} AZN @endif</dd></div>@endif</dl>
+@if ($stock->onHand('customer')->isPositive())<p class="hint">Sifarişçinin materialı: anbarda {{ qty($stock->at('stock', 'customer')) }}, sahədə {{ qty($stock->at('site', 'customer')) }} {{ $item->unit }}.{{ $costs ? ' Dəyərə daxil deyil.' : '' }}</p>@endif
+@if ($costs && $stock->hasUnpriced() && $stock->averagePrice())<p class="note warning">Bəzi qəbulların qiyməti məlum deyil. Orta qiymət yalnız qiyməti məlum olanlardan hesablanıb.</p>@endif
+@if ($actions)<div class="actions">@foreach ($actions as $slug => $action)<a class="btn {{ $loop->first && $item->isApproved() ? '' : 'quiet' }}" href="{{ route('stock.move', [$project->id, $item->ref(), $slug]) }}">{{ $action[1] }}</a>@endforeach</div>@endif
+<section><h2>Ehtiyac</h2>@include('items.need', ['unit' => $item->unit])</section>
+<section><h2>Hərəkətlər</h2>
+@if ($movements->isEmpty())<p class="empty">Bu material hələ anbara gəlməyib.</p>@else
+<table class="grid"><thead><tr><th>Tarix</th><th>Əməliyyat</th><th class="n">Miqdar</th><th>Kim</th>@if ($keeps)<th></th>@endif</tr></thead><tbody>
+@foreach ($movements as $movement)<tr>
+<td>{{ $movement->happened_on->format('d.m.Y') }}</td>
+<td class="what"><strong>@if ($movement->reverses_id)Geri alındı: @endif {{ $movement::KINDS[$movement->kind] }}</strong><span class="hint">{{ collect([$movement::PLACES[$movement->from_place] ?? null, $movement::PLACES[$movement->to_place] ?? null])->filter()->implode(' → ') }}@if ($movement->owner === 'customer'), sifarişçinin materialı @endif</span>
+@if ($movement->reason)<span class="hint">Səbəb: {{ $movement->reason }}</span>@endif @if ($movement->receiptLine)<a href="{{ route('receipts.show', $movement->receiptLine->receipt_id) }}">Qəbula bax</a>@endif</td>
+<td class="n" data-l="Miqdar">{{ $movement->from_place === null ? '+' : ($movement->to_place === null ? '−' : '') }}{{ qty($movement->quantity) }} {{ $item->unit }}</td>
+<td class="what">@if ($movement->given_by)<span class="hint">Verdi: {{ $movement->given_by }}</span>@endif @if ($movement->taken_by)<span class="hint">Aldı: {{ $movement->taken_by }}</span>@endif<span class="hint">Yazdı: {{ $movement->user->full_name }}</span></td>
+@if ($keeps)<td>@if ($movement->reversal)<span class="tag loss">Geri alınıb</span>@elseif (! $movement->reverses_id && $movement->kind !== 'use')@include('partials.danger', ['bag' => "back{$movement->id}", 'action' => route('stock.reverse', $movement->id), 'text' => 'Geri al', 'question' => 'Səhvdirsə, əks əməliyyat yaradılacaq. Köhnə qeyd qalır.', 'yes' => 'Bəli, geri al'])@endif</td>@endif
+</tr>@endforeach</tbody></table>@endif</section>
+@endsection

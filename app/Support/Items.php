@@ -1,0 +1,59 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\EstimateLine;
+use App\Models\ExtraMaterial;
+use App\Models\Project;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
+
+/** Finds the positions of a project: lines of its estimates and materials outside them. */
+class Items
+{
+    public const REF = 'e?[0-9]{1,15}';
+
+    private static function lines(Project $project): Builder
+    {
+        return EstimateLine::with(['site', 'estimate'])->whereIn('estimate_id', $project->estimates()->reorder()->select('id'));
+    }
+
+    /** Work without material cannot be ordered or stored. */
+    public static function find(Project $project, string $ref): EstimateLine|ExtraMaterial
+    {
+        abort_unless(preg_match('/^'.self::REF.'$/', $ref) === 1, 404);
+
+        return str_starts_with($ref, 'e')
+            ? ExtraMaterial::with('site')->where('project_id', $project->id)->findOrFail((int) substr($ref, 1))
+            : self::lines($project)->where('kind', '!=', 'work')->findOrFail((int) $ref);
+    }
+
+    /** @param array<string> $refs */
+    public static function many(Project $project, array $refs): Collection
+    {
+        [$extras, $lines] = collect($refs)->map(fn (int|string $ref) => (string) $ref)->partition(fn (string $ref) => str_starts_with($ref, 'e'));
+
+        return self::lines($project)->whereIn('id', $lines->all())->orderBy('estimate_id')->orderBy('position')->get()->toBase()
+            ->concat(ExtraMaterial::with('site')->where('project_id', $project->id)->whereIn('id', $extras->map(fn (string $ref) => (int) substr($ref, 1))->all())->orderBy('id')->get());
+    }
+
+    public static function search(Project $project, string $site, string $text, bool $withExtras): Collection
+    {
+        $inSite = fn (Builder $query) => $query->whereHas('site', fn (Builder $query) => $query->where('code', $site));
+        $found = self::lines($project)->where('kind', '!=', 'work')->when($site !== '', $inSite)->orderBy('estimate_id')->orderBy('position')->get()->toBase();
+        if ($withExtras) {
+            $found = $found->concat(ExtraMaterial::with('site')->where('project_id', $project->id)->when($site !== '', $inSite)->orderBy('id')->get());
+        }
+
+        return self::matching($found, $text);
+    }
+
+    public static function matching(Collection $items, string $text): Collection
+    {
+        foreach (array_filter(explode(' ', Text::fold($text))) as $word) {
+            $items = $items->filter(fn (EstimateLine|ExtraMaterial $item) => str_contains(Text::fold("{$item->code()} {$item->name} {$item->hint()}"), $word));
+        }
+
+        return $items->values();
+    }
+}

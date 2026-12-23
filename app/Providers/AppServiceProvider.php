@@ -1,0 +1,41 @@
+<?php
+
+namespace App\Providers;
+
+use App\Models\MaterialRequestLine;
+use App\Models\Receipt;
+use App\Models\User;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\ServiceProvider;
+use Illuminate\Validation\Rules\Password;
+
+class AppServiceProvider extends ServiceProvider
+{
+    public function boot(): void
+    {
+        Gate::define('manage-users', fn (User $user) => $user->managesUsers());
+        Gate::define('edit-user', fn (User $user, User $other) => $user->canEditUser($other));
+        Gate::define('edit-projects', fn (User $user) => $user->editsProjects());
+        Gate::define('see-estimates', fn (User $user) => $user->seesEstimates());
+        Gate::define('see-sale', fn (User $user) => $user->seesSale());
+        Gate::define('see-costs', fn (User $user) => $user->seesCosts());
+        Gate::define('import-estimates', fn (User $user) => $user->importsEstimates());
+        Gate::define('see-requests', fn (User $user) => $user->seesRequests());
+        Gate::define('edit-requests', fn (User $user) => $user->editsRequests());
+        Gate::define('see-purchases', fn (User $user) => $user->seesPurchases());
+        Gate::define('edit-purchases', fn (User $user) => $user->editsPurchases());
+        Gate::define('see-order-prices', fn (User $user) => $user->seesOrderPrices());
+        Gate::define('see-waybills', fn (User $user) => $user->seesWaybills());
+        Gate::define('see-stock', fn (User $user) => $user->seesStock());
+        Gate::define('keep-stock', fn (User $user) => $user->keepsStock());
+        Gate::define('approve-extras', fn (User $user) => $user->approvesExtras());
+        Gate::define('direct', fn (User $user) => $user->isDirector());
+
+        Relation::morphMap(['receipt' => Receipt::class, 'request_line' => MaterialRequestLine::class]);
+        Password::defaults(fn () => Password::min(8)->letters()->numbers());
+        Model::preventLazyLoading(! $this->app->isProduction());
+        Model::preventSilentlyDiscardingAttributes(! $this->app->isProduction());
+    }
+}

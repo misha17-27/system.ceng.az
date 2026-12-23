@@ -1,0 +1,302 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\Attachment;
+use App\Models\EstimateLine;
+use App\Models\ExtraMaterial;
+use App\Models\MaterialRequest;
+use App\Models\MaterialRequestLine;
+use App\Models\Project;
+use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderLine;
+use App\Models\User;
+use Brick\Math\BigDecimal;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Validation\ValidationException;
+
+/** Requests from the site, the buyer's decisions and orders to suppliers. */
+class Purchasing
+{
+    /**
+     * Adds a line to a draft request, starting the draft when there is none.
+     *
+     * @param  EstimateLine|ExtraMaterial|array  $item  an array describes a new material outside the estimate
+     */
+    public function addLine(Project $project, ?MaterialRequest $request, User $user, EstimateLine|ExtraMaterial|array $item, array $data, ?UploadedFile $photo): MaterialRequestLine
+    {
+        return $project->exclusively(function () use ($project, $request, $user, $item, $data, $photo) {
+            if ($known = MaterialRequestLine::firstWhere('form_key', $data['form_key'])) {
+                return $known;
+            }
+            if ($request && $request->fresh()->status !== 'draft') {
+                throw ValidationException::withMessages(['quantity' => 'Bu sifariş artıq göndərilib. Yeni sifariş yaradın.']);
+            }
+            $isNew = is_array($item);
+            $item = $isNew ? ExtraMaterial::create([...$item, 'project_id' => $project->id, 'user_id' => $user->id]) : $item;
+            if (! $isNew && blank($data['excess_reason'] ?? null)) {
+                $twice = $request?->lines()->where($item instanceof EstimateLine ? 'estimate_line_id' : 'extra_material_id', $item->id)->exists() ?? false;
+                if ($problem = $this->excess(Supply::needs($project, [$item])[$item->ref()], $item->unit, $data['quantity'], $twice)) {
+                    throw ValidationException::withMessages(['excess_reason' => $problem]);
+                }
+            }
+            $request ??= MaterialRequest::create([
+                'project_id' => $project->id, 'number' => 1 + (int) MaterialRequest::where('project_id', $project->id)->max('number'),
+                'user_id' => $user->id, 'status' => 'draft',
+            ]);
+            $line = new MaterialRequestLine($data);
+            $line->request_id = $request->id;
+            $line->setItem($item)->save();
+            Attachment::keep($photo, $line, $user);
+
+            return $line;
+        });
+    }
+
+    /** More than is needed, or asked for again: allowed, but only with a reason. */
+    private function excess(Need $need, string $unit, string $quantity, bool $twice = false): ?string
+    {
+        $toBuy = $need->toBuy();
+        if ($toBuy !== null && $toBuy->isLessThan($quantity)) {
+            return 'Alınmalıdır: '.qty(BigDecimal::max($toBuy, 0))." {$unit}, siz ".qty($quantity)." {$unit} yazmısınız. Miqdarı azaldın və ya səbəbini yazın.";
+        }
+
+        return $twice || $need->requested->isPositive() ? 'Bu material artıq sifarişdə var. Yenə lazımdırsa, səbəbini yazın.' : null;
+    }
+
+    public function removeLine(MaterialRequest $request, MaterialRequestLine $line): void
+    {
+        $request->project->exclusively(function () use ($request, $line) {
+            if ($request->fresh()->status !== 'draft') {
+                throw ValidationException::withMessages(['project' => 'Göndərilmiş sifarişdən sətir silinmir. Onu səbəb yazaraq ləğv edin.']);
+            }
+            $line->attachments->each->delete();
+            $line->delete();
+            $line->extraMaterial?->dropIfUnused();
+        });
+    }
+
+    /**
+     * Since a line was written, someone else may have asked for the same, so the need is compared once more.
+     *
+     * @param  array<int, ?string>  $reasons  by request line, for those that turned out to be too much
+     */
+    public function send(MaterialRequest $request, array $reasons): void
+    {
+        $request->project->exclusively(function () use ($request, $reasons) {
+            $request->refresh();
+            if ($request->status !== 'draft') {
+                return;
+            }
+            $lines = $request->lines()->with(MaterialRequestLine::ITEM)->get();
+            if ($lines->isEmpty()) {
+                throw ValidationException::withMessages(['project' => 'Əvvəlcə material əlavə edin.']);
+            }
+            $lines = $lines->filter(fn (MaterialRequestLine $line) => blank($line->excess_reason));
+            $needs = Supply::needs($request->project, $lines->map(fn (MaterialRequestLine $line) => $line->item()));
+            $problems = [];
+            foreach ($lines as $line) {
+                if (! $problem = $this->excess($needs[$line->ref()], $line->item()->unit, $line->quantity)) {
+                    continue;
+                }
+                if (filled($reasons[$line->id] ?? null)) {
+                    $line->update(['excess_reason' => $reasons[$line->id]]);
+                } else {
+                    $problems["reasons.{$line->id}"] = $problem;
+                }
+            }
+            if ($problems) {
+                throw ValidationException::withMessages($problems);
+            }
+            $request->update(['status' => 'sent', 'sent_at' => now()]);
+            journal("{$request->title()} göndərildi", $request->project);
+        });
+    }
+
+    /** @param ?MaterialRequestLine $only null cancels the whole request */
+    public function cancel(MaterialRequest $request, ?MaterialRequestLine $only, string $reason): void
+    {
+        $request->project->exclusively(function () use ($request, $only, $reason) {
+            $request->refresh();
+            $lines = $request->lines()->when($only, fn ($query) => $query->whereKey($only->id))->whereNotIn('status', ['cancelled', 'done'])->get();
+            if (! in_array($request->status, MaterialRequest::OPEN, true) || $lines->isEmpty()) {
+                throw ValidationException::withMessages(['project' => 'Bunu artıq ləğv etmək olmur: sifariş bağlanıb.']);
+            }
+            $busy = PurchaseOrder::whereIn('status', ['draft', ...PurchaseOrder::OPEN])->whereHas('lines', fn ($query) => $query->whereIn('request_line_id', $lines->pluck('id')));
+            if ($number = $busy->value('number')) {
+                throw ValidationException::withMessages(['reason' => "Material artıq təchizatçıya sifariş olunub (№ {$number}). Əvvəlcə həmin sifarişi ləğv edin."]);
+            }
+            foreach ($lines as $line) {
+                $line->status = 'cancelled';
+                $line->cancel_reason = $reason;
+                $line->save();
+            }
+            $this->refresh([$request->id]);
+            journal($request->title().($only ? ', bir sətir' : '')." ləğv edildi: {$reason}", $request->project);
+        });
+    }
+
+    /** The buyer takes a part from the store; the rest is to be bought. Null takes the decision back. */
+    public function decide(MaterialRequestLine $line, ?BigDecimal $fromStock): void
+    {
+        $line->request->project->exclusively(function () use ($line, $fromStock) {
+            $line->refresh();
+            $request = $line->request;
+            if ($line->status === 'cancelled' || ! in_array($request->status, [...MaterialRequest::OPEN, 'done'], true)) {
+                throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu sətir artıq bağlanıb."]);
+            }
+            // The page may be open since before a colleague decided.
+            if ($fromStock !== null && $line->stock_quantity !== null && ! $fromStock->isEqualTo($line->stock_quantity)) {
+                throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu material üzrə qərar artıq verilib, anbardan ".qty($line->stock_quantity)." {$line->item()->unit}. Dəyişmək üçün material sifarişini açın və qərarı geri götürün."]);
+            }
+            if ((Supply::ordered([$line->id], withDrafts: true)[$line->id] ?? BigDecimal::zero())->isPositive()) {
+                throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu material artıq təchizatçıya sifariş olunub."]);
+            }
+            if ($fromStock !== null) {
+                $unit = $line->item()->unit;
+                $here = Supply::stockOf($line->item(), $request->project_id)->at('stock');
+                if ($fromStock->isGreaterThan($line->quantity)) {
+                    throw ValidationException::withMessages(['stock' => 'Sifarişdə cəmi '.qty($line->quantity)." {$unit} var."]);
+                }
+                if ($fromStock->isGreaterThan($here)) {
+                    throw ValidationException::withMessages(['stock' => 'Anbarda cəmi '.qty($here)." {$unit} var."]);
+                }
+            }
+            $line->stock_quantity = $fromStock === null ? null : (string) $fromStock;
+            $line->save();
+            $this->refresh([$request->id]);
+            journal("{$request->title()}: {$line->item()->code()} üzrə qərar ".($fromStock === null ? 'geri götürüldü' : 'verildi'), $request->project);
+        });
+    }
+
+    /**
+     * Saves a draft order, or places it.
+     *
+     * @param  array<int, array{quantity: string, price: ?string, excess_reason: ?string}>  $lines  by request line
+     * @param  ?callable  $unchanged  refuses if someone else has saved this draft in the meantime
+     */
+    public function saveOrder(Project $project, ?PurchaseOrder $order, User $user, array $head, array $lines, bool $place, ?callable $unchanged = null): PurchaseOrder
+    {
+        return $project->exclusively(function () use ($project, $order, $user, $head, $lines, $place, $unchanged) {
+            if (! $order && $known = PurchaseOrder::firstWhere('form_key', $head['form_key'])) {
+                return $known;
+            }
+            if ($order && $order->refresh()->status !== 'draft') {
+                throw ValidationException::withMessages(['project' => PurchaseOrder::FIXED]);
+            }
+            if ($order && $unchanged) {
+                $unchanged();
+            }
+            $wanted = MaterialRequestLine::with(MaterialRequestLine::ITEM)->whereKey(array_keys($lines))->whereNotNull('stock_quantity')->where('status', '!=', 'cancelled')
+                ->whereHas('request', fn ($query) => $query->where('project_id', $project->id)->whereIn('status', MaterialRequest::OPEN))->get()->keyBy('id');
+            $ordered = Supply::ordered(array_keys($lines), withDrafts: true, exceptOrder: $order?->id);
+            $problems = [];
+            foreach ($lines as $id => $line) {
+                if (! $need = $wanted->get($id)) {
+                    $problems['lines'] = 'Seçdiyiniz materiallardan biri artıq bağlanıb və siyahıdan çıxarılıb. Qalanlarını yoxlayın və yenidən saxlayın.';
+
+                    continue;
+                }
+                $left = BigDecimal::max($need->toBuy()->minus($ordered[$id] ?? 0), 0);
+                if (blank($line['excess_reason']) && BigDecimal::of($line['quantity'])->isGreaterThan($left)) {
+                    $problems["lines.{$id}.excess_reason"] = 'Almaq lazımdır: '.qty($left)." {$need->item()->unit}. Artıq alırsınızsa, səbəbini yazın.";
+                }
+            }
+            if ($problems) {
+                throw ValidationException::withMessages($problems);
+            }
+            $order ??= new PurchaseOrder(['project_id' => $project->id, 'user_id' => $user->id, 'status' => 'draft', 'number' => 1 + (int) PurchaseOrder::where('project_id', $project->id)->max('number')]);
+            $order->fill($head);
+            if ($place) {
+                $order->status = 'ordered';
+                $order->ordered_at = now();
+                $order->user_id = $user->id;
+            }
+            $order->save();
+            $order->lines()->delete();
+            foreach ($lines as $id => $line) {
+                $order->lines()->create(['request_line_id' => $id, ...$line]);
+            }
+            if ($place) {
+                journal("{$order->title()} verildi: {$order->supplier()->value('name')}", $project);
+            }
+
+            return $order;
+        });
+    }
+
+    public function cancelOrder(PurchaseOrder $order, string $reason): void
+    {
+        $order->project->exclusively(function () use ($order, $reason) {
+            $order->refresh();
+            if (! in_array($order->status, ['draft', ...PurchaseOrder::OPEN], true)) {
+                throw ValidationException::withMessages(['project' => 'Bu sifariş artıq bağlanıb.']);
+            }
+            $order->status = 'cancelled';
+            $order->cancel_reason = $reason;
+            $order->save();
+            $this->refresh($this->requestsOf($order));
+            journal("{$order->title()} ləğv edildi: {$reason}", $order->project);
+        });
+    }
+
+    /** After goods arrive, or an arrival is turned back. */
+    public function received(PurchaseOrder $order): void
+    {
+        $lines = $order->lines()->get();
+        $received = Supply::received($lines->pluck('id')->all());
+        if ($order->status !== 'cancelled') {
+            $order->status = match (true) {
+                $received === [] => 'ordered',
+                $lines->every(fn ($line) => ($received[$line->id] ?? BigDecimal::zero())->isGreaterThanOrEqualTo($line->quantity)) => 'received',
+                default => 'partial',
+            };
+            $order->save();
+        }
+        $this->refresh($this->requestsOf($order));
+    }
+
+    private function requestsOf(PurchaseOrder $order): array
+    {
+        return MaterialRequestLine::whereIn('id', $order->lines()->reorder()->select('request_line_id'))->distinct()->pluck('request_id')->all();
+    }
+
+    /** Works out the status of every line and of the whole request again. */
+    private function refresh(array $requestIds): void
+    {
+        foreach (MaterialRequest::with('lines')->whereKey($requestIds)->where('status', '!=', 'draft')->get() as $request) {
+            $provided = $this->provided($request->lines->pluck('id')->all());
+            $active = $request->lines->where('status', '!=', 'cancelled');
+            foreach ($active as $line) {
+                $have = $provided[$line->id] ?? BigDecimal::zero();
+                $have = $have->plus($line->stock_quantity ?? 0);
+                $line->status = match (true) {
+                    $line->stock_quantity === null => 'waiting',
+                    $have->isGreaterThanOrEqualTo($line->quantity) => 'done',
+                    $have->isPositive() => 'partial',
+                    default => 'progress',
+                };
+                $line->save();
+            }
+            $request->status = match (true) {
+                $active->isEmpty() => 'cancelled',
+                $active->every(fn ($line) => $line->status === 'done') => 'done',
+                $active->contains(fn ($line) => in_array($line->status, ['done', 'partial'], true)) => 'partial',
+                default => 'sent',
+            };
+            $request->save();
+        }
+    }
+
+    /** @return array<int, BigDecimal> arrived from suppliers, by request line */
+    public function provided(array $requestLineIds): array
+    {
+        $orderLines = PurchaseOrderLine::whereIn('request_line_id', $requestLineIds)->pluck('request_line_id', 'id');
+        $sums = [];
+        foreach (Supply::received($orderLines->keys()->all()) as $id => $quantity) {
+            $sums[$orderLines[$id]] = ($sums[$orderLines[$id]] ?? BigDecimal::zero())->plus($quantity);
+        }
+
+        return $sums;
+    }
+}

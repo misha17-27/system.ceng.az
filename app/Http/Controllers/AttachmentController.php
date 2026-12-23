@@ -1,0 +1,35 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\Attachment;
+use App\Models\MaterialRequest;
+use App\Models\MaterialRequestLine;
+use App\Models\Receipt;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Storage;
+
+class AttachmentController extends Controller
+{
+    /** A file is as visible as the document it belongs to, and a waybill only with a right of its own. */
+    public function show(Request $request, int $id)
+    {
+        $file = Attachment::findOrFail($id);
+        $user = $request->user();
+        $owner = $file->attachable;
+        $visible = match (true) {
+            $owner instanceof Receipt => $user->seesStock() && $user->seesWaybills() && Receipt::visibleTo($user)->whereKey($owner->id)->exists(),
+            $owner instanceof MaterialRequestLine => $user->seesRequests() && MaterialRequest::visibleTo($user)->whereKey($owner->request_id)->exists(),
+            default => false,
+        };
+        abort_unless($visible, 404);
+
+        $headers = ['Content-Type' => $file->mime, 'X-Content-Type-Options' => 'nosniff', 'Cache-Control' => 'private, no-store'];
+        if ($file->mime !== 'application/pdf') {
+            // The browser's own PDF viewer does not open inside a sandbox.
+            $headers['Content-Security-Policy'] = "default-src 'none'; img-src 'self'; style-src 'unsafe-inline'; sandbox";
+        }
+
+        return Storage::disk('local')->response($file->path, $file->original_name, $headers);
+    }
+}

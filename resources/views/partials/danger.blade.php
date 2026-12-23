@@ -1,0 +1,8 @@
+@php($open = $errors->getBag($bag)->has('reason'))
+<details class="danger" id="{{ $bag }}" @if ($open) open @endif><summary class="btn quiet">{{ $text }}</summary>
+<form method="post" action="{{ $action }}">@csrf
+<p>{{ $question }}</p>
+@if ($deletes ?? false)@method('delete')
+@else<div class="field @if ($open) bad @endif"><label for="why-{{ $bag }}">Səbəb</label><input id="why-{{ $bag }}" name="reason" value="{{ $open ? old('reason') : '' }}" maxlength="300" required>
+@if ($open)<p class="wrong" role="alert">{{ $errors->getBag($bag)->first('reason') }}</p>@endif</div>@endif
+<button class="btn bad">{{ $yes }}</button></form></details>

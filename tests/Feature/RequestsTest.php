@@ -1,0 +1,341 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Attachment;
+use App\Models\ExtraMaterial;
+use App\Models\LogEntry;
+use App\Models\MaterialRequest;
+use App\Models\MaterialRequestLine;
+use App\Models\Supplier;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
+use Tests\BuildsProject;
+use Tests\TestCase;
+
+/** Step 2a: suppliers and requests for material. */
+class RequestsTest extends TestCase
+{
+    use BuildsProject, RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->buildProject();
+    }
+
+    public function test_supplier_is_saved_and_found(): void
+    {
+        $this->switchTo('buyer')->post(route('suppliers.store'), ['name' => '', 'payment_days' => 'otuz'])->assertSessionHasErrors(['name', 'payment_days']);
+        $this->post(route('suppliers.store'), ['name' => 'Örtük MMC', 'voen' => '1234567891', 'categories' => 'dam örtüyü', 'payment_days' => '30', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $supplier = Supplier::where('name', 'Örtük MMC')->sole();
+        $this->get(route('suppliers.show', $supplier->id))->assertOk()->assertSee('30 gün')->assertSee('1234567891');
+        $this->assertSame(['Örtük MMC'], $this->get(route('suppliers', ['q' => 'ORTUK']))->viewData('suppliers')->pluck('name')->all());
+        $this->assertDatabaseHas('log_entries', ['text' => 'Təchizatçı saxlanıldı: Örtük MMC']);
+    }
+
+    public function test_simultaneous_change_of_a_supplier_is_noticed(): void
+    {
+        $this->switchTo('buyer');
+        $seen = $this->version(route('suppliers.edit', $this->supplier->id));
+        $this->switchTo('director')->put(route('suppliers.update', $this->supplier->id), ['name' => 'Metal MMC', 'phone' => '050', 'version' => $seen])->assertSessionHasNoErrors();
+        $url = route('suppliers.edit', $this->supplier->id);
+        $this->switchTo('buyer')->from($url)->put(route('suppliers.update', $this->supplier->id), ['name' => 'Metal ASC', 'version' => $seen])->assertSessionHasErrors('project');
+        $this->assertSame(['Metal MMC', '050'], [$this->supplier->fresh()->name, $this->supplier->fresh()->phone]);
+        // What was typed is still in the form, and the second attempt is a conscious one.
+        $page = $this->from($url)->followingRedirects()->put(route('suppliers.update', $this->supplier->id), ['name' => 'Metal ASC', 'version' => $seen])
+            ->assertSee('başqa əməkdaş')->assertSee('value="Metal ASC"', false)->getContent();
+        $this->put(route('suppliers.update', $this->supplier->id), ['name' => 'Metal ASC', 'version' => $this->versionIn($page)])->assertSessionHasNoErrors();
+        $this->assertSame('Metal ASC', $this->supplier->fresh()->name);
+    }
+
+    private function version(string $url): string
+    {
+        return $this->versionIn($this->get($url)->assertOk()->getContent());
+    }
+
+    private function versionIn(string $html): string
+    {
+        $this->assertSame(1, preg_match('/name="version" value="([0-9a-f]{32})"/', $html, $found));
+
+        return $found[1];
+    }
+
+    public function test_need_example_from_the_specification(): void
+    {
+        // Plan 500, used 150, on hand 50, on the way 200: buy 100.
+        $item = $this->line('14', '500');
+        $this->bring($item, '200');
+        $this->move($item, 'ver', '150')->assertSessionHasNoErrors();
+        $this->useOnSite($item, '150');
+        $this->ordered($item, '200');
+        $need = $this->need($item);
+        $this->assertNumbers(['500', '150', '50', '200', '100'], [$need->plan, $need->used, $need->onHand, $need->onWay, $need->toBuy()]);
+        $this->switchTo('foreman')->get(route('requests.create', [$this->project->id, 'movqe' => $item->ref()]))->assertOk()
+            ->assertSeeInOrder(['Smeta üzrə', '500 m²', 'İstifadə olunub', '150 m²', 'Mövcuddur', '50 m²', 'Yoldadır', '200 m²', 'Artıq sifarişlərdə', '0 m²', 'Alınmalıdır', '100 m²']);
+    }
+
+    public function test_surplus_is_called_a_surplus(): void
+    {
+        $item = $this->line('14', '100');
+        $this->bring($item, '130');
+        $this->assertNumbers(['-30'], [$this->need($item)->toBuy()]);
+        $this->switchTo('foreman')->get(route('requests.create', [$this->project->id, 'movqe' => $item->ref()]))->assertSeeInOrder(['Artıqdır', '30 m²'])->assertDontSee('Alınmalıdır');
+    }
+
+    public function test_request_over_the_need_wants_a_reason(): void
+    {
+        $item = $this->line('14', '100');
+        $url = route('requests.create', [$this->project->id, 'movqe' => $item->ref()]);
+        $this->switchTo('foreman')->get($url)->assertDontSee('excess_reason', false);
+        $this->from($url)->followingRedirects()->post(route('requests.create', $this->project->id), $this->requestForm($item, '120'))->assertOk()
+            ->assertSee('Alınmalıdır: 100 m², siz 120 m² yazmısınız')->assertSee('value="120"', false)->assertSee('name="excess_reason"', false);
+        $this->assertDatabaseCount('material_requests', 0);
+        $this->ask($item, '120', ['excess_reason' => 'Kəsik itkisi'], send: false);
+        $this->ask($this->line('15', '100'), '100');
+    }
+
+    public function test_repeated_request_wants_a_reason(): void
+    {
+        $item = $this->line('14', '100');
+        $first = $this->ask($item, '30');
+        $this->assertNumbers(['30'], [$this->need($item)->requested]);
+        $this->get(route('requests.create', [$this->project->id, 'movqe' => $item->ref()]))->assertSee('Bu material artıq sifarişdə var');
+        $this->post(route('requests.create', $this->project->id), $this->requestForm($item, '10'))->assertSessionHasErrors('excess_reason');
+        $second = $this->ask($item, '10', ['excess_reason' => 'İkinci mərtəbə üçün'], send: false);
+        // The same material twice in one request is a repetition too.
+        $other = $this->line('15', '100');
+        $this->post(route('requests.line', $second->request_id), $this->requestForm($other, '10'))->assertSessionHasNoErrors();
+        $this->post(route('requests.line', $second->request_id), $this->requestForm($other, '10'))->assertSessionHasErrors('excess_reason');
+        $this->assertSame([1, 2], [$first->request->number, $second->request->number]);
+    }
+
+    public function test_request_is_checked_again_when_it_is_sent(): void
+    {
+        [$item, $other] = [$this->line('14', '100'), $this->line('15', '100')];
+        // Two people write the same down at the same time: neither draft knows of the other.
+        $first = $this->ask($item, '100', send: false);
+        $this->switchTo('manager')->post(route('requests.create', $this->project->id), $this->requestForm($item, '100'))->assertSessionHasNoErrors();
+        $second = MaterialRequestLine::latest('id')->first();
+        $this->post(route('requests.line', $second->request_id), $this->requestForm($other, '100'))->assertSessionHasNoErrors();
+        $this->switchTo('foreman')->post(route('requests.send', $first->request_id))->assertSessionHasNoErrors();
+
+        [$page, $send, $box] = [route('requests.show', $second->request_id), route('requests.send', $second->request_id), "reasons[{$second->id}]"];
+        $this->switchTo('manager')->get($page)->assertDontSee($box, false);
+        $this->from($page)->post($send)->assertRedirect($page)->assertSessionHasErrors(["reasons.{$second->id}" => 'Bu material artıq sifarişdə var. Yenə lazımdırsa, səbəbini yazın.']);
+        $this->assertCount(1, session('errors')->all());
+        $this->from($page)->followingRedirects()->post($send)->assertSee($box, false)->assertSee('Bu material artıq sifarişdə var');
+        $this->assertSame(['draft', null], [$second->request->fresh()->status, $second->fresh()->excess_reason]);
+        $this->post($send, ['reasons' => [$second->id => ['x']]])->assertSessionHasErrors("reasons.{$second->id}");
+        $this->post($send, ['reasons' => [$second->id => 'İkinci mərtəbə üçün']])->assertSessionHasNoErrors();
+        $this->assertSame(['sent', 'İkinci mərtəbə üçün'], [$second->request->fresh()->status, $second->fresh()->excess_reason]);
+    }
+
+    public function test_draft_belongs_to_its_author(): void
+    {
+        $item = $this->line('14', '100');
+        $line = $this->ask($item, '30', send: false);
+        $this->assertNumbers(['0'], [$this->need($item)->requested]);
+        $this->get(route('requests.show', $line->request_id))->assertOk()->assertSee('Qaralama')->assertSee('Sifarişi göndər');
+        foreach (['director', 'manager', 'buyer', 'storekeeper'] as $role) {
+            $this->switchTo($role)->get(route('requests.show', $line->request_id))->assertNotFound();
+            $this->get(route('requests', $this->project->id))->assertDontSee('Sifariş № 1');
+        }
+        $this->switchTo('director')->post(route('requests.send', $line->request_id))->assertNotFound();
+        $this->switchTo('foreman')->post(route('requests.send', $line->request_id))->assertSessionHasNoErrors();
+        $this->assertSame('sent', $line->request->fresh()->status);
+        $this->switchTo('buyer')->get(route('requests.show', $line->request_id))->assertOk();
+        $this->get(route('purchases'))->assertSee('B01-014')->assertSee('30 m²');
+        $this->assertDatabaseHas('log_entries', ['text' => 'Material sifarişi № 1 göndərildi', 'project_id' => $this->project->id]);
+    }
+
+    public function test_empty_request_is_not_sent(): void
+    {
+        $line = $this->ask($this->line('14', '100'), '30', send: false);
+        $this->delete(route('requests.remove', [$line->request_id, $line->id]))->assertSessionHasNoErrors();
+        $this->post(route('requests.send', $line->request_id))->assertSessionHasErrors('project');
+        $this->assertSame('draft', MaterialRequest::sole()->status);
+    }
+
+    public function test_position_brings_its_own_name_and_unit(): void
+    {
+        $item = $this->line('14', '100');
+        $line = $this->ask($item, '30', ['name' => 'Başqa ad', 'unit' => 'kq', 'site_id' => $this->line('1', '5', 'B02')->site_id]);
+        $this->assertSame(['Dam örtüyü', 'm²', $item->site_id], [$line->item()->name, $line->item()->unit, $line->site_id]);
+        $this->assertDatabaseCount('extra_materials', 0);
+    }
+
+    public function test_material_is_found_without_azerbaijani_letters(): void
+    {
+        $this->line('14', '100');
+        $this->line('14', '100', 'B02');
+        $this->line('15', '100', 'B01', ['name' => 'Sement', 'kind' => 'material']);
+        $this->line('16', '100', 'B01', ['name' => 'Dam sökülməsi', 'kind' => 'work']);
+        $codes = fn (array $query) => $this->get(route('requests.create', [$this->project->id, ...$query]))->assertOk()->viewData('items')->map->code()->all();
+        $this->switchTo('foreman');
+        $this->assertSame(['B01-014', 'B02-014', 'B01-015'], $codes([]));
+        $this->assertSame(['B01-014', 'B02-014'], $codes(['q' => 'dam ortuyu']));
+        $this->assertSame(['B02-014'], $codes(['q' => 'DAM ÖRTÜYÜ', 'bina' => 'B02']));
+        $this->assertSame([], $codes(['q' => 'yoxdur']));
+    }
+
+    public function test_work_is_not_a_material(): void
+    {
+        $work = $this->line('16', '100', 'B01', ['kind' => 'work']);
+        $this->switchTo('foreman')->get(route('requests.create', [$this->project->id, 'movqe' => $work->ref()]))->assertNotFound();
+        $this->post(route('requests.create', $this->project->id), $this->requestForm($work, '1'))->assertNotFound();
+    }
+
+    public function test_material_outside_the_estimate_is_asked_about(): void
+    {
+        $main = $this->line('14', '100');
+        $url = route('requests.create', $this->project->id);
+        $this->switchTo('foreman')->get("{$url}?elave=1")->assertOk()->assertSee('Bu əlavə detaldır?');
+        $this->get("{$url}?elave=1&esas=sec")->assertOk()->assertSee('Əsas materialı seçin')->assertSee('B01-014');
+        $this->get("{$url}?elave=1&esas={$main->ref()}")->assertOk()->assertSee('Əsas material: B01-014 Dam örtüyü');
+        $this->get("{$url}?elave=1&esas=yox")->assertOk()->assertSee('Ayrıca material');
+
+        $form = ['name' => 'Bolt M8', 'unit' => 'ədəd', 'site_id' => $main->site_id, 'extra_reason' => 'Örtüyü bərkitmək üçün', 'quantity' => '200', 'needed_on' => today()->format('Y-m-d'), 'form_key' => $this->key()];
+        $this->post($url, $form)->assertSessionHasErrors('esas');
+        $this->post($url, ['esas' => 'yox', 'quantity' => '1', 'needed_on' => today()->format('Y-m-d'), 'form_key' => $this->key()])->assertSessionHasErrors(['name', 'unit', 'site_id', 'extra_reason']);
+        $foreign = $this->line('1', '1', 'B01', [], $this->makeProject('Bağça'));
+        $this->post($url, [...$form, 'esas' => 'yox', 'site_id' => $foreign->site_id])->assertSessionHasErrors('site_id');
+        $this->post($url, [...$form, 'esas' => $foreign->ref()])->assertNotFound();
+        $this->assertDatabaseCount('extra_materials', 0);
+
+        $this->post($url, [...$form, 'esas' => $main->ref()])->assertSessionHasNoErrors();
+        $extra = ExtraMaterial::sole();
+        $this->assertSame([$main->id, 'Bolt M8', 'ədəd', null], [$extra->parent_line_id, $extra->name, $extra->unit, $extra->approved_at]);
+        $this->assertSame("B01-ƏM{$extra->id}", MaterialRequestLine::sole()->item()->code());
+        $this->post($url, [...$form, 'esas' => 'yox', 'name' => 'Lampa', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->assertNull(ExtraMaterial::latest('id')->first()->parent_line_id);
+    }
+
+    public function test_new_material_shows_every_mistake_at_once(): void
+    {
+        $url = route('requests.create', $this->project->id);
+        $this->line('14', '100');
+        $page = "{$url}?elave=1&esas=yox";
+        $this->switchTo('foreman')->from($page)->post($url, ['esas' => 'yox', 'name' => ' ', 'quantity' => 'abc', 'form_key' => $this->key()])->assertRedirect($page)
+            ->assertSessionHasErrors(['name', 'unit', 'site_id', 'extra_reason', 'quantity', 'needed_on']);
+        // The cursor goes to the first of them, as they stand on the page.
+        $this->assertSame('name', session('errors')->keys()[0]);
+    }
+
+    public function test_line_leaves_only_a_draft(): void
+    {
+        $url = route('requests.create', $this->project->id);
+        $form = ['esas' => 'yox', 'name' => 'Lampa', 'unit' => 'ədəd', 'site_id' => $this->line('14', '100')->site_id, 'extra_reason' => 'x', 'quantity' => '2', 'needed_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), 'photo' => $this->picture()];
+        $this->switchTo('foreman')->post($url, $form)->assertSessionHasNoErrors();
+        $line = MaterialRequestLine::sole();
+        $this->assertCount(1, Storage::disk('local')->allFiles());
+        $this->delete(route('requests.remove', [$line->request_id, $line->id]))->assertSessionHasNoErrors();
+        // Nothing of it stays behind: neither the photo nor the material it introduced.
+        $this->assertSame([0, 0, 0, []], [MaterialRequestLine::count(), Attachment::count(), ExtraMaterial::count(), Storage::disk('local')->allFiles()]);
+
+        $sent = $this->ask($this->line('15', '100'), '10');
+        $this->delete(route('requests.remove', [$sent->request_id, $sent->id]))->assertSessionHasErrors('project');
+        $this->post(route('requests.line', $sent->request_id), $this->requestForm($this->line('17', '100'), '10'))->assertSessionHasErrors('quantity');
+        $this->get(route('requests.line', $sent->request_id))->assertRedirect(route('requests.show', $sent->request_id));
+        $this->assertSame(1, MaterialRequestLine::count());
+    }
+
+    public function test_photo_is_judged_by_its_content(): void
+    {
+        $item = $this->line('14', '100');
+        $url = route('requests.create', $this->project->id);
+        $this->switchTo('foreman')->post($url, $this->requestForm($item, '1', ['photo' => $this->upload('foto.jpg', '<?php echo 1;')]))->assertSessionHasErrors('photo');
+        $this->post($url, $this->requestForm($item, '1', ['photo' => $this->upload('foto.jpg', str_repeat('x', 10 * 1024 * 1024 + 1024))]))->assertSessionHasErrors('photo');
+        $this->assertDatabaseCount('material_request_lines', 0);
+
+        $line = $this->ask($item, '1', ['photo' => $this->picture('dam <b>.php.jpg')], send: false);
+        $photo = $line->attachments->sole();
+        $this->assertMatchesRegularExpression('#^attachments/\d{4}-\d{2}/[A-Za-z0-9]{40}\.jpg$#', $photo->path);
+        $this->assertFalse($photo->fresh()->visible_to_customer);
+        $answer = $this->get(route('files.show', $photo->id))->assertOk()->assertHeader('Content-Type', 'image/jpeg')->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->assertStringContainsString('sandbox', $answer->headers->get('Content-Security-Policy'));
+        $this->get(route('requests.show', $line->request_id))->assertSee('dam &lt;b&gt;.php.jpg', false);
+        // While the request is a draft, its photo is as private as the request.
+        $this->switchTo('director')->get(route('files.show', $photo->id))->assertNotFound();
+        $this->switchTo('foreman')->post(route('requests.send', $line->request_id));
+        $this->switchTo('director')->get(route('files.show', $photo->id))->assertOk();
+        foreach (['finance', 'customer', 'admin'] as $role) {
+            $this->switchTo($role)->get(route('files.show', $photo->id))->assertNotFound();
+        }
+    }
+
+    public function test_request_is_cancelled_with_a_reason(): void
+    {
+        $line = $this->ask($this->line('14', '100'), '10');
+        $url = route('requests.cancel', $line->request_id);
+        $this->post($url, ['reason' => ''])->assertSessionHasErrorsIn('cancel', ['reason']);
+        $this->switchTo('storekeeper')->post($url, ['reason' => 'x'])->assertForbidden();
+        $this->switchTo('manager')->post($url, ['reason' => 'Layihə dəyişib'])->assertSessionHasNoErrors();
+        $this->assertSame(['cancelled', 'cancelled', 'Layihə dəyişib'], [$line->request->fresh()->status, $line->fresh()->status, $line->fresh()->cancel_reason]);
+        $this->assertNumbers(['0'], [$this->need($line->item())->requested]);
+        $this->switchTo('buyer')->get(route('purchases'))->assertDontSee('B01-014');
+        $this->post($url, ['reason' => 'x'])->assertSessionHasErrors('project');
+        $this->assertTrue(LogEntry::where('text', 'like', 'Material sifarişi № 1 ləğv edildi: Layihə dəyişib')->exists());
+    }
+
+    /** The browser never fills a file box again, so the page has to ask for the photo once more. */
+    public function test_photo_is_asked_for_again_when_the_form_comes_back(): void
+    {
+        $item = $this->line('14', '100');
+        $page = route('requests.create', [$this->project->id, 'movqe' => $item->ref()]);
+        $form = $this->requestForm($item, '120');
+        $this->switchTo('foreman')->get($page)->assertDontSee('yenidən seçin');
+        $this->from($page)->followingRedirects()->post(route('requests.create', $this->project->id), [...$form, 'photo' => $this->picture()])
+            ->assertSee('Alınmalıdır: 100 m²')->assertSee('Fayl seçmişdinizsə, onu yenidən seçin.');
+        $this->post(route('requests.create', $this->project->id), [...$form, 'excess_reason' => 'Kəsik üçün', 'photo' => $this->picture()])->assertSessionHasNoErrors();
+        $this->assertSame(1, MaterialRequestLine::sole()->attachments()->count());
+    }
+
+    public function test_foreman_cancels_only_own_requests(): void
+    {
+        $line = $this->ask($this->line('14', '100'), '10');
+        $other = $this->person('ikinci', [\App\Support\Role::Foreman]);
+        $this->project->members()->attach($other);
+        $this->switchTo($other)->get(route('requests.show', $line->request_id))->assertOk()->assertDontSee('Sifarişi ləğv et');
+        $this->post(route('requests.cancel', $line->request_id), ['reason' => 'x'])->assertForbidden();
+        $this->switchTo('foreman')->post(route('requests.cancel', $line->request_id), ['reason' => 'Lazım deyil'])->assertSessionHasNoErrors();
+    }
+
+    public function test_every_line_has_its_own_status(): void
+    {
+        $first = $this->ask($this->line('14', '100'), '10', send: false);
+        $this->post(route('requests.line', $first->request_id), $this->requestForm($this->line('15', '100'), '20'))->assertSessionHasNoErrors();
+        $this->post(route('requests.send', $first->request_id));
+        $second = MaterialRequestLine::latest('id')->first();
+        $this->switchTo('buyer')->post(route('requests.cancel', [$first->request_id, $first->id]), ['reason' => 'Anbarda var'])->assertSessionHasNoErrors();
+        $this->assertSame(['cancelled', 'waiting', 'sent'], [$first->fresh()->status, $second->fresh()->status, $first->request->fresh()->status]);
+        $this->bring($second->item(), '20');
+        $this->decide($second, '20')->assertSessionHasNoErrors();
+        $this->assertSame(['cancelled', 'done', 'done'], [$first->fresh()->status, $second->fresh()->status, $first->request->fresh()->status]);
+    }
+
+    public function test_second_press_makes_no_second_request(): void
+    {
+        $form = $this->requestForm($this->line('14', '100'), '30');
+        $this->switchTo('foreman');
+        foreach (range(1, 2) as $_) {
+            $this->post(route('requests.create', $this->project->id), $form)->assertSessionHasNoErrors()->assertRedirect(route('requests.show', MaterialRequest::sole()->id));
+        }
+        $this->assertSame([1, 1], [MaterialRequest::count(), MaterialRequestLine::count()]);
+        foreach (range(1, 2) as $_) {
+            $this->post(route('requests.send', MaterialRequest::sole()->id))->assertSessionHasNoErrors();
+        }
+        $this->assertSame(1, LogEntry::where('text', 'Material sifarişi № 1 göndərildi')->count());
+    }
+
+    public function test_typed_numbers_are_checked(): void
+    {
+        $item = $this->line('14', '5000');
+        $this->switchTo('foreman');
+        foreach (['', '0', '-5', 'on', '1,23456', '1e3', '999999999999', ['1']] as $wrong) {
+            $this->post(route('requests.create', $this->project->id), [...$this->requestForm($item, '1'), 'quantity' => $wrong])->assertSessionHasErrors('quantity');
+        }
+        $this->post(route('requests.create', $this->project->id), $this->requestForm($item, '1', ['needed_on' => today()->subDay()->format('Y-m-d')]))->assertSessionHasErrors('needed_on');
+        $this->assertSame('1200.5000', $this->ask($item, "1\u{00A0}200,5", send: false)->quantity);
+    }
+}

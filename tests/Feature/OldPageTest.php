@@ -1,0 +1,267 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\ExtraMaterial;
+use App\Models\LogEntry;
+use App\Models\MaterialRequest;
+use App\Models\PurchaseOrder;
+use App\Models\Receipt;
+use App\Models\StockMovement;
+use App\Models\Supplier;
+use App\Support\Purchasing;
+use App\Support\Warehouse;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\BuildsProject;
+use Tests\TestCase;
+
+/** The page is older than the data: the "Back" button, a second press, a colleague who was faster. */
+class OldPageTest extends TestCase
+{
+    use BuildsProject, RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->buildProject();
+    }
+
+    public function test_order_sent_again_after_going_back_is_not_called_placed(): void
+    {
+        $line = $this->decided($this->line('14', '100'), '100');
+        $url = route('orders.store', $this->project->id);
+        $form = $this->orderForm([[$line, '60', '10']], ['action' => 'draft']);
+        $this->switchTo('buyer')->post($url, $form)->assertSessionHasNoErrors();
+        $again = $this->orderForm([[$line, '100', '10']], ['form_key' => $form['form_key']]);
+        $this->followingRedirects()->post($url, $again)->assertSee('artıq qaralama kimi saxlanılıb, təkrar yazılmadı')->assertDontSee('Təchizatçıya sifariş verildi.')->assertSee('value="60"', false);
+        $order = PurchaseOrder::sole();
+        $this->assertSame(['draft', '60.0000'], [$order->status, $order->lines()->sole()->quantity]);
+
+        // The same for an order that was placed at once.
+        $order->delete();
+        $this->post($url, $again)->assertSessionHas('success', 'Təchizatçıya sifariş verildi.');
+        $this->post($url, $form)->assertSessionHas('warning', 'Bu sifariş artıq verilib, təkrar yazılmadı.');
+        $this->assertSame(['ordered', '100.0000'], [PurchaseOrder::sole()->status, PurchaseOrder::sole()->lines()->sole()->quantity]);
+    }
+
+    public function test_second_press_on_placing_a_draft_blames_nobody(): void
+    {
+        $line = $this->decided($this->line('14', '100'), '10');
+        $order = $this->buy([[$line, '10', '1']], ['action' => 'draft']);
+        [$page, $update] = [route('orders.show', $order->id), route('orders.update', $order->id)];
+        $form = $this->orderForm([[$line, '10', '1']], ['version' => $this->versionOf($page)]);
+        $this->from($page)->put($update, $form)->assertSessionHas('success');
+        $this->from($page)->followingRedirects()->put($update, $form)->assertSee(PurchaseOrder::FIXED)->assertDontSee('başqa əməkdaş');
+
+        // Both presses are on their way at once.
+        $order = $this->buy([[$this->decided($this->line('15', '100'), '10'), '10', '1']], ['action' => 'draft']);
+        $version = $this->versionOf(route('orders.show', $order->id));
+        $form = $this->orderForm([[$order->lines->sole()->requestLine, '10', '1']], ['version' => $version]);
+        $this->meanwhile(fn () => app(Purchasing::class)->saveOrder($this->project, PurchaseOrder::find($order->id), $this->people['buyer'], ['supplier_id' => $this->supplier->id], [$order->lines->sole()->request_line_id => ['quantity' => '10', 'price' => '1', 'excess_reason' => null]], true));
+        $this->put(route('orders.update', $order->id), $form)->assertSessionHasErrors(['project' => PurchaseOrder::FIXED]);
+    }
+
+    public function test_draft_order_saved_by_two_people_at_once(): void
+    {
+        $line = $this->decided($this->line('14', '500'), '100');
+        $order = $this->buy([[$line, '60', '10']], ['action' => 'draft']);
+        $form = $this->orderForm([[$line, '70', '12']], ['version' => $this->versionOf(route('orders.show', $order->id)), 'action' => 'draft']);
+        $this->meanwhile(fn () => app(Purchasing::class)->saveOrder($this->project, PurchaseOrder::find($order->id), $this->people['director'], ['supplier_id' => $this->supplier->id], [$line->id => ['quantity' => '100', 'price' => '9', 'excess_reason' => null]], false));
+        $this->put(route('orders.update', $order->id), $form)->assertSessionHasErrors('project');
+        $this->assertNotSame('70.0000', $order->lines()->sole()->quantity);
+    }
+
+    public function test_decision_of_a_colleague_is_not_overwritten(): void
+    {
+        $item = $this->line('14', '500');
+        $this->bring($item, '40');
+        $line = $this->ask($item, '100');
+        $this->decide($line, '40')->assertSessionHasNoErrors();
+        $this->switchTo('director')->from(route('purchases'))->followingRedirects()->post(route('purchases.decide', $line->id), ['stock' => '0'])->assertSee('B01-014: bu material üzrə qərar artıq verilib, anbardan 40 m².');
+        $this->assertSame('40.0000', $line->fresh()->stock_quantity);
+        // A second press of the same decision is no news.
+        $this->decide($line, '40')->assertSessionHasNoErrors();
+        $this->post(route('purchases.decide', $line->id), ['undo' => 1])->assertSessionHasNoErrors();
+        $this->decide($line, '0')->assertSessionHasNoErrors();
+        $this->assertSame('0.0000', $line->fresh()->stock_quantity);
+    }
+
+    /** The form or the line that the refusal belongs to is not on the page any more. */
+    public function test_refusal_is_shown_even_when_its_form_is_gone(): void
+    {
+        [$first, $second] = [$this->ask($this->line('14', '500'), '100'), $this->decided($this->line('15', '500'), '20')];
+        $this->switchTo('foreman')->post(route('requests.cancel', $first->request_id), ['reason' => 'Lazım deyil'])->assertSessionHasNoErrors();
+        $this->switchTo('buyer')->from(route('purchases'))->followingRedirects()->post(route('purchases.decide', $first->id), ['stock' => '0'])->assertSee('B01-014: bu sətir artıq bağlanıb.');
+
+        // One line of the order form is closed, then the other one too, and the form itself disappears.
+        $third = $this->decided($this->line('16', '500'), '10');
+        [$page, $store] = [route('orders.create', $this->project->id), route('orders.store', $this->project->id)];
+        $form = $this->orderForm([[$second, '20', '2'], [$third, '10', '1']]);
+        foreach ([$second, $third] as $line) {
+            $this->switchTo('foreman')->post(route('requests.cancel', $line->request_id), ['reason' => 'Lazım deyil'])->assertSessionHasNoErrors();
+            $this->switchTo('buyer')->from($page)->followingRedirects()->post($store, $form)->assertSee('Seçdiyiniz materiallardan biri artıq bağlanıb');
+        }
+
+        $order = $this->ordered($this->line('17', '100'), '100');
+        $this->receive($order, '100');
+        $this->switchTo('buyer')->from(route('orders.show', $order->id))->followingRedirects()->post(route('orders.cancel', $order->id), ['reason' => 'x'])->assertSee('Bu sifariş artıq bağlanıb.');
+        $request = $order->lines->sole()->requestLine->request_id;
+        $this->switchTo('foreman')->from(route('requests.show', $request))->followingRedirects()->post(route('requests.cancel', $request), ['reason' => 'x'])->assertSee('Bunu artıq ləğv etmək olmur');
+    }
+
+    public function test_request_sent_or_cancelled_in_another_window(): void
+    {
+        $item = $this->line('14', '100');
+        $line = $this->ask($item, '10');
+        $page = route('requests.line', [$line->request_id, 'movqe' => $item->ref()]);
+        $this->from($page)->followingRedirects()->post(route('requests.line', $line->request_id), $this->requestForm($item, '5'))->assertSee('Bu sifariş artıq göndərilib. Yeni sifariş yaradın.');
+        $this->post(route('requests.cancel', $line->request_id), ['reason' => 'Lazım deyil'])->assertSessionHasNoErrors();
+        $this->post(route('requests.send', $line->request_id))->assertSessionHas('warning', 'Bu sifariş artıq ləğv edilib.')->assertSessionMissing('success');
+        $this->assertSame(1, $line->request->lines()->count());
+    }
+
+    /** Going back is the only way to correct the waybill, so what was typed last counts. */
+    public function test_waybill_corrected_after_going_back(): void
+    {
+        $other = Supplier::create(['name' => 'Beton MMC']);
+        $url = route('receipts.create', $this->project->id);
+        $form = ['source' => 'company', 'supplier_id' => $this->supplier->id, 'received_on' => today()->format('Y-m-d'), 'waybill_number' => 'Q-1', 'form_key' => $this->key()];
+        $this->switchTo('storekeeper')->post($url, $form)->assertSessionHasNoErrors();
+        $fixed = [...$form, 'supplier_id' => $other->id, 'waybill_number' => 'Q-2', 'received_on' => today()->subDay()->format('Y-m-d')];
+        foreach (range(1, 2) as $press) {
+            $this->post($url, [...$fixed, 'photo' => $this->picture()])->assertSessionHasNoErrors()->assertSessionMissing('warning');
+        }
+        $receipt = Receipt::sole();
+        $this->assertSame([$other->id, 'Q-2', $fixed['received_on'], 1], [$receipt->supplier_id, $receipt->waybill_number, $receipt->received_on->format('Y-m-d'), $receipt->attachments()->count()]);
+
+        // A posted receipt stays as it is, and the page says so.
+        $this->post(route('receipts.line', $receipt->id), ['movqe' => $this->line('14', '100')->ref(), 'quantity' => '10', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->postReceipt($receipt, ['10'])->assertSessionHasNoErrors();
+        $this->post($url, $form)->assertSessionHas('warning', Receipt::FIXED);
+        $this->assertSame([$other->id, 'Q-2'], [$receipt->fresh()->supplier_id, $receipt->fresh()->waybill_number]);
+    }
+
+    public function test_receipt_sent_again_with_other_quantities_is_not_called_saved(): void
+    {
+        $item = $this->line('14', '100');
+        $receipt = $this->startReceipt(null);
+        $form = ['movqe' => $item->ref(), 'quantity' => '10', 'form_key' => $this->key()];
+        $this->post(route('receipts.line', $receipt->id), $form)->assertSessionHas('success');
+        $this->post(route('receipts.line', $receipt->id), [...$form, 'quantity' => '20'])->assertSessionHas('warning')->assertSessionMissing('success');
+        $this->assertSame('10.0000', $receipt->lines()->sole()->quantity);
+        $this->postReceipt($receipt, ['60'])->assertSessionHas('success');
+        $this->postReceipt($receipt, ['50'])->assertSessionHas('warning')->assertSessionMissing('success');
+        $this->assertNumbers(['60'], [$this->stock($item)->onHand()]);
+        $this->from(route('receipts.line', [$receipt->id, 'movqe' => $item->ref()]))->followingRedirects()->post(route('receipts.line', $receipt->id), [...$form, 'form_key' => $this->key()])->assertSee(Receipt::FIXED);
+    }
+
+    public function test_receipt_for_an_order_closed_meanwhile(): void
+    {
+        $order = $this->ordered($this->line('14', '100'), '100');
+        $draft = $this->buy([[$this->decided($this->line('15', '100'), '10'), '10', '1']], ['action' => 'draft']);
+        $form = ['source' => 'company', 'order_id' => $order->id, 'received_on' => today()->format('Y-m-d'), 'form_key' => $this->key()];
+        $this->post(route('orders.cancel', $order->id), ['reason' => 'Gecikir'])->assertSessionHasNoErrors();
+        $this->switchTo('storekeeper')->followingRedirects()->post(route('receipts.create', $this->project->id), $form)->assertOk()->assertSee('Sifariş № 1 artıq bağlanıb.')->assertSee('Sifarişsiz material');
+        // A draft of the buyer does not exist for the store.
+        $this->post(route('receipts.create', $this->project->id), [...$form, 'order_id' => $draft->id])->assertNotFound();
+        $this->assertSame(0, Receipt::count());
+    }
+
+    /** The order is read again after the wait, both ways round. */
+    public function test_receipt_is_cancelled_while_something_happens_to_its_order(): void
+    {
+        $order = $this->ordered($this->line('14', '100'), '100');
+        $receipt = $this->receive($order, '60');
+        $this->meanwhile(fn () => app(Purchasing::class)->cancelOrder(PurchaseOrder::find($order->id), 'Gecikir'));
+        $this->post(route('receipts.cancel', $receipt->id), ['reason' => 'Səhv qaimə'])->assertSessionHasNoErrors();
+        $this->assertSame('cancelled', $order->fresh()->status);
+
+        $item = $this->line('15', '100');
+        $order = $this->ordered($item, '100');
+        [$first, $second] = [$this->receive($order, '60'), $this->startReceipt($order)];
+        $this->meanwhile(fn () => app(Warehouse::class)->post(Receipt::find($second->id), $this->people['storekeeper'], [], false));
+        $this->post(route('receipts.cancel', $first->id), ['reason' => 'Səhv qaimə'])->assertSessionHasNoErrors();
+        $this->assertNumbers(['40', '60'], [$this->need($item)->onHand, $this->need($item)->onWay]);
+        $this->assertSame('partial', $order->fresh()->status);
+    }
+
+    public function test_second_press_makes_no_second_supplier(): void
+    {
+        $this->assertSame(1, preg_match('/name="form_key" value="([^"]+)"/', $this->switchTo('buyer')->get(route('suppliers.create'))->getContent(), $key));
+        $form = ['name' => 'Beton MMC', 'form_key' => $key[1]];
+        $this->post(route('suppliers.store'), $form)->assertSessionHas('success');
+        $made = Supplier::where('name', 'Beton MMC')->sole();
+        $this->post(route('suppliers.store'), [...$form, 'phone' => '050'])->assertRedirect(route('suppliers.show', $made->id))->assertSessionHas('warning');
+        $this->assertSame([2, null], [Supplier::count(), $made->fresh()->phone]);
+        $this->post(route('suppliers.store'), ['name' => 'Beton MMC'])->assertSessionHasErrors('form_key');
+    }
+
+    public function test_second_press_on_delete_is_not_a_missing_page(): void
+    {
+        $item = $this->line('14', '100');
+        $line = $this->ask($item, '10', send: false);
+        $receipt = $this->startReceipt(null);
+        $this->post(route('receipts.line', $receipt->id), ['movqe' => $item->ref(), 'quantity' => '10', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $extra = $receipt->lines()->sole()->id;
+        foreach (range(1, 2) as $press) {
+            $this->switchTo('foreman')->delete(route('requests.remove', [$line->request_id, $line->id]))->assertRedirect(route('requests.show', $line->request_id))->assertSessionHas('success');
+            $this->switchTo('storekeeper')->post(route('receipts.save', $receipt->id), ['action' => "remove-{$extra}"])->assertRedirect(route('receipts.show', $receipt->id));
+        }
+        foreach (range(1, 2) as $press) {
+            $this->delete(route('receipts.drop', [$this->project->id, $receipt->id]))->assertRedirect(route('stock', $this->project->id))->assertSessionHas('success');
+        }
+        $this->assertSame([0, 0], [Receipt::count(), $line->request->lines()->count()]);
+    }
+
+    public function test_same_file_is_not_kept_twice(): void
+    {
+        $receipt = $this->startReceipt(null);
+        $content = $this->picture()->getContent();
+        foreach (['qaimə.jpg', 'qaimə.jpg', 'arxa.jpg'] as $name) {
+            $this->post(route('receipts.attach', $receipt->id), ['photo' => $this->upload($name, $content)])->assertSessionHasNoErrors();
+        }
+        $this->assertSame(['qaimə.jpg', 'arxa.jpg'], $receipt->attachments()->pluck('original_name')->all());
+        $this->assertSame(2, LogEntry::where('text', 'like', '%fayl əlavə edildi')->count());
+    }
+
+    /** What did not arrive or was cancelled is not checked by the estimator. */
+    public function test_material_outside_the_estimate_leaves_nothing_behind(): void
+    {
+        $item = $this->line('14', '100');
+        $new = ['esas' => 'yox', 'name' => 'Bolt', 'unit' => 'ədəd', 'site_id' => $item->site_id, 'extra_reason' => 'x', 'quantity' => '5', 'needed_on' => today()->format('Y-m-d')];
+        $receipt = $this->startReceipt(null);
+        $url = route('receipts.line', $receipt->id);
+        $this->post($url, ['movqe' => $item->ref(), 'quantity' => '10', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->post($url, [...$new, 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->postReceipt($receipt, ['10', ''])->assertSessionHasNoErrors();
+        $this->assertSame(0, ExtraMaterial::count());
+
+        $waits = fn (): bool => str_contains($this->switchTo('estimator')->get(route('stock', $this->project->id))->assertOk()->getContent(), 'Yoxlama gözləyən materiallar');
+        $this->switchTo('foreman')->post(route('requests.create', $this->project->id), [...$new, 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $request = MaterialRequest::sole();
+        $this->post(route('requests.send', $request->id))->assertSessionHasNoErrors();
+        $this->assertTrue($waits());
+        $this->switchTo('foreman')->post(route('requests.cancel', $request->id), ['reason' => 'Səhv yazmışam'])->assertSessionHasNoErrors();
+        $this->assertFalse($waits());
+
+        $receipt = $this->startReceipt(null);
+        $this->post(route('receipts.line', $receipt->id), [...$new, 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->postReceipt($receipt, ['5'])->assertSessionHasNoErrors();
+        $this->assertTrue($waits());
+        $this->switchTo('storekeeper')->post(route('receipts.cancel', $receipt->id), ['reason' => 'Səhv qaimə'])->assertSessionHasNoErrors();
+        $this->assertFalse($waits());
+    }
+
+    /** A date box in the browser turns a year typed as "26" into 0026, and a posted movement cannot be corrected. */
+    public function test_year_typed_with_two_digits_is_refused(): void
+    {
+        $item = $this->line('14', '100');
+        $this->bring($item, '40');
+        $text = 'Tarixi yoxlayın: ili dörd rəqəmlə yazın.';
+        $this->move($item, 'ver', '10', ['happened_on' => '0026-12-20'])->assertSessionHasErrors(['happened_on' => $text]);
+        $this->post(route('receipts.create', $this->project->id), ['source' => 'customer', 'received_on' => '0026-12-20', 'form_key' => $this->key()])->assertSessionHasErrors(['received_on' => $text]);
+        $line = $this->decided($item, '10');
+        $this->post(route('orders.store', $this->project->id), $this->orderForm([[$line, '10', '1']], ['expected_on' => '0026-12-20']))->assertSessionHasErrors(['expected_on' => $text]);
+        $this->assertSame([1, 1, 0], [StockMovement::count(), Receipt::count(), PurchaseOrder::count()]);
+    }
+}

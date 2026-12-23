@@ -1,0 +1,341 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Customer;
+use App\Models\Estimate;
+use App\Models\ImportDraft;
+use App\Models\Project;
+use App\Models\User;
+use App\Support\Role;
+use App\Support\Totals;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use Tests\TestCase;
+
+class FirstPartTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const PASSWORD = 'Korpu-tikinti-77';
+
+    private const GOOD = [
+        [14, 'B01', 'Dam işləri', 'Dam örtüyü', 'Profil 0,5 mm', 'İş və material', 'm²', 100, 22, 12, 5],
+        [15, 'B01', 'Dam işləri', 'Taxta', null, 'Material', 'm³', '8,5', 520, 430, 0],
+        [14, 'B02', 'Dam işləri', 'Dam örtüyü', null, 'İş və material', 'm²', 420, 22, 12, 5],
+        [1, 'UM', 'Beton işləri', 'Beton', 'M300', 'Material', 'm³', 1000, 105, 80, null],
+    ];
+
+    private User $director;
+
+    private Customer $customer;
+
+    private Project $project;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        Storage::fake('local');
+        $this->director = $this->person('rehber', [Role::Director]);
+        $this->customer = Customer::create(['name' => 'Sifarişçi MMC', 'sector' => 'private']);
+        $this->project = Project::create(['name' => 'Məktəb', 'customer_id' => $this->customer->id]);
+        $this->actingAs($this->director);
+    }
+
+    private function switchTo(User $user): void
+    {
+        $this->flushSession();
+        $this->actingAs($user);
+    }
+
+    private function person(string $name, array $roles, bool $costs = false, bool $member = false): User
+    {
+        $user = new User(['full_name' => ucfirst($name), 'username' => $name]);
+        $user->password = self::PASSWORD;
+        $user->can_view_costs = $costs;
+        $user->save();
+        $user->setRoles(array_column($roles, 'value'));
+        if ($member) {
+            $this->project->members()->attach($user);
+        }
+
+        return $user;
+    }
+
+    private function workbook(array $rows, string $number = 'S-1'): UploadedFile
+    {
+        $book = IOFactory::load(resource_path('templates/Smeta_sablonu.xlsx'));
+        $info = $book->getSheetByName('Layihə');
+        $info->setCellValue('B6', $number)->setCellValue('B7', 46378)->setCellValue('B8', 'ƏDV-siz');
+        $info->fromArray([['B01', 'Bina 1'], ['B02', 'Bina 2']], null, 'A14');
+        $book->getSheetByName('Smeta')->fromArray($rows, null, 'A2', true);
+        $path = tempnam(sys_get_temp_dir(), 'smeta');
+        $writer = IOFactory::createWriter($book, 'Xlsx');
+        $writer->setPreCalculateFormulas(false);
+        $writer->save($path);
+
+        return new UploadedFile($path, 'smeta.xlsx', null, null, true);
+    }
+
+    private function upload(UploadedFile $file, ?Project $project = null)
+    {
+        return $this->post(route('estimates.upload', ($project ?? $this->project)->id), ['file' => $file]);
+    }
+
+    private function import(array $rows = self::GOOD, string $number = 'S-1', ?Project $project = null): Estimate
+    {
+        $this->upload($this->workbook($rows, $number), $project)->assertSessionHasNoErrors();
+        $draft = ImportDraft::sole();
+        $this->assertSame([], $draft->data['errors']);
+        $this->assertSame(['number' => $number, 'dated_on' => '2026-12-22', 'vat' => 'ƏDV-siz'], $draft->data['info']);
+        $this->get(route('estimates.preview', $draft->id))->assertOk()->assertSee('Səhv tapılmadı');
+        $this->post(route('estimates.store', $draft->id), $draft->data['info'])->assertSessionHasNoErrors();
+
+        return Estimate::where('project_id', ($project ?? $this->project)->id)->where('number', $number)->sole();
+    }
+
+    public function test_example_from_the_specification(): void
+    {
+        // 100 m², purchase 12, labour 5, sale 22: cost 1 700, sale 2 200, profit 500.
+        $line = $this->import([self::GOOD[0]])->lines->sole();
+        $this->assertSame(['17.0000', '1700.00', '2200.00', '500.00'], array_map(strval(...), [$line->unitCost(), $line->costTotal(), $line->saleTotal(), $line->profit()]));
+    }
+
+    public function test_same_number_in_different_buildings_stays_apart(): void
+    {
+        $lines = $this->import()->lines()->with('site')->get();
+        $this->assertSame(['B01-014', 'B01-015', 'B02-014', 'UM-001'], $lines->map->code()->all());
+        $this->assertSame(['100.0000', '8.5000', '420.0000', '1000.0000'], $lines->pluck('quantity')->all());
+        $this->assertSame(['B01', 'B02', 'UM'], $this->project->sites()->pluck('code')->all());
+        $this->assertDatabaseCount('import_drafts', 0);
+        $this->assertCount(1, Storage::allFiles());
+    }
+
+    public function test_unknown_price_is_not_zero(): void
+    {
+        $total = new Totals($this->import()->lines);
+        $this->assertSame([1, '12495.00', '3365.00', '120860.00'], [$total->incomplete, (string) $total->cost, (string) $total->profit, (string) $total->sale]);
+    }
+
+    public function test_estimates_and_projects_do_not_mix(): void
+    {
+        $first = $this->import(number: 'S-1');
+        $second = $this->import(array_slice(self::GOOD, 0, 2), 'S-2');
+        $other = Project::create(['name' => 'Bağça', 'customer_id' => $this->customer->id]);
+        $third = $this->import([self::GOOD[0]], 'S-1', $other);
+        $this->assertSame([4, 2, 1], [$first->lines()->count(), $second->lines()->count(), $third->lines()->count()]);
+        $this->assertNotContains($third->lines()->first()->site_id, $this->project->sites()->pluck('id'));
+    }
+
+    public function test_errors_block_saving(): void
+    {
+        $this->upload($this->workbook([
+            [1, 'B01', 'x', 'a', null, 'İş', 'm', '10 m', 5],
+            [1, 'B01', 'x', 'b', null, 'İş', 'm', 1, 5],
+            [2, 'B09', 'x', 'c', null, 'İş', 'm', 1, 5],
+            [3, 'B01', 'x', null, null, 'İş', 'm', 1, 5],
+            [4, 'B01', 'x', 'd', null, 'Başqa', 'm', -1, 5],
+        ]));
+        $draft = ImportDraft::sole();
+        $text = implode(' | ', array_map(fn ($error) => $error['row'].':'.$error['text'], $draft->data['errors']));
+        foreach (['2:Miqdar rəqəm deyil', '3:Sıra № 1 bu binada təkrarlanır (2-ci sətir)', '4:Bina kodu siyahıda yoxdur', '5:Boşdur: Ad', '6:Miqdar mənfi', '6:Növ yanlışdır'] as $part) {
+            $this->assertStringContainsString($part, $text);
+        }
+        $this->get(route('estimates.preview', $draft->id))->assertSee('6 səhv tapıldı');
+        $this->post(route('estimates.store', $draft->id), ['number' => 'X', 'vat' => 'ƏDV-siz']);
+        $this->assertDatabaseCount('estimates', 0);
+    }
+
+    public function test_wrong_files_are_refused(): void
+    {
+        $this->upload(UploadedFile::fake()->createWithContent('smeta.pdf', '%PDF'))->assertSessionHasErrors('file');
+        $this->upload(UploadedFile::fake()->createWithContent('smeta.xlsx', 'not a workbook'))->assertSessionHasErrors('file');
+        $this->upload($this->workbook([]))->assertSessionHasErrors('file');
+        $this->assertDatabaseCount('import_drafts', 0);
+    }
+
+    public function test_estimate_number_cannot_repeat(): void
+    {
+        $this->import();
+        $this->upload($this->workbook(self::GOOD));
+        $this->post(route('estimates.store', ImportDraft::sole()->id), ['number' => 'S-1', 'vat' => 'ƏDV-siz'])->assertSessionHasErrors('number');
+        $this->assertDatabaseCount('estimates', 1);
+    }
+
+    public function test_search_ignores_azerbaijani_letters(): void
+    {
+        $url = route('estimates.show', $this->import()->id);
+        $this->assertCount(2, $this->get("{$url}?q=dam+ortuyu")->viewData('lines'));
+        $this->assertCount(1, $this->get($url.'?'.http_build_query(['q' => 'DAM ÖRTÜYÜ', 'site' => 'B02']))->viewData('lines'));
+    }
+
+    public function test_large_estimate(): void
+    {
+        $rows = array_map(fn ($n) => [$n, 'B01', 'x', "Material {$n}", null, 'Material', 'm', 1, 2, 1, 0], range(1, 5000));
+        $estimate = $this->import($rows);
+        $this->assertSame(5000, $estimate->lines()->count());
+        DB::enableQueryLog();
+        $this->get(route('estimates.show', $estimate->id))->assertOk();
+        $this->assertLessThan(10, count(DB::getQueryLog()));
+    }
+
+    public function test_prices_follow_the_role(): void
+    {
+        $estimate = $this->import();
+        $cases = [
+            [$this->person('prorab', [Role::Foreman], member: true), false, false],
+            [$this->person('menecer', [Role::Manager], member: true), true, false],
+            [$this->person('smeta', [Role::Estimator], costs: true, member: true), true, true],
+        ];
+        foreach ($cases as [$user, $sale, $cost]) {
+            $this->switchTo($user);
+            foreach ([route('estimates.show', $estimate->id), route('projects.show', $this->project->id)] as $url) {
+                $html = $this->get($url)->assertOk()->getContent();
+                $this->assertSame($sale, str_contains($html, 'Satış'), "{$user->username} {$url}");
+                $this->assertSame($cost, str_contains(mb_strtolower($html), 'mənfəət'), "{$user->username} {$url}");
+            }
+            $this->get(route('estimates.file', $estimate->id))->assertStatus($cost ? 200 : 403);
+            $this->assertSame($cost, str_contains($this->get('/')->getContent(), 'mənfəəti'));
+        }
+    }
+
+    public function test_other_projects_are_hidden(): void
+    {
+        $estimate = $this->import();
+        $this->switchTo($this->person('kenar', [Role::Estimator], costs: true));
+        foreach ([['projects.show', $this->project->id], ['estimates.show', $estimate->id], ['estimates.file', $estimate->id], ['estimates.create', $this->project->id]] as [$name, $id]) {
+            $this->get(route($name, $id))->assertNotFound();
+        }
+        $this->get('/')->assertDontSee('Məktəb');
+    }
+
+    public function test_someone_elses_draft_is_hidden(): void
+    {
+        $this->upload($this->workbook(self::GOOD));
+        $this->switchTo($this->person('smeta', [Role::Estimator], costs: true, member: true));
+        $this->get(route('estimates.preview', ImportDraft::sole()->id))->assertNotFound();
+    }
+
+    public function test_customer_and_admin_do_not_see_the_estimate(): void
+    {
+        $estimate = $this->import();
+        foreach ([$this->person('sifarisci', [Role::Customer], costs: true, member: true), $this->person('admin', [Role::Admin], member: true)] as $user) {
+            $this->switchTo($user);
+            $this->get(route('estimates.show', $estimate->id))->assertForbidden();
+            $this->get(route('projects.show', $this->project->id))->assertOk()->assertDontSee('Smetalar');
+        }
+    }
+
+    public function test_admin_cannot_raise_own_rights(): void
+    {
+        $admin = $this->person('admin', [Role::Admin]);
+        $this->switchTo($admin);
+        $data = ['full_name' => 'A', 'username' => 'admin', 'is_active' => 1, 'can_view_costs' => 1];
+        $this->put(route('users.update', $admin), [...$data, 'roles' => ['admin', 'director']])->assertSessionHasErrors('roles.1');
+        $this->put(route('users.update', $admin), [...$data, 'roles' => ['admin']])->assertSessionHasNoErrors();
+        $admin = User::find($admin->id);
+        $this->assertFalse($admin->can_view_costs || $admin->isDirector());
+        $this->get(route('users.edit', $this->director))->assertForbidden();
+        $this->put(route('users.update', $this->director), $data)->assertForbidden();
+        $this->post(route('users.reset', $this->director))->assertForbidden();
+        $this->post(route('users.reset', $this->person('smeta', [Role::Estimator], costs: true)))->assertForbidden();
+    }
+
+    public function test_foreman_cannot_open_management(): void
+    {
+        $this->switchTo($this->person('prorab', [Role::Foreman], member: true));
+        foreach ([route('users'), route('users.create'), route('customers'), route('projects.create'), route('journal'), route('sites.create', $this->project->id), route('estimates.create', $this->project->id)] as $url) {
+            $this->get($url)->assertForbidden();
+        }
+    }
+
+    public function test_everything_needs_a_login(): void
+    {
+        auth()->logout();
+        foreach (['home', 'users', 'customers', 'journal', 'estimates.template'] as $name) {
+            $this->get(route($name))->assertRedirect(route('login'));
+        }
+    }
+
+    public function test_new_user_must_change_the_issued_password(): void
+    {
+        $code = $this->post(route('users.store'), ['full_name' => 'Elvin', 'username' => 'Elvin', 'roles' => ['foreman'], 'projects' => [$this->project->id]])->viewData('code');
+        auth()->logout();
+        $this->post(route('login'), ['username' => 'ELVIN', 'password' => $code])->assertRedirect(route('home'));
+        $this->get(route('home'))->assertRedirect(route('password'));
+        $this->post(route('password.save'), ['current_password' => $code, 'password' => self::PASSWORD, 'password_confirmation' => self::PASSWORD])->assertRedirect(route('home'));
+        $this->get(route('home'))->assertOk()->assertSee('Məktəb');
+    }
+
+    public function test_five_wrong_passwords_lock_the_login(): void
+    {
+        auth()->logout();
+        foreach (range(1, 5) as $_) {
+            $this->post(route('login'), ['username' => 'rehber', 'password' => 'x']);
+        }
+        $this->post(route('login'), ['username' => 'Rehber', 'password' => self::PASSWORD]);
+        $this->assertGuest();
+        $this->travel(16)->minutes();
+        $this->post(route('login'), ['username' => 'rehber', 'password' => self::PASSWORD]);
+        $this->assertAuthenticated();
+    }
+
+    public function test_switched_off_user_loses_access_at_once(): void
+    {
+        $user = $this->person('getdi', [Role::Foreman]);
+        $this->put(route('users.update', $user), ['full_name' => 'G', 'username' => 'getdi', 'roles' => ['foreman']])->assertSessionHasNoErrors();
+        $this->switchTo(User::find($user->id));
+        $this->get('/')->assertRedirect(route('login'));
+        $this->assertGuest();
+        $this->post(route('login'), ['username' => 'getdi', 'password' => self::PASSWORD]);
+        $this->assertGuest();
+    }
+
+    public function test_last_director_cannot_be_removed(): void
+    {
+        $this->put(route('users.update', $this->director), ['full_name' => 'R', 'username' => 'rehber', 'is_active' => 1, 'roles' => ['foreman']])->assertSessionHasErrors('roles');
+        $this->assertTrue(User::find($this->director->id)->isDirector());
+    }
+
+    public function test_setup_works_once(): void
+    {
+        auth()->logout();
+        $this->get(route('setup'))->assertNotFound();
+        DB::table('log_entries')->delete();
+        DB::table('users')->delete();
+        $this->get(route('login'))->assertRedirect(route('setup'));
+        $this->post(route('setup'), ['full_name' => 'Yeni', 'username' => 'yeni', 'password' => self::PASSWORD])->assertRedirect(route('home'));
+        $this->assertTrue(User::sole()->isDirector());
+    }
+
+    public function test_project_code_is_assigned_once(): void
+    {
+        $this->put(route('projects.update', $this->project->id), ['name' => 'Yeni ad', 'code' => 'X', 'customer_id' => $this->customer->id, 'status' => 'active'])->assertSessionHasNoErrors();
+        $this->assertSame(['L-001', 'Yeni ad'], [$this->project->fresh()->code, $this->project->fresh()->name]);
+        $this->post(route('projects.store'), ['name' => 'B', 'customer_id' => $this->customer->id, 'status' => 'preparing', 'starts_on' => '2027-02-01', 'ends_on' => '2027-01-01'])->assertSessionHasErrors('ends_on');
+        $this->post(route('projects.store'), ['name' => 'B', 'customer_id' => $this->customer->id, 'status' => 'preparing'])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('projects', ['name' => 'B', 'code' => 'L-002']);
+    }
+
+    public function test_numbers_are_readable(): void
+    {
+        $this->assertSame(["1\u{00A0}234\u{00A0}567,50", "-1\u{00A0}000,00", '0,00', ''], [azn('1234567.5'), azn('-1000'), azn('0'), azn(null)]);
+        $this->assertSame(["1\u{00A0}000", '8,5', '0', '0,0001'], [qty('1000.0000'), qty('8.5000'), qty('0.0000'), qty('0.0001')]);
+        $html = $this->get(route('estimates.show', $this->import()->id))->getContent();
+        $this->assertTrue(mb_check_encoding($html, 'UTF-8'));
+        $this->assertStringContainsString("120\u{00A0}860,00 AZN", $html);
+    }
+
+    public function test_every_form_opens(): void
+    {
+        foreach ([route('users'), route('users.create'), route('users.edit', $this->director), route('customers'), route('customers.create'), route('customers.edit', $this->customer), route('projects.create'), route('projects.edit', $this->project->id), route('sites.create', $this->project->id), route('estimates.create', $this->project->id), route('password'), route('journal')] as $url) {
+            $this->get($url)->assertOk();
+        }
+        $this->post(route('sites.store', $this->project->id), ['code' => 'b03', 'name' => 'Bina 3'])->assertSessionHasNoErrors();
+        $this->post(route('sites.store', $this->project->id), ['code' => 'B03', 'name' => 'Bina 3'])->assertSessionHasErrors('code');
+        $this->post(route('customers.store'), ['name' => 'Yeni', 'sector' => 'state'])->assertRedirect(route('customers'));
+    }
+}
