@@ -63,7 +63,7 @@ class ExtraMaterial extends Model
     /** Called when a draft line goes away: the material it introduced must not stay behind. */
     public function dropIfUnused(): void
     {
-        foreach ([MaterialRequestLine::class, ReceiptLine::class, StockMovement::class] as $model) {
+        foreach ([MaterialRequestLine::class, ReceiptLine::class, StockMovement::class, ReportMaterial::class] as $model) {
             if ($model::where('extra_material_id', $this->id)->exists()) {
                 return;
             }

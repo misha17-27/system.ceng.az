@@ -33,6 +33,14 @@ class Attachment extends Model
         return $this->morphTo();
     }
 
+    /** A photo that has already been made small, see App\Support\Photo. */
+    public static function keepPhoto(string $content, string $name, DailyReport $owner, User $user): void
+    {
+        $path = 'attachments/'.now()->format('Y-m').'/'.Str::random(40).'.jpg';
+        Storage::disk('local')->put($path, $content);
+        $owner->attachments()->create(['path' => $path, 'original_name' => $name, 'mime' => 'image/jpeg', 'size' => strlen($content), 'user_id' => $user->id]);
+    }
+
     /** @return bool false if there is nothing to keep, or the same file is here already: the button was pressed twice */
     public static function keep(?UploadedFile $file, Receipt|MaterialRequestLine $owner, User $user): bool
     {

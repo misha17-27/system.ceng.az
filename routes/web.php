@@ -7,6 +7,7 @@ use App\Http\Controllers\EstimateController;
 use App\Http\Controllers\ProjectController;
 use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\ReceiptController;
+use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RequestController;
 use App\Http\Controllers\StockController;
 use App\Http\Controllers\SupplierController;
@@ -16,6 +17,8 @@ use Illuminate\Support\Facades\Route;
 
 Route::pattern('id', '[0-9]{1,15}');
 Route::pattern('line', '[0-9]{1,15}');
+Route::pattern('receipt', '[0-9]{1,15}');
+Route::pattern('report', '[0-9]{1,15}');
 Route::pattern('item', Items::REF);
 
 Route::middleware('guest')->group(function () {
@@ -117,6 +120,29 @@ Route::middleware('auth')->group(function () {
         Route::delete('layihe/{id}/qebul/{receipt}', [ReceiptController::class, 'destroy'])->name('receipts.drop');
         Route::post('qebul/{id}/fayl', [ReceiptController::class, 'attach'])->name('receipts.attach');
         Route::post('qebul/{id}/legv', [ReceiptController::class, 'cancel'])->name('receipts.cancel');
+    });
+    Route::middleware('can:see-reports')->group(function () {
+        Route::get('layihe/{id}/hesabatlar', [ReportController::class, 'index'])->name('reports');
+        Route::get('hesabat/{id}', [ReportController::class, 'show'])->name('reports.show');
+    });
+    Route::middleware('can:write-reports')->group(function () {
+        Route::get('layihe/{id}/hesabat/yeni', [ReportController::class, 'create'])->name('reports.create');
+        Route::post('layihe/{id}/hesabat/yeni', [ReportController::class, 'store']);
+        Route::get('hesabat/{id}/duzelis', [ReportController::class, 'edit'])->name('reports.edit');
+        Route::put('hesabat/{id}/duzelis', [ReportController::class, 'update']);
+        Route::get('hesabat/{id}/is', [ReportController::class, 'pickWork'])->name('reports.work');
+        Route::post('hesabat/{id}/is', [ReportController::class, 'saveWork']);
+        Route::get('hesabat/{id}/material', [ReportController::class, 'pickMaterial'])->name('reports.material');
+        Route::post('hesabat/{id}/material', [ReportController::class, 'saveMaterial']);
+        Route::post('hesabat/{id}/foto', [ReportController::class, 'photos'])->name('reports.photos');
+        Route::delete('hesabat/{id}/{part}/{line}', [ReportController::class, 'remove'])->whereIn('part', ['is', 'material', 'foto'])->name('reports.remove');
+        Route::delete('layihe/{id}/hesabat/{report}', [ReportController::class, 'destroy'])->name('reports.drop');
+        Route::post('hesabat/{id}/gonder', [ReportController::class, 'send'])->name('reports.send');
+        Route::post('hesabat/{id}/yeni', [ReportController::class, 'correct'])->name('reports.correct');
+    });
+    Route::middleware('can:approve-reports')->group(function () {
+        Route::post('hesabat/{id}/tesdiq', [ReportController::class, 'approve'])->name('reports.approve');
+        Route::post('hesabat/{id}/geri', [ReportController::class, 'sendBack'])->name('reports.back');
     });
     Route::post('elave-material/{id}/tesdiq', [StockController::class, 'approve'])->middleware('can:approve-extras')->name('extras.approve');
     Route::get('fayl/{id}', [AttachmentController::class, 'show'])->name('files.show');

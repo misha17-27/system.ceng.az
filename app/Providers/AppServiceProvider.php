@@ -2,6 +2,7 @@
 
 namespace App\Providers;
 
+use App\Models\DailyReport;
 use App\Models\MaterialRequestLine;
 use App\Models\Receipt;
 use App\Models\User;
@@ -31,9 +32,12 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('see-stock', fn (User $user) => $user->seesStock());
         Gate::define('keep-stock', fn (User $user) => $user->keepsStock());
         Gate::define('approve-extras', fn (User $user) => $user->approvesExtras());
+        Gate::define('see-reports', fn (User $user) => $user->seesReports());
+        Gate::define('write-reports', fn (User $user) => $user->writesReports());
+        Gate::define('approve-reports', fn (User $user) => $user->approvesReports());
         Gate::define('direct', fn (User $user) => $user->isDirector());
 
-        Relation::morphMap(['receipt' => Receipt::class, 'request_line' => MaterialRequestLine::class]);
+        Relation::morphMap(['receipt' => Receipt::class, 'request_line' => MaterialRequestLine::class, 'report' => DailyReport::class]);
         Password::defaults(fn () => Password::min(8)->letters()->numbers());
         Model::preventLazyLoading(! $this->app->isProduction());
         Model::preventSilentlyDiscardingAttributes(! $this->app->isProduction());

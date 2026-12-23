@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\DailyReport;
 use App\Models\ExtraMaterial;
 use App\Models\LogEntry;
 use App\Models\MaterialRequest;
@@ -10,6 +11,7 @@ use App\Models\Receipt;
 use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Support\Purchasing;
+use App\Support\Reporting;
 use App\Support\Warehouse;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\BuildsProject;
@@ -263,5 +265,83 @@ class OldPageTest extends TestCase
         $line = $this->decided($item, '10');
         $this->post(route('orders.store', $this->project->id), $this->orderForm([[$line, '10', '1']], ['expected_on' => '0026-12-20']))->assertSessionHasErrors(['expected_on' => $text]);
         $this->assertSame([1, 1, 0], [StockMovement::count(), Receipt::count(), PurchaseOrder::count()]);
+    }
+
+    public function test_going_back_puts_the_day_of_a_new_report_right(): void
+    {
+        $line = $this->line('14', '100');
+        $other = $this->project->sites()->create(['code' => 'B02', 'name' => 'Bina B02']);
+        $url = route('reports.create', $this->project->id);
+        $form = ['site_id' => $line->site_id, 'work_date' => today()->format('Y-m-d'), 'weather' => 'clear', 'workers' => '12', 'form_key' => $this->key()];
+        $this->switchTo('foreman')->post($url, $form)->assertSessionHasNoErrors();
+        $right = [...$form, 'site_id' => $other->id, 'work_date' => today()->subDay()->format('Y-m-d'), 'weather' => 'rain'];
+        $this->post($url, $right)->assertSessionHasNoErrors()->assertSessionMissing('warning');
+        $report = DailyReport::sole();
+        $this->assertSame([$other->id, $right['work_date'], 'rain'], [$report->site_id, $report->work_date->format('Y-m-d'), $report->weather]);
+        $this->post($url, $form)->assertSessionMissing('warning');
+
+        // With work already written the building stays, and the page says that nothing was saved.
+        $this->fill($report->refresh(), [[$line, '5']]);
+        $this->followingRedirects()->post($url, $right)->assertSee('artıq başlanıb, təkrar yazılmadı');
+        $this->assertSame([$line->site_id, 'clear', 1], [$report->fresh()->site_id, $report->fresh()->weather, DailyReport::count()]);
+
+        // A year typed as 0026 is a slip and not a date.
+        $this->post($url, [...$form, 'work_date' => '0026-12-01', 'form_key' => $this->key()])->assertSessionHasErrors('work_date');
+    }
+
+    public function test_second_press_on_removing_from_a_report_is_no_error(): void
+    {
+        $line = $this->line('14', '100');
+        $report = $this->report();
+        $this->fill($report, [[$line, '5'], [$this->line('15', '100'), '6']]);
+        $remove = route('reports.remove', [$report->id, 'is', $report->works()->first()->id]);
+        foreach ([1, 2] as $press) {
+            $this->delete($remove)->assertRedirect(route('reports.show', $report->id).'#isler')->assertSessionHas('success', 'Silindi.');
+        }
+        $this->assertSame(1, $report->works()->count());
+
+        // A draft of someone else stays, and its existence is not told.
+        $drop = route('reports.drop', [$this->project->id, $report->id]);
+        $this->switchTo('manager')->delete($drop)->assertNotFound();
+        $this->switchTo('foreman');
+        foreach ([1, 2] as $press) {
+            $this->delete($drop)->assertRedirect(route('reports', $this->project->id))->assertSessionHas('success', 'Qaralama silindi.');
+        }
+        $this->assertSame(0, DailyReport::count());
+        $draft = $this->report();
+        $this->meanwhile(fn () => DailyReport::whereKey($draft->id)->delete());
+        $this->delete(route('reports.drop', [$this->project->id, $draft->id]))->assertSessionHas('success');
+        $this->assertSame(0, DailyReport::count());
+    }
+
+    public function test_refusal_about_a_report_is_seen_although_its_form_is_gone(): void
+    {
+        $line = $this->line('14', '100');
+        $report = $this->reported([[$line, '30']]);
+        $page = route('reports.show', $report->id);
+        $this->approve($report, 'director')->assertSessionHasNoErrors();
+        $this->switchTo('manager')->from($page)->followingRedirects()->post(route('reports.back', $report->id), ['reason' => 'Həcm səhvdir'])->assertSee('Bu hesabat artıq təsdiqlənib və ya geri qaytarılıb.');
+        $this->assertSame('approved', $report->fresh()->status);
+
+        $this->switchTo('director')->post(route('reports.correct', $report->id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $new = $report->corrections()->sole();
+        $this->fill($new, [[$line, '20']]);
+        $this->post(route('reports.send', $new->id))->assertSessionHasNoErrors();
+        $this->switchTo('manager')->from($page)->followingRedirects()->post(route('reports.correct', $report->id), ['reason' => 'Səhv'])->assertSee('Bu hesabata düzəlişi artıq Director yazıb.');
+        $this->assertSame(1, $report->corrections()->count());
+    }
+
+    public function test_report_changed_while_it_was_being_approved(): void
+    {
+        $line = $this->line('14', '100');
+        $report = $this->reported([[$line, '30']]);
+        $version = $this->switchTo('manager')->versionOf(route('reports.show', $report->id));
+        $this->meanwhile(function () use ($report, $line) {
+            app(Reporting::class)->sendBack(DailyReport::find($report->id), 'Yoxlayın');
+            app(Reporting::class)->putWork(DailyReport::find($report->id), $line, '90');
+            app(Reporting::class)->send(DailyReport::find($report->id));
+        });
+        $this->post(route('reports.approve', $report->id), ['version' => $version])->assertSessionHasErrors('project');
+        $this->assertSame('sent', $report->fresh()->status);
     }
 }

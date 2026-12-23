@@ -3,12 +3,14 @@
 namespace App\Support;
 
 use App\Models\Attachment;
+use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Receipt;
 use App\Models\ReceiptLine;
+use App\Models\ReportMaterial;
 use App\Models\StockMovement;
 use App\Models\User;
 use Brick\Math\BigDecimal;
@@ -288,11 +290,51 @@ class Warehouse
                 $refuse("{$item->code()}: ".($movement->to_place === 'stock' ? 'anbarda' : 'sahədə').' cəmi '.qty($here)." {$item->unit} qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.");
             }
         }
+        $this->oppose($movement, $reason, $user);
+    }
+
+    private function oppose(StockMovement $movement, string $reason, User $user): void
+    {
         $back = new StockMovement([
-            ...$movement->only(['project_id', 'owner', 'kind', 'quantity', 'unit_price', 'receipt_line_id']),
+            ...$movement->only(['project_id', 'owner', 'kind', 'quantity', 'unit_price', 'receipt_line_id', 'report_material_id']),
             'from_place' => $movement->to_place, 'to_place' => $movement->from_place, 'reverses_id' => $movement->id,
-            'user_id' => $user->id, 'reason' => $reason, 'happened_on' => today(),
+            'user_id' => $user->id, 'reason' => mb_substr($reason, 0, 300), 'happened_on' => today(),
         ]);
-        $back->setItem($item)->save();
+        $back->setItem($movement->item())->save();
+    }
+
+    /** What an approved daily report says was used up leaves the site. Every shortage is named at once. */
+    public function spend(DailyReport $report, User $user): void
+    {
+        $lines = $report->materials()->with(ReportMaterial::ITEM)->get();
+        $stock = Supply::stock($report->project_id, $lines->map->ref()->all());
+        $problems = [];
+        foreach ($lines as $line) {
+            $here = ($stock[$line->ref()] ?? new ItemStock)->at('site', $line->owner);
+            if ($here->isLessThan($line->quantity)) {
+                $item = $line->item();
+                $problems[] = "{$item->code()} {$item->name}: sahədə cəmi ".qty($here)." {$item->unit} var, hesabatda ".qty($line->quantity).' yazılıb.';
+            }
+        }
+        if ($problems) {
+            throw ValidationException::withMessages(['materials' => $problems]);
+        }
+        foreach ($lines as $line) {
+            $movement = new StockMovement([
+                'project_id' => $report->project_id, 'owner' => $line->owner, 'kind' => 'use', 'from_place' => 'site', 'quantity' => $line->quantity,
+                'report_material_id' => $line->id, 'user_id' => $user->id, 'given_by' => $report->user->full_name, 'happened_on' => $report->work_date,
+            ]);
+            $movement->setItem($line->item())->save();
+        }
+    }
+
+    /** The correction of a report first gives back to the site what the report took. */
+    public function unspend(DailyReport $report, string $reason, User $user): void
+    {
+        $movements = StockMovement::with(StockMovement::ITEM)->whereIn('report_material_id', $report->materials()->reorder()->select('id'))
+            ->whereNull('reverses_id')->whereDoesntHave('reversal')->get();
+        foreach ($movements as $movement) {
+            $this->oppose($movement, $reason, $user);
+        }
     }
 }

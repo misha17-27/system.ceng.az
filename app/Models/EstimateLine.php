@@ -63,7 +63,13 @@ class EstimateLine extends Model
 
     public function saleTotal(): BigDecimal
     {
-        return $this->times(BigDecimal::of($this->sale_price));
+        return $this->saleOf(BigDecimal::of($this->quantity));
+    }
+
+    /** The same for a part of the line. */
+    public function saleOf(BigDecimal $quantity): BigDecimal
+    {
+        return $quantity->multipliedBy($this->sale_price)->toScale(2, RoundingMode::HalfUp);
     }
 
     public function costTotal(): ?BigDecimal

@@ -8,7 +8,13 @@
 @can('see-estimates')
 @can('see-sale')@include('partials.totals')@endcan
 @php($asks = auth()->user()->editsRequests() && ! $project->isClosed())
-@php($first = $asks && ($estimates->isNotEmpty() || auth()->user()->cannot('import-estimates')) ? 'request' : 'estimate')
+@php($writes = auth()->user()->writesReports() && ! $project->isClosed())
+@php($first = match (true) { $writes && ! auth()->user()->editsProjects() => 'report', $asks && ($estimates->isNotEmpty() || auth()->user()->cannot('import-estimates')) => 'request', default => 'estimate' })
+@php($percent = $progress->percent())
+<section><h2>İcra faizi</h2><div class="progress">@if ($percent === null)<p>{{ $total->count ? 'Faiz hesablanmır: smetaların satış dəyəri sıfırdır.' : 'Faiz hesablanmır: bu layihədə hələ smeta yoxdur.' }}</p>
+@else<b>{{ qty($percent) }}%</b><progress max="100" value="{{ $percent }}" aria-label="İcra faizi"></progress><p class="hint">@can('see-sale')Görülən iş: {{ azn($progress->done) }} AZN, smetalar üzrə: {{ azn($progress->plan) }} AZN. @endcan Təsdiqlənmiş gündəlik hesabatlara görə.</p>@endif</div></section>
+@can('see-reports')<section><div class="head"><h2>Gündəlik hesabat</h2>@if ($writes)<a class="btn {{ $first === 'report' ? '' : 'quiet' }}" href="{{ route('reports.create', $project->id) }}">Hesabat yaz</a>@endif</div>
+<a class="row" href="{{ route('reports', $project->id) }}"><strong>Gündəlik hesabatlar</strong><span class="hint">Hər gün görülən işlər, material və fotolar</span>@if ($waiting)<span class="tag preparing">{{ $waiting }} təsdiq gözləyir</span>@endif</a></section>@endcan
 <section><div class="head"><h2>Material və anbar</h2>@if ($asks)<a class="btn {{ $first === 'request' ? '' : 'quiet' }}" href="{{ route('requests.create', $project->id) }}">Material sifariş et</a>@endif</div>
 @can('see-requests')<a class="row" href="{{ route('requests', $project->id) }}"><strong>Material sifarişləri</strong><span class="hint">Sahədən gələn sifarişlər və onların vəziyyəti</span></a>@endcan
 @can('see-stock')<a class="row" href="{{ route('stock', $project->id) }}"><strong>Anbar</strong><span class="hint">Qalıq, qəbul və material hərəkəti</span></a>@endcan</section>

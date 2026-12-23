@@ -44,17 +44,21 @@ class TwoPeopleTest extends TestCase
         parent::tearDown();
     }
 
-    /** @param array<string> $positions what both hand out, round by round @return array<array<string>> answers by person */
-    private function handOutTogether(string $quantity, array $positions): array
+    /**
+     * @param  array<string>  $first  what the first person does, round by round
+     * @param  ?array<string>  $second  the same when not given
+     * @return array<array<string>> answers by person
+     */
+    private function together(string $who, string $action, array $first, ?array $second = null): array
     {
         DB::disconnect();
         $people = [];
-        foreach ([1, 2] as $number) {
-            $command = [PHP_BINARY, base_path('tests/hand-out.php'), $this->folder, $number, $this->project->id, $this->people['storekeeper']->id, $quantity, ...$positions];
+        foreach ([1 => $first, 2 => $second ?? $first] as $number => $what) {
+            $command = [PHP_BINARY, base_path('tests/at-once.php'), $this->folder, $number, $this->project->id, $this->people[$who]->id, $action, ...$what];
             $people[$number] = new Process(array_map(strval(...), $command), env: ['DB_DATABASE' => config('database.connections.'.config('database.default').'.database')], timeout: 90);
             $people[$number]->start();
         }
-        foreach (array_keys($positions) as $round) {
+        foreach (array_keys($first) as $round) {
             while (count(glob("{$this->folder}/ready-{$round}-*")) < 2) {
                 foreach ($people as $person) {
                     $this->assertTrue($person->isRunning(), $person->getOutput().$person->getErrorOutput());
@@ -78,7 +82,7 @@ class TwoPeopleTest extends TestCase
         foreach ($items as $item) {
             $this->bring($item, '40');
         }
-        [1 => $first, 2 => $second] = $this->handOutTogether('30', array_map(fn ($item) => (string) $item->id, $items));
+        [1 => $first, 2 => $second] = $this->together('storekeeper', 'issue', array_map(fn ($item) => "30:{$item->id}", $items));
         foreach ($items as $round => $item) {
             $answers = [$first[$round], $second[$round]];
             sort($answers);
@@ -93,9 +97,46 @@ class TwoPeopleTest extends TestCase
         foreach ($items as $item) {
             $this->bring($item, '100');
         }
-        $answers = $this->handOutTogether('30', array_map(fn ($item) => "{$item->id}:{$this->key()}", $items));
+        $answers = $this->together('storekeeper', 'issue', array_map(fn ($item) => "30:{$item->id}:{$this->key()}", $items));
         $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
         $this->assertSame(self::ROUNDS, StockMovement::where('kind', 'issue')->count());
         $this->assertNumbers(['70'], [$this->stock($items[0])->at('stock')]);
+    }
+
+    public function test_two_reports_of_30_from_40_on_the_site_only_one_is_approved(): void
+    {
+        [$items, $first, $second] = [[], [], []];
+        foreach (range(1, self::ROUNDS) as $round) {
+            $items[] = $item = $this->line((string) $round, '100');
+            $this->bring($item, '40');
+            $this->move($item, 'ver', '40')->assertSessionHasNoErrors();
+            $first[] = $this->reported([[$item, '60']], [[$item, '30']], daysAgo: 2 * $round);
+            $second[] = $this->reported([[$item, '60']], [[$item, '30']], daysAgo: 2 * $round + 1);
+        }
+        $ids = fn (array $reports) => array_map(fn ($report) => (string) $report->id, $reports);
+        $answers = $this->together('manager', 'approve', $ids($first), $ids($second));
+        foreach ($items as $round => $item) {
+            $both = [$answers[1][$round], $answers[2][$round]];
+            sort($both);
+            $this->assertSame(['passed', 'refused'], $both);
+            $this->assertNumbers(['10', '30'], [$this->stock($item)->at('site'), $this->stock($item)->used()]);
+        }
+        $this->assertSame('60.0', $this->percent());
+    }
+
+    public function test_one_report_approved_by_two_at_once_counts_once(): void
+    {
+        $reports = [];
+        $item = $this->line('1', '100');
+        $this->bring($item, '100');
+        $this->move($item, 'ver', '100')->assertSessionHasNoErrors();
+        foreach (range(1, self::ROUNDS) as $round) {
+            $reports[] = (string) $this->reported([[$item, '10']], [[$item, '10']], daysAgo: $round)->id;
+        }
+        $answers = $this->together('manager', 'approve', $reports);
+        $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
+        $this->assertSame(self::ROUNDS, StockMovement::where('kind', 'use')->count());
+        $this->assertNumbers(['60', '40'], [$this->stock($item)->used(), $this->stock($item)->at('site')]);
+        $this->assertSame('60.0', $this->percent());
     }
 }

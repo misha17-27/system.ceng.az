@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Attachment;
+use App\Models\DailyReport;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
 use App\Models\Receipt;
@@ -20,6 +21,7 @@ class AttachmentController extends Controller
         $visible = match (true) {
             $owner instanceof Receipt => $user->seesStock() && $user->seesWaybills() && Receipt::visibleTo($user)->whereKey($owner->id)->exists(),
             $owner instanceof MaterialRequestLine => $user->seesRequests() && MaterialRequest::visibleTo($user)->whereKey($owner->request_id)->exists(),
+            $owner instanceof DailyReport => $user->seesReports() && DailyReport::visibleTo($user)->whereKey($owner->id)->exists(),
             default => false,
         };
         abort_unless($visible, 404);

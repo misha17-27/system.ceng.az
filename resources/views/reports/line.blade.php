@@ -1,0 +1,12 @@
+@extends('layout')
+@section('title', $title)
+@section('content')
+<div class="narrow"><p class="crumb"><a href="{{ $url }}">{{ $other }}</a></p>
+<h1>{{ $item->name }}</h1><p class="hint"><span class="code">{{ $item->code() }}</span> {{ $item->hint() }}</p>
+<dl class="sums small">@foreach ($figures as $name => $figure)<div><dt>{{ $name }}</dt><dd>{{ qty($figure) }} {{ $item->unit }}</dd></div>@endforeach</dl>
+<form method="post" action="{{ $url }}">@csrf<input type="hidden" name="movqe" value="{{ $item->ref() }}">
+@if ($owners)@include('partials.input', ['name' => 'owner', 'label' => 'Kimin materialı?', 'value' => $owner, 'options' => $owners])
+@elseif (isset($owner))<input type="hidden" name="owner" value="{{ $owner }}">@endif
+@include('partials.input', ['name' => 'quantity', 'label' => "{$label}, {$item->unit}", 'value' => $quantity === null ? '' : str_replace("\u{00A0}", '', qty($quantity)), 'hint' => 'Yalnız '.$report->work_date->format('d.m.Y').' tarixi üçün.', 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
+<button class="btn wide">Yaz</button></form></div>
+@endsection

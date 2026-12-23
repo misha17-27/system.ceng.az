@@ -25,7 +25,7 @@ class StockMovement extends Model
 
     public const PLACES = ['stock' => 'Anbar', 'site' => 'Sahə'];
 
-    protected $fillable = ['project_id', 'owner', 'kind', 'from_place', 'to_place', 'quantity', 'unit_price', 'receipt_line_id', 'reverses_id', 'user_id', 'given_by', 'taken_by', 'reason', 'happened_on', 'form_key'];
+    protected $fillable = ['project_id', 'owner', 'kind', 'from_place', 'to_place', 'quantity', 'unit_price', 'receipt_line_id', 'report_material_id', 'reverses_id', 'user_id', 'given_by', 'taken_by', 'reason', 'happened_on', 'form_key'];
 
     protected function casts(): array
     {
@@ -51,6 +51,11 @@ class StockMovement extends Model
     public function receiptLine(): BelongsTo
     {
         return $this->belongsTo(ReceiptLine::class);
+    }
+
+    public function reportMaterial(): BelongsTo
+    {
+        return $this->belongsTo(ReportMaterial::class);
     }
 
     public function reversal(): HasOne

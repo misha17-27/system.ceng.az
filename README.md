@@ -26,5 +26,6 @@
 - Права: `app/Models/User.php` и `app/Providers/AppServiceProvider.php`
 - Загрузка сметы: `app/Support/EstimateImporter.php`
 - Заявки и заказы: `app/Support/Purchasing.php`, приёмка и движения: `app/Support/Warehouse.php`, остатки: `app/Support/Supply.php`
+- Ежедневный отчёт: `app/Support/Reporting.php`, процент выполнения: `app/Support/Progress.php`
 - Тесты: `composer install`, затем `vendor/bin/phpunit`
 - Пределы на сервере: `upload_max_filesize=10M`, `post_max_size=64M`, `max_input_vars=20000` (в `start.bat` уже заданы)

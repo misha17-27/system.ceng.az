@@ -28,6 +28,16 @@ class Items
             : self::lines($project)->where('kind', '!=', 'work')->findOrFail((int) $ref);
     }
 
+    /**
+     * Any line of the estimate can be reported as done, a material one too: it has a sale price and counts in the percent.
+     *
+     * @param  array<int>  $siteIds
+     */
+    public static function works(Project $project, array $siteIds): Builder
+    {
+        return self::lines($project)->whereIn('site_id', $siteIds)->orderBy('estimate_id')->orderBy('position');
+    }
+
     /** @param array<string> $refs */
     public static function many(Project $project, array $refs): Collection
     {

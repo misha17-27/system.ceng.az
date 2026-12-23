@@ -1,1 +1,1 @@
-<span class="tag {{ ['done' => 'active', 'received' => 'active', 'draft' => 'preparing', 'waiting' => 'preparing', 'partial' => 'preparing', 'cancelled' => 'loss'][$status] ?? '' }}">{{ $names[$status] }}</span>
+<span class="tag {{ ['done' => 'active', 'received' => 'active', 'draft' => 'preparing', 'waiting' => 'preparing', 'partial' => 'preparing', 'cancelled' => 'loss', 'approved' => 'active', 'returned' => 'loss'][$status] ?? '' }}">{{ $names[$status] }}</span>

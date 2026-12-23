@@ -5,6 +5,7 @@ namespace App\Models\Concerns;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Site;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use LogicException;
 
@@ -35,6 +36,11 @@ trait HasItem
     public function site(): BelongsTo
     {
         return $this->belongsTo(Site::class);
+    }
+
+    public function scopeOfItem(Builder $query, EstimateLine|ExtraMaterial $item): void
+    {
+        $query->where($item instanceof EstimateLine ? 'estimate_line_id' : 'extra_material_id', $item->id);
     }
 
     public function item(): EstimateLine|ExtraMaterial

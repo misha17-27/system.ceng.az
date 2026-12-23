@@ -13,7 +13,7 @@ class Amount implements ValidationRule
     /** Below it a number has at most 14 digits, and SQLite keeps those exactly. */
     private const LIMIT = '10000000000';
 
-    public function __construct(private bool $allowZero = false, private int $scale = 4) {}
+    public function __construct(private bool $allowZero = false, private int $scale = 4, private string $below = self::LIMIT) {}
 
     public static function parse(mixed $value): ?BigDecimal
     {
@@ -37,7 +37,7 @@ class Amount implements ValidationRule
             $number === null => 'Rəqəm yazın. Məsələn: 12,5',
             $number->isNegative() => 'Rəqəm mənfi ola bilməz.',
             ! $this->allowZero && $number->isZero() => 'Sıfırdan böyük rəqəm yazın.',
-            $number->isGreaterThanOrEqualTo(self::LIMIT) => 'Rəqəm çox böyükdür.',
+            $number->isGreaterThanOrEqualTo($this->below) => 'Rəqəm çox böyükdür.',
             $number->strippedOfTrailingZeros()->getScale() > $this->scale => "Vergüldən sonra ən çox {$this->scale} rəqəm yazın.",
             default => null,
         };

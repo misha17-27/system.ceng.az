@@ -142,6 +142,22 @@ class User extends Authenticatable
         return $this->hasRole(Role::Estimator);
     }
 
+    public function seesReports(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Estimator, Role::Foreman);
+    }
+
+    public function writesReports(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Foreman);
+    }
+
+    /** Whose report it is matters too: see DailyReport::canBeApprovedBy(). */
+    public function approvesReports(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager);
+    }
+
     /** Every page that opens a project goes through this query. */
     public function visibleProjects(): Builder
     {

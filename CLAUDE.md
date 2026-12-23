@@ -67,10 +67,11 @@ PHP 8.3+, Laravel 13, Blade, обычный CSS в `public/css/app.css`. Лок�
 - `app/Models/User.php`, `app/Providers/AppServiceProvider.php`: права
 - `app/Support/EstimateImporter.php`: загрузка сметы; `Totals.php`: итоги; `Text.php`: поиск без учёта регистра и букв; `Role.php`: роли
 - `app/Support/Purchasing.php`: заявки, решения снабженца, заказы; `Warehouse.php`: приёмка и движения; `Supply.php`: остатки, «в пути», «нужно купить»; `Items.php`: поиск позиции
+- `app/Support/Reporting.php`: ежедневный отчёт от черновика до исправления; `Progress.php`: процент выполнения; `Photo.php`: сжатие фото
 - `app/Http/Controllers/Controller.php`: чужой и закрытый проект, ошибки в нужной форме, одновременная правка, проверка даты (`DAY`)
 - `app/helpers.php`: `azn()`, `qty()`, `journal()`
 - `resources/views/partials`: готовые части страниц: `input` поле, `danger` отмена с причиной, `pages` длинный список, `files` файлы, `once` защита от повторного нажатия
 - `resources/templates/Smeta_sablonu.xlsx`: шаблон сметы, колонки не менять
 - `tests/Feature/FirstPartTest.php`: образец тестов. Для смены пользователя в тесте бери `switchTo()`
-- `tests/BuildsProject.php`: готовые действия для тестов: заявка, заказ, приёмка, движение
+- `tests/BuildsProject.php`: готовые действия для тестов: заявка, заказ, приёмка, движение, отчёт
 

@@ -3,6 +3,7 @@
 namespace Tests;
 
 use App\Models\Customer;
+use App\Models\DailyReport;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
@@ -15,6 +16,7 @@ use App\Models\Supplier;
 use App\Models\User;
 use App\Support\ItemStock;
 use App\Support\Need;
+use App\Support\Progress;
 use App\Support\Role;
 use App\Support\Supply;
 use Brick\Math\BigDecimal;
@@ -212,7 +214,59 @@ trait BuildsProject
         ]);
     }
 
-    /** What an approved daily report will do in step 3. */
+    /** An empty report that has only been started. */
+    protected function report(string $who = 'foreman', string $site = 'B01', array $more = []): DailyReport
+    {
+        $form = [
+            'site_id' => $this->project->sites()->firstOrCreate(['code' => $site], ['name' => "Bina {$site}"])->id,
+            'work_date' => today()->format('Y-m-d'), 'weather' => 'clear', 'workers' => '12', 'form_key' => $this->key(), ...$more,
+        ];
+        $this->switchTo($who)->post(route('reports.create', $this->project->id), $form)->assertSessionHasNoErrors();
+
+        return DailyReport::where('form_key', $form['form_key'])->sole();
+    }
+
+    /**
+     * @param  array<array{EstimateLine, string}>  $works
+     * @param  array<array{EstimateLine|ExtraMaterial, string, 2?: string}>  $materials  position, quantity, owner
+     */
+    protected function fill(DailyReport $report, array $works, array $materials = []): void
+    {
+        $this->switchTo(User::findOrFail($report->user_id));
+        foreach ($works as [$line, $quantity]) {
+            $this->post(route('reports.work', $report->id), ['movqe' => $line->ref(), 'quantity' => $quantity])->assertSessionHasNoErrors();
+        }
+        foreach ($materials as $material) {
+            $this->post(route('reports.material', $report->id), ['movqe' => $material[0]->ref(), 'quantity' => $material[1], 'owner' => $material[2] ?? 'company'])->assertSessionHasNoErrors();
+        }
+    }
+
+    /** Written and sent. The day matters: a person writes one report a day for a building. */
+    protected function reported(array $works, array $materials = [], int $daysAgo = 0, string $who = 'foreman'): DailyReport
+    {
+        $report = $this->report($who, more: ['work_date' => today()->subDays($daysAgo)->format('Y-m-d')]);
+        $this->fill($report, $works, $materials);
+        $this->post(route('reports.send', $report->id))->assertSessionHasNoErrors();
+
+        return $report->refresh();
+    }
+
+    /** Opens the page first, as a person does. */
+    protected function approve(DailyReport $report, string $who = 'manager'): TestResponse
+    {
+        preg_match('/name="version" value="([^"]+)"/', $this->switchTo($who)->get(route('reports.show', $report->id))->getContent(), $found);
+
+        return $this->post(route('reports.approve', $report->id), ['version' => $found[1] ?? '']);
+    }
+
+    protected function percent(): string
+    {
+        $percent = Progress::of($this->project, EstimateLine::whereIn('estimate_id', $this->project->estimates()->select('id'))->get())->percent();
+
+        return $percent === null ? 'unknown' : (string) $percent;
+    }
+
+    /** The movement an approved daily report makes, without the report. */
     protected function useOnSite(EstimateLine $item, string $quantity, string $owner = 'company'): void
     {
         $movement = new StockMovement(['project_id' => $this->project->id, 'owner' => $owner, 'kind' => 'use', 'from_place' => 'site', 'quantity' => $quantity, 'user_id' => $this->people['director']->id, 'happened_on' => today()]);

@@ -1,0 +1,60 @@
+@extends('layout')
+@section('title', $report->title())
+@section('content')
+@php($ready = $report->works->isNotEmpty() || filled($report->idle_reason))
+<p class="crumb"><a href="{{ route('reports', $project->id) }}">{{ $project->title() }}, gündəlik hesabatlar</a></p>
+<div class="head"><div><h1>{{ $report->title() }} {{ $report->site->name }}</h1><p class="hint">{{ $report->user->full_name }}@if ($report->sent_at), göndərib: {{ $report->sent_at->format('d.m.Y H:i') }}@endif @if ($report->approved_at)<br>Təsdiqləyib: {{ $report->approver->full_name }}, {{ $report->approved_at->format('d.m.Y H:i') }}@endif</p></div>@include('partials.status', ['status' => $report->status, 'names' => $report::STATUSES])</div>
+@if ($report->status === 'returned')<p class="note warning">Geri qaytarılıb: {{ $report->return_reason }}@if ($edits)<br>Düzəldin və yenidən göndərin.@endif</p>
+@elseif ($report->return_reason && $report->status === 'sent')<p class="note">Əvvəl geri qaytarılmışdı: {{ $report->return_reason }}</p>@endif
+@if ($report->corrects)<p class="note">Bu, <a href="{{ route('reports.show', $report->corrects_id) }}">{{ $report->corrects->title() }}</a> hesabatının düzəlişidir. Səbəb: {{ $report->correction_reason }}@if ($report->status !== 'approved')<br>Təsdiqlənəndə köhnə hesabatı əvəz edəcək.@endif</p>@endif
+@foreach ($report->corrections->where('status', '!=', 'draft') as $new)<p class="note {{ $new->status === 'approved' ? 'warning' : '' }}">{{ $new->status === 'approved' ? 'Bu hesabat düzəldilib və artıq hesaba alınmır.' : 'Bu hesabata düzəliş yazılıb.' }} <a href="{{ route('reports.show', $new->id) }}">Düzəlişə bax</a></p>@endforeach
+
+<dl class="sums small"><div><dt>Hava</dt><dd>{{ $report::WEATHER[$report->weather] }}</dd></div><div><dt>İşçi sayı</dt><dd>{{ $report->workers }}</dd></div>
+@if ($report->lost_hours)<div><dt>İtirilən saat</dt><dd>{{ qty($report->lost_hours) }}</dd></div>@endif</dl>
+@if ($report->idle_reason)<p><strong>İş dayanıb:</strong> {{ $report->idle_reason }}</p>@endif
+@if ($report->plan_tomorrow)<p class="lines"><strong>Sabah üçün plan:</strong> {{ $report->plan_tomorrow }}</p>@endif
+@if ($edits)<p><a class="btn quiet" href="{{ route('reports.edit', $report->id) }}">Düzəliş et</a></p>@endif
+
+<section id="isler"><div class="head"><h2>Görülən işlər</h2>@if ($edits)<a class="btn {{ $ready ? 'quiet' : '' }}" href="{{ route('reports.work', $report->id) }}">İş əlavə et</a>@endif</div>
+@foreach ($errors->getBag('isler')->all() as $message)<p class="note error" role="alert">{{ $message }}</p>@endforeach
+@if ($report->works->isEmpty())<p class="empty">{{ $edits ? 'Görülən işi seçin və həcmini yazın.' : 'Həmin gün iş görülməyib.' }}</p>@else
+<table class="grid"><thead><tr><th>Kod</th><th>İş</th><th class="n">Görülüb</th>@if ($before !== null)<th class="n">Smetada</th><th class="n">Əvvəl görülüb</th><th class="n">Qalır</th>@endif @if ($edits)<th></th>@endif</tr></thead><tbody>
+@foreach ($report->works as $work)@php($line = $work->line)
+@php($left = $before === null ? null : Brick\Math\BigDecimal::of($line->quantity)->minus($before[$line->id] ?? 0)->minus($work->whole()))
+@php($over = $before === null ? Brick\Math\BigDecimal::of($work->extra_quantity) : Brick\Math\BigDecimal::min(Brick\Math\BigDecimal::max($left->negated(), 0), $work->whole()))<tr>
+<td class="code">{{ $line->code() }}</td>
+<td class="what"><strong>{{ $line->name }}</strong><span class="hint">{{ $line->hint() }}</span>@if ($over->isPositive())<span class="tag preparing">Smetadan artıq: {{ qty($over) }} {{ $line->unit }}</span><span class="hint">Artıq hissə ayrıca saxlanır, icra faizinə daxil olmur.</span>@endif</td>
+<td class="n" data-l="Görülüb"><strong>{{ qty($work->whole()) }} {{ $line->unit }}</strong></td>
+@if ($before !== null)<td class="n" data-l="Smetada">{{ qty($line->quantity) }} {{ $line->unit }}</td><td class="n" data-l="Əvvəl görülüb">{{ qty($before[$line->id] ?? 0) }} {{ $line->unit }}</td><td class="n" data-l="Qalır">{{ qty(Brick\Math\BigDecimal::max($left, 0)) }} {{ $line->unit }}</td>@endif
+@if ($edits)<td><div class="actions"><a class="btn quiet" href="{{ route('reports.work', [$report->id, 'movqe' => $line->ref()]) }}">Dəyiş</a><form method="post" action="{{ route('reports.remove', [$report->id, 'is', $work->id]) }}">@csrf @method('delete')<button class="btn quiet">Sil</button></form></div></td>@endif
+</tr>@endforeach</tbody></table>@endif</section>
+
+<section id="materiallar"><div class="head"><h2>İstifadə olunan material</h2>@if ($edits)<a class="btn quiet" href="{{ route('reports.material', $report->id) }}">Material əlavə et</a>@endif</div>
+@if ($errors->getBag('materiallar')->any())<div class="note error" role="alert">@foreach ($errors->getBag('materiallar')->all() as $message)<p>{{ $message }}</p>@endforeach<p>Anbardar materialı sahəyə versin, sonra təsdiqləyin. Səhv yazılıbsa, hesabatı geri qaytarın.</p></div>@endif
+@if ($report->materials->isEmpty())<p class="empty">{{ $edits ? 'Material istifadə olunubsa, onu da yazın.' : 'Material yazılmayıb.' }}</p>@else
+<table class="grid"><thead><tr><th>Kod</th><th>Material</th><th class="n">İstifadə olunub</th>@if ($onSite !== null)<th class="n">Sahədə var</th>@endif @if ($edits)<th></th>@endif</tr></thead><tbody>
+@foreach ($report->materials as $line)@php($item = $line->item())
+@php($here = $onSite === null ? null : ($onSite["{$line->ref()}.{$line->owner}"] ?? Brick\Math\BigDecimal::zero()))<tr>
+<td class="code">{{ $item->code() }}</td>
+<td class="what">@include('partials.item')@if ($line->owner === 'customer')<span class="hint">Sifarişçinin materialı</span>@endif @if ($here?->isLessThan($line->quantity))<span class="tag preparing">Sahədə çatmır</span><span class="hint">Anbardar materialı sahəyə verməyincə hesabat təsdiqlənmir.</span>@endif</td>
+<td class="n" data-l="İstifadə olunub"><strong>{{ qty($line->quantity) }} {{ $item->unit }}</strong></td>
+@if ($here !== null)<td class="n" data-l="Sahədə var">{{ qty($here) }} {{ $item->unit }}</td>@endif
+@if ($edits)<td><div class="actions"><a class="btn quiet" href="{{ route('reports.material', [$report->id, 'movqe' => $line->ref(), 'kimin' => $line->owner]) }}">Dəyiş</a><form method="post" action="{{ route('reports.remove', [$report->id, 'material', $line->id]) }}">@csrf @method('delete')<button class="btn quiet">Sil</button></form></div></td>@endif
+</tr>@endforeach</tbody></table>@endif</section>
+
+@if ($edits || $report->attachments->isNotEmpty())<section id="fotolar"><h2>Fotolar</h2>
+@if ($report->attachments->isNotEmpty())<ul class="album">@foreach ($report->attachments as $photo)<li><a href="{{ route('files.show', $photo->id) }}" target="_blank" rel="noopener"><img src="{{ route('files.show', $photo->id) }}" alt="Foto {{ $loop->iteration }}: {{ $photo->original_name }}" loading="lazy"></a>
+@if ($edits)<form method="post" action="{{ route('reports.remove', [$report->id, 'foto', $photo->id]) }}">@csrf @method('delete')<button class="btn quiet" aria-label="Foto {{ $loop->iteration }}: sil">Sil</button></form>@endif</li>@endforeach</ul>@endif
+@if ($edits && $report->attachments->count() < $report::PHOTOS)@php($wrong = collect($errors->getBag('fotolar')->all())->unique())
+<form class="narrow left" method="post" action="{{ route('reports.photos', $report->id) }}" enctype="multipart/form-data">@csrf
+<div class="field @if ($wrong->isNotEmpty()) bad @endif"><label for="photos">Foto seçin</label><input id="photos" type="file" name="photos[]" multiple required accept="image/jpeg,image/png"><div class="hint">Bir neçə foto seçmək olar, cəmi ən çox {{ $report::PHOTOS }}. İndi: {{ $report->attachments->count() }}.</div>
+@foreach ($wrong as $message)<p class="wrong" role="alert">{{ $message }}</p>@endforeach</div><button class="btn quiet">Fotoları əlavə et</button></form>@endif</section>@endif
+
+@if ($edits || $approves || $corrects)<div class="actions" style="margin-top:28px">
+@if ($edits && $ready)<form method="post" action="{{ route('reports.send', $report->id) }}">@csrf<button class="btn">Hesabatı göndər</button></form>@endif
+@if ($edits && $report->status === 'draft')@include('partials.danger', ['bag' => 'sil', 'action' => route('reports.drop', [$project->id, $report->id]), 'text' => 'Qaralamanı sil', 'question' => 'Yazdıqlarınız və fotolar silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])@endif
+@if ($approves)<form method="post" action="{{ route('reports.approve', $report->id) }}">@csrf<input type="hidden" name="version" value="{{ $version }}"><button class="btn">Təsdiqlə</button></form>
+@include('partials.danger', ['bag' => 'geri', 'action' => route('reports.back', $report->id), 'text' => 'Geri qaytar', 'question' => 'Nəyi düzəltmək lazımdır? Müəllif bunu görəcək.', 'yes' => 'Bəli, geri qaytar'])@endif
+@if ($corrects)@include('partials.danger', ['bag' => 'yeni', 'action' => route('reports.correct', $report->id), 'text' => 'Düzəliş yaz', 'question' => 'Təsdiqlənmiş hesabat dəyişmir. Onun surəti açılacaq: səhvi düzəldib göndərəcəksiniz. Nə səhv olub?', 'yes' => 'Bəli, düzəliş yaz'])@endif
+</div>@endif
+@endsection
