@@ -51,7 +51,7 @@ class UserController extends Controller
             'roles.*' => ['distinct', Rule::in(array_column($this->assignableRoles($request->user()), 'value'))],
             'projects' => 'array',
             'projects.*' => 'integer|exists:projects,id',
-            'had' => 'nullable|string|regex:/^\d+(,\d+)*$/',
+            'had' => 'nullable|string|regex:/^\d{1,15}(,\d{1,15})*$/',
         ]);
     }
 

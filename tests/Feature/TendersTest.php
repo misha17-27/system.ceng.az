@@ -413,5 +413,10 @@ class TendersTest extends TestCase
         $this->assertEqualsCanonicalizing([$this->project->id, $tender->id], $estimator->memberProjects()->pluck('projects.id')->all());
         // A wrong name must not make the form forget what stood there at first.
         $this->from($url)->followingRedirects()->put($url, [...$form, 'full_name' => '', 'projects' => []])->assertSee('name="had" value="'.$form['had'].'"', false);
+        // Nor does a spoilt page do any harm.
+        foreach (['x', '1,', '99999999999999999999999'] as $spoilt) {
+            $this->from($url)->put($url, [...$form, 'had' => $spoilt])->assertSessionHasErrors('had');
+        }
+        $this->assertSame(2, $estimator->memberProjects()->count());
     }
 }
