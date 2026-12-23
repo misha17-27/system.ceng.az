@@ -11,7 +11,7 @@
 @foreach ($receipt->lines as $line)@php($item = $line->item())<tr>
 <td class="code"><a class="code" href="{{ route('stock.item', [$project->id, $item->ref()]) }}">{{ $item->code() }}</a></td><td class="what">@include('partials.item')</td>
 <td class="n" data-l="Gəlib">{{ qty($line->quantity) }} {{ $item->unit }}</td>
-@if ($costs)@php($price = $line->price ?? $prices->of($line->id, $receipt->supplier_id, $line->ref()))<td class="n" data-l="Alış qiyməti">@if ($receipt->source === 'customer')<span class="hint">sifarişçinin materialı</span>@elseif ($price === null)<span class="unknown">məlum deyil</span>@else{{ azn((string) decimal($price)) }}@if ($line->price === null) <span class="hint">invoysdan</span>@endif @endif</td>@endif
+@if ($costs)@php($price = $line->price ?? $prices[$line->id] ?? null)<td class="n" data-l="Alış qiyməti">@if ($receipt->source === 'customer')<span class="hint">sifarişçinin materialı</span>@elseif ($price === null)<span class="unknown">məlum deyil</span>@else{{ azn((string) decimal($price)) }}@if ($line->price === null) <span class="hint">invoysdan</span>@endif @endif</td>@endif
 <td>@if ($line->movement?->reversal)<span class="tag loss">Ləğv edilib: {{ $line->movement->reversal->reason }}</span>@else<span class="tag active">Anbara alınıb</span>@endif</td></tr>@endforeach</tbody></table>
 <section><h2>Qaimə</h2>@if ($receipt->attachments->isEmpty())<p class="hint">Fayl əlavə edilməyib.</p>@elseif (auth()->user()->seesWaybills())@include('partials.files', ['files' => $receipt->attachments])
 @else<p class="hint">Fayl əlavə edilib. Qaimədə qiymətlər var, ona görə o, hamıya açıq deyil.</p>@endif

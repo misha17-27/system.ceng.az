@@ -209,7 +209,7 @@ class InvoiceController extends Controller
         $this->mustBeOpen($receipt->project);
         $added = $this->billing->addReceipt($invoice, $receipt);
 
-        return $added ? ['success' => "{$added} material əlavə edildi. Miqdarı və qiyməti invoysla yoxlayın."] : ['warning' => 'Bu qəbulun materialları artıq invoysdadır.'];
+        return $added ? ['success' => "{$added} material əlavə edildi. Miqdarı və qiyməti invoysla yoxlayın."] : ['warning' => 'Bu qəbulda invoysu olmayan material qalmayıb.'];
     }
 
     private function values(Request $request, Invoice $invoice, bool $whole): array

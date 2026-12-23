@@ -3,15 +3,20 @@
 namespace Tests\Feature;
 
 use App\Models\Attachment;
+use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Invoice;
 use App\Models\LogEntry;
 use App\Models\Project;
+use App\Models\Receipt;
+use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Support\Billing;
 use App\Support\Debts;
+use App\Support\Role;
 use Brick\Math\BigDecimal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\BuildsProject;
@@ -34,6 +39,31 @@ class InvoicesTest extends TestCase
         $project->members()->attach(array_column($this->people, 'id'));
 
         return $project;
+    }
+
+    /** An invoice made with the button of this receipt, so that its line is about this very delivery. */
+    private function billed(Receipt $receipt, string $quantity, string $price): Invoice
+    {
+        $invoice = $this->invoice([], ['total' => (string) BigDecimal::of($quantity)->multipliedBy($price)], post: false);
+        $this->post(route('invoices.save', $invoice->id), ['action' => "receipt-{$receipt->id}"])->assertSessionHas('success');
+        $this->post(route('invoices.save', $invoice->id), ['action' => 'post', 'lines' => [$invoice->lines()->sole()->id => ['quantity' => $quantity, 'price' => $price]]])->assertSessionHasNoErrors();
+
+        return $invoice->refresh();
+    }
+
+    private function sendBack(EstimateLine $item, Receipt $receipt, string $quantity, int $daysAgo = 0): void
+    {
+        $this->move($item, 'techizatciya', $quantity, ['receipt_line_id' => $receipt->lines()->sole()->id, 'reason' => 'Qüsurlu', 'happened_on' => today()->subDays($daysAgo)->format('Y-m-d')])->assertSessionHasNoErrors();
+    }
+
+    /** @return array<string> what a new draft would offer to invoice, by receipt */
+    private function offered(): array
+    {
+        $draft = $this->invoice([], ['total' => '1'], post: false);
+        $offered = app(Billing::class)->unbilled($draft, [$this->project->id])->sortBy('id')->map(fn ($line) => qty($line->left))->values()->all();
+        $this->delete(route('invoices.drop', $draft->id));
+
+        return $offered;
     }
 
     // From the paper to the debt
@@ -218,7 +248,8 @@ class InvoicesTest extends TestCase
         $this->receive($this->buy([[$this->decided($line, '100'), '100', '9']]), '60');
         $invoice = $this->invoice([[$line, '100', '9.5']]);
         $found = app(Billing::class)->compare($invoice)[$invoice->lines->first()->id];
-        $this->assertNumbers(['60', '40', '9'], [$found['received'], $found['missing'], BigDecimal::of($found['ordered'])]);
+        $this->assertNumbers(['60', '40'], [$found['received'], $found['missing']]);
+        $this->assertSame(['9.0000' => 'sifarişdə'], $found['agreed']);
         $this->get(route('invoices.show', $invoice->id))->assertSee('invoyslarda 100 m², gəlib 60 m²')->assertSee('40 m² qəbul edilməyib')->assertSee('sifarişdə qiymət: 9,00');
         // Another invoice for the same material: the two are compared with the goods together.
         $draft = $this->invoice([[$line, '10', '9']], post: false);
@@ -226,6 +257,18 @@ class InvoicesTest extends TestCase
         $this->assertNumbers(['110', '60', '50'], [$found['billed'], $found['received'], $found['missing']]);
         // The manager sees that the goods are missing, but not one price.
         $this->switchTo('manager')->get(route('invoices.show', $invoice->id))->assertSee('40 m² qəbul edilməyib')->assertDontSee('sifarişdə qiymət')->assertDontSee('9,50')->assertDontSee(azn('950'));
+    }
+
+    public function test_a_price_other_than_at_the_receipt_is_shown(): void
+    {
+        $line = $this->line('1', '1000');
+        $receipt = $this->bring($line, '100', '10');
+        $invoice = $this->billed($receipt, '100', '12');
+        $this->get(route('invoices.show', $invoice->id))->assertSee('qəbulda qiymət: 10,00')->assertDontSee('sifarişdə qiymət');
+        $this->switchTo('manager')->get(route('invoices.show', $invoice->id))->assertOk()->assertDontSee('10,00');
+        // A typed line is compared with the goods it is about, and the same price needs no words.
+        $this->bring($line, '10', '11');
+        $this->get(route('invoices.show', $this->invoice([[$line, '10', '11']])->id))->assertDontSee('qiymət: ');
     }
 
     public function test_an_invoice_gives_its_price_to_a_receipt_that_had_none(): void
@@ -265,6 +308,26 @@ class InvoicesTest extends TestCase
         $this->assertTrue($this->stock($line)->hasUnpriced());
     }
 
+    public function test_every_delivery_has_the_price_of_its_own_invoice(): void
+    {
+        [$a, $b, $c] = [$this->line('1', '1000'), $this->line('2', '1000'), $this->line('3', '1000')];
+        // The newer invoice says nothing about the goods that came before.
+        $this->bring($a, '10');
+        $this->invoice([[$a, '10', '10']], ['dated_on' => today()->subDays(5)->format('Y-m-d')]);
+        $this->bring($a, '10');
+        $this->invoice([[$a, '10', '20']]);
+        $this->assertNumbers(['15', '300'], [$this->stock($a)->averagePrice(), $this->stock($a)->boughtValue()]);
+        // One free unit does not make the other hundred free.
+        $this->bring($b, '101');
+        $this->invoice([[$b, '100', '10'], [$b, '1', '0']]);
+        $this->assertNumbers(['1000', '1000'], [$this->stock($b)->value(), $this->stock($b)->boughtValue()]);
+        // Two invoices for one delivery: 60 at 10 and 40 at 12.
+        $receipt = $this->bring($c, '100');
+        $this->billed($receipt, '60', '10');
+        $this->billed($receipt, '40', '12');
+        $this->assertNumbers(['10.8', '1080'], [$this->stock($c)->averagePrice(), $this->stock($c)->boughtValue()]);
+    }
+
     public function test_a_return_to_the_supplier_takes_off_the_debt_and_the_stock(): void
     {
         $line = $this->line('1', '1000');
@@ -293,6 +356,80 @@ class InvoicesTest extends TestCase
         // Of 90 invoiced 10 were returned as well.
         $this->invoice([[$line, '10', '7']]);
         $this->assertNumbers(['70', '800'], [$this->debt()->returned, $this->debt()->debt()]);
+    }
+
+    public function test_a_return_counts_although_other_goods_have_no_invoice(): void
+    {
+        $line = $this->line('1', '1000');
+        $this->bring($line, '50');
+        $receipt = $this->bring($line, '100');
+        $this->billed($receipt, '100', '10');
+        $this->sendBack($line, $receipt, '20');
+        $this->assertNumbers(['200', '800'], [$this->debt()->returned, $this->debt()->debt()]);
+        $this->bring($line, '30');
+        $this->assertNumbers(['200', '800'], [$this->debt()->returned, $this->debt()->debt()]);
+        $this->paid($bank = $this->account(), '800');
+        // Nothing is owed any more, so whatever else is paid is an advance, and its project has to be chosen.
+        $this->pay($bank, '200')->assertSessionHasErrors('advance_project_id');
+        // Turned back, the return has never happened.
+        $this->switchTo('storekeeper')->post(route('stock.reverse', StockMovement::where('kind', 'supplier_return')->sole()->id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->assertNumbers(['0', '200'], [$this->debt()->returned, $this->debt()->debt()]);
+    }
+
+    public function test_returned_goods_take_off_what_they_were_invoiced_for_without_the_delivery(): void
+    {
+        $line = $this->line('1', '1000');
+        $older = $this->bring($line, '10');
+        $this->invoice([[$line, '10', '10']], ['dated_on' => today()->subDays(5)->format('Y-m-d')]);
+        $newer = $this->bring($line, '10');
+        $this->invoice([[$line, '10', '20']], ['delivery' => '30']);
+        $this->sendBack($line, $older, '10');
+        $this->assertNumbers(['100', '230'], [$this->debt()->returned, $this->debt()->debt()]);
+        // The goods were brought all the same: the delivery is still owed.
+        $this->sendBack($line, $newer, '10');
+        $this->assertNumbers(['300', '30'], [$this->debt()->returned, $this->debt()->debt()]);
+    }
+
+    public function test_goods_that_come_after_a_return_are_offered_in_full(): void
+    {
+        [$tied, $typed] = [$this->line('1', '1000'), $this->line('2', '1000')];
+        $receipts = [$this->bring($tied, '100'), $this->bring($typed, '100')];
+        $this->billed($receipts[0], '100', '10');
+        $this->invoice([[$typed, '100', '10']]);
+        $this->sendBack($tied, $receipts[0], '20');
+        $this->sendBack($typed, $receipts[1], '20');
+        $this->assertSame([], $this->offered());
+        $this->bring($tied, '50');
+        $this->bring($typed, '15');
+        $this->assertSame(['50', '15'], $this->offered());
+        $this->assertNumbers(['400', '1600'], [$this->debt()->returned, $this->debt()->debt()]);
+    }
+
+    public function test_an_invoice_may_come_before_the_goods_or_after_a_return(): void
+    {
+        [$ahead, $whole, $kept] = [$this->line('1', '1000'), $this->line('2', '1000'), $this->line('3', '1000')];
+        // The paper came first: the goods that follow it are in it already.
+        $this->invoice([[$ahead, '100', '10']], ['dated_on' => today()->subDays(5)->format('Y-m-d')]);
+        $this->bring($ahead, '60');
+        $this->assertSame([], $this->offered());
+        $this->bring($ahead, '50');
+        $this->assertSame(['10'], $this->offered());
+        $this->assertNumbers(['10', '1100'], [$this->stock($ahead)->averagePrice(), $this->stock($ahead)->boughtValue()]);
+        // 100 came, 20 went back, and only then the invoice was written: for all of them or for what was kept.
+        foreach ([[$whole, '100', '200'], [$kept, '80', '0']] as [$line, $quantity, $returned]) {
+            $receipt = $this->bring($line, '100');
+            DB::table('stock_movements')->where('receipt_line_id', $receipt->lines()->sole()->id)->update(['happened_on' => today()->subDays(4)->format('Y-m-d')]);
+            $this->sendBack($line, $receipt, '20', daysAgo: 2);
+            $before = $this->debt();
+            $this->invoice([[$line, $quantity, '10']]);
+            $this->assertNumbers([$returned, '800'], [$this->debt()->returned->minus($before->returned), $this->debt()->debt()->minus($before->debt())]);
+        }
+        $this->assertSame(['10'], $this->offered());
+        // The paper names more than its own receipt has brought: 4 of these 10 are about the older goods.
+        $line = $this->line('4', '1000');
+        $this->bring($line, '10');
+        $this->billed($this->bring($line, '6'), '10', '5');
+        $this->assertSame(['10', '6'], $this->offered());
     }
 
     // Mistakes and second presses
@@ -454,6 +591,29 @@ class InvoicesTest extends TestCase
         $this->delete(route('invoices.drop', $draft->id))->assertNotFound();
         $this->post(route('invoices.save', $draft->id), ['action' => 'post'])->assertNotFound();
         $this->assertSame('draft', $draft->refresh()->status);
+    }
+
+    public function test_a_draft_closes_with_the_project_or_the_right_its_author_has_lost(): void
+    {
+        $other = $this->secondProject();
+        $draft = $this->invoice([[$this->line('1', '1000', project: $other), '10', '13.57']], post: false);
+        $closed = function () use ($draft): void {
+            foreach ([route('invoices.show', $draft->id), route('invoices.edit', $draft->id), route('files.show', $draft->attachments()->sole()->id)] as $page) {
+                $this->assertContains($this->get($page)->status(), [403, 404], $page);
+            }
+            $this->assertContains($this->postInvoice($draft)->status(), [403, 404]);
+            $this->assertSame('draft', $draft->fresh()->status);
+        };
+        $other->members()->detach($this->people['finance']);
+        $closed();
+        $this->get(route('invoices'))->assertDontSee($draft->number);
+        $other->members()->attach($this->people['finance']);
+        $this->get(route('invoices.show', $draft->id))->assertOk()->assertSee('13,57');
+        // From now on a manager without the right to prices.
+        $this->people['finance']->setRoles([Role::Manager->value]);
+        $this->switchTo($this->people['finance']->refresh());
+        $closed();
+        $this->get(route('invoices'))->assertOk()->assertDontSee($draft->number);
     }
 
     public function test_a_manager_without_the_right_to_costs_sees_no_sums(): void

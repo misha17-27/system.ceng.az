@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\Expense;
 use App\Models\Project;
 use Brick\Math\BigDecimal;
+use Illuminate\Support\Collection;
 
 /** The money of one project. These sums are about different things and are never added to each other. */
 class ProjectMoney
@@ -25,7 +26,7 @@ class ProjectMoney
     /** Material used up by approved reports. */
     public BigDecimal $used;
 
-    /** How many used materials have no known price. They are not in the sum. */
+    /** How many used materials have a delivery whose price is not known. Those with no known price at all are not in the sum. */
     public int $usedUnknown = 0;
 
     /** Material on hand at the average price. */
@@ -44,16 +45,20 @@ class ProjectMoney
         $this->paid = Debts::sum($debts->pluck('paid'))->plus(Debts::sum($paid));
         $this->debt = Debts::sum($debts->map->debt())->plus($this->expenses)->minus(Debts::sum($paid));
         $stock = collect(Supply::stock($project->id));
-        [$this->used, $this->usedUnknown] = self::known($stock->map->usedValue());
-        [$this->stock, $this->stockUnknown] = self::known($stock->map->value());
+        [$this->used, $this->usedUnknown] = self::known($stock, fn (ItemStock $item) => $item->usedValue());
+        [$this->stock, $this->stockUnknown] = self::known($stock, fn (ItemStock $item) => $item->value());
     }
 
-    /** @return array{BigDecimal, int} the sum of what is known and how many are not */
-    private static function known(iterable $values): array
+    /**
+     * @param  Collection<string, ItemStock>  $stock
+     * @return array{BigDecimal, int} the sum of what is known and how many are not known, or only in part
+     */
+    private static function known(Collection $stock, callable $value): array
     {
-        $known = $values->whereNotNull();
+        $values = $stock->map($value);
+        $unsure = $values->filter(fn (?BigDecimal $sum, string $ref) => $sum === null || ($sum->isPositive() && $stock[$ref]->hasUnpriced()));
 
-        return [Debts::sum($known), $values->count() - $known->count()];
+        return [Debts::sum($values->whereNotNull()), $unsure->count()];
     }
 
     /** Null means that nothing of it is known yet, and that is not zero. */

@@ -46,7 +46,8 @@ class ItemStock
                 $this->unpriced = $this->unpriced->plus($bought);
             } else {
                 $this->pricedQuantity = $this->pricedQuantity->plus($bought);
-                $sum = $bought->multipliedBy(decimal($row->price));
+                // The average of several invoices has more decimals than a price in the database.
+                $sum = $bought->multipliedBy($row->price instanceof BigDecimal ? $row->price : decimal($row->price));
                 $this->pricedSum = $this->pricedSum->plus($sum);
                 $this->bought = $this->bought->plus($sum->toScale(2, RoundingMode::HalfUp));
             }

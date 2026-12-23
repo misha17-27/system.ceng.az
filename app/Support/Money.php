@@ -57,6 +57,9 @@ class Money
             if ($known = MoneyOperation::firstWhere('form_key', $data['form_key'])) {
                 return $known;
             }
+            if (($data['from_account_id'] ?? 0) === ($data['to_account_id'] ?? null)) {
+                throw ValidationException::withMessages(['to_account_id' => 'Pul eyni hesaba köçürülə bilməz. Başqa hesab seçin.']);
+            }
             $operation = $this->write($user, $data);
             $accounts = collect([$operation->fromAccount?->name, $operation->toAccount?->name])->filter()->implode(' → ');
             journal(MoneyOperation::KINDS[$operation->kind].": {$accounts}".($operation->reason ? ". Səbəb: {$operation->reason}" : ''), $operation->project);
@@ -65,13 +68,16 @@ class Money
         });
     }
 
-    /** @param list<array{invoice_id?: int, expense_id?: int, project_id: int, amount: string}> $allocations */
-    private function write(User $user, array $data, array $allocations = []): MoneyOperation
+    /**
+     * @param  list<array{invoice_id?: int, expense_id?: int, project_id: int, amount: string}>  $allocations
+     * @param  string  $dayField  how the form calls the day, so that a refusal is shown at it
+     */
+    private function write(User $user, array $data, array $allocations = [], string $dayField = 'happened_on'): MoneyOperation
     {
         $accounts = Account::find(array_filter([$data['from_account_id'] ?? null, $data['to_account_id'] ?? null]))->keyBy('id');
         foreach ($accounts as $account) {
             if ($account->opened_on->format('Y-m-d') > $data['happened_on']) {
-                throw ValidationException::withMessages(['happened_on' => "«{$account->name}» hesabı {$account->opened_on->format('d.m.Y')} tarixindən aparılır. Daha əvvəlki tarix yazmaq olmaz."]);
+                throw ValidationException::withMessages([$dayField => "«{$account->name}» hesabı {$account->opened_on->format('d.m.Y')} tarixindən aparılır. Daha əvvəlki tarix yazmaq olmaz."]);
             }
         }
         $from = $accounts->get($data['from_account_id'] ?? 0);
@@ -89,16 +95,16 @@ class Money
         return $operation;
     }
 
-    /** The bank may lend, so a balance below zero is only told about. */
+    /** The bank may lend, so a balance below zero is only told about, on whatever day it happens. */
     public function warning(MoneyOperation $operation): ?string
     {
         $account = $operation->fromAccount;
         if ($account === null || $account->isCash()) {
             return null;
         }
-        $balance = Cash::balances()[$account->id];
+        $lowest = Cash::lowest($account, $operation->happened_on->format('Y-m-d'));
 
-        return $balance->isNegative() ? "«{$account->name}» hesabında qalıq mənfidir: ".azn($balance).' AZN. Məbləği və tarixi yoxlayın.' : null;
+        return $lowest->isNegative() ? "«{$account->name}» hesabında qalıq mənfiyə düşür: ".azn($lowest).' AZN. Məbləği və tarixi yoxlayın.' : null;
     }
 
     /**
@@ -129,6 +135,9 @@ class Money
             if ($rest->isPositive()) {
                 if (! $projects->contains($advanceProject)) {
                     throw ValidationException::withMessages(['advance_project_id' => azn($rest).' AZN heç bir invoysa aid deyil və avans kimi qalacaq. Avansın layihəsini seçin və ya məbləği düzəldin.']);
+                }
+                if (Project::findOrFail($advanceProject)->isClosed()) {
+                    throw ValidationException::withMessages(['advance_project_id' => 'Bu layihə bağlanıb və ona yeni invoys yazılmayacaq. Avans üçün başqa layihə seçin və ya məbləği düzəldin.']);
                 }
                 $allocations[] = ['project_id' => $advanceProject, 'amount' => (string) $rest];
             }
@@ -199,7 +208,7 @@ class Money
             $expense = Expense::create([...$data, 'project_id' => $project->id, 'user_id' => $user->id]);
             journal("{$expense->title()} yazıldı: {$expense->category->name}, {$expense->payee}", $project);
             if ($accountId !== null) {
-                $this->settle($expense, $user, ['from_account_id' => $accountId, 'amount' => $data['amount'], 'happened_on' => $data['spent_on']]);
+                $this->settle($expense, $user, ['from_account_id' => $accountId, 'amount' => $data['amount'], 'happened_on' => $data['spent_on']], dayField: 'spent_on');
             }
             Attachment::keep($file, $expense, $user);
 
@@ -226,9 +235,9 @@ class Money
         });
     }
 
-    private function settle(Expense $expense, User $user, array $data): MoneyOperation
+    private function settle(Expense $expense, User $user, array $data, string $dayField = 'happened_on'): MoneyOperation
     {
-        $operation = $this->write($user, [...$data, 'kind' => 'expense_payment', 'project_id' => $expense->project_id], [['expense_id' => $expense->id, 'project_id' => $expense->project_id, 'amount' => $data['amount']]]);
+        $operation = $this->write($user, [...$data, 'kind' => 'expense_payment', 'project_id' => $expense->project_id], [['expense_id' => $expense->id, 'project_id' => $expense->project_id, 'amount' => $data['amount']]], $dayField);
         journal("{$operation->title()} yazıldı: {$expense->title()}, {$expense->payee}", $expense->project);
 
         return $operation;

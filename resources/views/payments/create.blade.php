@@ -15,6 +15,6 @@
 @include('partials.cell', ['key' => "rows.{$key}", 'label' => "{$invoices[$id]->title()}, {$invoices[$id]->dated_on->format('d.m.Y')}, {$projects->find($project)->title()}. Qalıb: ".azn($left).' AZN', 'value' => $chosen->has($key) ? $plain($left) : ''])
 @endforeach</fieldset>@endif
 @if ($open->isEmpty() || $errors->has('advance_project_id') || old('advance_project_id'))
-@include('partials.input', ['name' => 'advance_project_id', 'label' => 'Avans hansı layihə üçündür?', 'value' => $projects->count() === 1 ? $projects->first()->id : '', 'options' => ['' => 'Seçin'] + $projects->mapWithKeys(fn ($project) => [$project->id => $project->title()])->all(), 'hint' => 'Avans invoysa aid olmayan puldur. Növbəti invoys yazılanda ondan çıxılacaq.'])@endif
+@include('partials.input', ['name' => 'advance_project_id', 'label' => 'Avans hansı layihə üçündür?', 'value' => $projects->count() === 1 ? $projects->first()->id : '', 'options' => ['' => 'Seçin'] + $projects->reject->isClosed()->mapWithKeys(fn ($project) => [$project->id => $project->title()])->all(), 'hint' => 'Avans invoysa aid olmayan puldur. Növbəti invoys yazılanda ondan çıxılacaq.'])@endif
 <button class="btn wide">Ödənişi yaz</button></form>@endif</div>
 @endsection

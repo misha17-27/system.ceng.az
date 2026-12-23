@@ -247,7 +247,7 @@ class SupplyRightsTest extends TestCase
     public function test_every_refusal_is_in_azerbaijani(): void
     {
         $id = $this->project->id;
-        $junk = ['quantity' => 'x', 'needed_on' => 'x', 'supplier_id' => 'x', 'received_on' => 'x', 'happened_on' => 'x', 'expected_on' => 'x', 'form_key' => 'x', 'payment_days' => 'x', 'email' => 'x', 'price' => 'x', 'delivery_cost' => 'x', 'lines' => 'x', 'photo' => 'x', 'note' => str_repeat('x', 301), 'name' => ['x'], 'esas' => ['x'], 'site_id' => 'x', 'owner' => 'x', 'place' => 'x', 'source' => 'x', 'stock' => 'x', 'reason' => ['x'], 'given_by' => ['x']];
+        $junk = ['quantity' => 'x', 'needed_on' => 'x', 'supplier_id' => 'x', 'received_on' => 'x', 'happened_on' => 'x', 'expected_on' => 'x', 'form_key' => 'x', 'payment_days' => 'x', 'email' => 'x', 'price' => 'x', 'delivery_cost' => 'x', 'lines' => ['x' => ['quantity' => 'x']], 'photo' => 'x', 'site_id' => 'x', 'owner' => 'x', 'place' => 'x', 'source' => 'x', 'stock' => 'x', ...array_fill_keys(['note', 'name', 'esas', 'reason', 'given_by'], str_repeat('x', 301))];
         $calls = [
             'buyer' => [route('suppliers.store'), route('orders.store', $id), route('purchases.decide', $this->waiting->id), route('orders.cancel', $this->order->id), route('requests.create', $id)],
             'storekeeper' => [route('receipts.create', $id), route('receipts.attach', $this->receipt->id), route('receipts.cancel', $this->receipt->id), route('stock.move', [$id, $this->asked->ref(), 'ver']), route('stock.move', [$id, $this->asked->ref(), 'silinme']), route('stock.move', [$id, $this->asked->ref(), 'techizatciya'])],

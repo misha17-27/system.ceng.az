@@ -236,6 +236,7 @@ class MoneyTest extends TestCase
         $rows = Cash::report(today()->format('Y-m-d'), today()->format('Y-m-d'));
         $this->assertNumbers(['0', '0', '500', '500', '2100'], [Cash::total($rows)['income'], Cash::total($rows)['paid'], Cash::total($rows)['in'], Cash::total($rows)['out'], Cash::total($rows)['end']]);
         $this->operate('kocurme', ['from_account_id' => $bank->id, 'to_account_id' => $bank->id])->assertSessionHasErrors('to_account_id');
+        $this->operate('kocurme', ['from_account_id' => $bank->id, 'to_account_id' => "+{$bank->id}"])->assertSessionHasErrors('to_account_id');
     }
 
     public function test_the_cash_box_cannot_pay_more_than_it_has(): void
@@ -277,15 +278,30 @@ class MoneyTest extends TestCase
         $this->income($cash, '10', ['happened_on' => today()->addDay()->format('Y-m-d')])->assertSessionHasErrors('happened_on');
         $this->income($cash, '10', ['happened_on' => today()->subDays(5)->format('Y-m-d')])->assertSessionHasNoErrors();
         $this->assertSame('110.00', $this->balance($cash));
+        // The form of an expense calls the day differently, and the refusal stands at it.
+        $this->from(route('expenses.create', ['layihe' => $this->project->id]))->followingRedirects()
+            ->post(route('expenses.create'), $this->expenseForm('10', ['account_id' => $cash->id, 'spent_on' => today()->subDays(6)->format('Y-m-d')]))->assertSee('tarixindən aparılır');
+        $this->assertSame(0, Expense::count());
     }
 
     public function test_the_bank_only_warns(): void
     {
+        $day = fn (int $ago) => ['happened_on' => today()->subDays($ago)->format('Y-m-d')];
         $this->invoice([[$this->line('1', '1000'), '100', '10']]);
         $bank = $this->account(balance: '100');
         $this->pay($bank, '60')->assertSessionHas('success')->assertSessionMissing('warning');
         $this->pay($bank, '60')->assertSessionHas('success')->assertSessionHas('warning');
         $this->assertSame('-20.00', $this->balance($bank));
+        // Taking an income back can do the same.
+        $this->income($bank, '520', $day(1))->assertSessionHas('success')->assertSessionMissing('warning');
+        $this->pay($bank, '500')->assertSessionMissing('warning');
+        $this->reverse(MoneyOperation::where('kind', 'customer_income')->sole())->assertSessionHas('success')->assertSessionHas('warning');
+        $this->assertSame('-520.00', $this->balance($bank));
+        // There is enough today, but five days ago there was not.
+        $other = $this->account('Kapital', '100');
+        $this->income($other, '500', $day(1))->assertSessionMissing('warning');
+        $this->pay($other, '300', more: $day(5))->assertSessionHas('warning', fn (string $text) => str_contains($text, '-200,00'));
+        $this->assertSame('300.00', $this->balance($other));
     }
 
     public function test_a_correction_needs_a_reason_and_works_both_ways(): void
@@ -306,6 +322,9 @@ class MoneyTest extends TestCase
         $this->post(route('cash.account'), $form)->assertSessionHas('success');
         $this->post(route('cash.account'), $form)->assertSessionHasNoErrors()->assertSessionHas('warning');
         $this->post(route('cash.account'), [...$form, 'form_key' => $this->key()])->assertSessionHasErrors('name');
+        foreach (['', 'x'] as $key) {
+            $this->post(route('cash.account'), [...$form, 'name' => 'Seyf', 'form_key' => $key])->assertSessionHasErrors('form_key');
+        }
         $this->get(route('cash.create', 'kocurme'))->assertRedirect(route('cash.account'));
         $key = $this->key();
         $this->income(Account::sole(), '100', ['form_key' => $key])->assertSessionHas('success');
@@ -375,7 +394,7 @@ class MoneyTest extends TestCase
         unlink($file);
 
         $this->get(route('cash.report', ['bas' => $period['son'], 'son' => $period['bas']]))->assertOk()->assertSee('əvvəlindən tez ola bilməz');
-        $this->get(route('cash.report', ['bas' => 'abc', 'son' => ['x']]))->assertOk()->assertSee('Tarix düzgün deyil');
+        $this->get(route('cash.report', ['bas' => 'abc', 'son' => 'abc']))->assertOk()->assertSee('Tarix düzgün deyil');
         $this->get(route('cash.excel', ['bas' => 'abc']))->assertRedirect();
         $this->get(route('cash.report'))->assertOk()->assertSee('value="'.today()->startOfMonth()->format('Y-m-d').'"', false);
     }
@@ -445,6 +464,10 @@ class MoneyTest extends TestCase
         $this->assertNumbers(['10', '40'], [$this->money()->cost(), $this->money()->stockValue()]);
         $this->assertSame([1, 1], [$this->money()->usedUnknown, $this->money()->stockUnknown]);
         $this->switchTo('director')->get(route('projects.show', $this->project->id))->assertSee('Natamam hesab');
+        // Once a part of it has a price, the rest is counted by that price, and it is still said.
+        $this->bring($unknown, '10', '3');
+        $this->assertNumbers(['22', '88'], [$this->money()->cost(), $this->money()->stockValue()]);
+        $this->assertSame([1, 1], [$this->money()->usedUnknown, $this->money()->stockUnknown]);
     }
 
     public function test_the_customers_material_makes_neither_debt_nor_cost(): void
@@ -468,6 +491,10 @@ class MoneyTest extends TestCase
         // What is owed can still be paid, and the customer can still pay.
         $this->post(route('expenses.pay', $expense->id), ['account_id' => $bank->id, 'amount' => '100', 'happened_on' => today()->format('Y-m-d'), 'form_key' => $this->key()])->assertSessionHasNoErrors();
         $this->income($bank, '50')->assertSessionHasNoErrors();
+        $this->assertSame('950.00', $this->balance($bank));
+        // No invoice will ever come to use up an advance.
+        $this->get(route('payments.create', ['techizatci' => $this->supplier->id]))->assertOk()->assertDontSee($this->project->title());
+        $this->pay($bank, '10', more: ['advance_project_id' => $this->project->id])->assertSessionHasErrors('advance_project_id');
         $this->assertSame('950.00', $this->balance($bank));
     }
 

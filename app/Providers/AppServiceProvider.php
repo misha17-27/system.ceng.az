@@ -10,6 +10,7 @@ use App\Models\Receipt;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
@@ -43,6 +44,8 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('direct', fn (User $user) => $user->isDirector());
 
         Relation::morphMap(['receipt' => Receipt::class, 'request_line' => MaterialRequestLine::class, 'report' => DailyReport::class, 'invoice' => Invoice::class, 'expense' => Expense::class]);
+        // With a page number out of all bounds the query itself fails.
+        Paginator::currentPageResolver(fn (string $name = 'page') => min(max((int) $this->app['request']->query($name), 1), 100000));
         Password::defaults(fn () => Password::min(8)->letters()->numbers());
         Model::preventLazyLoading(! $this->app->isProduction());
         Model::preventSilentlyDiscardingAttributes(! $this->app->isProduction());

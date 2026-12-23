@@ -40,14 +40,14 @@ class Supply
     {
         $query = DB::table('stock_movements')
             ->leftJoin('receipt_lines', 'receipt_lines.id', '=', 'stock_movements.receipt_line_id')
-            ->leftJoin('receipts', 'receipts.id', '=', 'receipt_lines.receipt_id')
             ->where('stock_movements.project_id', $projectId)
-            ->select('stock_movements.estimate_line_id', 'stock_movements.extra_material_id', 'owner', 'kind', 'from_place', 'to_place', 'stock_movements.quantity', 'receipt_lines.price', 'receipt_line_id', 'supplier_id');
+            ->select('stock_movements.estimate_line_id', 'stock_movements.extra_material_id', 'owner', 'kind', 'from_place', 'to_place', 'stock_movements.quantity', 'receipt_lines.price', 'receipt_line_id');
         $items = [];
         $rows = self::only($query, 'stock_movements', $refs)->get();
-        $prices = $rows->contains(fn (object $row) => $row->receipt_line_id !== null && $row->price === null) ? new InvoicePrices($projectId) : null;
+        // The price in an invoice is not copied to the receipt: once the invoice is cancelled, it is unknown again.
+        $prices = $rows->contains(fn (object $row) => $row->receipt_line_id !== null && $row->price === null) ? Coverage::prices($projectId) : [];
         foreach ($rows as $row) {
-            $row->price ??= $prices?->of($row->receipt_line_id, $row->supplier_id, self::ref($row));
+            $row->price ??= $prices[$row->receipt_line_id ?? 0] ?? null;
             ($items[self::ref($row)] ??= new ItemStock)->add($row);
         }
 

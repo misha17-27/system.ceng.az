@@ -31,12 +31,12 @@ class Debts
         $lines = DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')->where('invoices.status', 'posted')
             ->orderBy('invoices.dated_on')->orderBy('invoices.id')->orderBy('invoice_lines.id');
         foreach ($only($lines, 'invoice_lines.project_id', 'invoices.supplier_id')->get(['invoices.supplier_id', 'invoice_lines.*']) as $row) {
-            $of($row)->bill(Supply::ref($row), $row);
+            $of($row)->bill($row);
         }
-        $moves = DB::table('stock_movements')->join('receipt_lines', 'receipt_lines.id', '=', 'stock_movements.receipt_line_id')->join('receipts', 'receipts.id', '=', 'receipt_lines.receipt_id')
-            ->whereIn('stock_movements.kind', ['receipt', 'supplier_return'])->where('stock_movements.owner', 'company')->whereNotNull('receipts.supplier_id');
-        foreach ($only($moves, 'stock_movements.project_id', 'receipts.supplier_id')->get(['receipts.supplier_id', 'stock_movements.project_id', 'stock_movements.estimate_line_id', 'stock_movements.extra_material_id', 'receipt_line_id', 'kind', 'to_place', 'stock_movements.quantity']) as $row) {
-            $of($row)->moved(Supply::ref($row), $row);
+        foreach (Coverage::load($projectIds, $supplierId) as $coverage) {
+            foreach ($coverage->returned() as $line => $quantity) {
+                $of($coverage)->credit($line, $quantity);
+            }
         }
         foreach ($only(self::payments(), 'payment_allocations.project_id', 'money_operations.supplier_id')->whereNotNull('money_operations.supplier_id')->get(['money_operations.supplier_id', 'payment_allocations.*']) as $row) {
             $of($row)->pay($row);

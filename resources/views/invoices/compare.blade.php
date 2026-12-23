@@ -1,2 +1,2 @@
 @php($here = $compare[$line->id])<span class="hint">Bu təchizatçı üzrə: invoyslarda {{ qty($here['billed']) }} {{ $item->unit }}, gəlib {{ qty($here['received']) }} {{ $item->unit }}</span>@if ($here['missing']->isPositive())<span class="tag loss plain">{{ qty($here['missing']) }} {{ $item->unit }} qəbul edilməyib</span>@endif
-@if ($priced && $here['ordered'] !== null && $line->price !== null && ! Brick\Math\BigDecimal::of($here['ordered'])->isEqualTo($line->price))<span class="tag preparing plain">sifarişdə qiymət: {{ azn($here['ordered']) }}</span>@endif
+@if ($priced)@foreach ($here['agreed'] as $price => $where)<span class="tag preparing plain">{{ $where }} qiymət: {{ azn($price) }}</span>@endforeach @endif

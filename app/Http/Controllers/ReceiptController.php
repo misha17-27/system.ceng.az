@@ -9,7 +9,7 @@ use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\Supplier;
 use App\Rules\Amount;
-use App\Support\InvoicePrices;
+use App\Support\Coverage;
 use App\Support\Supply;
 use App\Support\Warehouse;
 use Illuminate\Http\Request;
@@ -77,7 +77,7 @@ class ReceiptController extends Controller
     {
         $receipt = $this->find($request, $id)->load(['user', 'attachments', 'lines.orderLine', 'lines.movement.reversal', ...array_map(fn ($name) => "lines.{$name}", ReceiptLine::ITEM)]);
         if ($receipt->posted_at) {
-            return view('receipts.show', ['receipt' => $receipt, 'project' => $receipt->project, 'prices' => $request->user()->seesCosts() ? new InvoicePrices($receipt->project_id) : null]);
+            return view('receipts.show', ['receipt' => $receipt, 'project' => $receipt->project, 'prices' => $request->user()->seesCosts() ? Coverage::prices($receipt->project_id) : []]);
         }
 
         return view('receipts.draft', ['receipt' => $receipt, 'project' => $receipt->project, 'received' => Supply::received($receipt->lines->pluck('order_line_id')->filter()->all())]);

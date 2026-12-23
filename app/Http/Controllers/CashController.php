@@ -8,6 +8,7 @@ use App\Rules\Amount;
 use App\Support\Cash;
 use App\Support\Money;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
@@ -47,7 +48,7 @@ class CashController extends Controller
     public function storeAccount(Request $request)
     {
         // The second press finds the account it has just opened, so its name is not taken by someone else.
-        $known = Account::firstWhere('form_key', (string) $request->string('form_key'));
+        $known = Str::isUuid($key = $request->input('form_key')) ? Account::firstWhere('form_key', $key) : null;
         $data = $request->validate([
             'name' => ['required', 'string', 'max:100', Rule::unique('accounts')->ignore($known)],
             'kind' => ['required', Rule::in(array_keys(Account::KINDS))],
@@ -80,13 +81,13 @@ class CashController extends Controller
         $data = $request->validate([
             ...match ($kind) {
                 'customer_income' => ['project_id' => ['required', 'integer', Rule::in($this->mine($request))], 'to_account_id' => $account, 'document' => 'nullable|string|max:100'],
-                'transfer' => ['from_account_id' => $account, 'to_account_id' => "{$account}|different:from_account_id", 'document' => 'nullable|string|max:100'],
+                'transfer' => ['from_account_id' => $account, 'to_account_id' => $account, 'document' => 'nullable|string|max:100'],
                 'correction' => ['account_id' => $account, 'direction' => 'required|in:up,down', 'reason' => 'required|string|max:300'],
             },
             'amount' => ['required', new Amount(scale: 2)],
             'happened_on' => 'required|'.self::DAY.'|before_or_equal:today',
             'form_key' => 'required|uuid',
-        ], ['to_account_id.different' => 'Pul eyni hesaba köçürülə bilməz. Başqa hesab seçin.', 'reason.required' => 'Səbəbi yazın.']);
+        ], ['reason.required' => 'Səbəbi yazın.']);
         if ($kind === 'correction') {
             $data[$data['direction'] === 'up' ? 'to_account_id' : 'from_account_id'] = $data['account_id'];
         }
@@ -105,9 +106,9 @@ class CashController extends Controller
         $operation = MoneyOperation::with('allocations')->findOrFail($id);
         abort_unless($operation->isWithin($this->mine($request)), 404);
         $reason = $this->reason($request, "geri{$id}");
-        $this->inBag("geri{$id}", fn () => $this->money->reverse($operation, $reason, $request->user()));
+        $back = $this->inBag("geri{$id}", fn () => $this->money->reverse($operation, $reason, $request->user()));
 
-        return redirect()->to($operation->isPayment() ? route('payments.show', $id) : route('cash').'#emeliyyatlar')->with('success', 'Əməliyyat geri alındı.');
+        return redirect()->to($operation->isPayment() ? route('payments.show', $id) : route('cash').'#emeliyyatlar')->with(array_filter(['success' => 'Əməliyyat geri alındı.', 'warning' => $this->money->warning($back)]));
     }
 
     /** This month, until another period is chosen. */

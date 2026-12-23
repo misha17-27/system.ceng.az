@@ -111,35 +111,12 @@ class Billing
      */
     public function unbilled(Invoice $invoice, array $projectIds): Collection
     {
-        $here = $free = [];
-        $moves = DB::table('stock_movements')->join('receipt_lines', 'receipt_lines.id', '=', 'stock_movements.receipt_line_id')->join('receipts', 'receipts.id', '=', 'receipt_lines.receipt_id')
-            ->where('receipts.supplier_id', $invoice->supplier_id)->whereIn('stock_movements.project_id', $projectIds)->where('owner', 'company')->whereIn('kind', ['receipt', 'supplier_return'])
-            ->get(['receipt_line_id', 'stock_movements.project_id', 'stock_movements.estimate_line_id', 'stock_movements.extra_material_id', 'stock_movements.quantity', 'to_place']);
-        foreach ($moves as $row) {
-            $change = $row->to_place !== null ? decimal($row->quantity) : decimal($row->quantity)->negated();
-            $here[$row->receipt_line_id] = ($here[$row->receipt_line_id] ?? BigDecimal::zero())->plus($change);
-            $key = "{$row->project_id}.".Supply::ref($row);
-            $free[$key] = ($free[$key] ?? BigDecimal::zero())->plus($change);
-        }
-        $billed = DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')
-            ->where('supplier_id', $invoice->supplier_id)->whereIn('project_id', $projectIds)->where(fn ($query) => $query->where('status', 'posted')->orWhere('invoices.id', $invoice->id))
-            ->get(['invoice_lines.*']);
-        foreach ($billed as $row) {
-            $key = "{$row->project_id}.".Supply::ref($row);
-            $free[$key] = ($free[$key] ?? BigDecimal::zero())->minus(decimal($row->quantity));
-            if (isset($here[$row->receipt_line_id])) {
-                $here[$row->receipt_line_id] = $here[$row->receipt_line_id]->minus(decimal($row->quantity));
-            }
+        $left = [];
+        foreach (Coverage::load($projectIds, $invoice->supplier_id, draft: $invoice->id) as $coverage) {
+            $left += array_filter($coverage->open, fn (BigDecimal $quantity) => $quantity->isPositive());
         }
 
-        return ReceiptLine::with(['receipt.project', ...ReceiptLine::ITEM])->findMany(array_keys($here))->sortByDesc('id')->values()->filter(function (ReceiptLine $line) use ($here, &$free) {
-            $key = "{$line->receipt->project_id}.{$line->ref()}";
-            // An invoice without a receipt covers the oldest goods first, so the newest are still to be billed.
-            $line->left = BigDecimal::min($here[$line->id], $free[$key]);
-            $free[$key] = $free[$key]->minus(BigDecimal::max($line->left, 0));
-
-            return $line->left->isPositive();
-        })->values();
+        return ReceiptLine::with(['receipt.project', ...ReceiptLine::ITEM])->findMany(array_keys($left))->sortByDesc('id')->values()->each(fn (ReceiptLine $line) => $line->left = $left[$line->id]);
     }
 
     /** @param array<int, array{quantity: string, price: ?string}> $values by line */
@@ -295,31 +272,40 @@ class Billing
     }
 
     /**
-     * How the invoice agrees with what has arrived and with what was ordered.
+     * How the invoice agrees with what has arrived and with the prices the same goods have in earlier documents.
      *
-     * @return array<int, array{billed: BigDecimal, received: BigDecimal, missing: BigDecimal, ordered: ?string}> by line: all invoices of this supplier,
-     *                                                                                      all that came from them, the difference, and the price of the order
+     * @return array<int, array{billed: BigDecimal, received: BigDecimal, missing: BigDecimal, agreed: array<string, string>}> by line: all invoices of this supplier,
+     *                                                                                      all that came from them, the difference, and other prices with the place they stand in
      */
     public function compare(Invoice $invoice): array
     {
-        $lines = $invoice->lines()->with('receiptLine.orderLine')->get();
-        $debts = Debts::load($lines->pluck('project_id')->unique()->all(), $invoice->supplier_id);
-        $orders = [];
-        $rows = DB::table('purchase_order_lines')->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_lines.order_id')->join('material_request_lines', 'material_request_lines.id', '=', 'purchase_order_lines.request_line_id')
-            ->where('supplier_id', $invoice->supplier_id)->whereIn('project_id', $lines->pluck('project_id'))->whereNotNull('ordered_at')->where('purchase_orders.status', '!=', 'cancelled')->whereNotNull('price')
-            ->orderBy('purchase_orders.id')->get(['project_id', 'estimate_line_id', 'extra_material_id', 'price']);
-        foreach ($rows as $row) {
-            $orders["{$row->project_id}.".Supply::ref($row)] = (string) decimal($row->price);
-        }
-        $drafted = $invoice->isDraft() ? $lines->groupBy(fn (InvoiceLine $line) => "{$line->project_id}.{$line->ref()}")->map(fn ($same) => $same->reduce(fn (BigDecimal $sum, InvoiceLine $line) => $sum->plus($line->quantity), BigDecimal::zero())) : collect();
+        $lines = $invoice->lines()->get();
+        $coverage = Coverage::load($lines->pluck('project_id')->unique()->values()->all(), $invoice->supplier_id, draft: $invoice->isDraft() ? $invoice->id : null);
+        $of = fn (InvoiceLine $line) => $coverage["{$invoice->supplier_id}.{$line->project_id}.{$line->ref()}"] ?? null;
+        $about = $lines->mapWithKeys(fn (InvoiceLine $line) => [$line->id => $of($line)?->receipts($line->id) ?: array_filter([$line->receipt_line_id])]);
+        $priced = ReceiptLine::findMany($about->flatten()->unique())->whereNotNull('price');
+        $orders = $this->orderPrices($invoice, $lines);
         $found = [];
         foreach ($lines as $line) {
-            [$key, $debt] = ["{$line->project_id}.{$line->ref()}", $debts["{$invoice->supplier_id}.{$line->project_id}"] ?? null];
-            $received = $debt?->received($line->ref()) ?? BigDecimal::zero();
-            $billed = ($debt?->billed($line->ref()) ?? BigDecimal::zero())->plus($drafted[$key] ?? 0);
-            $found[$line->id] = ['billed' => $billed, 'received' => $received, 'missing' => BigDecimal::max($billed->minus($received), 0), 'ordered' => $line->receiptLine?->orderLine?->price ?? $orders[$key] ?? null];
+            [$billed, $received] = [$of($line)?->billed() ?? BigDecimal::zero(), $of($line)?->received() ?? BigDecimal::zero()];
+            $agreed = $priced->only($about[$line->id])->mapWithKeys(fn (ReceiptLine $receipt) => [$receipt->price => $receipt->order_line_id ? 'sifarişdə' : 'qəbulda'])->all();
+            // Nothing has come yet, or no price was written then: the last order says what was agreed.
+            $agreed = $agreed ?: ($orders["{$line->project_id}.{$line->ref()}"] ?? []);
+            $found[$line->id] = [
+                'billed' => $billed, 'received' => $received, 'missing' => BigDecimal::max($billed->minus($received), 0),
+                'agreed' => $line->price === null ? [] : array_filter($agreed, fn (string $price) => ! BigDecimal::of($price)->isEqualTo($line->price), ARRAY_FILTER_USE_KEY),
+            ];
         }
 
         return $found;
+    }
+
+    /** @return array<string, array<string, string>> the price in the last order of this supplier, by "project.position" */
+    private function orderPrices(Invoice $invoice, Collection $lines): array
+    {
+        return DB::table('purchase_order_lines')->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_lines.order_id')->join('material_request_lines', 'material_request_lines.id', '=', 'purchase_order_lines.request_line_id')
+            ->where('supplier_id', $invoice->supplier_id)->whereIn('project_id', $lines->pluck('project_id'))->whereNotNull('ordered_at')->where('purchase_orders.status', '!=', 'cancelled')->whereNotNull('price')
+            ->orderBy('purchase_orders.id')->get(['project_id', 'estimate_line_id', 'extra_material_id', 'price'])
+            ->mapWithKeys(fn (object $row) => ["{$row->project_id}.".Supply::ref($row) => [(string) decimal($row->price) => 'sifarişdə']])->all();
     }
 }

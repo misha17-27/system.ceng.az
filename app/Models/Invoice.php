@@ -48,13 +48,17 @@ class Invoice extends Model
         return $this->morphMany(Attachment::class, 'attachable')->orderBy('id');
     }
 
-    /** A draft belongs to its author alone. One invoice may be for several projects: seeing one of them is enough to open it. */
+    /**
+     * A draft belongs to its author alone, and only while they still write invoices and see every project in it.
+     * One invoice may be for several projects: once it is posted, seeing one of them is enough to open it.
+     */
     public function scopeVisibleTo(Builder $query, User $user): void
     {
+        $mine = $user->visibleProjects()->select('projects.id');
         $query->where(fn (Builder $query) => $query
-            ->where(fn (Builder $query) => $query->where('status', 'draft')->where('user_id', $user->id))
-            ->orWhere(fn (Builder $query) => $query->where('status', '!=', 'draft')
-                ->whereHas('lines', fn (Builder $query) => $query->whereIn('project_id', $user->visibleProjects()->select('projects.id')))));
+            ->when($user->editsMoney(), fn (Builder $query) => $query->where(fn (Builder $query) => $query->where('status', 'draft')->where('user_id', $user->id)
+                ->whereDoesntHave('lines', fn (Builder $query) => $query->whereNotIn('project_id', $mine))))
+            ->orWhere(fn (Builder $query) => $query->where('status', '!=', 'draft')->whereHas('lines', fn (Builder $query) => $query->whereIn('project_id', $mine))));
     }
 
     /** The whole sum and the file tell about every project of the invoice, so they open only to those who see them all. */
