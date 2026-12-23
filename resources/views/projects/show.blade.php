@@ -20,7 +20,7 @@
 <section><div class="head"><h2>Material və anbar</h2>@if ($asks)<a class="btn {{ $first === 'request' ? '' : 'quiet' }}" href="{{ route('requests.create', $project->id) }}">Material sifariş et</a>@endif</div>
 @can('see-requests')<a class="row" href="{{ route('requests', $project->id) }}"><strong>Material sifarişləri</strong><span class="hint">Sahədən gələn sifarişlər və onların vəziyyəti</span></a>@endcan
 @can('see-stock')<a class="row" href="{{ route('stock', $project->id) }}"><strong>Anbar</strong><span class="hint">Qalıq, qəbul və material hərəkəti</span></a>@endcan</section>
-@can('see-money')<section><div class="head"><h2>Maliyyə</h2>@if (auth()->user()->editsMoney() && ! $project->isClosed())<a class="btn {{ $first === 'money' ? '' : 'quiet' }}" href="{{ route('expenses.create', ['layihe' => $project->id]) }}">Xərc yaz</a>@endif</div>
+@can('see-money')<section id="maliyye"><div class="head"><h2>Maliyyə</h2>@if (auth()->user()->editsMoney() && ! $project->isClosed())<a class="btn {{ $first === 'money' ? '' : 'quiet' }}" href="{{ route('expenses.create', ['layihe' => $project->id]) }}">Xərc yaz</a>@endif</div>
 @if ($money)@include('projects.money')@endif
 <a class="row" href="{{ route('invoices', ['q' => $project->code]) }}"><strong>İnvoyslar</strong><span class="hint">Təchizatçılardan gələn invoyslar və borclar</span></a>
 <a class="row" href="{{ route('expenses', ['q' => $project->code]) }}"><strong>Əlavə xərclər</strong><span class="hint">İş haqqı, nəqliyyat, icarə və başqaları</span></a></section>@endcan

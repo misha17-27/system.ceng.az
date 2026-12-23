@@ -2,6 +2,9 @@
 
 return [
 
+    // Speech to text on this server, for browsers that do not understand Azerbaijani themselves. See .env.example.
+    'whisper' => ['command' => env('WHISPER_COMMAND')],
+
     /*
     |--------------------------------------------------------------------------
     | Third Party Services

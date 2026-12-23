@@ -187,6 +187,12 @@ class User extends Authenticatable
         return $this->hasRole(Role::Director, Role::Manager);
     }
 
+    /** Everyone who works on projects. A customer has a few pages and no use for it. */
+    public function searches(): bool
+    {
+        return $this->seesEstimates();
+    }
+
     /** What the customer sees of a project. */
     public function seesCabinet(): bool
     {

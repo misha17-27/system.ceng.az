@@ -47,7 +47,12 @@ class EstimateLine extends Model
 
     public function code(): string
     {
-        return $this->site->code.'-'.(ctype_digit($this->seq) ? str_pad($this->seq, 3, '0', STR_PAD_LEFT) : $this->seq);
+        return self::codeOf($this->site->code, $this->seq);
+    }
+
+    public static function codeOf(string $site, string $seq): string
+    {
+        return $site.'-'.(ctype_digit($seq) ? str_pad($seq, 3, '0', STR_PAD_LEFT) : $seq);
     }
 
     /** Purchase + labour, or null while a price that applies is unknown. */

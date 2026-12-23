@@ -17,6 +17,7 @@ use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RequestController;
+use App\Http\Controllers\SearchController;
 use App\Http\Controllers\StockController;
 use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\TaskController;
@@ -50,6 +51,10 @@ Route::middleware('auth')->group(function () {
     Route::middleware('can:direct')->group(function () {
         Route::get('panel', [PanelController::class, 'index'])->name('panel');
         Route::get('panel/{project}/{figure}', [PanelController::class, 'show'])->whereIn('figure', array_keys(Panel::FIGURES))->name('panel.show');
+    });
+    Route::middleware('can:search')->group(function () {
+        Route::get('axtaris', [SearchController::class, 'index'])->name('search');
+        Route::post('axtaris/ses', [SearchController::class, 'voice'])->middleware('throttle:20,1')->name('search.voice');
     });
     Route::middleware('can:see-tasks')->group(function () {
         Route::get('tapsiriqlar', [TaskController::class, 'index'])->name('tasks');

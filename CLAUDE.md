@@ -70,6 +70,7 @@ PHP 8.3+, Laravel 13, Blade, обычный CSS в `public/css/app.css`. Лок�
 - `app/Support/Reporting.php`: ежедневный отчёт от черновика до исправления; `Progress.php`: процент выполнения; `Photo.php`: сжатие фото
 - `app/Support/Billing.php`: инвойсы; `Money.php`: оплаты, расходы, счета; `SupplierDebt.php` и `Debts.php`: долг и аванс; `Coverage.php`: о каком товаре каждая строка инвойса, возвраты и цены из инвойсов; `Cash.php`: остатки счетов и отчёт; `ProjectMoney.php`: суммы проекта
 - `app/Support/Tasks.php`: задачи; `Duties.php`: от кого ждём отчёт; `Control.php`: списки и сводка по людям; `Panel.php`: числа панели и что за ними; `Cabinet.php`: что открыто заказчику; `Notices.php`: уведомления; `Menu.php`: меню и вкладки
+- `app/Support/Search.php`: поиск и шаблоны `borc`, `qalıq`, `smeta`, `təchizatçı`; `Voice.php`: речь в текст через Whisper; `public/js/ses.js`: микрофон, единственный JavaScript в проекте
 - `app/Http/Controllers/Controller.php`: чужой и закрытый проект, ошибки в нужной форме, одновременная правка, проверка даты (`DAY`) и периода
 - `app/Http/Middleware`: `KeepAccountValid.php` отключённый аккаунт и временный пароль; `RefuseBrokenInput.php` список вместо текста или наоборот, битый текст; `RemindOfPayments.php` напоминания о сроках оплаты
 - `app/helpers.php`: `azn()`, `qty()`, `journal()`

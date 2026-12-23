@@ -23,6 +23,7 @@
   <details class="menu"><summary>Menyu</summary><nav aria-label="Menyu">@include('partials.nav')
     <a href="{{ route('password') }}">Parolu dəyiş ({{ auth()->user()->full_name }})</a>
     <form method="post" action="{{ route('logout') }}">@csrf<button class="link">Çıxış</button></form></nav></details>
+  @can('search')@include('partials.find')@endcan
 </div></header>
 @endauth
 <main>

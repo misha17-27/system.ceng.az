@@ -1,0 +1,114 @@
+// The microphone next to the search field. What was said goes into the field, where it can be corrected; the person searches.
+// First the browser is asked to understand Azerbaijani itself. If it cannot, the recording goes to our own server,
+// and where that is not set up either, the button says to type.
+(() => {
+  const form = document.querySelector('.find');
+  const mic = form.querySelector('.mic');
+  const field = form.elements.q;
+  const note = form.querySelector('[role=status]');
+  const LIMIT = 10;
+  const RATE = 16000;
+  const Ear = window.SpeechRecognition || window.webkitSpeechRecognition;
+  // Browsers give the microphone only to HTTPS and to this computer itself.
+  const records = Boolean(form.dataset.voice && navigator.mediaDevices?.getUserMedia && window.MediaRecorder && window.OfflineAudioContext);
+  let understands = Boolean(Ear && window.isSecureContext);
+  let stop = null;
+
+  const say = (text) => { note.textContent = text; };
+  const name = (text) => { mic.title = text; mic.setAttribute('aria-label', text); };
+  const listening = (how) => {
+    stop = how;
+    mic.classList.toggle('on', Boolean(how));
+    name(how ? 'Dayandır' : 'Səslə axtar');
+  };
+  const type = (why = '') => {
+    if (!understands && !records) { name('Mətnlə axtarın'); }
+    say(`${why} Mətnlə axtarın.`.trim());
+    field.focus();
+  };
+  const heard = (text) => {
+    field.value = text.replace(/[.,!?…\s]+$/u, '');
+    say('Yazılan düzdürsə, “Axtar” düyməsini basın. Səhvdirsə, düzəldin.');
+    form.querySelector('.btn').focus();
+  };
+
+  const listen = () => {
+    const ear = new Ear();
+    let result = '';
+    let problem = '';
+    ear.lang = 'az-AZ';
+    const timer = setTimeout(() => ear.stop(), LIMIT * 1000);
+    ear.onresult = (event) => { result = event.results[0][0].transcript.trim(); };
+    ear.onerror = (event) => { problem = event.error; };
+    ear.onend = () => {
+      clearTimeout(timer);
+      listening(null);
+      if (result) { heard(result); return; }
+      if (problem === 'not-allowed') { type('Mikrofona icazə verilməyib.'); return; }
+      if (problem === 'audio-capture') { type('Mikrofon tapılmadı.'); return; }
+      if (['language-not-supported', 'service-not-allowed', 'network'].includes(problem)) {
+        understands = false;
+        if (records) { record(); } else { type(); }
+        return;
+      }
+      say('Səs eşidilmədi. Düyməni basın və yenidən deyin.');
+    };
+    ear.start();
+    listening(() => ear.stop());
+    say('Danışın…');
+  };
+
+  // One channel, 16 000 samples a second, 16 bits: speech programs read it without converting.
+  const wav = async (blob) => {
+    const sound = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await blob.arrayBuffer());
+    const samples = sound.getChannelData(0).subarray(0, LIMIT * RATE);
+    const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
+    const text = (at, letters) => { [...letters].forEach((letter, i) => view.setUint8(at + i, letter.charCodeAt(0))); };
+    text(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); text(8, 'WAVEfmt ');
+    view.setUint32(16, 16, true); view.setUint16(20, 1, true); view.setUint16(22, 1, true); view.setUint32(24, RATE, true);
+    view.setUint32(28, RATE * 2, true); view.setUint16(32, 2, true); view.setUint16(34, 16, true);
+    text(36, 'data'); view.setUint32(40, samples.length * 2, true);
+    samples.forEach((sample, i) => view.setInt16(44 + i * 2, Math.max(-1, Math.min(1, sample)) * 32767, true));
+    return new Blob([view], { type: 'audio/wav' });
+  };
+
+  const send = async (sound) => {
+    const body = new FormData();
+    body.append('sound', sound, 'ses.wav');
+    const answer = await fetch(form.dataset.voice, { method: 'POST', body, headers: { 'X-CSRF-TOKEN': form.dataset.token, Accept: 'application/json' } });
+    const told = await answer.json();
+    if (answer.ok) { heard(told.text); } else { type(answer.status === 422 ? told.message : ''); }
+  };
+
+  const record = async () => {
+    let stream;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    } catch (refusal) {
+      type(refusal.name === 'NotAllowedError' ? 'Mikrofona icazə verilməyib.' : 'Mikrofon tapılmadı.');
+      return;
+    }
+    const recorder = new MediaRecorder(stream);
+    const parts = [];
+    const timer = setTimeout(() => recorder.stop(), LIMIT * 1000);
+    recorder.ondataavailable = (event) => { parts.push(event.data); };
+    recorder.onstop = async () => {
+      clearTimeout(timer);
+      stream.getTracks().forEach((track) => track.stop());
+      listening(null);
+      mic.disabled = true;
+      say('Səs yazıya çevrilir…');
+      try { await send(await wav(new Blob(parts))); } catch { type(); }
+      mic.disabled = false;
+    };
+    recorder.start();
+    listening(() => recorder.stop());
+    say('Danışın. Bitirəndə düyməni yenidən basın.');
+  };
+
+  mic.addEventListener('click', () => {
+    if (stop) { stop(); } else if (understands) { listen(); } else if (records) { record(); } else { type(); }
+  });
+  if (!understands && !records) { name('Mətnlə axtarın'); }
+  mic.hidden = false;
+})();
