@@ -2,24 +2,32 @@
 
 namespace Tests;
 
+use App\Models\Account;
 use App\Models\Customer;
 use App\Models\DailyReport;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
+use App\Models\Expense;
 use App\Models\ExtraMaterial;
+use App\Models\Invoice;
 use App\Models\MaterialRequestLine;
+use App\Models\MoneyOperation;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Receipt;
 use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Support\Cash;
+use App\Support\Debts;
 use App\Support\ItemStock;
 use App\Support\Need;
 use App\Support\Progress;
 use App\Support\Role;
+use App\Support\SupplierDebt;
 use App\Support\Supply;
 use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -264,6 +272,94 @@ trait BuildsProject
         $percent = Progress::of($this->project, EstimateLine::whereIn('estimate_id', $this->project->estimates()->select('id'))->get())->percent();
 
         return $percent === null ? 'unknown' : (string) $percent;
+    }
+
+    protected function invoiceForm(string $total, array $more = []): array
+    {
+        return ['supplier_id' => $this->supplier->id, 'number' => 'INV-'.Str::random(6), 'dated_on' => today()->format('Y-m-d'), 'total' => $total, 'file' => $this->picture('invoys.jpg'), 'form_key' => $this->key(), ...$more];
+    }
+
+    /**
+     * An invoice of the supplier, written by finance. The total is what the lines add up to, unless another one is given.
+     *
+     * @param  array<array{EstimateLine|ExtraMaterial, string, string}>  $lines  position, quantity, price
+     */
+    protected function invoice(array $lines, array $more = [], bool $post = true): Invoice
+    {
+        $sum = Debts::sum(array_map(fn (array $line) => BigDecimal::of($line[1])->multipliedBy($line[2])->toScale(2, RoundingMode::HalfUp), $lines));
+        $form = $this->invoiceForm((string) $sum->minus($more['discount'] ?? 0)->plus($more['delivery'] ?? 0), $more);
+        $this->switchTo('finance')->post(route('invoices.create'), $form)->assertSessionHasNoErrors();
+        $invoice = Invoice::where('form_key', $form['form_key'])->sole();
+        foreach ($lines as [$item, $quantity, $price]) {
+            $project = $item instanceof ExtraMaterial ? $item->project_id : $item->estimate->project_id;
+            $this->post(route('invoices.line', [$invoice->id, $project]), ['movqe' => $item->ref(), 'quantity' => $quantity, 'price' => $price, 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        }
+        if ($post) {
+            $this->postInvoice($invoice)->assertSessionHasNoErrors();
+        }
+
+        return $invoice->refresh();
+    }
+
+    /** Presses the button on the draft as it stands. */
+    protected function postInvoice(Invoice $invoice, array $more = []): TestResponse
+    {
+        $lines = $invoice->lines()->get()->mapWithKeys(fn ($line) => [$line->id => ['quantity' => $line->quantity, 'price' => $line->price]])->all();
+
+        return $this->post(route('invoices.save', $invoice->id), ['action' => 'post', 'lines' => $lines, ...$more]);
+    }
+
+    protected function account(string $name = 'Bank', string $balance = '100000', string $kind = 'bank', int $daysAgo = 30): Account
+    {
+        return Account::create(['name' => $name, 'kind' => $kind, 'opening_balance' => $balance, 'opened_on' => today()->subDays($daysAgo), 'user_id' => $this->people['director']->id, 'form_key' => $this->key()]);
+    }
+
+    protected function paymentForm(Account $account, string $amount, array $more = []): array
+    {
+        return ['supplier_id' => $this->supplier->id, 'account_id' => $account->id, 'amount' => $amount, 'happened_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
+    }
+
+    /** @param array<string, string> $rows by "invoice-project"; none: from the oldest invoice on */
+    protected function pay(Account $account, string $amount, array $rows = [], array $more = []): TestResponse
+    {
+        return $this->switchTo('finance')->post(route('payments.create'), $this->paymentForm($account, $amount, ['rows' => $rows, ...$more]));
+    }
+
+    protected function paid(Account $account, string $amount, array $rows = [], array $more = []): MoneyOperation
+    {
+        $this->pay($account, $amount, $rows, $more)->assertSessionHasNoErrors();
+
+        return MoneyOperation::where('kind', 'supplier_payment')->latest('id')->first();
+    }
+
+    protected function expenseForm(string $amount, array $more = []): array
+    {
+        return ['project_id' => $this->project->id, 'category_id' => 1, 'payee' => 'Usta Əli', 'amount' => $amount, 'spent_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
+    }
+
+    protected function spend(string $amount, array $more = []): Expense
+    {
+        $form = $this->expenseForm($amount, $more);
+        $this->switchTo('finance')->post(route('expenses.create'), $form)->assertSessionHasNoErrors();
+
+        return Expense::where('form_key', $form['form_key'])->sole();
+    }
+
+    protected function reverse(MoneyOperation $operation, string $reason = 'Səhv yazılıb'): TestResponse
+    {
+        return $this->switchTo('finance')->post(route('cash.reverse', $operation->id), ['reason' => $reason]);
+    }
+
+    protected function debt(?Project $project = null, ?Supplier $supplier = null): SupplierDebt
+    {
+        [$project, $supplier] = [$project ?? $this->project, $supplier ?? $this->supplier];
+
+        return Debts::load([$project->id], $supplier->id)["{$supplier->id}.{$project->id}"] ?? (new SupplierDebt($supplier->id, $project->id))->settle();
+    }
+
+    protected function balance(Account $account): string
+    {
+        return (string) Cash::balances()[$account->id];
     }
 
     /** The movement an approved daily report makes, without the report. */

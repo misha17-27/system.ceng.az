@@ -158,6 +158,23 @@ class User extends Authenticatable
         return $this->hasRole(Role::Director, Role::Manager);
     }
 
+    /** Invoices, payments and expenses. */
+    public function seesMoney(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Buyer, Role::Finance);
+    }
+
+    /** What is in the cash box and in the bank. A page of nothing but sums. */
+    public function seesCash(): bool
+    {
+        return $this->seesMoney() && $this->seesOrderPrices();
+    }
+
+    public function editsMoney(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Finance);
+    }
+
     /** Every page that opens a project goes through this query. */
     public function visibleProjects(): Builder
     {

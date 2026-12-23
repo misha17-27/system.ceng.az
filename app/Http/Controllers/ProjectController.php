@@ -7,6 +7,7 @@ use App\Models\DailyReport;
 use App\Models\LogEntry;
 use App\Models\Project;
 use App\Support\Progress;
+use App\Support\ProjectMoney;
 use App\Support\Totals;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -33,6 +34,7 @@ class ProjectController extends Controller
             'project' => $project,
             'total' => new Totals($lines),
             'progress' => Progress::of($project, $lines),
+            'money' => $request->user()->seesCash() ? new ProjectMoney($project) : null,
             'waiting' => $request->user()->approvesReports() ? DailyReport::where('project_id', $id)->where('status', 'sent')->count() : 0,
             'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => new Totals($estimate->lines)]),
             'sites' => $project->sites->map(fn ($site) => ['site' => $site, 'total' => new Totals($bySite->get($site->id, []))]),

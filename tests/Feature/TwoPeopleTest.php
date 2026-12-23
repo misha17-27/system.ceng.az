@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\LogEntry;
+use App\Models\MoneyOperation;
 use App\Models\StockMovement;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
@@ -138,5 +140,53 @@ class TwoPeopleTest extends TestCase
         $this->assertSame(self::ROUNDS, StockMovement::where('kind', 'use')->count());
         $this->assertNumbers(['60', '40'], [$this->stock($item)->used(), $this->stock($item)->at('site')]);
         $this->assertSame('60.0', $this->percent());
+    }
+
+    public function test_two_payments_of_60_from_a_cash_box_with_100_only_one_passes(): void
+    {
+        $boxes = array_map(fn (int $round) => $this->account("Kassa {$round}", '100', 'cash'), range(1, self::ROUNDS));
+        [1 => $first, 2 => $second] = $this->together('finance', 'pay', array_map(fn ($box) => "60:{$box->id}", $boxes));
+        foreach ($boxes as $round => $box) {
+            $answers = [$first[$round], $second[$round]];
+            sort($answers);
+            $this->assertSame([['passed', 'refused'], '40.00'], [$answers, $this->balance($box)]);
+        }
+        $this->assertNumbers([(string) (60 * self::ROUNDS)], [$this->debt()->advance]);
+    }
+
+    public function test_a_payment_pressed_twice_at_once_is_written_once(): void
+    {
+        $bank = $this->account(balance: '1000');
+        $answers = $this->together('finance', 'pay', array_map(fn () => "60:{$bank->id}:{$this->key()}", range(1, self::ROUNDS)));
+        $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
+        $this->assertSame([self::ROUNDS, '640.00'], [MoneyOperation::count(), $this->balance($bank)]);
+    }
+
+    public function test_one_expense_paid_by_two_at_once_is_paid_once(): void
+    {
+        $bank = $this->account(balance: '1000');
+        $expenses = array_map(fn () => $this->spend('50'), range(1, self::ROUNDS));
+        [1 => $first, 2 => $second] = $this->together('finance', 'settle', array_map(fn ($expense) => "50:{$bank->id}:{$expense->id}", $expenses));
+        foreach ($first as $round => $answer) {
+            $this->assertNotSame($answer, $second[$round]);
+        }
+        $this->assertSame([self::ROUNDS, '700.00'], [MoneyOperation::count(), $this->balance($bank)]);
+    }
+
+    public function test_an_invoice_posted_and_a_payment_turned_back_by_two_at_once_count_once(): void
+    {
+        $line = $this->line('1', '1000');
+        $invoices = array_map(fn (int $round) => $this->invoice([[$line, '1', '10']], ['number' => "N-{$round}"], post: false), range(1, self::ROUNDS));
+        $this->together('finance', 'post', array_map(fn ($invoice) => (string) $invoice->id, $invoices));
+        $this->assertNumbers([(string) (10 * self::ROUNDS)], [$this->debt()->debt()]);
+        $this->assertSame(self::ROUNDS, LogEntry::where('text', 'like', '%təsdiqləndi%')->count());
+
+        $payments = array_map(fn () => $this->paid($this->account('Bank '.$this->key(), '100'), '10'), $invoices);
+        [1 => $first, 2 => $second] = $this->together('finance', 'reverse', array_map(fn ($payment) => (string) $payment->id, $payments));
+        foreach ($first as $round => $answer) {
+            $this->assertNotSame($answer, $second[$round]);
+        }
+        $this->assertSame(2 * self::ROUNDS, MoneyOperation::count());
+        $this->assertNumbers([(string) (10 * self::ROUNDS), '0'], [$this->debt()->debt(), $this->debt()->paid]);
     }
 }

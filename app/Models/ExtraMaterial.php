@@ -57,13 +57,14 @@ class ExtraMaterial extends Model
         $query->whereNull('approved_at')->where(fn (Builder $query) => $query
             ->whereIn('id', MaterialRequestLine::select('extra_material_id')->whereNotNull('extra_material_id')->where('status', '!=', 'cancelled')
                 ->whereHas('request', fn (Builder $request) => $request->where('status', '!=', 'draft')))
+            ->orWhereIn('id', InvoiceLine::select('extra_material_id')->whereNotNull('extra_material_id')->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', 'posted')))
             ->orWhereIn('id', StockMovement::select('extra_material_id')->whereNotNull('extra_material_id')->whereNull('reverses_id')->whereDoesntHave('reversal')));
     }
 
     /** Called when a draft line goes away: the material it introduced must not stay behind. */
     public function dropIfUnused(): void
     {
-        foreach ([MaterialRequestLine::class, ReceiptLine::class, StockMovement::class, ReportMaterial::class] as $model) {
+        foreach ([MaterialRequestLine::class, ReceiptLine::class, StockMovement::class, ReportMaterial::class, InvoiceLine::class] as $model) {
             if ($model::where('extra_material_id', $this->id)->exists()) {
                 return;
             }

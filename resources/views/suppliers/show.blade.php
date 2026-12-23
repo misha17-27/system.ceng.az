@@ -6,6 +6,21 @@
 <div class="card"><dl style="border:0;padding:0">
 @foreach (['VÖEN' => $supplier->voen, 'Əlaqə şəxsi' => $supplier->contact, 'Telefon' => $supplier->phone, 'E-poçt' => $supplier->email, 'Ünvan' => $supplier->address, 'Ödəniş müddəti' => $supplier->payment_days === null ? null : "{$supplier->payment_days} gün", 'Qeyd' => $supplier->note] as $label => $value)
 <div><dt>{{ $label }}</dt><dd>@if ($value === null)<span class="hint">yazılmayıb</span>@else{{ $value }}@endif</dd></div>@endforeach</dl></div>
+@can('see-money')
+<section id="hesablasma"><div class="head"><h2>Hesablaşma</h2></div>
+@if ($debts->isNotEmpty())
+<table class="grid"><thead><tr><th>Layihə</th><th class="n">İnvoyslar, AZN</th><th class="n">Qaytarılan material</th><th class="n">Ödənilib</th><th class="n">Borc</th><th class="n">Avans</th></tr></thead><tbody>
+@php($all = fn (callable $of) => App\Support\Debts::sum($debts->map($of)))
+@foreach ($debts as $title => $debt)<tr><td class="what"><strong>{{ $title }}</strong></td><td class="n" data-l="İnvoyslar, AZN">{{ azn($debt->invoiced) }}</td><td class="n" data-l="Qaytarılan material">{{ azn($debt->returned) }}</td><td class="n" data-l="Ödənilib">{{ azn($debt->paid) }}</td><td class="n" data-l="Borc"><strong>{{ azn($debt->debt()) }}</strong></td><td class="n" data-l="Avans">{{ azn($debt->advance) }}</td></tr>@endforeach
+@if ($debts->count() > 1)<tr><td class="what"><strong>Cəmi</strong></td><td class="n" data-l="İnvoyslar, AZN">{{ azn($all(fn ($debt) => $debt->invoiced)) }}</td><td class="n" data-l="Qaytarılan material">{{ azn($all(fn ($debt) => $debt->returned)) }}</td><td class="n" data-l="Ödənilib">{{ azn($all(fn ($debt) => $debt->paid)) }}</td><td class="n" data-l="Borc"><strong>{{ azn($all(fn ($debt) => $debt->debt())) }}</strong></td><td class="n" data-l="Avans">{{ azn($all(fn ($debt) => $debt->advance)) }}</td></tr>@endif</tbody></table>
+@elsecan('see-order-prices')<p class="empty">Bu təchizatçı ilə hələ hesablaşma yoxdur.</p>
+@else<p class="hint">Məbləğlər sizə açıq deyil.</p>@endif
+@can('edit-money')<div class="actions" style="margin-top:14px"><a class="btn" href="{{ route('payments.create', ['techizatci' => $supplier->id]) }}">Ödəniş yaz</a><a class="btn quiet" href="{{ route('invoices.create', ['techizatci' => $supplier->id]) }}">Yeni invoys</a></div>@endcan</section>
+<section id="invoyslar"><h2>İnvoyslar</h2>@include('invoices.rows', ['empty' => 'Bu təchizatçının hələ invoysu yoxdur.'])
+@include('partials.pages', ['list' => $invoices])</section>
+<section id="odenisler"><h2>Ödənişlər</h2>@include('payments.rows', ['empty' => 'Bu təchizatçıya hələ ödəniş edilməyib.'])
+@include('partials.pages', ['list' => $payments])</section>
+@endcan
 <section id="sifarisler"><h2>Sifarişlər</h2>
 @forelse ($orders as $order)<a class="row" href="{{ route('orders.show', $order->id) }}"><strong>Sifariş № {{ $order->number }}</strong><span class="hint">{{ $order->project->title() }}, {{ $order->ordered_at?->format('d.m.Y') }}@can('see-order-prices'), {{ $order->totalText() }}@endcan</span>@include('partials.status', ['status' => $order->status, 'names' => $order::STATUSES])</a>
 @empty<p class="empty">Bu təchizatçıya hələ sifariş verilməyib.</p>@endforelse

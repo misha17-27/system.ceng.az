@@ -2,9 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\MoneyOperation;
 use App\Models\PurchaseOrder;
 use App\Models\Receipt;
 use App\Models\Supplier;
+use App\Support\Debts;
+use App\Support\InvoiceRows;
+use App\Support\SupplierDebt;
 use App\Support\Text;
 use Illuminate\Http\Request;
 
@@ -26,10 +30,25 @@ class SupplierController extends Controller
         $mine = $request->user()->visibleProjects()->select('projects.id');
 
         return view('suppliers.show', [
-            'supplier' => Supplier::findOrFail($id),
+            'supplier' => Supplier::findOrFail($id), ...$request->user()->seesMoney() ? $this->money($request, $id) : [],
             'orders' => PurchaseOrder::with(['project', 'lines'])->where('supplier_id', $id)->whereNotNull('ordered_at')->whereIn('project_id', $mine)->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sifaris')->withQueryString()->fragment('sifarisler'),
             'receipts' => Receipt::with('project')->withCount('lines')->where('supplier_id', $id)->whereNotNull('posted_at')->whereIn('project_id', $mine)->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'qebul')->withQueryString()->fragment('qebullar'),
         ]);
+    }
+
+    /** What the supplier was invoiced for and paid, project by project. */
+    private function money(Request $request, int $id): array
+    {
+        $projects = $request->user()->visibleProjects()->orderBy('code')->get()->keyBy('id');
+        $debts = collect($request->user()->seesOrderPrices() ? Debts::load($projects->keys()->all(), $id) : [])
+            ->reject(fn (SupplierDebt $debt) => $debt->invoiced->isZero() && $debt->paid->isZero())
+            ->sortBy(fn (SupplierDebt $debt) => $projects[$debt->projectId]->code);
+
+        return [
+            'debts' => $debts->mapWithKeys(fn (SupplierDebt $debt) => [$projects[$debt->projectId]->title() => $debt]), 'mine' => $projects->keys()->all(),
+            'invoices' => $this->paged(InvoiceRows::of($request->user(), $id), 'invoys')->fragment('invoyslar'),
+            'payments' => MoneyOperation::paymentsFor($request->user())->with(PaymentController::FULL)->where('supplier_id', $id)->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'odenis')->withQueryString()->fragment('odenisler'),
+        ];
     }
 
     public function create()

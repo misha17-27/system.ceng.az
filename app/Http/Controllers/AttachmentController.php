@@ -4,6 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Attachment;
 use App\Models\DailyReport;
+use App\Models\Expense;
+use App\Models\Invoice;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
 use App\Models\Receipt;
@@ -22,6 +24,9 @@ class AttachmentController extends Controller
             $owner instanceof Receipt => $user->seesStock() && $user->seesWaybills() && Receipt::visibleTo($user)->whereKey($owner->id)->exists(),
             $owner instanceof MaterialRequestLine => $user->seesRequests() && MaterialRequest::visibleTo($user)->whereKey($owner->request_id)->exists(),
             $owner instanceof DailyReport => $user->seesReports() && DailyReport::visibleTo($user)->whereKey($owner->id)->exists(),
+            // The paper shows every project and every price of the invoice.
+            $owner instanceof Invoice => $user->seesMoney() && $user->seesOrderPrices() && Invoice::visibleTo($user)->whereKey($owner->id)->exists() && $owner->isWholeFor($user),
+            $owner instanceof Expense => $user->seesMoney() && $user->seesOrderPrices() && Expense::visibleTo($user)->whereKey($owner->id)->exists(),
             default => false,
         };
         abort_unless($visible, 404);

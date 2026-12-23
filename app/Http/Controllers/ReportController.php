@@ -168,10 +168,16 @@ class ReportController extends Controller
         return Items::works($report->project, $this->siteIds($report))->findOrFail((int) $ref);
     }
 
+    /** What the pages of choosing a line have in common. */
+    private function picking(Request $request, DailyReport $report): array
+    {
+        return ['report' => $report, 'url' => $request->url(), 'back' => route('reports.show', $report->id), 'backText' => $report->title(), 'to' => fn (EstimateLine|ExtraMaterial $item) => "{$request->url()}?movqe={$item->ref()}"];
+    }
+
     public function pickWork(Request $request, int $id)
     {
         $report = $this->editable($request, $id);
-        $page = ['report' => $report, 'url' => $request->url()];
+        $page = $this->picking($request, $report);
         if ($ref = $this->word($request, 'movqe')) {
             $line = $this->workLine($report, $ref);
             $known = $report->works()->firstWhere('estimate_line_id', $line->id);
@@ -189,7 +195,7 @@ class ReportController extends Controller
         $text = $this->word($request, 'q');
         $found = Items::matching(Items::works($report->project, $this->siteIds($report))->get()->toBase(), $text);
 
-        return view('reports.pick', [...$page,
+        return view('items.lines', [...$page,
             'title' => 'Görülən iş', 'intro' => 'İşi tapın və üzərinə basın.', 'empty' => 'Bu binanın smetasında hələ iş yoxdur.',
             'items' => $found->take(self::SHOWN), 'total' => $found->count(), 'query' => $text, 'beside' => $found->mapWithKeys(fn (EstimateLine $line) => [$line->ref() => qty($line->quantity).' '.$line->unit]),
         ]);
@@ -239,7 +245,7 @@ class ReportController extends Controller
     {
         $report = $this->editable($request, $id);
         $onSite = $this->onSite($report);
-        $page = ['report' => $report, 'url' => $request->url()];
+        $page = $this->picking($request, $report);
         $at = fn (EstimateLine|ExtraMaterial $item, string $owner) => $onSite["{$item->ref()}.{$owner}"] ?? BigDecimal::zero();
         if ($ref = $this->word($request, 'movqe')) {
             $item = $this->material($report, $ref);
@@ -261,7 +267,7 @@ class ReportController extends Controller
             ->filter(fn (EstimateLine|ExtraMaterial $item) => $item->isApproved() && in_array($item->site_id, $sites, true))
             ->sortByDesc(fn (EstimateLine|ExtraMaterial $item) => $total($item)->isPositive())->values();
 
-        return view('reports.pick', [...$page,
+        return view('items.lines', [...$page,
             'title' => 'İstifadə olunan material', 'intro' => 'Materialı tapın və üzərinə basın. Sahədə olanlar yuxarıdadır.', 'empty' => 'Bu binanın smetasında hələ material yoxdur.',
             'items' => $found->take(self::SHOWN), 'total' => $found->count(), 'query' => $text,
             'beside' => $found->take(self::SHOWN)->mapWithKeys(fn ($item) => [$item->ref() => $total($item)->isPositive() ? 'Sahədə: '.qty($total($item)).' '.$item->unit : 'Sahədə yoxdur']),

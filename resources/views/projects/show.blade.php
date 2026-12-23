@@ -9,7 +9,7 @@
 @can('see-sale')@include('partials.totals')@endcan
 @php($asks = auth()->user()->editsRequests() && ! $project->isClosed())
 @php($writes = auth()->user()->writesReports() && ! $project->isClosed())
-@php($first = match (true) { $writes && ! auth()->user()->editsProjects() => 'report', $asks && ($estimates->isNotEmpty() || auth()->user()->cannot('import-estimates')) => 'request', default => 'estimate' })
+@php($first = match (true) { $writes && ! auth()->user()->editsProjects() => 'report', $asks && ($estimates->isNotEmpty() || auth()->user()->cannot('import-estimates')) => 'request', auth()->user()->can('import-estimates') => 'estimate', default => 'money' })
 @php($percent = $progress->percent())
 <section><h2>İcra faizi</h2><div class="progress">@if ($percent === null)<p>{{ $total->count ? 'Faiz hesablanmır: smetaların satış dəyəri sıfırdır.' : 'Faiz hesablanmır: bu layihədə hələ smeta yoxdur.' }}</p>
 @else<b>{{ qty($percent) }}%</b><progress max="100" value="{{ $percent }}" aria-label="İcra faizi"></progress><p class="hint">@can('see-sale')Görülən iş: {{ azn($progress->done) }} AZN, smetalar üzrə: {{ azn($progress->plan) }} AZN. @endcan Təsdiqlənmiş gündəlik hesabatlara görə.</p>@endif</div></section>
@@ -18,6 +18,10 @@
 <section><div class="head"><h2>Material və anbar</h2>@if ($asks)<a class="btn {{ $first === 'request' ? '' : 'quiet' }}" href="{{ route('requests.create', $project->id) }}">Material sifariş et</a>@endif</div>
 @can('see-requests')<a class="row" href="{{ route('requests', $project->id) }}"><strong>Material sifarişləri</strong><span class="hint">Sahədən gələn sifarişlər və onların vəziyyəti</span></a>@endcan
 @can('see-stock')<a class="row" href="{{ route('stock', $project->id) }}"><strong>Anbar</strong><span class="hint">Qalıq, qəbul və material hərəkəti</span></a>@endcan</section>
+@can('see-money')<section><div class="head"><h2>Maliyyə</h2>@if (auth()->user()->editsMoney() && ! $project->isClosed())<a class="btn {{ $first === 'money' ? '' : 'quiet' }}" href="{{ route('expenses.create', ['layihe' => $project->id]) }}">Xərc yaz</a>@endif</div>
+@if ($money)@include('projects.money')@endif
+<a class="row" href="{{ route('invoices', ['q' => $project->code]) }}"><strong>İnvoyslar</strong><span class="hint">Təchizatçılardan gələn invoyslar və borclar</span></a>
+<a class="row" href="{{ route('expenses', ['q' => $project->code]) }}"><strong>Əlavə xərclər</strong><span class="hint">İş haqqı, nəqliyyat, icarə və başqaları</span></a></section>@endcan
 <section><div class="head"><h2>Smetalar</h2>@can('import-estimates')<a class="btn {{ $first === 'estimate' ? '' : 'quiet' }}" href="{{ route('estimates.create', $project->id) }}">Smeta yüklə</a>@endcan</div>
 @forelse ($estimates as ['estimate' => $estimate, 'total' => $sum])
 <a class="row" href="{{ route('estimates.show', $estimate->id) }}"><strong>Smeta {{ $estimate->number }}</strong><span class="hint">{{ collect([$estimate->dated_on?->format('d.m.Y'), $sum->count.' mövqe', $estimate->vat])->filter()->implode(', ') }}</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</a>

@@ -6,6 +6,8 @@ use App\Models\Project;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\Paginator;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 abstract class Controller
@@ -35,6 +37,14 @@ abstract class Controller
         }
 
         return $project;
+    }
+
+    /** A page of a list that was put together here and not by the database. */
+    protected function paged(Collection $items, string $name = 'sehife'): Paginator
+    {
+        $page = Paginator::resolveCurrentPage($name);
+
+        return (new Paginator($items->slice(($page - 1) * self::PAGE, self::PAGE + 1)->values(), self::PAGE, $page, ['path' => Paginator::resolveCurrentPath(), 'pageName' => $name]))->withQueryString();
     }
 
     /** A short text from the address line; anything that is not text counts as empty. */

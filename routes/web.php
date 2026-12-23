@@ -2,8 +2,12 @@
 
 use App\Http\Controllers\AttachmentController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CashController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\EstimateController;
+use App\Http\Controllers\ExpenseController;
+use App\Http\Controllers\InvoiceController;
+use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\ProjectController;
 use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\ReceiptController;
@@ -19,6 +23,7 @@ Route::pattern('id', '[0-9]{1,15}');
 Route::pattern('line', '[0-9]{1,15}');
 Route::pattern('receipt', '[0-9]{1,15}');
 Route::pattern('report', '[0-9]{1,15}');
+Route::pattern('project', '[0-9]{1,15}');
 Route::pattern('item', Items::REF);
 
 Route::middleware('guest')->group(function () {
@@ -144,6 +149,44 @@ Route::middleware('auth')->group(function () {
         Route::post('hesabat/{id}/tesdiq', [ReportController::class, 'approve'])->name('reports.approve');
         Route::post('hesabat/{id}/geri', [ReportController::class, 'sendBack'])->name('reports.back');
     });
+    Route::middleware('can:see-money')->group(function () {
+        Route::get('invoyslar', [InvoiceController::class, 'index'])->name('invoices');
+        Route::get('invoys/{id}', [InvoiceController::class, 'show'])->name('invoices.show');
+        Route::get('odenisler', [PaymentController::class, 'index'])->name('payments');
+        Route::get('odenis/{id}', [PaymentController::class, 'show'])->name('payments.show');
+        Route::get('xercler', [ExpenseController::class, 'index'])->name('expenses');
+        Route::get('xerc/{id}', [ExpenseController::class, 'show'])->name('expenses.show');
+    });
+    Route::middleware('can:see-cash')->group(function () {
+        Route::get('kassa', [CashController::class, 'index'])->name('cash');
+        Route::get('kassa/hesabat', [CashController::class, 'report'])->name('cash.report');
+        Route::get('kassa/hesabat/excel', [CashController::class, 'excel'])->name('cash.excel');
+    });
+    Route::middleware('can:edit-money')->group(function () {
+        Route::get('invoys/yeni', [InvoiceController::class, 'create'])->name('invoices.create');
+        Route::post('invoys/yeni', [InvoiceController::class, 'store']);
+        Route::post('invoys/{id}', [InvoiceController::class, 'save'])->name('invoices.save');
+        Route::delete('invoys/{id}', [InvoiceController::class, 'destroy'])->name('invoices.drop');
+        Route::get('invoys/{id}/duzelis', [InvoiceController::class, 'edit'])->name('invoices.edit');
+        Route::put('invoys/{id}/duzelis', [InvoiceController::class, 'update']);
+        Route::get('invoys/{id}/material/{project?}', [InvoiceController::class, 'pickLine'])->name('invoices.line');
+        Route::post('invoys/{id}/material/{project}', [InvoiceController::class, 'addLine']);
+        Route::post('invoys/{id}/legv', [InvoiceController::class, 'cancel'])->name('invoices.cancel');
+        Route::get('odenis/yeni', [PaymentController::class, 'create'])->name('payments.create');
+        Route::post('odenis/yeni', [PaymentController::class, 'store']);
+        Route::get('xerc/yeni', [ExpenseController::class, 'create'])->name('expenses.create');
+        Route::post('xerc/yeni', [ExpenseController::class, 'store']);
+        Route::get('layihe/{id}/xerc/setir', [ExpenseController::class, 'pickLine'])->name('expenses.line');
+        Route::get('xerc/{id}/odenis', [ExpenseController::class, 'payForm'])->name('expenses.pay');
+        Route::post('xerc/{id}/odenis', [ExpenseController::class, 'pay']);
+        Route::post('xerc/{id}/legv', [ExpenseController::class, 'cancel'])->name('expenses.cancel');
+        Route::get('kassa/hesab/yeni', [CashController::class, 'createAccount'])->name('cash.account');
+        Route::post('kassa/hesab/yeni', [CashController::class, 'storeAccount']);
+        Route::get('kassa/{form}/yeni', [CashController::class, 'create'])->whereIn('form', array_keys(CashController::FORMS))->name('cash.create');
+        Route::post('kassa/{form}/yeni', [CashController::class, 'store'])->whereIn('form', array_keys(CashController::FORMS));
+        Route::post('kassa/emeliyyat/{id}/geri', [CashController::class, 'reverse'])->name('cash.reverse');
+    });
+    Route::post('xercler/kateqoriya', [ExpenseController::class, 'storeCategory'])->middleware('can:direct')->name('expenses.category');
     Route::post('elave-material/{id}/tesdiq', [StockController::class, 'approve'])->middleware('can:approve-extras')->name('extras.approve');
     Route::get('fayl/{id}', [AttachmentController::class, 'show'])->name('files.show');
 

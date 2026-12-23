@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
  */
 class Supply
 {
-    private static function ref(object $row): string
+    public static function ref(object $row): string
     {
         return $row->estimate_line_id !== null ? (string) $row->estimate_line_id : 'e'.$row->extra_material_id;
     }
@@ -40,10 +40,14 @@ class Supply
     {
         $query = DB::table('stock_movements')
             ->leftJoin('receipt_lines', 'receipt_lines.id', '=', 'stock_movements.receipt_line_id')
+            ->leftJoin('receipts', 'receipts.id', '=', 'receipt_lines.receipt_id')
             ->where('stock_movements.project_id', $projectId)
-            ->select('stock_movements.estimate_line_id', 'stock_movements.extra_material_id', 'owner', 'kind', 'from_place', 'to_place', 'stock_movements.quantity', 'receipt_lines.price');
+            ->select('stock_movements.estimate_line_id', 'stock_movements.extra_material_id', 'owner', 'kind', 'from_place', 'to_place', 'stock_movements.quantity', 'receipt_lines.price', 'receipt_line_id', 'supplier_id');
         $items = [];
-        foreach (self::only($query, 'stock_movements', $refs)->get() as $row) {
+        $rows = self::only($query, 'stock_movements', $refs)->get();
+        $prices = $rows->contains(fn (object $row) => $row->receipt_line_id !== null && $row->price === null) ? new InvoicePrices($projectId) : null;
+        foreach ($rows as $row) {
+            $row->price ??= $prices?->of($row->receipt_line_id, $row->supplier_id, self::ref($row));
             ($items[self::ref($row)] ??= new ItemStock)->add($row);
         }
 

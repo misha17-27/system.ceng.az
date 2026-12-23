@@ -1,0 +1,22 @@
+@extends('layout')
+@section('title', 'Əlavə xərclər')
+@section('content')
+@php($priced = auth()->user()->seesOrderPrices())
+@include('partials.tabs')
+<div class="head"><h1>Əlavə xərclər</h1>@can('edit-money')<a class="btn" href="{{ route('expenses.create') }}">Yeni xərc</a>@endcan</div>
+<p class="hint">Təchizatçı invoysu olmayan xərclər: iş haqqı, nəqliyyat, icarə, rabitə və başqaları.</p>
+<form class="filter" method="get" role="search">
+  <input name="q" value="{{ $query }}" placeholder="Kimə, kateqoriya, layihə və ya tarix" aria-label="Axtarış">
+  <select name="hal" aria-label="Vəziyyət">@foreach (App\Http\Controllers\ExpenseController::FILTERS as $key => $name)<option value="{{ $key }}" @selected($key === $chosen)>{{ $name }}</option>@endforeach</select>
+  <button class="btn @can('edit-money') quiet @endcan">Axtar</button>@if ($query !== '' || $chosen !== '')<a class="btn quiet" href="{{ route('expenses') }}">Təmizlə</a>@endif
+</form>
+<div>@forelse ($expenses as $row)@php($expense = $row['expense'])<a class="row" href="{{ route('expenses.show', $expense->id) }}"><strong>{{ $expense->category->name }}, {{ $expense->payee }}</strong><span class="hint">{{ collect([
+  $expense->spent_on->format('d.m.Y'), $expense->project->title(),
+  $priced ? 'məbləğ: '.azn($expense->amount).' AZN' : null,
+  $priced && $row['state'] === 'part' ? 'qalıb: '.azn($row['left']).' AZN' : null,
+])->filter()->implode(', ') }}</span>@include('partials.status', ['status' => $row['state'], 'names' => $expense::STATUSES])</a>
+@empty<p class="empty">{{ $query !== '' || $chosen !== '' ? 'Uyğun xərc tapılmadı.' : 'Hələ xərc yazılmayıb.' }}</p>@endforelse</div>
+@include('partials.pages', ['list' => $expenses])
+@can('direct')<section id="kateqoriya"><h2>Yeni kateqoriya</h2><form class="narrow left" method="post" action="{{ route('expenses.category') }}">@csrf
+@include('partials.input', ['name' => 'name', 'label' => 'Kateqoriyanın adı', 'hint' => 'Siyahıda olmayan xərc növü. Məsələn: Sığorta', 'extra' => ['maxlength' => 100]])<button class="btn quiet">Əlavə et</button></form></section>@endcan
+@endsection
