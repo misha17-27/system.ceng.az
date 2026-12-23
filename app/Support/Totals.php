@@ -5,15 +5,20 @@ namespace App\Support;
 use App\Models\EstimateLine;
 use App\Models\Project;
 use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
-/** Sums for a set of lines. Cost and profit cover only the lines whose cost is known. */
+/** Sums for a set of lines. A price that is not known is not a zero: cost and profit cover only the lines that have what they need. */
 class Totals
 {
     public int $count = 0;
 
+    /** Lines whose cost is not known. */
     public int $incomplete = 0;
+
+    /** Lines without a sale price, only in a tender. */
+    public int $unpriced = 0;
 
     public BigDecimal $sale;
 
@@ -21,10 +26,13 @@ class Totals
 
     public BigDecimal $profit;
 
+    /** The sale of the lines that the profit is counted from. */
+    private BigDecimal $compared;
+
     /** @param iterable<EstimateLine> $lines */
     public function __construct(iterable $lines = [])
     {
-        $this->sale = $this->cost = $this->profit = BigDecimal::zero();
+        $this->sale = $this->cost = $this->profit = $this->compared = BigDecimal::zero();
         foreach ($lines as $line) {
             $this->add($line);
         }
@@ -34,13 +42,41 @@ class Totals
     {
         [$sale, $cost] = [$line->saleTotal(), $line->costTotal()];
         $this->count++;
-        $this->sale = $this->sale->plus($sale);
+        if ($sale === null) {
+            $this->unpriced++;
+        } else {
+            $this->sale = $this->sale->plus($sale);
+        }
         if ($cost === null) {
             $this->incomplete++;
         } else {
             $this->cost = $this->cost->plus($cost);
-            $this->profit = $this->profit->plus($sale->minus($cost));
         }
+        if ($sale !== null && $cost !== null) {
+            $this->profit = $this->profit->plus($sale->minus($cost));
+            $this->compared = $this->compared->plus($sale);
+        }
+    }
+
+    /** Profit in percent of the sale. Null when there is nothing to divide by. */
+    public function margin(): ?BigDecimal
+    {
+        return $this->compared->isPositive() ? $this->profit->multipliedBy(100)->dividedBy($this->compared, 2, RoundingMode::HalfUp) : null;
+    }
+
+    /**
+     * Rows as the database gives them. One object takes them in turn: thousands of models take several times longer and a lot of memory.
+     *
+     * @param  iterable<object{kind: string, quantity: mixed, sale_price: mixed, purchase_price: mixed, labor_price: mixed}>  $rows
+     */
+    public static function ofRows(iterable $rows): self
+    {
+        [$total, $line] = [new self, new EstimateLine];
+        foreach ($rows as $row) {
+            $total->add($line->setRawAttributes((array) $row));
+        }
+
+        return $total;
     }
 
     /**
@@ -52,7 +88,6 @@ class Totals
     public static function parts(array $projectIds): Collection
     {
         $parts = [];
-        // One object takes the rows in turn: thousands of models take several times longer and a lot of memory.
         $line = new EstimateLine;
         $rows = DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->whereIn('project_id', $projectIds)
             ->select(['project_id', 'estimate_id', 'site_id', 'kind', 'quantity', 'sale_price', 'purchase_price', 'labor_price']);
@@ -71,9 +106,11 @@ class Totals
         foreach ($parts as $part) {
             $all->count += $part->total->count;
             $all->incomplete += $part->total->incomplete;
+            $all->unpriced += $part->total->unpriced;
             $all->sale = $all->sale->plus($part->total->sale);
             $all->cost = $all->cost->plus($part->total->cost);
             $all->profit = $all->profit->plus($part->total->profit);
+            $all->compared = $all->compared->plus($part->total->compared);
         }
 
         return $all;

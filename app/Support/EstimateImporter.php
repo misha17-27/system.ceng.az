@@ -10,8 +10,8 @@ use App\Models\User;
 use Brick\Math\BigDecimal;
 use Brick\Math\Exception\MathException;
 use Brick\Math\RoundingMode;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
@@ -34,6 +34,7 @@ class EstimateImporter
         'işçilik qiyməti, azn' => 'labor_price', 'qeyd' => 'note',
     ];
 
+    /** In a tender the sale price may be empty: the offer is still to be made. */
     private const REQUIRED = [
         'seq' => 'Sıra №', 'site' => 'Bina kodu', 'section' => 'Bölmə', 'name' => 'Ad', 'kind' => 'Növ',
         'unit' => 'Vahid', 'quantity' => 'Miqdar', 'sale_price' => 'Satış qiyməti',
@@ -53,7 +54,7 @@ class EstimateImporter
         $sheet = $book->getSheetByName('Smeta') ?? throw new ImportProblem('“Smeta” vərəqi tapılmadı. Bizim şablondan istifadə edin.');
         [$info, $declared] = $this->readInfo($book->getSheetByName('Layihə'));
         $known = $project->sites()->pluck('code')->all();
-        [$rows, $errors] = $this->readRows($sheet, array_merge($known, array_map(strval(...), array_keys($declared))));
+        [$rows, $errors] = $this->readRows($sheet, array_merge($known, array_map(strval(...), array_keys($declared))), $project->isTender() ? array_diff_key(self::REQUIRED, ['sale_price' => '']) : self::REQUIRED);
         $book->disconnectWorksheets();
         if (! $rows) {
             throw new ImportProblem('“Smeta” vərəqində doldurulmuş sətir yoxdur.');
@@ -125,7 +126,7 @@ class EstimateImporter
         return [$info, $sites];
     }
 
-    private function readRows(Worksheet $sheet, array $known): array
+    private function readRows(Worksheet $sheet, array $known, array $required): array
     {
         $positions = [];
         foreach ($sheet->rangeToArray('A1:Z1', null, false, false)[0] as $index => $title) {
@@ -134,7 +135,7 @@ class EstimateImporter
                 $positions[self::COLUMNS[$title]] = $index + 1;
             }
         }
-        if ($missing = array_diff_key(self::REQUIRED, $positions)) {
+        if ($missing = array_diff_key($required, $positions)) {
             throw new ImportProblem('Bu sütunlar tapılmadı: '.implode(', ', $missing).'. Şablonun başlıqlarını dəyişməyin.');
         }
 
@@ -153,7 +154,7 @@ class EstimateImporter
             if (count($rows) >= self::MAX_ROWS) {
                 throw new ImportProblem('Bir smetada '.self::MAX_ROWS.' sətirdən çox ola bilməz.');
             }
-            [$row, $problems] = $this->readRow($raw, $known);
+            [$row, $problems] = $this->readRow($raw, $known, $required);
             if ($row['site'] !== '' && $row['seq'] !== '') {
                 $key = $row['site'].'|'.$row['seq'];
                 if (isset($seen[$key])) {
@@ -171,12 +172,12 @@ class EstimateImporter
         return [$rows, $errors];
     }
 
-    private function readRow(array $raw, array $known): array
+    private function readRow(array $raw, array $known, array $required): array
     {
         $row = array_map(Text::clean(...), $raw);
         $row['site'] = mb_strtoupper($row['site']);
         $problems = [];
-        if ($empty = array_filter(self::REQUIRED, fn ($title, $field) => $row[$field] === '', ARRAY_FILTER_USE_BOTH)) {
+        if ($empty = array_filter($required, fn ($title, $field) => $row[$field] === '', ARRAY_FILTER_USE_BOTH)) {
             $problems[] = 'Boşdur: '.implode(', ', $empty);
         }
         foreach (self::NUMBERS as $field => $title) {
@@ -232,8 +233,12 @@ class EstimateImporter
     /** @param array{number: string, dated_on: ?string, vat: string} $info */
     public function save(ImportDraft $draft, array $info, User $user): Estimate
     {
-        $estimate = DB::transaction(function () use ($draft, $info, $user) {
-            $project = $draft->project;
+        $project = $draft->project;
+        $save = function () use ($project, $draft, $info, $user) {
+            // While the file was being looked at, the tender may have become a project.
+            if (! $project->refresh()->isTender() && in_array(null, array_column($draft->data['rows'], 'sale_price'), true)) {
+                throw ValidationException::withMessages(['project' => 'Müqavilədən sonra hər mövqenin satış qiyməti olmalıdır. Faylı yenidən yükləyin.']);
+            }
             foreach ($draft->data['new_sites'] as $code => $name) {
                 $project->sites()->firstOrCreate(['code' => (string) $code], ['name' => $name]);
             }
@@ -254,7 +259,8 @@ class EstimateImporter
             journal("Smeta yükləndi: {$estimate->number}, ".count($rows).' sətir', $project);
 
             return $estimate;
-        });
+        };
+        $estimate = $project->isTender() ? Tenders::change($project, $save) : $project->exclusively($save);
         $draft->delete();
 
         return $estimate;

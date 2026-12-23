@@ -11,11 +11,11 @@ class PanelController extends Controller
     public function index(Request $request)
     {
         $closed = $this->word($request, 'hal') === 'bagli';
-        $count = Project::where('status', 'closed')->count();
+        $projects = $request->user()->visibleProjects();
 
         return view('panel.index', [
-            'closed' => $closed, 'closedCount' => $count,
-            'panels' => Project::where('status', $closed ? '=' : '!=', 'closed')->orderByDesc('id')->get()->toBase()->map(fn (Project $project) => new Panel($project)),
+            'closed' => $closed, 'closedCount' => $projects->clone()->where('status', 'closed')->count(),
+            'panels' => $projects->where('status', $closed ? '=' : '!=', 'closed')->orderByDesc('id')->get()->toBase()->map(fn (Project $project) => new Panel($project)),
         ]);
     }
 

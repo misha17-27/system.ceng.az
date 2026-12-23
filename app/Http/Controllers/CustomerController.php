@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Customer;
+use App\Models\Project;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -10,17 +12,24 @@ class CustomerController extends Controller
 {
     public function index()
     {
-        return view('customers.index', ['customers' => Customer::withCount('projects')->orderBy('name')->get()]);
+        $early = array_keys(Project::TENDERS);
+
+        return view('customers.index', ['customers' => Customer::withCount([
+            'projects' => fn (Builder $query) => $query->whereNotIn('status', $early), 'projects as tenders_count' => fn (Builder $query) => $query->whereIn('status', $early),
+        ])->orderBy('name')->get()]);
     }
 
     public function create()
     {
-        return view('customers.form', ['customer' => new Customer]);
+        return view('customers.form', ['customer' => new Customer, 'projects' => collect()]);
     }
 
-    public function edit(Customer $customer)
+    /** With all that has been done for this customer, as far as the person may see it. */
+    public function edit(Request $request, Customer $customer)
     {
-        return view('customers.form', compact('customer'));
+        $projects = $request->user()->visibleProjects(tenders: true)->where('customer_id', $customer->id)->with(['tender', 'contract', 'offers', 'estimates'])->orderByDesc('id')->get();
+
+        return view('customers.form', ['customer' => $customer, 'projects' => $projects]);
     }
 
     public function store(Request $request)

@@ -30,6 +30,20 @@ function qty(BigDecimal|string|int|null $value): string
     return decimal_text($value->toScale(max(0, $value->getScale())));
 }
 
+/** 22 becomes "22,00" and 22.1250 "22,125": whoever multiplies it by the quantity must get the sum that stands next to it. */
+function price(BigDecimal|string|int|null $value): string
+{
+    $scale = $value === null ? 0 : BigDecimal::of($value)->strippedOfTrailingZeros()->getScale();
+
+    return $scale > 2 ? qty($value) : azn($value);
+}
+
+/** The same number for a box that a person types in: "1200,5". */
+function box(BigDecimal|string|int|null $value): string
+{
+    return str_replace("\u{00A0}", '', qty($value));
+}
+
 /** A number from the database. SQLite returns floats, and a plain (string) cast would cut long ones. */
 function decimal(mixed $value): BigDecimal
 {

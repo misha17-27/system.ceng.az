@@ -1,0 +1,28 @@
+@extends('layout')
+@section('title', $contract->title())
+@section('content')
+@php($user = auth()->user())
+@php($edits = $user->editsProjects() && ! $project->isClosed())
+@php($difference = $contract->difference())
+<p class="crumb"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p>
+<div class="head"><div><h1>{{ $contract->title() }}</h1><p class="hint">{{ $contract->dated_on->format('d.m.Y') }}, {{ $contract->vat }}. Yazdı: {{ $contract->user->full_name }}</p></div>@if ($edits)<a class="btn quiet" href="{{ route('contracts.edit', $project->id) }}">Düzəliş et</a>@endif</div>
+@if ($contract->attachments->isEmpty())<p class="note warning">İmzalanmış müqavilənin faylı hələ əlavə edilməyib.</p>@endif
+<dl class="sums"><div><dt>Məbləğ</dt><dd>{{ azn($contract->amount) }} AZN</dd></div>
+<div><dt>Müddət</dt><dd>{{ $contract->starts_on->format('d.m.Y') }} – {{ $contract->ends_on->format('d.m.Y') }}</dd></div>
+@if ($contract->advance !== null)<div><dt>Avans</dt><dd>{{ azn($contract->advance) }} AZN</dd></div>@endif
+@if ($contract->retention !== null)<div><dt>Tutulma</dt><dd>{{ qty($contract->retention) }}%</dd></div>@endif
+@if ($user->seesCosts())<div><dt>Plan maya dəyəri (müqavilə günü)</dt><dd>{{ azn($contract->budget) }} AZN</dd></div>@endif</dl>
+@if ($user->seesCosts() && $contract->unpriced)<p class="note warning">Müqavilə günü {{ $contract->unpriced }} mövqenin alış və ya işçilik qiyməti məlum deyildi. Onlar plan maya dəyərinə daxil edilməyib.</p>@endif
+@if ($difference && ! $difference->isZero())<p class="note">{{ $contract->offer_id ? 'Qəbul edilən təklif' : 'Smetaların cəmi' }}: {{ azn($contract->estimate_amount) }} AZN. Fərq: {{ $difference->isPositive() ? '+' : '' }}{{ azn($difference) }} AZN.<br>Səbəb: {{ $contract->difference_reason }}</p>@endif
+@if ($contract->payment_terms)<section><h2>Ödəniş şərtləri</h2><p class="lines">{{ $contract->payment_terms }}</p></section>@endif
+<section><h2>Tərəflər</h2>
+<div class="row"><strong>Sifarişçi</strong><span class="hint">{{ collect([$contract->customer_name, $contract->customer_voen ? "VÖEN {$contract->customer_voen}" : null, $contract->customer_address])->filter()->implode(', ') }}</span></div>
+@if ($contract->representative)<div class="row"><strong>Sifarişçinin nümayəndəsi</strong><span class="hint">{{ $contract->representative }}</span></div>@endif
+<div class="row"><strong>Layihə rəhbəri</strong><span class="hint">{{ $contract->manager->full_name }}</span></div></section>
+<section><h2>İmzalanmış müqavilə</h2>
+@foreach ($contract->attachments as $file)<div class="row"><strong><a href="{{ route('files.show', $file->id) }}" target="_blank" rel="noopener">{{ $file->original_name }}</a></strong><span class="hint">{{ $file->user->full_name }}, {{ $file->created_at->format('d.m.Y') }}</span></div>@endforeach
+@if ($edits)<form class="narrow left" style="margin-top:20px" method="post" action="{{ route('contracts.attach', $project->id) }}" enctype="multipart/form-data">@csrf
+@include('partials.input', ['name' => 'file', 'label' => 'Fayl seçin', 'type' => 'file', 'hint' => 'JPG, PNG və ya PDF, ən çox 10 MB.', 'extra' => ['accept' => 'image/jpeg,image/png,application/pdf']])
+<button class="btn {{ $contract->attachments->isEmpty() ? '' : 'quiet' }}">Faylı əlavə et</button></form>@endif</section>
+@if ($contract->offer_id && $user->seesTenders())<section><h2>Tender</h2><a class="row" href="{{ route('tenders.show', $project->id) }}"><strong>Tender və qiymət təklifləri</strong><span class="hint">Qəbul edilən təklif: versiya {{ $contract->offer->version }}</span></a></section>@endif
+@endsection

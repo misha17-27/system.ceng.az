@@ -26,6 +26,9 @@
 <a class="row" href="{{ route('expenses', ['q' => $project->code]) }}"><strong>Əlavə xərclər</strong><span class="hint">İş haqqı, nəqliyyat, icarə və başqaları</span></a></section>@endcan
 @can('see-cabinet')<section><h2>Sifarişçi</h2>
 <a class="row" href="{{ route('cabinet.show', $project->id) }}"><strong>Sifarişçinin kabineti</strong><span class="hint">Sifarişçinin gördüyü faiz, fotolar və sənədlər</span></a></section>@endcan
+@can('see-contracts')@php($contract = $project->contract)<section><div class="head"><h2>Müqavilə</h2>@if (! $contract && auth()->user()->editsProjects() && ! $project->isClosed())<a class="btn quiet" href="{{ route('contracts.create', $project->id) }}">Müqavilə yaz</a>@endif</div>
+@if ($contract)<a class="row" href="{{ route('contracts.show', $project->id) }}"><strong>{{ $contract->title() }}</strong><span class="hint">{{ $contract->dated_on->format('d.m.Y') }}, işin müddəti {{ $contract->starts_on->format('d.m.Y') }} – {{ $contract->ends_on->format('d.m.Y') }}</span><b>{{ azn($contract->amount) }} AZN</b></a>@else<p class="empty">Hələ müqavilə yazılmayıb.</p>@endif
+@if ($project->tender && auth()->user()->seesTenders())<a class="row" href="{{ route('tenders.show', $project->id) }}"><strong>Tender və qiymət təklifləri</strong><span class="hint">Sifarişçiyə göndərilən versiyalar və tenderin faylları</span></a>@endif</section>@endcan
 <section><div class="head"><h2>Smetalar</h2>@can('import-estimates')<a class="btn {{ $first === 'estimate' ? '' : 'quiet' }}" href="{{ route('estimates.create', $project->id) }}">Smeta yüklə</a>@endcan</div>
 @forelse ($estimates as ['estimate' => $estimate, 'total' => $sum])
 <a class="row" href="{{ route('estimates.show', $estimate->id) }}"><strong>Smeta {{ $estimate->number }}</strong><span class="hint">{{ collect([$estimate->dated_on?->format('d.m.Y'), $sum->count.' mövqe', $estimate->vat])->filter()->implode(', ') }}</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</a>

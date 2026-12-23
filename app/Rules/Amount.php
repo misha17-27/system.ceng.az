@@ -11,7 +11,7 @@ use Illuminate\Contracts\Validation\ValidationRule;
 class Amount implements ValidationRule
 {
     /** Below it a number has at most 14 digits, and SQLite keeps those exactly. */
-    private const LIMIT = '10000000000';
+    public const LIMIT = '10000000000';
 
     public function __construct(private bool $allowZero = false, private int $scale = 4, private string $below = self::LIMIT) {}
 

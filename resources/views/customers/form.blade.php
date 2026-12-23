@@ -11,4 +11,8 @@
 @include('partials.input', ['name' => 'email', 'label' => 'E-poçt', 'type' => 'email', 'value' => $customer->email, 'optional' => true])
 @include('partials.input', ['name' => 'address', 'label' => 'Ünvan', 'value' => $customer->address, 'optional' => true])
 <button class="btn">Yadda saxla</button></form></div>
+@if ($customer->exists)<section><h2>Tenderlər, layihələr və müqavilələr</h2>
+@forelse ($projects as $project)<a class="row" href="{{ $project->url() }}"><strong><span class="code">{{ $project->code }}</span> {{ $project->name }}</strong><span class="hint">@if ($project->contract){{ $project->contract->title() }}, {{ $project->contract->dated_on->format('d.m.Y') }}, {{ azn($project->contract->amount) }} AZN @else{{ $project->isTender() ? collect(['Tender', $project->tender->number ? "№ {$project->tender->number}" : null])->filter()->implode(' ') : 'Müqavilə yazılmayıb' }}@endif</span>
+@if ($project->isTender())@include('partials.status', ['status' => $project->tender->state(), 'names' => App\Models\Tender::STATUSES])@else<span class="tag {{ $project->status }}">{{ $project::STATUSES[$project->status] }}</span>@endif</a>
+@empty<p class="empty">Bu sifarişçi üçün hələ tender və ya layihə yoxdur.</p>@endforelse</section>@endif
 @endsection

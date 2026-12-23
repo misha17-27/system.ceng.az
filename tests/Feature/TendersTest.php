@@ -1,0 +1,344 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Attachment;
+use App\Models\Customer;
+use App\Models\LogEntry;
+use App\Models\Notice;
+use App\Models\Project;
+use App\Models\Tender;
+use App\Support\Role;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
+use Tests\BuildsProject;
+use Tests\TestCase;
+use ZipArchive;
+
+/** A state tender or a private order, from the first card to the customer's answer. */
+class TendersTest extends TestCase
+{
+    use BuildsProject, RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo('2026-12-23 10:00');
+        $this->buildProject();
+    }
+
+    private function state(string $name = 'Təhsil Nazirliyi'): Customer
+    {
+        return Customer::create(['name' => $name, 'sector' => 'state']);
+    }
+
+    private function stateOf(Project $tender): string
+    {
+        $page = $this->switchTo('manager')->get(route('tenders.show', $tender->id))->assertOk()->getContent();
+
+        return preg_match('/<span class="tag \w*">([^<]+)<\/span>\s*<h1>/', $page, $found) ? $found[1] : '';
+    }
+
+    public function test_a_private_order_needs_no_number_and_a_state_tender_does(): void
+    {
+        $this->assertSame(['L-002', 'tender', null], [($order = $this->tender())->code, $order->status, $order->tender->number]);
+        $form = $this->tenderForm(['customer_id' => $this->state()->id, 'name' => 'Məktəb təmiri', 'due_on' => '2027-01-15']);
+        $this->switchTo('manager')->from(route('tenders.create'))->followingRedirects()->post(route('tenders.create'), $form)->assertSee('Məktəb təmiri')->assertSee('2027-01-15')
+            ->assertSeeInOrder(['Tender nömrəsi', 'Dövlət sifarişçisi üçün tender nömrəsini yazın.', 'Təklifin son tarixi']);
+        $this->assertSame(1, Tender::count());
+        $this->post(route('tenders.create'), [...$form, 'number' => 'DT-2026/118'])->assertSessionHasNoErrors();
+        $tender = Tender::latest('id')->first();
+        $this->get(route('tenders.show', $tender->project_id))->assertOk()->assertSee('L-003')->assertSee('DT-2026/118')->assertSee('15.01.2027')->assertSee('23 gün qalıb')->assertSee('Təhsil Nazirliyi');
+
+        // The number cannot be taken away later either.
+        $edit = route('tenders.edit', $tender->project_id);
+        $this->put($edit, [...$form, 'number' => '', 'version' => $this->versionOf($edit)])->assertSessionHasErrors('number');
+        $this->assertSame('DT-2026/118', $tender->refresh()->number);
+    }
+
+    public function test_two_orders_with_the_same_name_are_two_cards(): void
+    {
+        [$first, $second] = [$this->tender(), $this->tender(line: ['quantity' => '40'])];
+        $this->assertSame([$first->name, $first->customer_id], [$second->name, $second->customer_id]);
+        $this->assertSame(['L-002', 'L-003'], [$first->code, $second->code]);
+        $this->assertSame([['100.0000'], ['40.0000']], array_map(fn (Project $tender) => $tender->estimates()->sole()->lines()->pluck('quantity')->all(), [$first, $second]));
+        $this->switchTo('manager')->get(route('tenders'))->assertSeeInOrder(['L-003', 'L-002']);
+        $this->get(route('estimates.show', $first->estimates()->sole()->id))->assertSee('100 m²')->assertDontSee('40 m²');
+    }
+
+    public function test_a_second_press_opens_the_same_card(): void
+    {
+        $form = $this->tenderForm();
+        $this->switchTo('manager');
+        foreach (['success', 'warning'] as $answer) {
+            $this->post(route('tenders.create'), $form)->assertRedirect(route('tenders.show', $this->project->id + 1))->assertSessionHas($answer);
+        }
+        $this->assertSame([1, 2], [Tender::count(), Project::count()]);
+    }
+
+    public function test_a_tender_is_nowhere_among_the_projects(): void
+    {
+        $tender = $this->tender(['name' => 'Kərpic zavodu', 'number' => 'ZX-9']);
+        $tender->members()->syncWithoutDetaching(array_column($this->people, 'id'));
+        $item = $tender->estimates()->sole()->lines()->sole();
+        foreach (['director', 'manager', 'estimator', 'foreman', 'buyer', 'storekeeper', 'finance', 'admin', 'customer'] as $role) {
+            $this->switchTo($role)->get(route('home'))->assertDontSee('Kərpic zavodu');
+            foreach (['projects.show', 'projects.edit', 'requests', 'requests.create', 'stock', 'reports', 'reports.create', 'orders.create', 'receipts.create', 'tasks.create', 'cabinet.show', 'cabinet.files', 'contracts.show'] as $page) {
+                $this->assertContains($this->get(route($page, $tender->id))->getStatusCode(), [403, 404], "{$page} for {$role}");
+            }
+        }
+        $this->switchTo('storekeeper')->get(route('stock.item', [$tender->id, $item->ref()]))->assertNotFound();
+        foreach (['panel', 'control', 'tasks', 'invoices', 'payments', 'expenses', 'cash', 'purchases', 'journal'] as $page) {
+            $seen = $this->switchTo('director')->get(route($page))->assertOk();
+            $page === 'journal' ? $seen->assertSee('L-002') : $seen->assertDontSee('Kərpic zavodu')->assertDontSee('L-002');
+        }
+        // Only the search finds it, and only for those who see tenders.
+        foreach (['kerpic', 'zx-9', 'l-002'] as $word) {
+            $this->switchTo('estimator')->get(route('search', ['q' => $word]))->assertSee('Tenderlər')->assertSee('Kərpic zavodu')->assertSee(route('tenders.show', $tender->id));
+            $this->switchTo('foreman')->get(route('search', ['q' => $word]))->assertDontSee('Kərpic zavodu');
+        }
+        $this->switchTo('estimator')->get(route('search', ['q' => 'Dam örtüyü']))->assertDontSee('L-002');
+    }
+
+    public function test_the_state_is_seen_from_what_has_been_done(): void
+    {
+        $this->switchTo('manager')->post(route('tenders.create'), $this->tenderForm())->assertSessionHasNoErrors();
+        $tender = Tender::sole()->project;
+        $this->assertSame('Yeni', $this->stateOf($tender));
+        $this->post(route('estimates.blank', $tender->id), ['number' => '1', 'vat' => 'ƏDV-siz'])->assertForbidden();
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+        $this->switchTo('estimator')->post(route('estimates.blank', $tender->id), ['number' => '1', 'vat' => 'ƏDV-siz'])->assertSessionHasNoErrors();
+        $this->assertSame('Yoxlanılır', $this->stateOf($tender));
+        $this->line('1', '100', project: $tender->refresh());
+        $first = $this->draftOffer($tender);
+        $this->assertSame('Qiymətləndirilir', $this->stateOf($tender));
+        $this->post(route('offers.submit', $first->id), ['submitted_on' => '2026-12-23'])->assertSessionHasErrors('project');
+        $this->offer($tender);
+        $this->assertSame('Qiymətləndirilir', $this->stateOf($tender));
+        $this->post(route('offers.submit', $first->id), ['submitted_on' => '2026-12-23'])->assertSessionHasNoErrors();
+        $this->assertSame('Təqdim edilib', $this->stateOf($tender));
+        // The customer asks for another version: it is being priced again.
+        $this->draftOffer($tender);
+        $this->assertSame('Qiymətləndirilir', $this->stateOf($tender));
+        $this->offer($tender);
+        $this->accept($tender);
+        $this->assertSame('Qəbul edilib', $this->stateOf($tender));
+        $this->get(route('tenders'))->assertSee('Anbar binası')->assertSee('Qəbul edilib');
+    }
+
+    public function test_the_list_starts_with_what_has_to_be_handed_in_first(): void
+    {
+        foreach (['Uzaq' => '2027-03-01', 'Keçib' => '2026-12-20', 'Yaxın' => '2026-12-26', 'Tarixsiz' => null] as $name => $day) {
+            $this->tender(['name' => $name, 'due_on' => $day]);
+        }
+        $waiting = $this->tender(['name' => 'Verilib', 'due_on' => '2026-12-24']);
+        $offer = $this->offer($waiting);
+        $this->switchTo('manager')->post(route('offers.submit', $offer->id), ['submitted_on' => '2026-12-22'])->assertSessionHasNoErrors();
+        $this->get(route('tenders'))->assertSeeInOrder(['Keçib', 'vaxtı keçib', 'Yaxın', '3 gün qalıb', 'Uzaq', 'Verilib', 'Tarixsiz'])->assertDontSee('1 gün qalıb');
+        $this->get(route('tenders', ['hal' => 'arxiv']))->assertSee('Arxivdə hələ tender yoxdur');
+    }
+
+    public function test_a_lost_tender_stays_in_the_archive_with_the_day_the_reason_and_the_files(): void
+    {
+        $tender = $this->tender();
+        $this->offer($tender);
+        $this->switchTo('manager')->post(route('tenders.attach', $tender->id), ['files' => [$this->picture('plan.jpg')]])->assertSessionHasNoErrors();
+        $file = Attachment::where('attachable_type', 'tender')->sole();
+        $page = route('tenders.outcome', $tender->id);
+        $this->get($page)->assertOk()->assertSee('Versiya 1, '.azn('2200').' AZN');
+        $this->post($page, ['outcome' => '', 'decided_on' => '2026-12-23'])->assertSessionHasErrors(['outcome' => 'Nəticəni seçin.']);
+        $this->post($page, ['outcome' => 'lost', 'decided_on' => '2026-12-23', 'reason' => ''])->assertSessionHasErrors(['reason' => 'Səbəbi yazın.']);
+        $this->post($page, ['outcome' => 'lost', 'decided_on' => '2026-12-24', 'reason' => 'Qiymət baha idi'])->assertSessionHasErrors('decided_on');
+        $this->post($page, ['outcome' => 'accepted', 'decided_on' => '2026-12-23'])->assertSessionHasErrors(['offer_id' => 'Sifarişçinin qəbul etdiyi versiyanı seçin.']);
+        $this->assertNull($tender->tender->refresh()->outcome);
+        $this->post($page, ['outcome' => 'lost', 'decided_on' => '2026-12-22', 'reason' => 'Qiymət baha idi'])->assertSessionHasNoErrors();
+
+        $this->get(route('tenders'))->assertDontSee('Anbar binası');
+        $this->get(route('tenders', ['hal' => 'arxiv']))->assertSee('Anbar binası')->assertSee('Uduzulub')->assertSee('22.12.2026, Qiymət baha idi');
+        $this->get(route('tenders.show', $tender->id))->assertSee('Uduzulub: 22.12.2026')->assertSee('Səbəb: Qiymət baha idi')->assertSee('plan.jpg')->assertSee('Versiya 1');
+        $this->get(route('files.show', $file->id))->assertOk();
+        $this->get(route('contracts.create', $tender->id))->assertRedirect(route('tenders.show', $tender->id));
+
+        // Nothing in it changes until it is opened again, and for that a reason is needed too.
+        $this->get($page)->assertRedirect(route('tenders.show', $tender->id))->assertSessionHas('warning');
+        $this->get(route('tenders.edit', $tender->id))->assertRedirect(route('tenders.show', $tender->id));
+        $this->delete(route('tenders.detach', [$tender->id, $file->id]))->assertSessionHasErrors('project');
+        $this->put(route('tenders.edit', $tender->id), $this->tenderForm(['name' => 'Başqa ad']))->assertSessionHasErrors('project');
+        $this->switchTo('estimator')->post(route('offers.start', $tender->id), ['form_key' => $this->key()])->assertSessionHasErrors('project');
+        $this->get(route('estimates.create', $tender->id))->assertRedirect(route('tenders.show', $tender->id));
+        $this->assertSame(['Anbar binası', 1, 1], [$tender->refresh()->name, Attachment::whereKey($file->id)->count(), $tender->offers()->count()]);
+        $this->switchTo('manager')->post(route('tenders.reopen', $tender->id), ['reason' => ' '])->assertSessionHasErrorsIn('ac', ['reason' => 'Səbəbi yazın.']);
+        $this->post(route('tenders.reopen', $tender->id), ['reason' => 'Sifarişçi qayıtdı'])->assertSessionHasNoErrors();
+        $this->assertSame(['tender', null, null, null], [$tender->refresh()->status, $tender->tender->outcome, $tender->tender->decided_on, $tender->tender->reason]);
+        $this->assertSame('Tender yenidən açıldı. Səbəb: Sifarişçi qayıtdı. Əvvəlki nəticə: Uduzulub, 22.12.2026, Qiymət baha idi', LogEntry::latest('id')->value('text'));
+        $this->post(route('tenders.reopen', $tender->id), ['reason' => 'x'])->assertSessionHasErrors('project');
+    }
+
+    public function test_without_an_approved_version_nothing_can_be_accepted(): void
+    {
+        $tender = $this->tender();
+        $draft = $this->draftOffer($tender);
+        $page = route('tenders.outcome', $tender->id);
+        $this->switchTo('manager')->get($page)->assertOk()->assertDontSee('<option value="accepted"', false)->assertSee('İmtina edilib');
+        $this->post($page, ['outcome' => 'accepted', 'decided_on' => '2026-12-23', 'offer_id' => $draft->id])->assertSessionHasErrors(['offer_id' => 'Təsdiqlənmiş versiyanı seçin.']);
+        // A version of another tender is no answer either.
+        $other = $this->offer($this->tender());
+        $this->switchTo('manager')->post($page, ['outcome' => 'accepted', 'decided_on' => '2026-12-23', 'offer_id' => $other->id])->assertSessionHasErrors('offer_id');
+        $this->assertNull($tender->tender->refresh()->outcome);
+        $this->post($page, ['outcome' => 'declined', 'decided_on' => '2026-12-23', 'reason' => 'İşçi yoxdur'])->assertSessionHasNoErrors();
+        $this->get(route('tenders', ['hal' => 'arxiv']))->assertSee('İmtina edilib');
+    }
+
+    private function office(string $inside, array $more = []): string
+    {
+        $path = tempnam(sys_get_temp_dir(), 'zip');
+        $zip = new ZipArchive;
+        $zip->open($path, ZipArchive::OVERWRITE);
+        foreach ([$inside, ...$more] as $name) {
+            $zip->addFromString($name, '<x/>');
+        }
+        $zip->close();
+
+        return file_get_contents($path);
+    }
+
+    public function test_the_customers_papers_are_kept_and_everything_else_is_refused(): void
+    {
+        $tender = $this->tender();
+        $url = route('tenders.attach', $tender->id);
+        $book = tempnam(sys_get_temp_dir(), 'book');
+        (new Xlsx(new Spreadsheet))->save($book);
+        $good = [
+            $this->upload('Şərtnamə.pdf', "%PDF-1.4\nşərt"), $this->upload('Tapşırıq.docx', $this->office('word/document.xml')), $this->upload('Smeta.xlsx', file_get_contents($book)),
+            $this->upload('Plan.dwg', "AC1032\0\0çertyoj"), $this->picture('Sahə.jpg'),
+        ];
+        $answer = $this->switchTo('estimator')->from(route('tenders.show', $tender->id))->post($url, ['files' => $good])->assertSessionHasNoErrors();
+        $this->assertSaidIn('fayllar', '5 fayl əlavə edildi.', $answer);
+        $files = $tender->tender->attachments()->get();
+        $this->assertSame(['pdf', 'docx', 'xlsx', 'dwg', 'jpg'], $files->map(fn (Attachment $file) => pathinfo($file->path, PATHINFO_EXTENSION))->all());
+        // Exactly the same bytes come back. What a browser cannot show safely is only saved.
+        foreach ($files as $index => $file) {
+            $response = $this->get(route('files.show', $file->id))->assertOk()->assertHeader('X-Content-Type-Options', 'nosniff');
+            $this->assertSame(file_get_contents($good[$index]->getRealPath()), $response->streamedContent());
+            $this->assertStringStartsWith($index % 4 === 0 ? 'inline' : 'attachment', $response->headers->get('Content-Disposition'));
+        }
+        $this->assertSaidIn('fayllar', 'Bu fayl artıq əlavə edilib.', $this->from(route('tenders.show', $tender->id))->post($url, ['files' => [$good[0]]]));
+
+        $bad = [
+            $this->upload('virus.pdf', "MZ\x90\0"), $this->upload('macro.docx', $this->office('word/document.xml', ['word/vbaProject.bin'])), $this->upload('page.html', '<html><script>alert(1)</script>'),
+            $this->upload('arxiv.zip', $this->office('a.txt')), $this->upload('kohne.xls', "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"), $this->upload('sekil.svg', '<svg xmlns="http://www.w3.org/2000/svg"/>'), $this->upload('bos.pdf', ''),
+        ];
+        foreach ($bad as $file) {
+            $this->post($url, ['files' => [$good[4], $file]])->assertSessionHasErrorsIn('fayllar', ['files.1']);
+        }
+        foreach ([[], ['files' => []]] as $form) {
+            $this->post($url, $form)->assertSessionHasErrorsIn('fayllar', ['files' => 'Fayl seçin.']);
+        }
+        $this->post($url, ['files' => ['x']])->assertSessionHasErrorsIn('fayllar', ['files.0']);
+        $this->post($url, ['files' => 'x'])->assertStatus(400);
+        $this->post($url, ['files' => array_map(fn (int $n) => $this->upload("{$n}.pdf", "%PDF-1.4\n{$n}"), range(1, 11))])->assertSessionHasErrorsIn('fayllar', ['files' => 'Bir dəfəyə ən çox 10 fayl əlavə etmək olar.']);
+        $this->assertSame(5, $tender->tender->attachments()->count());
+
+        // Taken away while the tender is in work; pressing twice is no mistake.
+        foreach ([1, 2] as $press) {
+            $this->assertSaidIn('fayllar', 'Fayl silindi.', $this->delete(route('tenders.detach', [$tender->id, $files[3]->id])));
+        }
+        $this->assertSame(4, $tender->tender->attachments()->count());
+        Storage::disk('local')->assertMissing($files[3]->path);
+    }
+
+    public function test_a_file_too_large_is_named_at_its_field(): void
+    {
+        $tender = $this->tender();
+        $this->switchTo('estimator')->from(route('tenders.show', $tender->id))->post(route('tenders.attach', $tender->id), ['files' => [UploadedFile::fake()->create('plan.pdf', 10241, 'application/pdf')]])
+            ->assertRedirect(route('tenders.show', $tender->id).'#fayllar');
+        $this->get(route('tenders.show', $tender->id))->assertSee('Fayl 10 MB-dan böyükdür.');
+    }
+
+    /** @return array<string, array<string>> the reminders that have not been read, by person */
+    private function reminded(): array
+    {
+        return Notice::where('type', 'tender')->whereNull('read_at')->get()->groupBy(fn (Notice $notice) => array_search($notice->notifiable_id, array_map(fn ($user) => $user->id, $this->people), true))->map(fn ($some) => $some->pluck('data.text')->all())->all();
+    }
+
+    public function test_the_responsible_person_is_reminded_seven_three_one_and_no_days_before(): void
+    {
+        $tender = $this->tender(['due_on' => '2027-01-10']);
+        $text = 'L-002 Anbar binası. Təklifin son tarixi: 10.01.2027';
+        $days = ['2027-01-02' => false, '2027-01-03' => true, '2027-01-04' => false, '2027-01-06' => false, '2027-01-07' => true, '2027-01-08' => false, '2027-01-09' => true, '2027-01-10' => true, '2027-01-11' => false];
+        foreach ($days as $day => $rings) {
+            $this->travelTo("{$day} 08:00");
+            $this->switchTo('estimator')->get(route('home'))->assertOk();
+            $this->assertSame($rings ? ['estimator' => [$text]] : [], $this->reminded(), $day);
+            $this->get(route('home'));
+            // Opening the card is enough.
+            $this->get(route('tenders.show', $tender->id))->assertOk();
+            $this->assertSame([], $this->reminded());
+        }
+        $this->assertSame(1, Notice::where('type', 'tender')->count());
+
+        // Handed in: there is nothing to remind of. The note was wrong: it is late.
+        $offer = $this->offer($tender);
+        $this->switchTo('manager')->post(route('offers.submit', $offer->id), ['submitted_on' => '2027-01-10'])->assertSessionHasNoErrors();
+        $this->assertSame(0, Notice::where('type', 'tender')->count());
+        $this->post(route('offers.takeback', $offer->id), ['reason' => 'Hələ verilməyib'])->assertSessionHasNoErrors();
+        $this->assertSame(['estimator' => [$text]], $this->reminded());
+        $this->post(route('tenders.outcome', $tender->id), ['outcome' => 'declined', 'decided_on' => '2027-01-11', 'reason' => 'x'])->assertSessionHasNoErrors();
+        $this->assertSame(0, Notice::where('type', 'tender')->count());
+    }
+
+    public function test_a_reminder_goes_to_whoever_answers_for_the_tender_now(): void
+    {
+        $tender = $this->tender(['due_on' => '2026-12-25']);
+        $this->assertSame(['estimator'], array_keys($this->reminded()));
+        $edit = route('tenders.edit', $tender->id);
+        $save = fn (array $more) => $this->switchTo('manager')->put($edit, [...$this->tenderForm(['due_on' => '2026-12-25', ...$more]), 'version' => $this->versionOf($edit)])->assertSessionHasNoErrors();
+        $save(['responsible_id' => $this->people['director']->id]);
+        $this->assertSame(['director'], array_keys($this->reminded()));
+        $save(['due_on' => '2027-02-25']);
+        $this->assertSame([], $this->reminded());
+        $save(['due_on' => '2026-12-25']);
+        $this->assertSame(['estimator'], array_keys($this->reminded()));
+        // Whoever has read of it does not have to read the new name.
+        $this->switchTo('estimator')->get(route('tenders.show', $tender->id));
+        $save(['name' => 'Yeni anbar']);
+        $this->assertSame([[], 'L-002 Yeni anbar. Təklifin son tarixi: 25.12.2026'], [$this->reminded(), Notice::where('type', 'tender')->sole()->data['text']]);
+        // The estimator leaves the team, so the manager is the one to know.
+        $tender->members()->detach($this->people['estimator']);
+        $this->travelTo('2026-12-24 08:00');
+        $this->switchTo('manager')->get(route('home'));
+        $this->assertSame(['manager'], array_keys($this->reminded()));
+    }
+
+    public function test_a_card_saved_from_an_old_page_does_not_undo_what_a_colleague_has_written(): void
+    {
+        $tender = $this->tender();
+        $edit = route('tenders.edit', $tender->id);
+        $old = $this->switchTo('manager')->versionOf($edit);
+        $this->switchTo('director')->put($edit, [...$this->tenderForm(['address' => 'Bakı, Nizami 5', 'due_on' => '2027-02-01']), 'version' => $this->versionOf($edit)])->assertSessionHasNoErrors();
+        $this->switchTo('manager')->from($edit)->followingRedirects()->put($edit, [...$this->tenderForm(['name' => 'Köhnə səhifə']), 'version' => $old])->assertSee('Köhnə səhifə')->assertSee('Siz yazarkən başqa əməkdaş bu məlumatı dəyişib');
+        $this->assertSame(['Anbar binası', 'Bakı, Nizami 5', '2027-02-01'], [$tender->refresh()->name, $tender->address, $tender->tender->due_on->format('Y-m-d')]);
+        // The day alone is in the other table.
+        $old = $this->versionOf($edit);
+        $this->switchTo('director')->put($edit, [...$this->tenderForm(['address' => 'Bakı, Nizami 5', 'due_on' => '2027-02-09']), 'version' => $old])->assertSessionHasNoErrors();
+        $this->switchTo('manager')->put($edit, [...$this->tenderForm(), 'version' => $old])->assertSessionHasErrors('project');
+    }
+
+    public function test_the_customers_page_shows_all_tenders_projects_and_contracts(): void
+    {
+        $customer = Customer::sole();
+        $signed = $this->tender(['name' => 'Bağça']);
+        $this->offer($signed);
+        $this->contract($signed);
+        $this->tender(['name' => 'Zavod', 'number' => '77']);
+        $this->tender(['name' => 'Körpü']);
+        $this->switchTo('manager')->get(route('customers'))->assertSee('2 layihə, 2 tender');
+        $this->get(route('customers.edit', $customer->id))->assertOk()->assertSeeInOrder(['L-004', 'Körpü', 'L-003', 'Zavod', 'Tender № 77', 'L-002', 'Bağça', 'Müqavilə № M-15, 23.12.2026, '.azn('2200').' AZN', 'L-001', 'Müqavilə yazılmayıb']);
+        // Somebody else's work stays out of it.
+        $this->people['manager2'] = $this->person('manager2', [Role::Manager]);
+        $this->switchTo('manager2')->get(route('customers.edit', $customer->id))->assertOk()->assertDontSee('Zavod')->assertDontSee('Bağça')->assertSee('Bu sifarişçi üçün hələ tender və ya layihə yoxdur.');
+    }
+}

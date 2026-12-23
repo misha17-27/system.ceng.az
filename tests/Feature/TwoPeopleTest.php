@@ -2,9 +2,11 @@
 
 namespace Tests\Feature;
 
+use App\Models\Contract;
 use App\Models\LogEntry;
 use App\Models\MoneyOperation;
 use App\Models\Notice;
+use App\Models\Offer;
 use App\Models\StockMovement;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
@@ -206,5 +208,52 @@ class TwoPeopleTest extends TestCase
         $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
         $this->assertNumbers(['0', (string) (100 * self::ROUNDS)], [$this->debt()->debt(), $this->debt()->invoiced]);
         $this->assertSame(0, Notice::whereIn('type', ['due', 'late'])->count());
+    }
+
+    /** @return array<string> tenders with an approved version, as many as there are rounds */
+    private function offered(bool $accepted): array
+    {
+        return array_map(function (int $round) use ($accepted) {
+            $tender = $this->tender(['name' => "Obyekt {$round}"]);
+            $this->offer($tender);
+            if ($accepted) {
+                $this->accept($tender);
+            }
+
+            return (string) $tender->id;
+        }, range(1, self::ROUNDS));
+    }
+
+    public function test_an_offer_started_and_approved_by_two_at_once_is_one_offer(): void
+    {
+        $tenders = array_map(fn (int $round) => (string) $this->tender(['name' => "Obyekt {$round}"], ['sale_price' => '22'])->id, range(1, self::ROUNDS));
+        $both = [1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')];
+        $this->assertSame($both, $this->together(['estimator', 'director'], 'offer', $tenders));
+        $this->assertSame([1], Offer::distinct()->pluck('version')->all());
+        $this->assertSame(self::ROUNDS, Offer::count());
+        Offer::query()->update(['status' => 'sent']);
+        $this->assertSame($both, $this->together('director', 'agree', Offer::orderBy('id')->pluck('id')->map(strval(...))->all()));
+        $this->assertSame([self::ROUNDS, self::ROUNDS], [DB::table('offer_lines')->count(), Offer::where('amount', 2200)->count()]);
+        $this->assertSame(self::ROUNDS, LogEntry::where('text', 'like', '%təsdiqləndi%')->count());
+    }
+
+    public function test_a_tender_decided_by_two_at_once_has_one_outcome(): void
+    {
+        $tenders = $this->offered(false);
+        [1 => $first, 2 => $second] = $this->together(['manager', 'director'], 'decide', array_map(fn (string $id) => "{$id}:accepted", $tenders), array_map(fn (string $id) => "{$id}:lost", $tenders));
+        foreach ($tenders as $round => $id) {
+            $this->assertNotSame($first[$round], $second[$round]);
+            $this->assertSame($first[$round] === 'passed' ? ['accepted', 'tender'] : ['lost', 'lost'], [DB::table('tenders')->where('project_id', $id)->value('outcome'), DB::table('projects')->where('id', $id)->value('status')]);
+        }
+    }
+
+    public function test_a_contract_written_by_two_at_once_is_written_once(): void
+    {
+        $tenders = $this->offered(true);
+        [1 => $first, 2 => $second] = $this->together(['manager', 'director'], 'sign', $tenders);
+        foreach ($first as $round => $answer) {
+            $this->assertNotSame($answer, $second[$round]);
+        }
+        $this->assertSame([self::ROUNDS, self::ROUNDS, 2], [Contract::count(), DB::table('estimate_versions')->count(), (int) DB::table('estimates')->max('version')]);
     }
 }

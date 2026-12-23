@@ -8,11 +8,18 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Estimate extends Model
 {
+    public const VAT = ['ƏDV ilə' => 'ƏDV ilə', 'ƏDV-siz' => 'ƏDV-siz'];
+
+    /** What the present version was made by. */
+    public const ORIGINS = ['file' => 'ilkin smeta', 'contract' => 'müqavilə smetası'];
+
     protected $fillable = ['project_id', 'number', 'dated_on', 'vat', 'file', 'user_id'];
+
+    protected $attributes = ['version' => 1, 'origin' => 'file'];
 
     protected function casts(): array
     {
-        return ['dated_on' => 'date'];
+        return ['dated_on' => 'date', 'version' => 'integer'];
     }
 
     public function project(): BelongsTo
@@ -28,5 +35,22 @@ class Estimate extends Model
     public function lines(): HasMany
     {
         return $this->hasMany(EstimateLine::class)->orderBy('position');
+    }
+
+    /** Those that came before the present one. */
+    public function versions(): HasMany
+    {
+        return $this->hasMany(EstimateVersion::class)->orderByDesc('version');
+    }
+
+    /** Typed in on the site line by line: there is no file to keep unchanged. */
+    public function isHandmade(): bool
+    {
+        return $this->file === '';
+    }
+
+    public function versionName(): string
+    {
+        return "Versiya {$this->version}, ".self::ORIGINS[$this->origin];
     }
 }

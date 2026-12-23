@@ -2,7 +2,7 @@
 
 use App\Http\Middleware\KeepAccountValid;
 use App\Http\Middleware\RefuseBrokenInput;
-use App\Http\Middleware\RemindOfPayments;
+use App\Http\Middleware\RemindOfDates;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
@@ -16,7 +16,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // A changed password signs the person out of every other device.
         $middleware->authenticateSessions();
-        $middleware->appendToGroup('web', [RefuseBrokenInput::class, KeepAccountValid::class, RemindOfPayments::class]);
+        $middleware->appendToGroup('web', [RefuseBrokenInput::class, KeepAccountValid::class, RemindOfDates::class]);
         $middleware->redirectGuestsTo(fn () => route('login'));
         $middleware->redirectUsersTo(fn () => route('home'));
     })

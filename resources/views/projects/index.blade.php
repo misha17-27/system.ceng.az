@@ -1,6 +1,7 @@
 @extends('layout')
 @section('title', 'Layihələr')
 @section('content')
+@include('partials.tabs')
 <div class="head"><h1>Layihələr</h1>@can('edit-projects')<a class="btn" href="{{ route('projects.create') }}">Yeni layihə</a>@endcan</div>
 <div class="cards">
 @forelse ($cards as ['project' => $project, 'count' => $count, 'total' => $total])

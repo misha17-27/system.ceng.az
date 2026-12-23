@@ -1,0 +1,359 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Contract;
+use App\Models\Customer;
+use App\Models\Estimate;
+use App\Models\ImportDraft;
+use App\Models\LogEntry;
+use App\Models\Notice;
+use App\Models\Project;
+use App\Models\Tender;
+use App\Support\Contracts;
+use App\Support\Role;
+use App\Support\Totals;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
+use Tests\BuildsProject;
+use Tests\MakesWorkbook;
+use Tests\TestCase;
+
+/** The signed contract. With it a tender becomes a project, and what was agreed becomes the estimate. */
+class ContractsTest extends TestCase
+{
+    use BuildsProject, MakesWorkbook, RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo('2026-12-23 10:00');
+        $this->buildProject();
+    }
+
+    private function sign(Project $project, array $more = []): TestResponse
+    {
+        return $this->switchTo('manager')->from(route('contracts.create', $project->id))->post(route('contracts.create', $project->id), $this->contractForm($more));
+    }
+
+    public function test_a_state_tender_from_the_customers_file_to_the_contract(): void
+    {
+        $customer = Customer::create(['name' => 'Təhsil Nazirliyi', 'sector' => 'state', 'voen' => '1234567890', 'address' => 'Bakı', 'contact' => 'Elçin Həsənov']);
+        $this->switchTo('manager')->post(route('tenders.create'), $this->tenderForm(['name' => 'Məktəb təmiri', 'customer_id' => $customer->id, 'number' => 'DT-118', 'representative' => 'Aygün Quliyeva']))->assertSessionHasNoErrors();
+        $tender = Tender::sole()->project;
+
+        // The estimate comes without sale prices. The file is kept byte for byte.
+        $file = $this->workbook([
+            [14, 'B01', 'Dam işləri', 'Dam örtüyü', 'Profil 0,5 mm', 'İş və material', 'm²', 100, null, 12, 5],
+            [15, 'B01', 'Dam işləri', 'Taxta', null, 'Material', 'm³', '8,5', 520, 430, 0],
+        ], 'S-7');
+        $bytes = file_get_contents($file->getRealPath());
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+        $this->switchTo('estimator')->post(route('estimates.upload', $tender->id), ['file' => $file])->assertSessionHasNoErrors();
+        $draft = ImportDraft::sole();
+        $this->get(route('estimates.preview', $draft->id))->assertOk()->assertSee('1 mövqenin satış qiyməti yoxdur')->assertSee('yazılmayıb');
+        $this->post(route('estimates.store', $draft->id), $draft->data['info'])->assertSessionHasNoErrors();
+        $estimate = $tender->estimates()->sole();
+        $this->get(route('estimates.show', $estimate->id))->assertOk()->assertSee('1 mövqenin satış qiyməti hələ yoxdur')->assertSee('qiymət yoxdur');
+
+        // Two versions; the customer takes the second one.
+        $line = $estimate->lines()->where('seq', '14')->sole()->id;
+        $price = function (string $price) use ($tender, $line) {
+            $offer = $this->draftOffer($tender, null);
+            $this->post(route('offers.save', $offer->id), [...$this->priceForm($offer, [$line => $price]), 'action' => 'send'])->assertSessionHasNoErrors();
+            $this->approveOffer($offer)->assertSessionHasNoErrors();
+
+            return $offer->refresh();
+        };
+        [$first, $second] = [$price('24'), $price('22')];
+        $this->assertSame(['6820.00', '6620.00'], [$first->amount, $second->amount]);
+        $this->accept($tender, $second);
+        $this->get(route('tenders.show', $tender->id))->assertSee('Qəbul edilib: 23.12.2026')->assertSee('versiya 2, '.azn('6620').' AZN')->assertSee(route('contracts.create', $tender->id));
+
+        // The form knows the sum, the customer and the manager.
+        $this->get(route('contracts.create', $tender->id))->assertOk()->assertSee('Sifarişçinin qəbul etdiyi təklif (versiya 2)')->assertSee('value="6620"', false)
+            ->assertSee('value="Təhsil Nazirliyi"', false)->assertSee('value="1234567890"', false)->assertSee('value="Aygün Quliyeva"', false)->assertSee('<option value="'.$this->people['manager']->id.'" selected>', false);
+        $this->sign($tender, ['amount' => '6 620,00', 'customer_name' => 'Təhsil Nazirliyi', 'file' => $this->upload('Müqavilə.pdf', "%PDF-1.4\nimza")])->assertRedirect(route('contracts.show', $tender->id))->assertSessionHas('success');
+
+        $tender->refresh();
+        $this->assertSame(['L-002', 'preparing', '2026-12-23', '2027-06-23'], [$tender->code, $tender->status, $tender->starts_on->format('Y-m-d'), $tender->ends_on->format('Y-m-d')]);
+        $contract = $tender->contract;
+        $this->assertSame([$second->id, '6620.00', '6620.00', null, '5355.00', 0], [$contract->offer_id, $contract->amount, $contract->estimate_amount, $contract->difference_reason, $contract->budget, $contract->unpriced]);
+        $this->get(route('home'))->assertSee('Məktəb təmiri');
+        $this->get(route('tenders'))->assertDontSee('Məktəb təmiri');
+        $this->get(route('tenders', ['hal' => 'arxiv']))->assertSee('Məktəb təmiri')->assertSee('Müqavilə № M-15, 23.12.2026');
+        $this->get(route('projects.show', $tender->id))->assertOk()->assertSee('Müqavilə № M-15')->assertSee(azn('6620').' AZN')->assertSee('Tender və qiymət təklifləri');
+        $this->get(route('contracts.show', $tender->id))->assertOk()->assertSee('Müqavilə.pdf')->assertDontSee('faylı hələ əlavə edilməyib')->assertDontSee('Fərq:');
+
+        // The estimate of the contract has the agreed prices, and the first one still opens as it was.
+        $estimate->refresh();
+        $this->assertSame([2, 'contract', ['22.0000', '520.0000']], [$estimate->version, $estimate->origin, $estimate->lines()->pluck('sale_price')->all()]);
+        $this->assertSame([[1, 'file']], $estimate->versions()->get()->map(fn ($version) => [$version->version, $version->origin])->all());
+        $this->switchTo('estimator')->get(route('estimates.show', $estimate->id))->assertSee('Versiya 2, müqavilə smetası')->assertSee('Versiya 1, ilkin smeta')->assertDontSee('yazılmayıb');
+        $this->get(route('estimates.version', [$estimate->id, 1]))->assertOk()->assertSee('Bu, əvvəlki smetadır: Versiya 1, ilkin smeta')->assertSee('yazılmayıb')->assertSee('B01-014')->assertSee('100 m²');
+        $this->get(route('estimates.version', [$estimate->id, 2]))->assertNotFound();
+        $this->assertSame($bytes, $this->get(route('estimates.file', $estimate->id))->assertOk()->streamedContent());
+        // Both versions of the offer stay too, and none of them can be changed.
+        $this->get(route('offers.show', $first->id))->assertOk()->assertSee(azn('6820'));
+        $this->assertSame([], $this->pricesShownIn($this->get(route('offers.print', $second->id))));
+    }
+
+    /** @return array<string> */
+    private function pricesShownIn(TestResponse $page): array
+    {
+        return array_values(array_filter(['12,00', '430,00', '17,00', '5,00 ', '1 700', '5 355', 'maya', 'mənfəət'], fn (string $secret) => str_contains(str_replace("\u{00A0}", ' ', $page->getContent()), $secret)));
+    }
+
+    public function test_a_contract_for_another_sum_needs_a_reason(): void
+    {
+        $tender = $this->tender();
+        $this->offer($tender);
+        $this->accept($tender);
+        // Accepted for 2 200, signed for 2 100.
+        $this->sign($tender, ['amount' => '2100'])->assertSessionHasErrors(['difference_reason' => 'Qəbul edilən təklif '.azn('2200').' AZN-dir. Müqavilə ondan '.azn('100').' AZN azdır. Fərqin səbəbini yazın.']);
+        $this->assertSame([0, 'tender', '22.0000', 1], [Contract::count(), $tender->refresh()->status, $this->salePrice($tender) ?? '22.0000', $tender->estimates()->sole()->version]);
+        $this->sign($tender, ['amount' => '2100', 'difference_reason' => 'Sifarişçiyə güzəşt'])->assertSessionHasNoErrors();
+        $contract = Contract::sole();
+        $this->assertSame(['2100.00', '2200.00', '-100.00'], [$contract->amount, $contract->estimate_amount, (string) $contract->difference()]);
+        $this->get(route('contracts.show', $tender->id))->assertSee('Qəbul edilən təklif: '.azn('2200').' AZN. Fərq: -100,00 AZN.')->assertSee('Səbəb: Sifarişçiyə güzəşt');
+        // The estimate keeps the prices of the offer: the discount is on the whole.
+        $this->assertSame('22.0000', $this->salePrice($tender));
+    }
+
+    private function salePrice(Project $project): ?string
+    {
+        return $project->estimates()->first()->lines()->first()->sale_price;
+    }
+
+    public function test_the_customers_card_changes_and_the_contract_does_not(): void
+    {
+        $tender = $this->tender();
+        $this->offer($tender);
+        $this->accept($tender);
+        $customer = $tender->customer;
+        $customer->update(['voen' => '1111111111', 'address' => 'Gəncə', 'contact' => 'Rauf']);
+        $this->get(route('contracts.create', $tender->id))->assertSee('value="1111111111"', false)->assertSee('value="Gəncə"', false)->assertSee('value="Rauf"', false);
+        $this->sign($tender, ['customer_voen' => '1111111111', 'customer_address' => 'Gəncə', 'representative' => 'Rauf'])->assertSessionHasNoErrors();
+        $customer->update(['name' => 'Yeni ad MMC', 'voen' => '2222222222', 'address' => 'Şəki', 'contact' => 'Samir']);
+        $this->get(route('contracts.show', $tender->id))->assertSee('Sifarişçi MMC, VÖEN 1111111111, Gəncə')->assertSee('Rauf')->assertDontSee('2222222222')->assertDontSee('Yeni ad MMC');
+    }
+
+    public function test_a_project_without_a_tender_gets_its_contract_directly(): void
+    {
+        $this->line('1', '100');
+        $this->line('2', '3', more: ['purchase_price' => null]);
+        $this->switchTo('manager')->get(route('contracts.create', $this->project->id))->assertOk()->assertSee('Layihənin smetaları')->assertSee('value="2266"', false);
+        $this->sign($this->project)->assertSessionHasErrors(['difference_reason' => 'Smetaların cəmi '.azn('2266').' AZN-dir. Müqavilə ondan '.azn('66').' AZN azdır. Fərqin səbəbini yazın.']);
+        $this->project->update(['starts_on' => '2026-11-01']);
+        $this->sign($this->project, ['amount' => '2300', 'difference_reason' => 'Əlavə iş'])->assertSessionHasNoErrors();
+        $contract = Contract::sole();
+        // Whatever cannot be counted is left out of the plan, and it is said how many lines that is.
+        $this->assertSame([null, '1700.00', 1, '34.00'], [$contract->offer_id, $contract->budget, $contract->unpriced, (string) $contract->difference()]);
+        $this->assertSame(['active', '2026-11-01', '2027-06-23', 1], [$this->project->refresh()->status, $this->project->starts_on->format('Y-m-d'), $this->project->ends_on->format('Y-m-d'), $this->project->estimates()->sole()->version]);
+        $this->switchTo('director')->get(route('contracts.show', $this->project->id))->assertSee(azn('1700').' AZN')->assertSee('1 mövqenin alış və ya işçilik qiyməti məlum deyildi')->assertDontSee('Tender və qiymət təklifləri');
+
+        // With no estimate at all there is nothing to compare with.
+        $empty = $this->makeProject('Boş');
+        $empty->members()->attach($this->people['manager']);
+        $this->switchTo('manager')->get(route('contracts.create', $empty->id))->assertOk()->assertDontSee('Məbləğ fərqlidirsə');
+        $this->sign($empty, ['number' => 'M-16', 'amount' => '500'])->assertSessionHasNoErrors();
+        $this->assertSame([null, '0.00', null], [$empty->contract->estimate_amount, $empty->contract->budget, $empty->contract->difference()]);
+    }
+
+    public function test_a_project_has_one_contract_however_often_the_button_is_pressed(): void
+    {
+        $this->line('1', '100');
+        $form = $this->contractForm();
+        $url = route('contracts.create', $this->project->id);
+        $this->switchTo('manager')->post($url, $form)->assertSessionHas('success');
+        $this->post($url, $form)->assertRedirect(route('contracts.show', $this->project->id))->assertSessionHas('warning', 'Bu layihənin müqaviləsi artıq yazılıb.');
+        $this->post($url, $this->contractForm(['number' => 'X']))->assertSessionHas('warning');
+        $this->get($url)->assertRedirect(route('contracts.show', $this->project->id));
+        $this->assertSame(['M-15'], Contract::pluck('number')->all());
+    }
+
+    public function test_two_presses_on_their_way_at_once_make_one_contract(): void
+    {
+        $tender = $this->tender();
+        $this->offer($tender);
+        $this->accept($tender);
+        $form = $this->contractForm();
+        $url = route('contracts.create', $tender->id);
+        $this->meanwhile(fn () => app(Contracts::class)->sign(Project::find($tender->id), $this->people['manager'], $this->contractForm(['form_key' => $form['form_key']]), null));
+        $this->post($url, $form)->assertRedirect(route('contracts.show', $tender->id))->assertSessionHas('warning', 'Bu müqavilə artıq yazılıb, təkrar yazılmadı.');
+        $this->assertSame([1, 2, 1], [Contract::count(), $tender->estimates()->sole()->version, $tender->estimates()->sole()->versions()->count()]);
+    }
+
+    public function test_somebody_elses_contract_written_at_the_same_moment_wins(): void
+    {
+        $this->line('1', '100');
+        $this->switchTo('manager');
+        $this->meanwhile(fn () => app(Contracts::class)->sign(Project::find($this->project->id), $this->people['director'], $this->contractForm(['number' => 'D-1']), null));
+        $this->post(route('contracts.create', $this->project->id), $this->contractForm())->assertSessionHasErrors(['project' => 'Bu layihənin müqaviləsini başqa əməkdaş artıq yazıb.']);
+        $this->assertNotContains('M-15', Contract::pluck('number')->all());
+    }
+
+    public function test_a_tender_has_no_contract_before_the_customer_agrees(): void
+    {
+        $tender = $this->tender();
+        $url = route('contracts.create', $tender->id);
+        $this->switchTo('manager')->get($url)->assertRedirect(route('tenders.show', $tender->id))->assertSessionHas('warning');
+        $this->offer($tender);
+        $this->switchTo('manager')->post($url, $this->contractForm())->assertRedirect(route('tenders.show', $tender->id));
+        $this->assertSame([0, 'tender'], [Contract::count(), $tender->refresh()->status]);
+    }
+
+    public function test_what_was_accepted_must_still_be_the_estimate(): void
+    {
+        $tender = $this->tender();
+        $this->offer($tender);
+        $this->accept($tender);
+        $tender->estimates()->sole()->lines()->update(['quantity' => '110']);
+        $this->sign($tender)->assertSessionHasErrors(['project' => 'Versiya 1 hazırkı smetaya uyğun deyil. Tenderi yenidən açın və yeni versiya hazırlayın.']);
+        $this->assertSame([0, 'tender'], [Contract::count(), $tender->refresh()->status]);
+    }
+
+    public function test_dates_and_sums_make_sense(): void
+    {
+        $this->line('1', '100');
+        foreach ([
+            'number' => '', 'dated_on' => '2026-12-24', 'amount' => '0', 'vat' => 'x', 'starts_on' => '', 'ends_on' => '2026-12-22', 'advance' => '2200,01', 'retention' => '100', 'customer_name' => '', 'manager_id' => (string) $this->people['foreman']->id,
+        ] as $field => $wrong) {
+            $this->sign($this->project, [$field => $wrong])->assertSessionHasErrors($field);
+        }
+        $this->sign($this->project, ['file' => $this->upload('x.pdf', "MZ\x90")])->assertSessionHasErrors('file');
+        $this->assertSame(0, Contract::count());
+        $this->sign($this->project, ['advance' => '2200', 'retention' => '5,5', 'payment_terms' => "10 gün\nakt üzrə"])->assertSessionHasNoErrors();
+        $this->get(route('contracts.show', $this->project->id))->assertSee(azn('2200').' AZN')->assertSee('5,5%')->assertSee('10 gün')->assertSee('İmzalanmış müqavilənin faylı hələ əlavə edilməyib');
+    }
+
+    public function test_a_mistake_is_corrected_with_a_reason_and_the_old_words_stay_in_the_journal(): void
+    {
+        $tender = $this->tender();
+        $this->offer($tender);
+        $contract = $this->contract($tender, ['advance' => '500']);
+        $second = $this->people['manager2'] = $this->person('manager2', [Role::Manager]);
+        $url = route('contracts.edit', $tender->id);
+        $form = fn (array $more) => [...$this->contractForm(['advance' => '500', ...$more]), 'version' => $this->versionOf($url)];
+        $this->switchTo('manager')->get($url)->assertOk()->assertSee('value="M-15"', false)->assertSee('value="500"', false)->assertSee('Nəyi və niyə düzəldirsiniz?');
+        $this->put($url, $form(['number' => 'M-16']))->assertSessionHasErrors(['reason' => 'Nəyi və niyə düzəltdiyinizi yazın.']);
+        $this->put($url, $form(['amount' => '2150', 'reason' => 'x']))->assertSessionHasErrors('difference_reason');
+        $this->assertSame(['M-15', '2200.00'], [$contract->refresh()->number, $contract->amount]);
+        $this->put($url, $form(['number' => 'M-16', 'amount' => '2150', 'difference_reason' => 'Güzəşt', 'manager_id' => $second->id, 'reason' => 'Yazı səhvi']))->assertSessionHasNoErrors();
+        $this->assertSame(['M-16', '2150.00', '2200.00', 'Güzəşt', $second->id], [$contract->refresh()->number, $contract->amount, $contract->estimate_amount, $contract->difference_reason, $contract->manager_id]);
+        $this->assertSame('Müqavilə № M-16 düzəldildi. Səbəb: Yazı səhvi. Əvvəl: nömrə M-15, məbləğ '.azn('2200').', layihə rəhbəri Manager, fərqin səbəbi yox idi', LogEntry::latest('id')->value('text'));
+        // The new manager is in the team now and hears of it. The one before stays in the team.
+        $this->assertTrue($tender->members()->whereKey($second->id)->exists() && $tender->members()->whereKey($this->people['manager']->id)->exists());
+        $this->assertSame(['contract'], Notice::where('notifiable_id', $second->id)->whereNull('read_at')->pluck('type')->all());
+
+        // An old page does not undo it.
+        $old = $this->switchTo('manager')->versionOf($url);
+        $this->switchTo('director')->put($url, $form(['number' => 'M-17', 'amount' => '2150', 'difference_reason' => 'Güzəşt', 'manager_id' => $second->id, 'reason' => 'x']))->assertSessionHasNoErrors();
+        $this->switchTo('manager')->put($url, [...$form(['number' => 'M-15', 'reason' => 'x']), 'version' => $old])->assertSessionHasErrors('project');
+        $this->assertSame('M-17', $contract->refresh()->number);
+        // Back at the sum of the offer, the reason for a difference has no meaning any more.
+        $this->put($url, $form(['number' => 'M-17', 'difference_reason' => 'Güzəşt', 'manager_id' => $second->id, 'reason' => 'x']))->assertSessionHasNoErrors();
+        $this->assertSame(['2200.00', null], [$contract->refresh()->amount, $contract->difference_reason]);
+    }
+
+    public function test_the_signed_paper_opens_to_those_who_see_contracts(): void
+    {
+        $this->line('1', '100');
+        $this->sign($this->project)->assertSessionHasNoErrors();
+        $attach = route('contracts.attach', $this->project->id);
+        $this->post($attach, [])->assertSessionHasErrors(['file' => 'Fayl seçin.']);
+        $this->post($attach, ['file' => $this->upload('a.docx', 'x')])->assertSessionHasErrors('file');
+        $file = $this->upload('Müqavilə.pdf', "%PDF-1.4\nimza");
+        $this->post($attach, ['file' => $file])->assertSessionHas('success', 'Fayl əlavə edildi.');
+        $this->post($attach, ['file' => $file])->assertSessionHas('warning', 'Bu fayl artıq əlavə edilib.');
+        $paper = Contract::sole()->attachments()->sole();
+        [$page, $url] = [route('contracts.show', $this->project->id), route('files.show', $paper->id)];
+        foreach (['director' => 200, 'manager' => 200, 'estimator' => 200, 'finance' => 200, 'foreman' => 403, 'buyer' => 403, 'storekeeper' => 403, 'admin' => 403, 'customer' => 403] as $who => $status) {
+            $this->assertSame([$status, $status === 200 ? 200 : 404], [$this->switchTo($who)->get($page)->getStatusCode(), $this->get($url)->getStatusCode()], $who);
+            $project = $this->get(route('projects.show', $this->project->id))->getContent();
+            $this->assertSame($status === 200, str_contains($project, 'Müqavilə № M-15'), $who);
+        }
+        $this->project->members()->detach($this->people['finance']);
+        $this->switchTo('finance')->get($page)->assertNotFound();
+        $this->get($url)->assertNotFound();
+    }
+
+    public function test_the_planned_cost_is_seen_only_by_those_who_see_costs(): void
+    {
+        $this->line('1', '100', more: ['purchase_price' => '17.35', 'labor_price' => '6.47']);
+        $this->sign($this->project)->assertSessionHasNoErrors();
+        foreach (['director' => true, 'manager' => false, 'estimator' => false, 'finance' => false] as $who => $sees) {
+            $page = $this->switchTo($who)->get(route('contracts.show', $this->project->id))->assertOk()->getContent();
+            $this->assertSame([$sees, $sees], [str_contains($page, azn('2382')), str_contains($page, 'maya')], $who);
+        }
+    }
+
+    public function test_a_new_purchase_price_does_not_touch_the_contract(): void
+    {
+        $tender = $this->tender();
+        $this->offer($tender);
+        $contract = $this->contract($tender);
+        $estimate = $tender->estimates()->sole();
+        $line = $estimate->lines()->sole();
+        $url = route('estimates.prices', $estimate->id);
+        $this->switchTo('estimator')->post($url, ['version' => $this->versionOf($url), 'lines' => [$line->id => ['purchase' => '14', 'labor' => '5']]])->assertSessionHasNoErrors();
+        $this->assertSame(['14.0000', '22.0000'], [$line->refresh()->purchase_price, $line->sale_price]);
+        $this->assertSame(['2200.00', '2200.00', '1700.00', '1900.00', '2200.00'], [$contract->refresh()->amount, $contract->offer->amount, $contract->budget, (string) Totals::of($tender)->cost, (string) Totals::of($tender)->sale]);
+    }
+
+    public function test_after_the_contract_the_tender_can_only_be_read(): void
+    {
+        $tender = $this->tender();
+        $offer = $this->offer($tender);
+        $this->contract($tender);
+        $page = route('tenders.show', $tender->id);
+        $this->switchTo('director')->get($page)->assertOk()->assertSee('Müqavilə imzalanıb')->assertSee(route('projects.show', $tender->id))->assertDontSee('yenidən aç')->assertDontSee('Düzəliş et')->assertDontSee('Yeni versiya hazırla');
+        $locked = 'Müqavilə yazılıb. Tender artıq dəyişmir.';
+        foreach ([
+            ['post', route('tenders.reopen', $tender->id), ['reason' => 'x']], ['put', route('tenders.edit', $tender->id), $this->tenderForm()], ['post', route('offers.start', $tender->id), ['form_key' => $this->key()]],
+            ['post', route('tenders.outcome', $tender->id), ['outcome' => 'lost', 'decided_on' => '2026-12-23', 'reason' => 'x']], ['post', route('offers.submit', $offer->id), ['submitted_on' => '2026-12-23']],
+        ] as [$method, $url, $form]) {
+            $this->{$method}($url, $form)->assertSessionHasErrors(['project' => $locked]);
+        }
+        foreach (['tenders.edit', 'tenders.outcome', 'estimates.blank'] as $form) {
+            $this->get(route($form, $tender->id))->assertRedirect($page)->assertSessionHas('warning', $locked);
+        }
+        $this->assertSame([1, 'preparing'], [$tender->offers()->count(), $tender->refresh()->status]);
+
+        // An estimate can be added to the project now as to any other: with all its prices.
+        $this->post(route('estimates.upload', $tender->id), ['file' => $this->workbook([[1, 'B01', 'Dam işləri', 'Mismar', null, 'Material', 'kq', 10, null, 2, 0]], 'S-9')]);
+        $this->assertStringContainsString('Satış qiyməti', json_encode(ImportDraft::sole()->data['errors'], JSON_UNESCAPED_UNICODE));
+    }
+
+    public function test_a_file_looked_at_before_the_contract_is_not_saved_without_prices_after_it(): void
+    {
+        $tender = $this->tender();
+        $this->offer($tender);
+        $this->switchTo('estimator')->post(route('estimates.upload', $tender->id), ['file' => $this->workbook([[1, 'B01', 'Dam işləri', 'Mismar', null, 'Material', 'kq', 10, null, 2, 0]], 'S-9')])->assertSessionHasNoErrors();
+        $draft = ImportDraft::sole();
+        $this->accept($tender);
+        $this->switchTo('estimator')->post(route('estimates.store', $draft->id), $draft->data['info'])->assertSessionHasErrors('project');
+        $this->sign($tender)->assertSessionHasNoErrors();
+        $this->switchTo('estimator')->post(route('estimates.store', $draft->id), $draft->data['info'])->assertSessionHasErrors(['project' => 'Müqavilədən sonra hər mövqenin satış qiyməti olmalıdır. Faylı yenidən yükləyin.']);
+        $this->assertSame([1, 0], [$tender->estimates()->count(), DB::table('estimate_lines')->whereNull('sale_price')->count()]);
+    }
+
+    public function test_a_closed_project_keeps_its_contract_as_it_is(): void
+    {
+        $this->line('1', '100');
+        $this->sign($this->project)->assertSessionHasNoErrors();
+        $url = route('contracts.edit', $this->project->id);
+        $version = $this->versionOf($url);
+        $this->project->update(['status' => 'closed']);
+        $this->get(route('contracts.show', $this->project->id))->assertOk()->assertDontSee('Düzəliş et')->assertDontSee('Faylı əlavə et');
+        $this->get($url)->assertRedirect(route('projects.show', $this->project->id));
+        $this->put($url, [...$this->contractForm(['number' => 'X', 'reason' => 'x']), 'version' => $version])->assertRedirect(route('projects.show', $this->project->id));
+        $this->post(route('contracts.attach', $this->project->id), ['file' => $this->picture()])->assertRedirect(route('projects.show', $this->project->id));
+        $this->assertSame(['M-15', 0], [Contract::sole()->number, Contract::sole()->attachments()->count()]);
+        $other = $this->makeProject('Bağlı');
+        $other->update(['status' => 'closed']);
+        $this->switchTo('director')->get(route('contracts.create', $other->id))->assertRedirect(route('projects.show', $other->id));
+        $this->assertSame(1, Estimate::where('project_id', $other->id)->count());
+    }
+}

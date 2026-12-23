@@ -3,6 +3,7 @@
 namespace Tests;
 
 use App\Models\Account;
+use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\DailyReport;
 use App\Models\Estimate;
@@ -12,12 +13,14 @@ use App\Models\ExtraMaterial;
 use App\Models\Invoice;
 use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
+use App\Models\Offer;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Receipt;
 use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\Task;
+use App\Models\Tender;
 use App\Models\User;
 use App\Support\Cash;
 use App\Support\Debts;
@@ -369,6 +372,88 @@ trait BuildsProject
         $this->switchTo('finance')->post(route('cash.create', 'daxilolma'), $form)->assertSessionHasNoErrors();
 
         return MoneyOperation::where('form_key', $form['form_key'])->sole();
+    }
+
+    protected function tenderForm(array $more = []): array
+    {
+        return ['name' => 'Anbar binası', 'customer_id' => $this->project->customer_id, 'responsible_id' => $this->people['estimator']->id, 'form_key' => $this->key(), ...$more];
+    }
+
+    /** A private order written down by the manager, with an estimate that has the lines of the example: 100 m², 12 + 5. */
+    protected function tender(array $more = [], array $line = []): Project
+    {
+        $form = $this->tenderForm($more);
+        $this->switchTo('manager')->post(route('tenders.create'), $form)->assertSessionHasNoErrors();
+        $tender = Tender::where('form_key', $form['form_key'])->sole()->project;
+        Estimate::create(['project_id' => $tender->id, 'number' => 'T-1', 'vat' => 'ƏDV-siz', 'file' => 'smeta.xlsx', 'user_id' => $this->people['estimator']->id]);
+        $this->line('1', '100', more: ['sale_price' => null, ...$line], project: $tender);
+
+        return $tender;
+    }
+
+    /** What the browser sends from the page with prices: all the boxes on it as they stand, some of them typed anew. @param array<int, string> $typed by line of the estimate */
+    protected function priceForm(Offer $offer, array $typed = [], string $query = ''): array
+    {
+        $page = $this->get(route('offers.show', $offer->id).$query)->assertOk()->getContent();
+        preg_match_all('/name="rows\[(\d+)\]" value="([^"]*)"/', $page, $rows);
+        preg_match_all('/<input type="hidden" name="(version|sehife|q|bina|qiymetsiz)" value="([^"]*)">/', $page, $hidden);
+
+        return [...array_combine($hidden[1], $hidden[2]), 'action' => 'keep', 'rows' => array_replace(array_combine($rows[1], $rows[2]), $typed)];
+    }
+
+    /** The estimator opens a version, or the one that is in work already, and gives every line the same price. */
+    protected function draftOffer(Project $tender, ?string $price = '22'): Offer
+    {
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+        $this->switchTo('estimator')->post(route('offers.start', $tender->id), ['form_key' => $this->key()])->assertSessionHasNoErrors();
+        $offer = $tender->offers()->first();
+        if ($price !== null) {
+            $form = $this->priceForm($offer);
+            $this->post(route('offers.save', $offer->id), [...$form, 'rows' => array_map(fn () => $price, $form['rows'])])->assertSessionHasNoErrors();
+        }
+
+        return $offer;
+    }
+
+    /** Sent by the estimator and approved by the director. */
+    protected function offer(Project $tender, ?string $price = '22'): Offer
+    {
+        $offer = $this->draftOffer($tender, $price);
+        $this->post(route('offers.save', $offer->id), [...$this->priceForm($offer), 'action' => 'send'])->assertSessionHasNoErrors();
+        $this->approveOffer($offer)->assertSessionHasNoErrors();
+
+        return $offer->refresh();
+    }
+
+    /** Opens the page first, as a person does. */
+    protected function approveOffer(Offer $offer): TestResponse
+    {
+        $version = $this->switchTo('director')->versionOf(route('offers.show', $offer->id));
+
+        return $this->post(route('offers.approve', $offer->id), ['version' => $version]);
+    }
+
+    protected function accept(Project $tender, ?Offer $offer = null): void
+    {
+        $offer ??= $tender->offers()->first();
+        $this->switchTo('manager')->post(route('tenders.outcome', $tender->id), ['outcome' => 'accepted', 'offer_id' => $offer->id, 'decided_on' => today()->format('Y-m-d')])->assertSessionHasNoErrors();
+    }
+
+    protected function contractForm(array $more = []): array
+    {
+        return [
+            'number' => 'M-15', 'dated_on' => today()->format('Y-m-d'), 'amount' => '2200', 'vat' => 'ƏDV-siz', 'starts_on' => today()->format('Y-m-d'), 'ends_on' => today()->addMonths(6)->format('Y-m-d'),
+            'customer_name' => 'Sifarişçi MMC', 'manager_id' => $this->people['manager']->id, 'form_key' => $this->key(), ...$more,
+        ];
+    }
+
+    /** From the approved offer to the signed contract. */
+    protected function contract(Project $tender, array $more = []): Contract
+    {
+        $this->accept($tender);
+        $this->post(route('contracts.create', $tender->id), $this->contractForm($more))->assertSessionHasNoErrors();
+
+        return $tender->refresh()->contract()->sole();
     }
 
     protected function reverse(MoneyOperation $operation, string $reason = 'Səhv yazılıb'): TestResponse

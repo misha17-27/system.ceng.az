@@ -103,6 +103,23 @@ class User extends Authenticatable
         return $this->isDirector() || ($this->seesCosts() && $this->hasRole(Role::Estimator, Role::Manager));
     }
 
+    /** Cards that have no contract yet, and the offers made for them. */
+    public function seesTenders(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Estimator);
+    }
+
+    /** Prices are prepared by those who load estimates: they work with the cost. */
+    public function editsOffers(): bool
+    {
+        return $this->importsEstimates();
+    }
+
+    public function seesContracts(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Estimator, Role::Finance);
+    }
+
     public function seesRequests(): bool
     {
         return $this->hasRole(Role::Director, Role::Manager, Role::Estimator, Role::Foreman, Role::Buyer, Role::Storekeeper);
@@ -221,11 +238,14 @@ class User extends Authenticatable
         return $this->hasRole(Role::Customer) && ! $this->seesEstimates();
     }
 
-    /** Every page that opens a project goes through this query. */
-    public function visibleProjects(): Builder
+    /**
+     * Every page that opens a project goes through this query. Tenders are left out unless the page asks for them,
+     * and whoever has no right to see tenders never gets one.
+     */
+    public function visibleProjects(bool $tenders = false): Builder
     {
-        return $this->isDirector()
-            ? Project::query()
-            : Project::query()->whereHas('members', fn (Builder $query) => $query->whereKey($this->id));
+        return Project::query()
+            ->when(! $tenders || ! $this->seesTenders(), fn (Builder $query) => $query->whereNotIn('projects.status', array_keys(Project::TENDERS)))
+            ->when(! $this->isDirector(), fn (Builder $query) => $query->whereHas('members', fn (Builder $query) => $query->whereKey($this->id)));
     }
 }

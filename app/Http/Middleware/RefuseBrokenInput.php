@@ -10,7 +10,7 @@ use Symfony\Component\HttpFoundation\Response;
 class RefuseBrokenInput
 {
     /** The fields that hold a list, and how deep it goes. */
-    private const LISTS = ['lines' => 2, 'rows' => 1, 'reasons' => 1, 'roles' => 1, 'projects' => 1, 'photos' => 1, 'shown' => 1, 'ticked' => 1];
+    private const LISTS = ['lines' => 2, 'rows' => 1, 'reasons' => 1, 'roles' => 1, 'projects' => 1, 'photos' => 1, 'files' => 1, 'shown' => 1, 'ticked' => 1];
 
     public function handle(Request $request, Closure $next): Response
     {

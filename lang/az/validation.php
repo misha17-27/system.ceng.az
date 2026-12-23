@@ -2,6 +2,7 @@
 
 return [
     'required' => 'Bu xananı doldurun.',
+    'required_if' => 'Bu xananı doldurun.',
     'string' => 'Mətn yazın.',
     'max' => ['string' => 'Ən çox :max simvol ola bilər.', 'file' => 'Fayl çox böyükdür.', 'array' => 'Çox seçim edilib.', 'numeric' => 'Ən çox :max ola bilər.'],
     'min' => ['string' => 'Ən azı :min simvol olmalıdır.', 'numeric' => 'Ən azı :min olmalıdır.'],

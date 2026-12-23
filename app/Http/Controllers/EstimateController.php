@@ -5,11 +5,14 @@ namespace App\Http\Controllers;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\ImportDraft;
+use App\Models\Project;
 use App\Support\EstimateImporter;
+use App\Support\Estimates;
 use App\Support\ImportProblem;
 use App\Support\Text;
 use App\Support\Totals;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -19,21 +22,63 @@ class EstimateController extends Controller
     /** Lines on one page. A phone cannot open thousands of them at once. */
     private const LINES = 200;
 
-    public function __construct(private EstimateImporter $importer) {}
+    public function __construct(private EstimateImporter $importer, private Estimates $estimates) {}
 
     public function template()
     {
         return response()->download(resource_path('templates/Smeta_sablonu.xlsx'));
     }
 
+    /** A closed project and a tender that has been decided take no more estimates. */
+    private function taking(Request $request, int $id): Project
+    {
+        $project = $this->mustBeOpen($this->project($request, $id, tenders: true));
+
+        return $project->isTender() ? $this->mustBeUndecided($project) : $project;
+    }
+
+    /** Lines are typed in by hand only in a tender. */
+    private function tender(Request $request, int $id): Project
+    {
+        $project = $this->project($request, $id, tenders: true);
+        abort_if($project->tender === null, 404);
+
+        return $this->mustBeUndecided($project);
+    }
+
     public function create(Request $request, int $id)
     {
-        return view('estimates.upload', ['project' => $request->user()->visibleProjects()->findOrFail($id)]);
+        return view('estimates.upload', ['project' => $this->taking($request, $id)]);
+    }
+
+    /** A private customer often has no estimate. Then the work is typed in here, line by line. */
+    public function blank(Request $request, int $id)
+    {
+        $project = $this->tender($request, $id);
+
+        return view('estimates.blank', ['project' => $project, 'number' => $project->estimates()->count() + 1]);
+    }
+
+    public function storeBlank(Request $request, int $id)
+    {
+        $project = $this->tender($request, $id);
+        $estimate = $this->estimates->blank($project, $request->user(), $this->info($request, $project->id));
+
+        return redirect()->route('estimates.show', $estimate->id)->with('success', 'Smeta yaradıldı. İndi işləri və materialları əlavə edin.');
+    }
+
+    private function info(Request $request, int $projectId): array
+    {
+        return $request->validate([
+            'number' => ['required', 'string', 'max:60', Rule::unique('estimates')->where('project_id', $projectId)],
+            'dated_on' => 'nullable|date_format:Y-m-d',
+            'vat' => ['required', Rule::in(Estimate::VAT)],
+        ], ['number.unique' => 'Bu layihədə belə nömrəli smeta artıq var.']);
     }
 
     public function upload(Request $request, int $id)
     {
-        $project = $request->user()->visibleProjects()->findOrFail($id);
+        $project = $this->taking($request, $id);
         $request->validate(['file' => 'required|file|extensions:xlsx|max:5120'], [
             'file.extensions' => 'Yalnız .xlsx faylı qəbul edilir. Foto, skan və PDF yüklənmir.',
             'file.max' => 'Fayl 5 MB-dan böyükdür.',
@@ -57,7 +102,7 @@ class EstimateController extends Controller
     private function draft(Request $request, int $id): ImportDraft
     {
         $draft = ImportDraft::where('user_id', $request->user()->id)->findOrFail($id);
-        $draft->setRelation('project', $request->user()->visibleProjects()->findOrFail($draft->project_id));
+        $draft->setRelation('project', $this->project($request, $draft->project_id, tenders: true));
 
         return $draft;
     }
@@ -73,25 +118,35 @@ class EstimateController extends Controller
         if ($draft->data['errors']) {
             return redirect()->route('estimates.preview', $id);
         }
-        $info = $request->validate([
-            'number' => ['required', 'string', 'max:60', Rule::unique('estimates')->where('project_id', $draft->project_id)],
-            'dated_on' => 'nullable|date_format:Y-m-d',
-            'vat' => 'required|in:ƏDV ilə,ƏDV-siz',
-        ], ['number.unique' => 'Bu layihədə belə nömrəli smeta artıq var.']);
-        $estimate = $this->importer->save($draft, $info, $request->user());
+        $estimate = $this->importer->save($draft, $this->info($request, $draft->project_id), $request->user());
 
         return redirect()->route('estimates.show', $estimate->id)->with('success', 'Smeta saxlanıldı.');
     }
 
-    private function estimate(Request $request, int $id): Estimate
-    {
-        return Estimate::with('project')->whereIn('project_id', $request->user()->visibleProjects()->select('projects.id'))->findOrFail($id);
-    }
-
     public function show(Request $request, int $id)
     {
-        $estimate = $this->estimate($request, $id)->load(['user', 'lines.site']);
-        $lines = $estimate->lines;
+        $estimate = $this->estimate($request, $id)->load(['user', 'lines.site', 'versions']);
+
+        return $this->page($request, $estimate, $estimate->lines, [
+            'types' => $request->user()->importsEstimates() && $estimate->isHandmade() && $estimate->project->isUndecided(),
+            'drops' => $request->user()->importsEstimates() && $this->estimates->canBeDropped($estimate),
+        ]);
+    }
+
+    /** As it was before the next version took its place. */
+    public function past(Request $request, int $id, int $number)
+    {
+        $estimate = $this->estimate($request, $id)->load(['user', 'versions']);
+        $version = $estimate->versions->firstWhere('version', $number) ?? abort(404);
+        $lines = Estimates::linesOf($version);
+        $sites = $estimate->project->sites->keyBy('id');
+        $lines->each(fn (EstimateLine $line) => $line->setRelation('site', $sites[$line->site_id]));
+
+        return $this->page($request, $estimate, $lines, ['version' => $version]);
+    }
+
+    private function page(Request $request, Estimate $estimate, Collection $lines, array $more)
+    {
         $sites = $lines->pluck('site')->unique('id')->sortBy('code');
         $chosen = $request->string('site')->toString();
         $query = $request->string('q')->trim()->limit(100, '')->toString();
@@ -102,12 +157,25 @@ class EstimateController extends Controller
             $lines = $lines->filter(fn (EstimateLine $line) => str_contains(Text::fold("{$line->code()} {$line->name} {$line->spec} {$line->section}"), $word));
         }
 
-        return view('estimates.show', ['estimate' => $estimate, 'project' => $estimate->project, 'total' => new Totals($lines), 'lines' => $this->paged($lines, size: self::LINES), ...compact('sites', 'chosen', 'query')]);
+        return view('estimates.show', ['estimate' => $estimate, 'project' => $estimate->project, 'total' => new Totals($lines), 'lines' => $this->paged($lines, size: self::LINES), ...compact('sites', 'chosen', 'query'), 'version' => null, 'types' => false, 'drops' => false, ...$more]);
+    }
+
+    /** Loaded or started by mistake, and nobody has been promised anything from it yet. */
+    public function destroy(Request $request, int $id)
+    {
+        // A second press finds nothing, and that is just what was asked for.
+        $estimate = Estimate::whereKey($id)->exists() ? $this->estimate($request, $id) : null;
+        if ($estimate) {
+            $this->estimates->remove($estimate);
+        }
+
+        return redirect()->to($estimate?->project->url() ?? route('tenders'))->with('success', 'Smeta silindi.');
     }
 
     public function file(Request $request, int $id)
     {
         $estimate = $this->estimate($request, $id);
+        abort_if($estimate->isHandmade(), 404);
 
         return Storage::download($estimate->file, "{$estimate->project->code}_smeta.xlsx");
     }

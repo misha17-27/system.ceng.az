@@ -36,7 +36,7 @@ class ProjectController extends Controller
         if ($request->user()->isOutsider()) {
             return app(CabinetController::class)->show($request, $id);
         }
-        $project = $request->user()->visibleProjects()->with(['customer', 'members.roles', 'sites', 'estimates'])->findOrFail($id);
+        $project = $request->user()->visibleProjects()->with(['customer', 'members.roles', 'sites', 'estimates', 'tender', 'contract'])->findOrFail($id);
         $parts = Totals::parts([$id]);
         $total = Totals::sum($parts);
 
@@ -113,12 +113,12 @@ class ProjectController extends Controller
 
     public function createSite(Request $request, int $id)
     {
-        return view('projects.site', ['project' => $request->user()->visibleProjects()->findOrFail($id)]);
+        return view('projects.site', ['project' => $this->project($request, $id, tenders: true)]);
     }
 
     public function storeSite(Request $request, int $id)
     {
-        $project = $request->user()->visibleProjects()->findOrFail($id);
+        $project = $this->project($request, $id, tenders: true);
         $request->merge(['code' => mb_strtoupper(trim((string) $request->input('code')))]);
         $site = $project->sites()->create($request->validate([
             'code' => ['required', 'string', 'max:12', 'regex:/^[A-Z0-9.-]+$/', Rule::unique('sites')->where('project_id', $project->id)],
@@ -126,7 +126,7 @@ class ProjectController extends Controller
         ]));
         journal("Bina əlavə edildi: {$site->code}", $project);
 
-        return redirect()->route('projects.show', $id)->with('success', "{$site->code} əlavə edildi.");
+        return redirect()->to($project->url())->with('success', "{$site->code} əlavə edildi.");
     }
 
     public function journal()

@@ -42,6 +42,7 @@
 
 - Права: `app/Models/User.php` и `app/Providers/AppServiceProvider.php`
 - Загрузка сметы: `app/Support/EstimateImporter.php`
+- Тендеры: `app/Support/Tenders.php`, предложения: `app/Support/Offers.php`, договоры: `app/Support/Contracts.php`, цены и версии сметы: `app/Support/Estimates.php`
 - Заявки и заказы: `app/Support/Purchasing.php`, приёмка и движения: `app/Support/Warehouse.php`, остатки: `app/Support/Supply.php`
 - Ежедневный отчёт: `app/Support/Reporting.php`, процент выполнения: `app/Support/Progress.php`
 - Инвойсы: `app/Support/Billing.php`, оплаты, расходы и касса: `app/Support/Money.php`, долги: `app/Support/Debts.php`

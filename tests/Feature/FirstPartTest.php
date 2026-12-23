@@ -13,12 +13,12 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-use PhpOffice\PhpSpreadsheet\IOFactory;
+use Tests\MakesWorkbook;
 use Tests\TestCase;
 
 class FirstPartTest extends TestCase
 {
-    use RefreshDatabase;
+    use MakesWorkbook, RefreshDatabase;
 
     private const PASSWORD = 'Korpu-tikinti-77';
 
@@ -63,21 +63,6 @@ class FirstPartTest extends TestCase
         }
 
         return $user;
-    }
-
-    private function workbook(array $rows, string $number = 'S-1'): UploadedFile
-    {
-        $book = IOFactory::load(resource_path('templates/Smeta_sablonu.xlsx'));
-        $info = $book->getSheetByName('Layihə');
-        $info->setCellValue('B6', $number)->setCellValue('B7', 46378)->setCellValue('B8', 'ƏDV-siz');
-        $info->fromArray([['B01', 'Bina 1'], ['B02', 'Bina 2']], null, 'A14');
-        $book->getSheetByName('Smeta')->fromArray($rows, null, 'A2', true);
-        $path = tempnam(sys_get_temp_dir(), 'smeta');
-        $writer = IOFactory::createWriter($book, 'Xlsx');
-        $writer->setPreCalculateFormulas(false);
-        $writer->save($path);
-
-        return new UploadedFile($path, 'smeta.xlsx', null, null, true);
     }
 
     private function upload(UploadedFile $file, ?Project $project = null)

@@ -246,24 +246,30 @@ class NoticesTest extends TestCase
         $line = $this->line('1', '100');
         [$request, $report, $task] = [$this->ask($line, '10')->request_id, $this->reported([[$line, '5']])->id, $this->task()->id];
         $invoice = $this->invoice([[$line, '10', '10']])->id;
+        $tender = $this->tender();
+        $offer = $this->offer($tender)->id;
+        $this->contract($tender);
         // One of every kind for one person, who gets a new role again and again.
-        $subjects = ['request' => "request:{$request}", 'report' => "report:{$report}", 'returned' => "report:{$report}", 'due' => "invoice:{$invoice}", 'late' => "invoice:{$invoice}", 'extra' => "extras:{$this->project->id}", 'task' => "task:{$task}"];
+        $subjects = ['request' => "request:{$request}", 'report' => "report:{$report}", 'returned' => "report:{$report}", 'due' => "invoice:{$invoice}", 'late' => "invoice:{$invoice}", 'extra' => "extras:{$this->project->id}", 'task' => "task:{$task}",
+            'tender' => "tender:{$tender->id}", 'offer' => "offer:{$offer}", 'offer_back' => "offer:{$offer}", 'offer_ok' => "offer:{$offer}", 'contract' => "contract:{$tender->id}"];
         $this->assertSame(array_keys(Notice::TYPES), array_keys($subjects));
+        Notice::query()->delete();
         $person = $this->people['estimator'];
         foreach ($subjects as $type => $subject) {
             Notices::tell($type, $subject, $this->project, [$person], "Söz: {$type}.");
         }
-        $this->assertSame(7, Notice::where('notifiable_id', $person->id)->count());
+        $this->assertSame(12, Notice::where('notifiable_id', $person->id)->count());
+        [$offers, $early] = [['tender', 'offer', 'offer_back', 'offer_ok', 'contract'], ['request', 'report', 'returned', 'extra', 'task']];
         foreach ([
-            [Role::Director, ['request', 'report', 'returned', 'due', 'late', 'extra', 'task']], [Role::Manager, ['request', 'report', 'returned', 'due', 'late', 'extra', 'task']],
-            [Role::Estimator, ['request', 'report', 'returned', 'extra', 'task']], [Role::Foreman, ['request', 'report', 'returned', 'extra', 'task']],
-            [Role::Buyer, ['request', 'due', 'late', 'extra', 'task']], [Role::Storekeeper, ['request', 'extra', 'task']], [Role::Finance, ['due', 'late', 'extra', 'task']],
+            [Role::Director, array_keys($subjects)], [Role::Manager, array_keys($subjects)],
+            [Role::Estimator, [...$early, ...$offers]], [Role::Foreman, $early],
+            [Role::Buyer, ['request', 'due', 'late', 'extra', 'task']], [Role::Storekeeper, ['request', 'extra', 'task']], [Role::Finance, ['due', 'late', 'extra', 'task', 'contract']],
         ] as [$role, $types]) {
             $person->setRoles([$role->value]);
             Notice::where('notifiable_id', $person->id)->update(['read_at' => null]);
             $this->assertSame(count($types), Notices::unread($person), $role->value);
             // The reminders are left as they are today.
-            $page = $this->switchTo($person)->withSession(['reminded_on' => today()->format('Y-m-d')])->get(route('notices'))->assertOk();
+            $page = $this->switchTo($person)->withSession(['reminded_on' => today()->format('Y-m-d'), 'tenders_on' => today()->format('Y-m-d')])->get(route('notices'))->assertOk();
             foreach (Notice::where('notifiable_id', $person->id)->get() as $notice) {
                 $listed = in_array($notice->type, $types, true);
                 $listed ? $page->assertSee("Söz: {$notice->type}.") : $page->assertDontSee("Söz: {$notice->type}.");

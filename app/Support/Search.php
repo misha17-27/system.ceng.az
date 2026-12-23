@@ -9,6 +9,7 @@ use App\Models\MaterialRequest;
 use App\Models\Project;
 use App\Models\StockMovement;
 use App\Models\Supplier;
+use App\Models\Tender;
 use App\Models\User;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -76,6 +77,7 @@ class Search
     {
         return $words === [] ? [] : array_filter([
             'Layihələr' => $this->projects->filter(fn (Project $project) => self::fits($words, "{$project->title()} {$project->customer->name} {$project->address}"))->map(fn (Project $project) => $this->projectRow($project))->values(),
+            'Tenderlər' => $this->tenders($words),
             'Smeta mövqeləri' => $this->positions($words)->map($this->positionRow(...)),
             'Təchizatçılar' => $this->suppliersLike($words, fn (Supplier $supplier) => "{$supplier->name} {$supplier->voen} {$supplier->categories}"),
             'İnvoyslar' => $this->invoices($words),
@@ -184,6 +186,14 @@ class Search
     private function projectRow(Project $project, string $place = ''): array
     {
         return ['url' => route('projects.show', $project->id).$place, 'title' => $project->title(), 'hint' => collect([$project->customer->name, $project->address])->filter()->implode(', '), 'value' => Project::STATUSES[$project->status]];
+    }
+
+    /** They are no projects yet, so nothing else of them is looked through. */
+    private function tenders(array $words): Collection
+    {
+        return $this->user->visibleProjects(tenders: true)->whereIn('projects.status', array_keys(Project::TENDERS))->with(['customer', 'tender', 'offers', 'estimates'])->orderBy('projects.status', 'desc')->orderByDesc('projects.id')->get()->toBase()
+            ->filter(fn (Project $project) => self::fits($words, "{$project->title()} {$project->customer->name} {$project->address} {$project->tender->number}"))->values()
+            ->map(fn (Project $project) => ['url' => $project->url(), 'title' => $project->title(), 'hint' => collect([$project->customer->name, $project->tender->number])->filter()->implode(', '), 'value' => Tender::STATUSES[$project->tender->state()]]);
     }
 
     private function positionRow(EstimateLine|ExtraMaterial $item): array

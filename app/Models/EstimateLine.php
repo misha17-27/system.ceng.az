@@ -70,15 +70,18 @@ class EstimateLine extends Model
         return $purchase === null || $labor === null ? null : $purchase->plus($labor);
     }
 
-    public function saleTotal(): BigDecimal
+    /** Null while the sale price is unknown. That happens only in a tender. */
+    public function saleTotal(): ?BigDecimal
     {
         return $this->saleOf($this->number('quantity'));
     }
 
     /** The same for a part of the line. */
-    public function saleOf(BigDecimal $quantity): BigDecimal
+    public function saleOf(BigDecimal $quantity): ?BigDecimal
     {
-        return self::rounded($quantity->multipliedBy($this->number('sale_price')));
+        $price = $this->number('sale_price');
+
+        return $price === null ? null : self::rounded($quantity->multipliedBy($price));
     }
 
     public function costTotal(): ?BigDecimal
@@ -90,9 +93,9 @@ class EstimateLine extends Model
 
     public function profit(): ?BigDecimal
     {
-        $cost = $this->costTotal();
+        [$sale, $cost] = [$this->saleTotal(), $this->costTotal()];
 
-        return $cost === null ? null : $this->saleTotal()->minus($cost);
+        return $sale === null || $cost === null ? null : $sale->minus($cost);
     }
 
     /** Each line is rounded to the qəpik on its own. */

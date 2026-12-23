@@ -4,12 +4,15 @@ use App\Http\Controllers\AttachmentController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CabinetController;
 use App\Http\Controllers\CashController;
+use App\Http\Controllers\ContractController;
 use App\Http\Controllers\ControlController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\EstimateController;
+use App\Http\Controllers\EstimateLineController;
 use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\InvoiceController;
 use App\Http\Controllers\NoticeController;
+use App\Http\Controllers\OfferController;
 use App\Http\Controllers\PanelController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\ProjectController;
@@ -21,6 +24,7 @@ use App\Http\Controllers\SearchController;
 use App\Http\Controllers\StockController;
 use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\TaskController;
+use App\Http\Controllers\TenderController;
 use App\Http\Controllers\UserController;
 use App\Support\Items;
 use App\Support\Panel;
@@ -31,6 +35,7 @@ Route::pattern('line', '[0-9]{1,15}');
 Route::pattern('receipt', '[0-9]{1,15}');
 Route::pattern('report', '[0-9]{1,15}');
 Route::pattern('project', '[0-9]{1,15}');
+Route::pattern('number', '[0-9]{1,9}');
 Route::pattern('item', Items::REF);
 
 Route::middleware('guest')->group(function () {
@@ -113,15 +118,64 @@ Route::middleware('auth')->group(function () {
         Route::post('layihe/{id}/bina', [ProjectController::class, 'storeSite'])->name('sites.store');
     });
 
+    Route::middleware('can:see-tenders')->group(function () {
+        Route::get('tenderler', [TenderController::class, 'index'])->name('tenders');
+        Route::get('tender/{id}', [TenderController::class, 'show'])->name('tenders.show');
+        Route::post('tender/{id}/fayl', [TenderController::class, 'attach'])->name('tenders.attach');
+        Route::delete('tender/{id}/fayl/{line}', [TenderController::class, 'detach'])->name('tenders.detach');
+        Route::get('teklif/{id}', [OfferController::class, 'show'])->name('offers.show');
+        Route::get('teklif/{id}/excel', [OfferController::class, 'excel'])->name('offers.excel');
+        Route::get('teklif/{id}/cap', [OfferController::class, 'print'])->name('offers.print');
+    });
+    Route::middleware('can:edit-projects')->group(function () {
+        Route::get('tender/yeni', [TenderController::class, 'create'])->name('tenders.create');
+        Route::post('tender/yeni', [TenderController::class, 'store']);
+        Route::get('tender/{id}/duzelis', [TenderController::class, 'edit'])->name('tenders.edit');
+        Route::put('tender/{id}/duzelis', [TenderController::class, 'update']);
+        Route::get('tender/{id}/netice', [TenderController::class, 'outcome'])->name('tenders.outcome');
+        Route::post('tender/{id}/netice', [TenderController::class, 'decide']);
+        Route::post('tender/{id}/ac', [TenderController::class, 'reopen'])->name('tenders.reopen');
+        Route::post('teklif/{id}/teqdim', [OfferController::class, 'submit'])->name('offers.submit');
+        Route::post('teklif/{id}/teqdim/geri', [OfferController::class, 'takeBack'])->name('offers.takeback');
+        Route::get('layihe/{id}/muqavile/yeni', [ContractController::class, 'create'])->name('contracts.create');
+        Route::post('layihe/{id}/muqavile/yeni', [ContractController::class, 'store']);
+        Route::get('layihe/{id}/muqavile/duzelis', [ContractController::class, 'edit'])->name('contracts.edit');
+        Route::put('layihe/{id}/muqavile/duzelis', [ContractController::class, 'update']);
+        Route::post('layihe/{id}/muqavile/fayl', [ContractController::class, 'attach'])->name('contracts.attach');
+    });
+    Route::middleware('can:edit-offers')->group(function () {
+        Route::post('tender/{id}/teklif', [OfferController::class, 'start'])->name('offers.start');
+        Route::post('teklif/{id}', [OfferController::class, 'save'])->name('offers.save');
+        Route::delete('teklif/{id}', [OfferController::class, 'destroy'])->name('offers.drop');
+    });
+    Route::middleware('can:direct')->group(function () {
+        Route::post('teklif/{id}/tesdiq', [OfferController::class, 'approve'])->name('offers.approve');
+        Route::post('teklif/{id}/geri', [OfferController::class, 'sendBack'])->name('offers.back');
+    });
+    Route::get('layihe/{id}/muqavile', [ContractController::class, 'show'])->middleware('can:see-contracts')->name('contracts.show');
+
     Route::middleware('can:import-estimates')->group(function () {
         Route::get('layihe/{id}/smeta', [EstimateController::class, 'create'])->name('estimates.create');
         Route::post('layihe/{id}/smeta', [EstimateController::class, 'upload'])->name('estimates.upload');
+        Route::get('layihe/{id}/smeta/yeni', [EstimateController::class, 'blank'])->name('estimates.blank');
+        Route::post('layihe/{id}/smeta/yeni', [EstimateController::class, 'storeBlank']);
+        Route::delete('smeta/{id}', [EstimateController::class, 'destroy'])->name('estimates.drop');
+        Route::get('smeta/{id}/setir', [EstimateLineController::class, 'create'])->name('estimates.line');
+        Route::post('smeta/{id}/setir', [EstimateLineController::class, 'store']);
+        Route::get('smeta/{id}/setir/{line}', [EstimateLineController::class, 'edit'])->name('estimates.line.edit');
+        Route::put('smeta/{id}/setir/{line}', [EstimateLineController::class, 'update']);
+        Route::delete('smeta/{id}/setir/{line}', [EstimateLineController::class, 'destroy']);
+        Route::get('smeta/{id}/qiymetler', [EstimateLineController::class, 'prices'])->name('estimates.prices');
+        Route::post('smeta/{id}/qiymetler', [EstimateLineController::class, 'savePrices']);
         Route::get('smeta/yoxlama/{id}', [EstimateController::class, 'preview'])->name('estimates.preview');
         Route::post('smeta/yoxlama/{id}', [EstimateController::class, 'store'])->name('estimates.store');
         Route::get('smeta/sablon', [EstimateController::class, 'template'])->name('estimates.template');
     });
 
-    Route::get('smeta/{id}', [EstimateController::class, 'show'])->middleware('can:see-estimates')->name('estimates.show');
+    Route::middleware('can:see-estimates')->group(function () {
+        Route::get('smeta/{id}', [EstimateController::class, 'show'])->name('estimates.show');
+        Route::get('smeta/{id}/versiya/{number}', [EstimateController::class, 'past'])->name('estimates.version');
+    });
     Route::get('smeta/{id}/fayl', [EstimateController::class, 'file'])->middleware(['can:see-estimates', 'can:see-costs'])->name('estimates.file');
     Route::middleware('can:see-purchases')->group(function () {
         Route::get('techizatcilar', [SupplierController::class, 'index'])->name('suppliers');

@@ -12,12 +12,14 @@ class Notice extends Model
     public const TYPES = [
         'request' => 'Yeni material sifarişi', 'report' => 'Hesabat təsdiq gözləyir', 'returned' => 'Hesabat geri qaytarılıb',
         'due' => 'Ödəniş vaxtı yaxınlaşır', 'late' => 'Ödəniş vaxtı keçib', 'extra' => 'Material yoxlama gözləyir', 'task' => 'Yeni tapşırıq',
+        'tender' => 'Tenderin son tarixi yaxınlaşır', 'offer' => 'Qiymət təklifi təsdiq gözləyir', 'offer_back' => 'Qiymət təklifi geri qaytarılıb', 'offer_ok' => 'Qiymət təklifi təsdiqlənib', 'contract' => 'Yeni müqavilə',
     ];
 
     /** The right that opens the page it leads to, see User. */
     private const RIGHTS = [
         'request' => 'seesRequests', 'report' => 'seesReports', 'returned' => 'seesReports',
         'due' => 'seesMoney', 'late' => 'seesMoney', 'extra' => 'seesStock', 'task' => 'seesTasks',
+        'tender' => 'seesTenders', 'offer' => 'seesTenders', 'offer_back' => 'seesTenders', 'offer_ok' => 'seesTenders', 'contract' => 'seesContracts',
     ];
 
     protected $table = 'notifications';
@@ -40,7 +42,7 @@ class Notice extends Model
     public function scopeFor(Builder $query, User $user): void
     {
         $query->where('notifiable_type', $user->getMorphClass())->where('notifiable_id', $user->id)
-            ->whereIn('project_id', $user->visibleProjects()->select('projects.id'))
+            ->whereIn('project_id', $user->visibleProjects(tenders: true)->select('projects.id'))
             ->whereIn('type', array_keys(array_filter(self::RIGHTS, fn (string $right) => $user->$right())));
     }
 
@@ -55,6 +57,9 @@ class Notice extends Model
             'invoice' => route('invoices.show', $id),
             'task' => route('tasks.show', $id),
             'extras' => route('stock', $id),
+            'tender' => route('tenders.show', $id),
+            'offer' => route('offers.show', $id),
+            'contract' => route('contracts.show', $id),
         };
     }
 }

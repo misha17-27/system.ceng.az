@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Estimate;
 use App\Models\Project;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Database\Eloquent\Model;
@@ -21,9 +22,9 @@ abstract class Controller
     protected const DAY = 'date_format:Y-m-d|after:2000-01-01';
 
     /** Someone else's project does not exist for this person. */
-    protected function project(Request $request, int $id): Project
+    protected function project(Request $request, int $id, bool $tenders = false): Project
     {
-        return $request->user()->visibleProjects()->findOrFail($id);
+        return $request->user()->visibleProjects($tenders)->findOrFail($id);
     }
 
     /** A closed project can only be read. */
@@ -39,6 +40,21 @@ abstract class Controller
         }
 
         return $project;
+    }
+
+    /** What the customer has answered already does not change until the tender is opened again. */
+    protected function mustBeUndecided(Project $project): Project
+    {
+        if ($locked = $project->tender?->locked()) {
+            throw new HttpResponseException(redirect()->route('tenders.show', $project->id)->with('warning', $locked));
+        }
+
+        return $project;
+    }
+
+    protected function estimate(Request $request, int $id): Estimate
+    {
+        return Estimate::with('project')->whereIn('project_id', $request->user()->visibleProjects(tenders: true)->select('projects.id'))->findOrFail($id);
     }
 
     /** A page of a list that was put together here and not by the database. */

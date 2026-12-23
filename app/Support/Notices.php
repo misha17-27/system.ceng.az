@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\ExtraMaterial;
 use App\Models\Notice;
 use App\Models\Project;
+use App\Models\Tender;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -20,25 +21,37 @@ class Notices
 
     private const PAYMENTS = ['due', 'late'];
 
+    /** An offer is reminded of this many days before it has to be handed in. Each of these days makes the reminder new again. */
+    private const TENDER_DAYS = [0, 1, 3, 7];
+
+    /** A person has one notification of a kind about one thing. */
+    private const UNIQUE = ['notifiable_type', 'notifiable_id', 'type', 'subject'];
+
     /** @param iterable<User> $people the one who has just done it is left out */
     public static function tell(string $type, string $subject, Project $project, iterable $people, string $text): void
     {
         self::reword($type, $subject, $text);
         $rows = collect($people)->unique('id')->where('id', '!=', auth()->id())->map(fn (User $user) => self::row($type, $subject, $project->id, $user, $text))->values()->all();
-        DB::table('notifications')->upsert($rows, ['notifiable_type', 'notifiable_id', 'type', 'subject'], ['project_id', 'data', 'read_at', 'created_at', 'updated_at']);
+        self::renew($rows);
     }
 
-    private static function row(string $type, string $subject, int $projectId, User $user, string $text): array
+    /** What was there before becomes new again. */
+    private static function renew(array $rows): void
+    {
+        DB::table('notifications')->upsert($rows, self::UNIQUE, ['project_id', 'data', 'read_at', 'created_at', 'updated_at']);
+    }
+
+    private static function row(string $type, string $subject, int $projectId, User $user, string $text, array $more = []): array
     {
         return [
             'id' => (string) Str::uuid(), 'type' => $type, 'notifiable_type' => $user->getMorphClass(), 'notifiable_id' => $user->id, 'project_id' => $projectId, 'subject' => $subject,
-            'data' => self::data($text), 'read_at' => null, 'created_at' => now(), 'updated_at' => now(),
+            'data' => self::data($text, $more), 'read_at' => null, 'created_at' => now(), 'updated_at' => now(),
         ];
     }
 
-    private static function data(string $text): string
+    private static function data(string $text, array $more = []): string
     {
-        return json_encode(['text' => Str::limit($text, 250)], JSON_UNESCAPED_UNICODE);
+        return json_encode(['text' => Str::limit($text, 250), ...$more], JSON_UNESCAPED_UNICODE);
     }
 
     /** Dealt with, by whoever it was. */
@@ -116,5 +129,32 @@ class Notices
         DB::table('notifications')->insertOrIgnore(array_values(array_diff_key($wanted, $known->all())));
         // One invoice may be for several projects: paid in the first one, it is still owed in the second.
         $known->intersectByKeys($wanted)->each(fn (Notice $notice, string $key) => $notice->forceFill(['project_id' => $wanted[$key]['project_id']])->save());
+    }
+
+    /**
+     * Offers that have to be handed in within a week, or should have been already. Called after everything that changes
+     * the answer for one tender, and for all of them with the first page that somebody who sees tenders opens in a day.
+     */
+    public static function tenders(?Project $project = null): void
+    {
+        $wanted = [];
+        $soon = Tender::with(['project.offers', 'project.estimates', 'responsible.roles'])->whereNull('outcome')->whereDate('due_on', '<=', today()->addDays(max(self::TENDER_DAYS)))
+            ->when($project, fn ($query) => $query->where('project_id', $project->id))->get();
+        foreach ($soon as $tender) {
+            if (($left = $tender->daysLeft()) === null) {
+                continue;
+            }
+            $day = collect(self::TENDER_DAYS)->first(fn (int $day) => $left <= $day);
+            $text = "{$tender->project->title()}. Təklifin son tarixi: {$tender->due_on->format('d.m.Y')}";
+            foreach ($tender->isHeldBy($tender->responsible) ? [$tender->responsible] : $tender->project->inCharge(Role::Manager) as $user) {
+                $wanted["{$user->id} tender:{$tender->project_id}"] = self::row('tender', "tender:{$tender->project_id}", $tender->project_id, $user, $text, ['day' => $day]);
+            }
+        }
+        $known = Notice::where('type', 'tender')->when($project, fn ($query) => $query->where('subject', "tender:{$project->id}"))->get()->keyBy(fn (Notice $notice) => "{$notice->notifiable_id} {$notice->subject}");
+        Notice::whereKey($known->diffKeys($wanted)->pluck('id'))->delete();
+        [$same, $new] = collect($wanted)->partition(fn (array $row, string $key) => $known->get($key)?->data['day'] === json_decode($row['data'])->day);
+        // The card may have been given another name or day. Whoever has read of it knows that already.
+        $same->each(fn (array $row, string $key) => $known[$key]->forceFill(['data' => json_decode($row['data'], true)])->save());
+        self::renew($new->values()->all());
     }
 }

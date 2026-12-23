@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -16,6 +17,9 @@ use Illuminate\Validation\ValidationException;
 class Project extends Model
 {
     public const STATUSES = ['preparing' => 'Hazırlıq', 'active' => 'İcrada', 'handed' => 'Təhvil verilib', 'closed' => 'Bağlanıb'];
+
+    /** Until there is a contract the card belongs to the tenders, and no other page shows it, see User::visibleProjects(). */
+    public const TENDERS = ['tender' => 'Tender', 'lost' => 'Tender arxivi'];
 
     public const CLOSED = 'Layihə bağlanıb. Məlumatlara yalnız baxmaq olar.';
 
@@ -58,6 +62,22 @@ class Project extends Model
         return $this->hasMany(Estimate::class)->orderBy('id');
     }
 
+    public function tender(): HasOne
+    {
+        return $this->hasOne(Tender::class)->chaperone();
+    }
+
+    /** The newest version first. */
+    public function offers(): HasMany
+    {
+        return $this->hasMany(Offer::class)->orderByDesc('version')->chaperone();
+    }
+
+    public function contract(): HasOne
+    {
+        return $this->hasOne(Contract::class)->chaperone();
+    }
+
     /** Documents for the customer. They stay closed until the manager opens them. */
     public function attachments(): MorphMany
     {
@@ -80,6 +100,23 @@ class Project extends Model
     public function isClosed(): bool
     {
         return $this->status === 'closed';
+    }
+
+    public function isTender(): bool
+    {
+        return isset(self::TENDERS[$this->status]);
+    }
+
+    /** A tender that is still in work: its estimates and offers can be changed. */
+    public function isUndecided(): bool
+    {
+        return $this->isTender() && $this->tender->outcome === null;
+    }
+
+    /** The page of the card at its present stage. */
+    public function url(): string
+    {
+        return route($this->isTender() ? 'tenders.show' : 'projects.show', $this->id);
     }
 
     /**
