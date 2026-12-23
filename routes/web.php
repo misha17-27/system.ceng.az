@@ -160,6 +160,8 @@ Route::middleware('auth')->group(function () {
         Route::get('layihe/{id}/smeta/yeni', [EstimateController::class, 'blank'])->name('estimates.blank');
         Route::post('layihe/{id}/smeta/yeni', [EstimateController::class, 'storeBlank']);
         Route::delete('smeta/{id}', [EstimateController::class, 'destroy'])->name('estimates.drop');
+        Route::get('smeta/{id}/duzelis', [EstimateController::class, 'edit'])->name('estimates.edit');
+        Route::put('smeta/{id}/duzelis', [EstimateController::class, 'update']);
         Route::get('smeta/{id}/setir', [EstimateLineController::class, 'create'])->name('estimates.line');
         Route::post('smeta/{id}/setir', [EstimateLineController::class, 'store']);
         Route::get('smeta/{id}/setir/{line}', [EstimateLineController::class, 'edit'])->name('estimates.line.edit');

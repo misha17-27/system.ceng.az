@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\Controller;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\Estimate;
@@ -255,6 +256,50 @@ class ContractsTest extends TestCase
         // Back at the sum of the offer, the reason for a difference has no meaning any more.
         $this->put($url, $form(['number' => 'M-17', 'difference_reason' => 'Güzəşt', 'manager_id' => $second->id, 'reason' => 'x']))->assertSessionHasNoErrors();
         $this->assertSame(['2200.00', null], [$contract->refresh()->amount, $contract->difference_reason]);
+    }
+
+    public function test_corrected_days_reach_the_project_unless_somebody_has_planned_others(): void
+    {
+        $tender = $this->tender();
+        $this->offer($tender);
+        $this->contract($tender, ['ends_on' => '2026-12-30']);
+        $url = route('contracts.edit', $tender->id);
+        $correct = fn (array $more) => $this->put($url, [...$this->contractForm($more), 'reason' => 'Səhv gün', 'version' => $this->versionOf($url)])->assertSessionHasNoErrors();
+        $days = fn () => array_map(fn (string $day) => $tender->refresh()->$day->format('Y-m-d'), ['starts_on', 'ends_on']);
+        $this->switchTo('manager');
+        $correct(['ends_on' => '2027-12-30'])->assertSessionHas('success', 'Müqavilə düzəldildi. Layihənin tarixləri də dəyişdi.');
+        $this->assertSame(['2026-12-23', '2027-12-30'], $days());
+        // The project was to end earlier than the contract says, and that plan stays.
+        $tender->update(['ends_on' => '2027-11-01']);
+        $correct(['starts_on' => '2027-01-10', 'ends_on' => '2028-01-31'])->assertSessionHas('success', 'Müqavilə düzəldildi. Layihənin tarixləri də dəyişdi.');
+        $this->assertSame(['2027-01-10', '2027-11-01'], $days());
+        $correct(['number' => 'M-99', 'starts_on' => '2027-01-10', 'ends_on' => '2028-01-31'])->assertSessionHas('success', 'Müqavilə düzəldildi.');
+    }
+
+    public function test_the_journal_keeps_every_old_word_however_long_it_is(): void
+    {
+        $tender = $this->tender();
+        $this->offer($tender);
+        $terms = rtrim(str_repeat('Ödəniş akt imzalanandan sonra on iş günü ərzində. ', 16));
+        $this->contract($tender, ['payment_terms' => $terms]);
+        $reason = rtrim(str_repeat('Səhv yazılmışdı ', 18));
+        $url = route('contracts.edit', $tender->id);
+        $this->switchTo('manager')->put($url, [...$this->contractForm(['number' => 'M-16', 'amount' => '2150', 'difference_reason' => 'Güzəşt', 'payment_terms' => 'Nağd']), 'reason' => $reason, 'version' => $this->versionOf($url)])->assertSessionHasNoErrors();
+        $this->assertSame("Müqavilə № M-16 düzəldildi. Səbəb: {$reason}. Əvvəl: nömrə M-15, məbləğ ".azn('2200').", ödəniş şərtləri {$terms}, fərqin səbəbi yox idi", LogEntry::latest('id')->value('text'));
+        $this->switchTo('director')->get(route('journal'))->assertSee($terms);
+    }
+
+    public function test_the_hidden_mark_of_a_form_tells_nothing_of_the_costs(): void
+    {
+        $this->line('1', '100');
+        $this->sign($this->project)->assertSessionHasNoErrors();
+        $shown = $this->switchTo('manager')->versionOf(route('contracts.edit', $this->project->id));
+        // The planned cost is in it. Whoever knows the rest of the form could try all sums one by one, if only the way to count the mark were known.
+        $contract = Contract::sole();
+        $this->assertSame('1700.00', $contract->budget);
+        $this->assertSame(Controller::version($contract), $shown);
+        config(['app.key' => 'base64:'.base64_encode(random_bytes(32))]);
+        $this->assertNotSame(Controller::version($contract), $shown);
     }
 
     public function test_the_signed_paper_opens_to_those_who_see_contracts(): void

@@ -32,7 +32,12 @@ return new class extends Migration
         Schema::table('estimates', function (Blueprint $table) {
             $table->unsignedInteger('version')->default(1);
             $table->string('origin', 10)->default('file');
+            // A repeated press finds the estimate that the first one has made.
+            $table->uuid('form_key')->nullable()->unique();
         });
+
+        // What was corrected in a contract is written down whole, and its words are longer than one line.
+        Schema::table('log_entries', fn (Blueprint $table) => $table->text('text')->change());
 
         Schema::create('offers', function (Blueprint $table) {
             $table->id();
@@ -41,6 +46,11 @@ return new class extends Migration
             $table->string('status', 10);
             // The sum of a version that is approved and does not change any more.
             $table->decimal('amount', 16, 2)->nullable();
+            // For whom and for what it was approved. The tender's card may change later.
+            $table->string('customer_name', 200)->nullable();
+            $table->string('object_name', 200)->nullable();
+            $table->string('object_address', 250)->nullable();
+            $table->string('tender_number', 60)->nullable();
             $table->foreignId('user_id')->constrained()->restrictOnDelete();
             $table->timestamp('sent_at')->nullable();
             $table->foreignId('approved_by')->nullable()->constrained('users')->restrictOnDelete();
@@ -62,9 +72,11 @@ return new class extends Migration
         Schema::create('offer_lines', function (Blueprint $table) {
             $table->id();
             $table->foreignId('offer_id')->constrained()->cascadeOnDelete();
-            // A line typed by hand may be deleted later. What was offered stays.
+            // A line typed by hand or a whole estimate may be deleted later. What was offered stays, and the number of the estimate still holds its lines together.
             $table->foreignId('estimate_line_id')->nullable()->constrained()->nullOnDelete();
-            $table->foreignId('estimate_id')->constrained()->restrictOnDelete();
+            $table->unsignedBigInteger('estimate_id');
+            $table->string('estimate_number', 60);
+            $table->string('estimate_vat', 20);
             $this->line($table);
             $table->index(['offer_id', 'estimate_line_id']);
         });
@@ -147,7 +159,12 @@ return new class extends Migration
         foreach (['estimate_version_lines', 'estimate_versions', 'price_changes', 'contracts', 'tenders', 'offer_lines', 'offer_prices', 'offers'] as $table) {
             Schema::dropIfExists($table);
         }
-        Schema::table('estimates', fn (Blueprint $table) => $table->dropColumn(['version', 'origin']));
+        Schema::table('estimates', function (Blueprint $table) {
+            $table->dropUnique(['form_key']);
+            $table->dropColumn(['version', 'origin', 'form_key']);
+        });
+        DB::table('log_entries')->whereRaw('length(text) > 300')->update(['text' => DB::raw('substr(text, 1, 300)')]);
+        Schema::table('log_entries', fn (Blueprint $table) => $table->string('text', 300)->change());
         DB::table('estimate_lines')->whereNull('sale_price')->update(['sale_price' => 0]);
         Schema::table('estimate_lines', fn (Blueprint $table) => $table->decimal('sale_price', 16, 4)->nullable(false)->change());
     }

@@ -2,7 +2,6 @@
 
 namespace App\Support;
 
-use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Offer;
 use App\Models\Site;
@@ -17,33 +16,28 @@ class OfferSheet
 {
     private const COLUMNS = ['Kod' => 12, 'Ad' => 50, 'Marka, xüsusiyyət' => 30, 'Vahid' => 10, 'Miqdar' => 14, 'Qiymət, AZN' => 16, 'Məbləğ, AZN' => 18];
 
-    public function __construct(public readonly Offer $offer)
-    {
-        $offer->loadMissing(['project.customer', 'project.tender']);
-    }
+    public function __construct(public readonly Offer $offer) {}
 
     /** @return array<string, string> what stands above the table */
     public function facts(): array
     {
-        $project = $this->offer->project;
-
         return array_filter([
-            'Sifarişçi' => $project->customer->name, 'Obyekt' => $project->name, 'Ünvan' => $project->address, 'Tender nömrəsi' => $project->tender?->number,
-            'Təklif' => "{$project->code}, versiya {$this->offer->version}", 'Tarix' => $this->offer->approved_at->format('d.m.Y'),
+            ...array_combine(['Sifarişçi', 'Obyekt', 'Ünvan', 'Tender nömrəsi'], Offers::heading($this->offer)),
+            'Təklif' => "{$this->offer->project->code}, versiya {$this->offer->version}", 'Tarix' => $this->offer->approved_at->format('d.m.Y'),
         ]);
     }
 
-    /** @return Collection<int, object{estimate: Estimate, total: BigDecimal, sites: Collection}> estimates, their buildings, the sections of each and the lines, every part with its own sum */
+    /** @return Collection<int, object{number: string, vat: string, total: BigDecimal, sites: Collection}> estimates, their buildings, the sections of each and the lines, every part with its own sum */
     public function estimates(): Collection
     {
         $rows = DB::table('offer_lines')->where('offer_id', $this->offer->id)->orderBy('estimate_id')->orderBy('position')
-            ->get(['estimate_id', 'site_id', 'seq', 'section', 'name', 'spec', 'kind', 'unit', 'quantity', 'sale_price']);
+            ->get(['estimate_id', 'estimate_number', 'estimate_vat', 'site_id', 'seq', 'section', 'name', 'spec', 'kind', 'unit', 'quantity', 'sale_price']);
         $lines = EstimateLine::hydrate($rows->all());
-        [$estimates, $sites] = [Estimate::findMany($lines->pluck('estimate_id')->unique())->keyBy('id'), Site::findMany($lines->pluck('site_id')->unique())->keyBy('id')];
+        $sites = Site::findMany($lines->pluck('site_id')->unique())->keyBy('id');
         $lines->each(fn (EstimateLine $line) => $line->setRelation('site', $sites[$line->site_id]));
 
-        return $lines->toBase()->groupBy('estimate_id')->map(fn (Collection $lines, int $id) => (object) [
-            'estimate' => $estimates[$id], 'total' => self::sum($lines),
+        return $lines->toBase()->groupBy('estimate_id')->map(fn (Collection $lines) => (object) [
+            'number' => $lines->first()->estimate_number, 'vat' => $lines->first()->estimate_vat, 'total' => self::sum($lines),
             'sites' => $lines->groupBy('site_id')->sortBy(fn (Collection $lines, int $id) => $sites[$id]->code)->map(fn (Collection $lines, int $id) => (object) [
                 'site' => $sites[$id], 'total' => self::sum($lines),
                 'sections' => $lines->groupBy('section')->map(fn (Collection $lines, string $name) => (object) ['name' => $name, 'total' => self::sum($lines), 'lines' => $lines])->values(),
@@ -83,9 +77,9 @@ class OfferSheet
         }
         $bold($row);
         $sheet->getStyle("E{$row}:G{$row}")->getAlignment()->setHorizontal('right');
-        $first = ++$row;
+        [$first, $fractions] = [++$row, []];
         foreach ($this->estimates() as $part) {
-            $text("A{$row}", "Smeta {$part->estimate->number}, {$part->estimate->vat}");
+            $text("A{$row}", "Smeta {$part->number}, {$part->vat}");
             $bold($row++);
             foreach ($part->sites as $place) {
                 $text("A{$row}", "{$place->site->code} {$place->site->name}");
@@ -97,6 +91,7 @@ class OfferSheet
                         $text("C{$row}", $line->spec);
                         $text("D{$row}", $line->unit);
                         $number("E{$row}", $line->quantity);
+                        $fractions[$row] = BigDecimal::of($line->quantity)->strippedOfTrailingZeros()->getScale();
                         $number("F{$row}", $line->sale_price);
                         $number("G{$row}", $line->saleTotal());
                         $row++;
@@ -109,14 +104,18 @@ class OfferSheet
                 $number("G{$row}", $place->total);
                 $bold($row++);
             }
-            $text("B{$row}", "Smeta {$part->estimate->number}, cəmi");
+            $text("B{$row}", "Smeta {$part->number}, cəmi");
             $number("G{$row}", $part->total);
             $bold($row++);
         }
         $text("B{$row}", 'Yekun, AZN');
         $number("G{$row}", $this->offer->amount);
         $bold($row);
-        $sheet->getStyle("E{$first}:E{$row}")->getNumberFormat()->setFormatCode('#,##0.####');
+        // "#,##0.####" would be shorter, but Excel shows 100 with it as "100,".
+        $sheet->getStyle("E{$first}:E{$row}")->getNumberFormat()->setFormatCode('#,##0');
+        foreach (array_filter($fractions) as $at => $places) {
+            $sheet->getStyle("E{$at}")->getNumberFormat()->setFormatCode('#,##0.'.str_repeat('0', $places));
+        }
         $sheet->getStyle("F{$first}:F{$row}")->getNumberFormat()->setFormatCode('#,##0.00##');
         $sheet->getStyle("G{$first}:G{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
         $sheet->getStyle("B1:C{$row}")->getAlignment()->setWrapText(true)->setVertical('top');

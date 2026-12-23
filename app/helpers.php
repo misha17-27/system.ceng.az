@@ -50,7 +50,13 @@ function decimal(mixed $value): BigDecimal
     return BigDecimal::of(is_float($value) ? var_export($value, true) : (string) $value)->toScale(4, RoundingMode::HalfUp);
 }
 
+/** A mark of what a person saw on the page. The key of the system is in it: otherwise hidden prices could be found out by trying them one after another. */
+function seen(mixed $what): string
+{
+    return hash_hmac('sha256', json_encode($what), config('app.key'));
+}
+
 function journal(string $text, ?Project $project = null): void
 {
-    LogEntry::create(['user_id' => auth()->id(), 'project_id' => $project?->id, 'text' => mb_substr($text, 0, 300)]);
+    LogEntry::create(['user_id' => auth()->id(), 'project_id' => $project?->id, 'text' => $text]);
 }

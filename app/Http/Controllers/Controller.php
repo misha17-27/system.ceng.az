@@ -57,6 +57,16 @@ abstract class Controller
         return Estimate::with('project')->whereIn('project_id', $request->user()->visibleProjects(tenders: true)->select('projects.id'))->findOrFail($id);
     }
 
+    /** A file that somebody has sent never changes. Only what was typed here does, and only until the customer has answered. */
+    protected function handmade(Request $request, int $id): Estimate
+    {
+        $estimate = $this->estimate($request, $id);
+        abort_unless($estimate->isHandmade(), 404);
+        $this->mustBeUndecided($estimate->project);
+
+        return $estimate;
+    }
+
     /** A page of a list that was put together here and not by the database. */
     protected function paged(Collection $items, string $name = 'sehife', int $size = self::PAGE): Paginator
     {
@@ -93,7 +103,7 @@ abstract class Controller
     /** A mark of what the person saw when the form was opened. */
     public static function version(Model $record): string
     {
-        return md5(json_encode([$record->getAttributes(), collect($record->getRelations())->filter(fn ($relation) => is_iterable($relation))->map->toArray()]));
+        return seen([$record->getAttributes(), collect($record->getRelations())->filter(fn ($relation) => is_iterable($relation))->map->toArray()]);
     }
 
     /** Someone may have saved the same record while this form was open. */

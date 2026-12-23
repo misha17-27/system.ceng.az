@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\Customer;
+use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Notice;
 use App\Models\Offer;
@@ -102,7 +104,13 @@ class OffersTest extends TestCase
         // What has been typed is not lost.
         $this->assertSame(['1' => '22.0000', '2' => null], $this->prices($offer));
         $this->assertSame('draft', $offer->refresh()->status);
-        $this->page($offer, '?qiymetsiz=1')->assertSee('name="rows['.$second.']"', false)->assertDontSee('name="rows['.$first.']"', false);
+        // What the sums leave out is said, or they would not match for whoever counts them again. Of the profit only those hear who may see it.
+        foreach (['manager' => '', 'estimator' => ' və mənfəətə'] as $who => $more) {
+            $this->switchTo($who);
+            $this->page($offer)->assertSee("1 mövqenin satış qiyməti yoxdur, satış dəyərinə{$more} daxil edilməyib.");
+            $this->get(route('estimates.show', $offer->project->estimates()->sole()->id))->assertSee("Onlar satış dəyərinə{$more} daxil edilməyib.");
+        }
+        $this->page($offer, '?natamam=1')->assertSee('name="rows['.$second.']"', false)->assertDontSee('name="rows['.$first.']"', false);
         foreach (['-1' => 'Rəqəm mənfi ola bilməz.', 'abc' => 'Rəqəm yazın. Məsələn: 12,5', '1,23456' => 'Vergüldən sonra ən çox 4 rəqəm yazın.'] as $wrong => $why) {
             $send([$second => (string) $wrong])->assertSessionHasErrors(["rows.{$second}" => $why]);
         }
@@ -157,7 +165,7 @@ class OffersTest extends TestCase
         $this->assertSame('2 200,00 AZN', $this->sums($page)['Satış dəyəri']);
         // It cannot be taken as the contract: a new version is needed.
         $this->switchTo('manager')->post(route('tenders.outcome', $tender->id), ['outcome' => 'accepted', 'offer_id' => $offer->id, 'decided_on' => '2026-12-23'])
-            ->assertSessionHasErrors(['offer_id' => 'Versiya 1 təsdiqlənəndən sonra smeta dəyişib. Yeni versiya hazırlayın.']);
+            ->assertSessionHasErrors(['offer_id' => 'Versiya 1 təsdiqlənəndən sonra smeta dəyişib. Yeni versiya hazırlayın və ya smetanı əvvəlki halına qaytarın.']);
         $second = $this->offer($tender, null);
         // The first line goes on with its price from the last version, the new one has what the estimate says.
         $this->assertSame([2, ['1' => '22.0000', '2' => '22.0000'], '2750.00'], [$second->version, $this->prices($second), $second->amount]);
@@ -167,6 +175,197 @@ class OffersTest extends TestCase
             $this->switchTo('estimator')->delete(route('offers.drop', $version->id))->assertSessionHasErrors('project');
         }
         $this->assertSame(2, $tender->offers()->count());
+    }
+
+    public function test_an_estimate_goes_away_although_a_version_was_approved_with_it(): void
+    {
+        $tender = $this->tender();
+        $first = $this->offer($tender);
+        // A second estimate was loaded by mistake, and a version was made and approved with both.
+        $wrong = Estimate::create(['project_id' => $tender->id, 'number' => 'T-2', 'vat' => 'ƏDV ilə', 'file' => 'estimates/wrong.xlsx', 'user_id' => $this->people['estimator']->id]);
+        $this->line('7', '50', more: ['sale_price' => '10', 'name' => 'Novça'], project: $tender)->forceFill(['estimate_id' => $wrong->id])->save();
+        $second = $this->offer($tender, null);
+        $this->assertSame('2700.00', $second->amount);
+        $accept = ['outcome' => 'accepted', 'offer_id' => $first->id, 'decided_on' => '2026-12-23'];
+        $this->switchTo('manager')->post(route('tenders.outcome', $tender->id), $accept)->assertSessionHasErrors('offer_id');
+        $this->switchTo('estimator')->get(route('estimates.show', $wrong->id))->assertOk()->assertSee('Smetanı sil')->assertSee('Təsdiqlənmiş təkliflər dəyişmir');
+        $this->delete(route('estimates.drop', $wrong->id))->assertSessionHas('success', 'Smeta silindi.');
+
+        // What was approved keeps its own copy, with the number and the tax of the estimate that is gone.
+        $this->get(route('offers.show', $second->id))->assertOk()->assertSee('Novça')->assertSee(azn('2700'));
+        $this->get(route('offers.print', $second->id))->assertOk()->assertSee('Smeta T-2, ƏDV ilə')->assertSee('Novça')->assertSee('Yekun: '.azn('2700').' AZN');
+        $this->get(route('offers.excel', $second->id))->assertOk();
+        // The first one is right again, and the customer may take it.
+        $this->switchTo('manager')->post(route('tenders.outcome', $tender->id), $accept)->assertSessionHasNoErrors();
+        $this->post(route('contracts.create', $tender->id), $this->contractForm())->assertSessionHasNoErrors();
+        $this->assertSame(['2200.00', '22.0000'], [$tender->refresh()->contract->amount, $tender->estimates()->sole()->lines()->sole()->sale_price]);
+        $this->switchTo('estimator')->get(route('estimates.show', $tender->estimates()->sole()->id))->assertDontSee('Smetanı sil');
+    }
+
+    public function test_an_approved_version_says_for_whom_it_was_made(): void
+    {
+        $tender = $this->tender(['number' => 'DT-7', 'address' => 'Bakı, Nizami 5']);
+        $offer = $this->offer($tender);
+        $other = Customer::create(['name' => 'Başqa MMC', 'sector' => 'private']);
+        $url = route('tenders.edit', $tender->id);
+        $this->switchTo('manager')->put($url, [...$this->tenderForm(['name' => 'Başqa obyekt', 'customer_id' => $other->id, 'number' => 'X-1', 'address' => 'Gəncə']), 'version' => $this->versionOf($url)])->assertSessionHasNoErrors();
+        $facts = (new OfferSheet($offer->fresh()))->facts();
+        $this->assertSame(['Sifarişçi MMC', 'Anbar binası', 'Bakı, Nizami 5', 'DT-7'], [$facts['Sifarişçi'], $facts['Obyekt'], $facts['Ünvan'], $facts['Tender nömrəsi']]);
+        $this->get(route('offers.print', $offer->id))->assertSee('Sifarişçi MMC')->assertDontSee('Başqa');
+        // The next one is made for the customer in the card.
+        $this->get(route('offers.print', $this->offer($tender)->id))->assertSee('Başqa MMC')->assertSee('Başqa obyekt');
+    }
+
+    public function test_the_sale_price_of_a_typed_line_is_written_in_one_place(): void
+    {
+        $tender = $this->tender();
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+        $this->switchTo('estimator')->post(route('estimates.blank', $tender->id), ['number' => 'Ə-1', 'vat' => 'ƏDV-siz', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $typed = $tender->estimates()->where('number', 'Ə-1')->sole();
+        $form = ['site_id' => $tender->sites()->where('code', 'UM')->value('id'), 'section' => 'Hasar', 'name' => 'Dirək', 'spec' => '', 'kind' => 'both', 'unit' => 'ədəd', 'quantity' => '100', 'sale_price' => '22', 'purchase_price' => '12', 'labor_price' => '5'];
+        $add = route('estimates.line', $typed->id);
+        $this->get($add)->assertSee('name="sale_price"', false);
+        $this->post($add, $form)->assertSessionHasNoErrors();
+        $line = $typed->lines()->sole();
+        $offer = $this->draftOffer($tender, null);
+        $this->assertSame([null, '22.0000'], array_values($this->bySeq($offer)));
+
+        // From now on the price stands in the offer, and whoever opens the line is sent there.
+        $edit = route('estimates.line.edit', [$typed->id, $line->id]);
+        foreach ([$add, $edit] as $url) {
+            $this->get($url)->assertOk()->assertDontSee('name="sale_price"', false)->assertSee(route('offers.show', $offer->id));
+        }
+        $this->put($edit, [...$form, 'quantity' => '110', 'sale_price' => '30', 'version' => $this->versionOf($edit)])->assertSessionHasNoErrors();
+        $this->assertSame(['110.0000', '22.0000'], [$line->refresh()->quantity, $line->sale_price]);
+        $this->post($add, [...$form, 'name' => 'Məftil', 'sale_price' => '9'])->assertSessionHasNoErrors();
+        $this->assertSame([null, '22.0000', null], array_values($this->bySeq($offer)));
+    }
+
+    /** @return array<string, ?string> prices of the version by the code of the line */
+    private function bySeq(Offer $offer): array
+    {
+        return Offers::rows($offer->refresh())->get()->mapWithKeys(fn (object $row) => ["{$row->estimate_id}.{$row->seq}" => $row->sale_price === null ? null : (string) decimal($row->sale_price)])->all();
+    }
+
+    public function test_every_word_that_the_customer_will_read_is_what_the_director_saw(): void
+    {
+        $tender = $this->tender(line: ['spec' => 'Yerli istehsal']);
+        $offer = $this->draftOffer($tender);
+        $this->post(route('offers.save', $offer->id), [...$this->priceForm($offer), 'action' => 'send'])->assertSessionHasNoErrors();
+        $line = $tender->estimates()->sole()->lines()->sole();
+        $site = $tender->sites()->create(['code' => 'B02', 'name' => 'Bina 2']);
+        foreach (['spec' => 'Reynobond, Almaniya', 'section' => 'Fasad', 'seq' => '9', 'site_id' => $site->id, 'kind' => 'material'] as $field => $value) {
+            $seen = $this->switchTo('director')->versionOf(route('offers.show', $offer->id));
+            $was = $line->$field;
+            $line->forceFill([$field => $value])->save();
+            $this->post(route('offers.approve', $offer->id), ['version' => $seen])->assertSessionHasErrors('project');
+            $this->assertSame('sent', $offer->refresh()->status, $field);
+            $line->forceFill([$field => $was])->save();
+        }
+        $this->approveOffer($offer)->assertSessionHasNoErrors();
+    }
+
+    /** Lines that say the same, only their numbers go on. */
+    private function lengthen(Project $tender, int $count): void
+    {
+        $first = $tender->estimates()->sole()->lines()->sole();
+        foreach (array_chunk(range(1, $count - 1), 200) as $chunk) {
+            EstimateLine::insert(array_map(fn (int $n) => [...$first->getAttributes(), 'id' => $first->id + $n, 'position' => $n + 1, 'seq' => (string) ($n + 1)], $chunk));
+        }
+    }
+
+    public function test_turning_the_page_keeps_what_was_typed(): void
+    {
+        $tender = $this->tender();
+        $this->lengthen($tender, 250);
+        $offer = $this->draftOffer($tender, null);
+        $save = route('offers.save', $offer->id);
+        $page = fn (array $query = []) => route('offers.show', [$offer->id, ...$query]);
+        // There is no link on the page that would throw the typed prices away.
+        $this->get($page())->assertSee('value="next"', false)->assertDontSee('value="back"', false)->assertDontSee('sehife=2');
+        $form = $this->priceForm($offer);
+        $this->post($save, [...$form, 'action' => 'next', 'rows' => array_map(fn () => '7', $form['rows'])])->assertRedirect($page(['sehife' => 2]));
+        $this->get($page(['sehife' => 2]))->assertSee('value="next"', false)->assertSee('value="back"', false);
+        $this->post($save, [...$this->priceForm($offer, query: '?sehife=2'), 'action' => 'back'])->assertRedirect($page());
+        $this->post($save, [...$this->priceForm($offer, query: '?sehife=2'), 'action' => 'next'])->assertRedirect($page(['sehife' => 3]));
+        $this->assertSame(100, count(array_keys($this->prices($offer), '7.0000', true)));
+
+        // A wrong number stops it, and nothing is lost.
+        $first = array_key_first($form['rows']);
+        $this->from($page())->post($save, [...$this->priceForm($offer, [$first => 'yeddi']), 'action' => 'next'])->assertRedirect($page())->assertSessionHasErrors("rows.{$first}")->assertSessionHasInput("rows.{$first}", 'yeddi');
+
+        // Lines that have a price leave this list, so what comes next stands on the same page.
+        $form = $this->priceForm($offer, query: '?natamam=1');
+        $this->assertCount(100, $form['rows']);
+        $this->post($save, [...$form, 'action' => 'next', 'rows' => array_map(fn () => '8', $form['rows'])])->assertRedirect($page(['natamam' => 1]));
+        $this->assertSame(['201', '250'], (function (array $rows) use ($tender) {
+            $seqs = EstimateLine::findMany(array_keys($rows))->sortBy('position')->pluck('seq')->all();
+
+            return [$seqs[0], end($seqs)];
+        })($this->priceForm($offer, query: '?natamam=1')['rows']));
+    }
+
+    public function test_searching_among_the_prices_keeps_what_was_typed(): void
+    {
+        $tender = $this->tender();
+        $this->line('2', '5', 'B02', ['name' => 'Taxta', 'sale_price' => null], $tender);
+        $offer = $this->draftOffer($tender, null);
+        [$roof, $wood] = $tender->estimates()->sole()->lines()->pluck('id')->all();
+        // The search is a part of the same form, so its button saves the prices first.
+        $form = [...$this->priceForm($offer, [$roof => '22']), 'yeni_q' => 'taxta', 'yeni_bina' => '', 'yeni_natamam' => ''];
+        $this->post(route('offers.save', $offer->id), $form)->assertRedirect(route('offers.show', [$offer->id, 'q' => 'taxta']));
+        $this->assertSame(['1' => '22.0000', '2' => null], $this->prices($offer));
+        $this->assertSame([$wood], array_keys($this->priceForm($offer, query: '?q=taxta')['rows']));
+        // Prices are counted only for what is shown, even if other words stand in the search box already.
+        $this->countPrices($offer, 'sum', '5', '?q=taxta');
+        $form = [...$this->priceForm($offer, query: '?q=taxta'), 'yeni_q' => '', 'action' => 'count', 'way' => 'sum', 'more' => '100'];
+        $this->post(route('offers.save', $offer->id), $form)->assertRedirect(route('offers.show', [$offer->id, 'q' => 'taxta']));
+        $this->assertSame(['1' => '22.0000', '2' => '117.0000'], $this->prices($offer));
+        $this->post(route('offers.save', $offer->id), [...$this->priceForm($offer, query: '?q=taxta'), 'yeni_q' => ''])->assertRedirect(route('offers.show', $offer->id));
+    }
+
+    public function test_a_sum_that_cannot_be_true_is_refused(): void
+    {
+        $tender = $this->tender(line: ['quantity' => '1000000', 'purchase_price' => null]);
+        $offer = $this->draftOffer($tender, '5000000000');
+        $this->post(route('offers.save', $offer->id), [...$this->priceForm($offer), 'action' => 'send'])->assertSessionHasErrors(['project' => 'Təklifin məbləği çox böyük alınır. Miqdarları və qiymətləri yoxlayın.']);
+        $offer->refresh()->forceFill(['status' => 'sent'])->save();
+        $this->approveOffer($offer)->assertSessionHasErrors('project');
+        $this->assertSame('sent', $offer->refresh()->status);
+        // The same for a project that gets its contract without a tender.
+        $this->line('1', '9000000000', more: ['sale_price' => '1', 'purchase_price' => '9000000000']);
+        $this->switchTo('manager')->post(route('contracts.create', $this->project->id), $this->contractForm(['amount' => '9000000000']))->assertSessionHasErrors('project');
+    }
+
+    public function test_the_director_hears_of_a_version_that_waits_after_the_tender_is_open_again(): void
+    {
+        $tender = $this->tender();
+        $offer = $this->draftOffer($tender);
+        $this->post(route('offers.save', $offer->id), [...$this->priceForm($offer), 'action' => 'send'])->assertSessionHasNoErrors();
+        $unread = fn () => Notice::where('notifiable_id', $this->people['director']->id)->whereNull('read_at')->pluck('type')->all();
+        $this->assertSame(['offer'], $unread());
+        $this->switchTo('manager')->post(route('tenders.outcome', $tender->id), ['outcome' => 'declined', 'decided_on' => '2026-12-23', 'reason' => 'Vaxt yoxdur'])->assertSessionHasNoErrors();
+        $this->assertSame([], $unread());
+        $this->post(route('tenders.reopen', $tender->id), ['reason' => 'Vaxt tapıldı'])->assertSessionHasNoErrors();
+        $this->assertSame(['offer'], $unread());
+        $this->approveOffer($offer)->assertSessionHasNoErrors();
+        $this->switchTo('manager')->post(route('tenders.outcome', $tender->id), ['outcome' => 'lost', 'decided_on' => '2026-12-23', 'reason' => 'Baha'])->assertSessionHasNoErrors();
+        $this->post(route('tenders.reopen', $tender->id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->assertSame([], $unread(), 'What is approved waits for nobody.');
+    }
+
+    public function test_whole_quantities_stand_in_excel_without_a_stray_comma(): void
+    {
+        $offer = $this->mixed();
+        $sheet = (new OfferSheet($offer->fresh()))->book()->getActiveSheet();
+        $formats = [];
+        foreach (range(9, $sheet->getHighestRow()) as $row) {
+            if (($value = $sheet->getCell("E{$row}")->getValue()) !== null) {
+                $formats[(string) $value] = $sheet->getStyle("E{$row}")->getNumberFormat()->getFormatCode();
+            }
+        }
+        // "#,##0.####" shows 100 as "100," in Excel, so every number gets as many places as it has.
+        $this->assertEquals(['Miqdar' => 'General', '100' => '#,##0', '3.5' => '#,##0.0', '7' => '#,##0'], $formats);
     }
 
     public function test_an_unfinished_version_follows_the_estimate(): void
@@ -213,6 +412,11 @@ class OffersTest extends TestCase
         $this->switchTo('estimator')->post(route('offers.start', $tender->id), $form)->assertRedirect(route('offers.show', $tender->offers()->first()->id));
         $this->assertSame(2, $tender->offers()->count());
         $this->post(route('offers.start', $this->project->id), $form)->assertNotFound();
+        // The same button on a page that is two versions old opens the last one too.
+        $this->offer($tender);
+        $this->assertSame(3, $tender->offers()->count());
+        $this->switchTo('estimator')->post(route('offers.start', $tender->id), $form)->assertRedirect(route('offers.show', $tender->offers()->first()->id));
+        $this->assertSame([3, 'approved'], [$tender->offers()->count(), $tender->offers()->first()->status]);
     }
 
     public function test_the_director_sends_it_back_with_a_reason(): void

@@ -56,7 +56,7 @@ class RequestsTest extends TestCase
 
     private function versionIn(string $html): string
     {
-        $this->assertSame(1, preg_match('/name="version" value="([0-9a-f]{32})"/', $html, $found));
+        $this->assertSame(1, preg_match('/name="version" value="([0-9a-f]+)"/', $html, $found));
 
         return $found[1];
     }

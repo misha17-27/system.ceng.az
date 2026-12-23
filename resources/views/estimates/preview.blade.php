@@ -14,7 +14,7 @@
 <p class="note success">Səhv tapılmadı. Məlumatları yoxlayın və saxlayın.</p>
 @if ($unpriced)<p class="note warning">{{ $unpriced }} mövqenin satış qiyməti yoxdur. Onları sonra qiymət təklifində yazacaqsınız.</p>@endif
 @if ($newSites)<p>Yeni binalar yaradılacaq: @foreach ($newSites as $code => $name)<span class="code">{{ $code }}</span> {{ $name }}{{ $loop->last ? '' : ', ' }}@endforeach</p>@endif
-<form method="post" class="narrow left">@csrf
+<form method="post" class="narrow left">@csrf @include('partials.once')
 @include('partials.input', ['name' => 'number', 'label' => 'Smetanın nömrəsi', 'value' => $info['number']])
 @include('partials.input', ['name' => 'dated_on', 'label' => 'Tarix', 'type' => 'date', 'value' => $info['dated_on'], 'optional' => true])
 @include('partials.input', ['name' => 'vat', 'label' => 'Qiymətlər', 'value' => $info['vat'], 'options' => ['' => 'Seçin'] + App\Models\Estimate::VAT])

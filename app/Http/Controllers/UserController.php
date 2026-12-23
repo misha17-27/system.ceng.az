@@ -51,6 +51,7 @@ class UserController extends Controller
             'roles.*' => ['distinct', Rule::in(array_column($this->assignableRoles($request->user()), 'value'))],
             'projects' => 'array',
             'projects.*' => 'integer|exists:projects,id',
+            'had' => 'nullable|string|regex:/^\d+(,\d+)*$/',
         ]);
     }
 
@@ -62,7 +63,10 @@ class UserController extends Controller
         }
         $person->save();
         $person->setRoles($data['roles']);
-        $person->memberProjects()->sync($data['projects'] ?? []);
+        // Only the ticks that were changed count. While the form was open, others may have taken this person into a project or out of it.
+        [$had, $has] = [array_filter(explode(',', $data['had'] ?? '')), $data['projects'] ?? []];
+        $person->memberProjects()->detach(array_diff($had, $has));
+        $person->memberProjects()->syncWithoutDetaching(array_diff($has, $had));
         Duties::sync();
     }
 

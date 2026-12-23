@@ -10,12 +10,14 @@ use Illuminate\Validation\Rule;
 
 class CustomerController extends Controller
 {
-    public function index()
+    /** Of other teams' work nobody learns here even how much of it there is. */
+    public function index(Request $request)
     {
+        $visible = fn (Builder $query) => $query->whereIn('projects.id', $request->user()->visibleProjects(tenders: true)->select('projects.id'));
         $early = array_keys(Project::TENDERS);
 
         return view('customers.index', ['customers' => Customer::withCount([
-            'projects' => fn (Builder $query) => $query->whereNotIn('status', $early), 'projects as tenders_count' => fn (Builder $query) => $query->whereIn('status', $early),
+            'projects' => fn (Builder $query) => $visible($query)->whereNotIn('status', $early), 'projects as tenders_count' => fn (Builder $query) => $visible($query)->whereIn('status', $early),
         ])->orderBy('name')->get()]);
     }
 

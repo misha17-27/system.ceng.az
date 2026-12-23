@@ -72,11 +72,11 @@ PHP 8.3+, Laravel 13, Blade, обычный CSS в `public/css/app.css`. Лок�
 - `app/Support/Billing.php`: инвойсы; `Money.php`: оплаты, расходы, счета; `SupplierDebt.php` и `Debts.php`: долг и аванс; `Coverage.php`: о каком товаре каждая строка инвойса, возвраты и цены из инвойсов; `Cash.php`: остатки счетов и отчёт; `ProjectMoney.php`: суммы проекта
 - `app/Support/Tasks.php`: задачи; `Duties.php`: от кого ждём отчёт; `Control.php`: списки и сводка по людям; `Panel.php`: числа панели и что за ними; `Cabinet.php`: что открыто заказчику; `Notices.php`: уведомления; `Menu.php`: меню и вкладки
 - `app/Support/Search.php`: поиск и шаблоны `borc`, `qalıq`, `smeta`, `təchizatçı`; `Voice.php`: речь в текст через Whisper; `public/js/ses.js`: микрофон, единственный JavaScript в проекте
-- `app/Http/Controllers/Controller.php`: чужой и закрытый проект, ошибки в нужной форме, одновременная правка, проверка даты (`DAY`) и периода, ответ в нужной части страницы (`toPart()`)
+- `app/Http/Controllers/Controller.php`: чужой и закрытый проект, ошибки в нужной форме, одновременная правка, проверка даты (`DAY`) и периода, ответ в нужной части страницы (`toPart()`); `Concerns/PicksItems.php` выбор материала, `Concerns/PricesLines.php` длинный список с полями для цен
 - `app/Http/Middleware`: `KeepAccountValid.php` отключённый аккаунт и временный пароль; `RefuseBrokenInput.php` список вместо текста или наоборот, битый текст; `RemindOfDates.php` напоминания о сроках оплаты и подачи тендера
-- `app/helpers.php`: `azn()` сумма, `qty()` количество, `price()` цена до 4 знаков, `box()` число в поле формы, `decimal()` число из базы, `journal()`
+- `app/helpers.php`: `azn()` сумма, `qty()` количество, `price()` цена до 4 знаков, `box()` число в поле формы, `decimal()` число из базы, `seen()` отпечаток того, что человек видел на странице, `journal()`
 - `routes/console.php`: команда `director`, первый руководитель на сервере
-- `resources/views/partials`: готовые части страниц: `input` поле, `danger` отмена с причиной, `pages` длинный список, `files` файлы, `once` защита от повторного нажатия, `tabs` вкладки раздела, `bell` счётчик уведомлений
+- `resources/views/partials`: готовые части страниц: `input` поле, `danger` отмена с причиной, `pages` длинный список, `files` файлы, `once` защита от повторного нажатия, `filter` поиск в длинном списке, `tabs` вкладки раздела, `bell` счётчик уведомлений
 - `resources/templates/Smeta_sablonu.xlsx`: шаблон сметы, колонки не менять
 - `tests/Feature/FirstPartTest.php`: образец тестов. Для смены пользователя в тесте бери `switchTo()`
 - `tests/BuildsProject.php`: готовые действия для тестов: заявка, заказ, приёмка, движение, отчёт, инвойс, оплата, расход, задача, тендер, предложение, договор; `tests/MakesWorkbook.php`: Excel со сметой

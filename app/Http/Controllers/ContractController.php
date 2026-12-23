@@ -118,9 +118,9 @@ class ContractController extends Controller
         $contract = $this->contract($request, $id);
         $this->mustBeOpen($contract->project);
         $data = [...$this->validated($request), ...$request->validate(['reason' => 'required|string|max:300'], ['reason.required' => 'Nəyi və niyə düzəltdiyinizi yazın.'])];
-        $this->contracts->correct($contract, array_diff_key($data, ['reason' => 0]), $data['reason'], fn () => $this->guardVersion($request, $contract->withoutRelations()));
+        $moved = $this->contracts->correct($contract, array_diff_key($data, ['reason' => 0]), $data['reason'], fn () => $this->guardVersion($request, $contract->withoutRelations()));
 
-        return redirect()->route('contracts.show', $id)->with('success', 'Müqavilə düzəldildi.');
+        return redirect()->route('contracts.show', $id)->with('success', 'Müqavilə düzəldildi.'.($moved ? ' Layihənin tarixləri də dəyişdi.' : ''));
     }
 
     public function attach(Request $request, int $id)

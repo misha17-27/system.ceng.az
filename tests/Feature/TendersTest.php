@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Attachment;
 use App\Models\Customer;
+use App\Models\Estimate;
 use App\Models\LogEntry;
 use App\Models\Notice;
 use App\Models\Project;
@@ -108,9 +109,9 @@ class TendersTest extends TestCase
         $this->switchTo('manager')->post(route('tenders.create'), $this->tenderForm())->assertSessionHasNoErrors();
         $tender = Tender::sole()->project;
         $this->assertSame('Yeni', $this->stateOf($tender));
-        $this->post(route('estimates.blank', $tender->id), ['number' => '1', 'vat' => 'ƏDV-siz'])->assertForbidden();
+        $this->post(route('estimates.blank', $tender->id), ['number' => '1', 'vat' => 'ƏDV-siz', 'form_key' => $this->key()])->assertForbidden();
         $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
-        $this->switchTo('estimator')->post(route('estimates.blank', $tender->id), ['number' => '1', 'vat' => 'ƏDV-siz'])->assertSessionHasNoErrors();
+        $this->switchTo('estimator')->post(route('estimates.blank', $tender->id), ['number' => '1', 'vat' => 'ƏDV-siz', 'form_key' => $this->key()])->assertSessionHasNoErrors();
         $this->assertSame('Yoxlanılır', $this->stateOf($tender));
         $this->line('1', '100', project: $tender->refresh());
         $first = $this->draftOffer($tender);
@@ -250,12 +251,55 @@ class TendersTest extends TestCase
         Storage::disk('local')->assertMissing($files[3]->path);
     }
 
-    public function test_a_file_too_large_is_named_at_its_field(): void
+    public function test_a_file_that_is_refused_is_called_by_its_name(): void
     {
         $tender = $this->tender();
-        $this->switchTo('estimator')->from(route('tenders.show', $tender->id))->post(route('tenders.attach', $tender->id), ['files' => [UploadedFile::fake()->create('plan.pdf', 10241, 'application/pdf')]])
-            ->assertRedirect(route('tenders.show', $tender->id).'#fayllar');
-        $this->get(route('tenders.show', $tender->id))->assertSee('Fayl 10 MB-dan böyükdür.');
+        $page = route('tenders.show', $tender->id);
+        $send = fn (array $files) => $this->from($page)->followingRedirects()->post(route('tenders.attach', $tender->id), ['files' => $files])->assertOk();
+        $good = $this->picture('sahə.jpg');
+        $this->switchTo('estimator');
+        $none = 'Heç bir fayl əlavə edilmədi. Uyğun faylları yenidən seçin.';
+        $send([$good, UploadedFile::fake()->create('plan.pdf', 10241, 'application/pdf')])->assertSeeInOrder(['plan.pdf: 10 MB-dan böyükdür.', $none])->assertDontSee('sahə.jpg');
+        $send([$good, $this->upload('kohne.xls', "\xD0\xCF\x11\xE0\xA1\xB1\x1A\xE1"), $this->upload('<b>.pdf', 'MZ')])->assertSeeInOrder(['kohne.xls: yalnız PDF, DOCX, XLSX, DWG, JPG və PNG qəbul edilir.', '&lt;b&gt;.pdf: yalnız PDF', $none], false);
+        $send([new UploadedFile($good->getRealPath(), 'böyük.dwg', 'application/octet-stream', UPLOAD_ERR_INI_SIZE)])->assertSee('böyük.dwg: yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.');
+        $this->assertSame(0, $tender->tender->attachments()->count());
+        $send([])->assertSee('Fayl seçin.')->assertDontSee($none);
+        $this->from($page)->post(route('tenders.attach', $tender->id), ['files' => []])->assertRedirect("{$page}#fayllar");
+    }
+
+    public function test_everybody_reads_what_comes_next_and_who_does_it(): void
+    {
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+        $this->switchTo('manager')->post(route('tenders.create'), $this->tenderForm())->assertSessionHasNoErrors();
+        $tender = Tender::sole()->project;
+        $next = function (string $who) use ($tender): array {
+            $page = $this->switchTo($who)->get(route('tenders.show', $tender->id))->assertOk()->getContent();
+            // The first section is about the offers. Above it there is one thing to do, and at most one orange button.
+            $top = strstr($page, '<section>', true);
+            $buttons = array_map(trim(...), preg_match_all('/class="btn"[^>]*>([^<]+)</', $page, $found) ? $found[1] : []);
+
+            return [preg_match('/<p>([^<]+)<\/p>/', $top, $words) ? html_entity_decode($words[1]) : '', $buttons[0] ?? null, count($buttons)];
+        };
+        $all = fn () => array_map($next, ['manager', 'estimator']);
+        $this->assertSame([['Növbəti addım: smeta mühəndisi smetanı yükləməlidir.', null, 0], ['Növbəti addım: smetanı yükləyin. Hazır smeta yoxdursa, işləri və materialları əl ilə yazın.', 'Smeta yüklə', 1]], $all());
+        Estimate::create(['project_id' => $tender->id, 'number' => 'T-1', 'vat' => 'ƏDV-siz', 'file' => 'smeta.xlsx', 'user_id' => $this->people['estimator']->id]);
+        $this->line('1', '100', project: $tender->refresh());
+        $this->assertSame([['Növbəti addım: smeta mühəndisi qiymət təklifini hazırlamalıdır.', null, 0], ['Növbəti addım: smeta əsasında sifarişçi üçün qiymət təklifi hazırlayın.', 'Qiymət təklifi hazırla', 1]], $all());
+        $offer = $this->draftOffer($tender);
+        $this->assertSame([['Növbəti addım: smeta mühəndisi qiymətləri yazıb təklifi təsdiqə göndərməlidir.', 'Təklifi aç (versiya 1)', 1], ['Növbəti addım: qiymətləri yazın və təklifi təsdiqə göndərin.', 'Təklifi aç (versiya 1)', 1]], $all());
+        $send = fn () => $this->switchTo('estimator')->post(route('offers.save', $offer->id), [...$this->priceForm($offer), 'action' => 'send'])->assertSessionHasNoErrors();
+        $send();
+        $waits = ['Növbəti addım: rəhbər təklifi təsdiqləməlidir.', 'Təklifi aç (versiya 1)', 1];
+        $this->assertSame([$waits, $waits, ['Növbəti addım: təklifi yoxlayın və təsdiqləyin.', 'Təklifi aç (versiya 1)', 1]], [...$all(), $next('director')]);
+        $this->switchTo('director')->post(route('offers.back', $offer->id), ['reason' => 'Baha'])->assertSessionHasNoErrors();
+        $this->assertSame([['Növbəti addım: rəhbər təklifi geri qaytarıb. Smeta mühəndisi qiymətləri düzəltməlidir.', 'Təklifi aç (versiya 1)', 1], ['Növbəti addım: rəhbər təklifi geri qaytarıb. Qiymətləri düzəldin.', 'Təklifi aç (versiya 1)', 1]], $all());
+        $send();
+        $this->approveOffer($offer)->assertSessionHasNoErrors();
+        $this->assertSame([['Növbəti addım: təklifi sifarişçiyə göndərin və təqdim etdiyiniz günü yazın.', 'Təklifi aç (versiya 1)', 1], ['Növbəti addım: layihə rəhbəri təklifi sifarişçiyə təqdim etməlidir.', 'Təklifi aç (versiya 1)', 1]], $all());
+        $this->switchTo('manager')->post(route('offers.submit', $offer->id), ['submitted_on' => '2026-12-23'])->assertSessionHasNoErrors();
+        $this->assertSame([['Təklif sifarişçidədir. Cavab gələndə nəticəni yazın.', 'Nəticəni yaz', 1], ['Təklif sifarişçidədir, cavab gözlənilir.', null, 0]], $all());
+        $this->accept($tender);
+        $this->assertSame([['Növbəti addım: müqaviləni yazın. Bundan sonra tender layihəyə çevriləcək.', 'Müqaviləni yaz', 1], ['Növbəti addım: layihə rəhbəri müqaviləni yazmalıdır.', null, 0]], $all());
     }
 
     /** @return array<string, array<string>> the reminders that have not been read, by person */
@@ -340,5 +384,34 @@ class TendersTest extends TestCase
         // Somebody else's work stays out of it.
         $this->people['manager2'] = $this->person('manager2', [Role::Manager]);
         $this->switchTo('manager2')->get(route('customers.edit', $customer->id))->assertOk()->assertDontSee('Zavod')->assertDontSee('Bağça')->assertSee('Bu sifarişçi üçün hələ tender və ya layihə yoxdur.');
+        // The list does not count what the page would not show.
+        $this->get(route('customers'))->assertSee('0 layihə')->assertDontSee('tender</b>', false);
+        $signed->members()->attach($this->people['manager2']);
+        $this->get(route('customers'))->assertSee('1 layihə')->assertDontSee('tender</b>', false);
+        $this->switchTo('director')->get(route('customers'))->assertSee('2 layihə, 2 tender');
+    }
+
+    public function test_a_staff_card_open_for_long_does_not_undo_what_others_have_done(): void
+    {
+        [$left, $kept] = [$this->makeProject('Köhnə'), $this->makeProject('Qalan')];
+        $estimator = $this->people['estimator'];
+        $estimator->memberProjects()->sync([$left->id, $kept->id]);
+        $url = route('users.edit', $estimator);
+        // What a browser sends: the ticks as they stand on the page.
+        $page = $this->switchTo('admin')->get($url)->assertOk()->getContent();
+        preg_match_all('/name="projects\[\]" value="(\d+)" checked/', $page, $ticked);
+        preg_match('/<input type="hidden" name="had" value="([^"]*)">/', $page, $had);
+        $form = ['full_name' => 'Yeni soyad', 'username' => $estimator->username, 'is_active' => 1, 'roles' => ['estimator'], 'had' => $had[1] ?? ''];
+        $this->assertEqualsCanonicalizing([$left->id, $kept->id], array_map(intval(...), $ticked[1]));
+        // Meanwhile there is a new tender with this person, and they were taken into one project and out of another.
+        $tender = $this->tender();
+        $this->project->members()->syncWithoutDetaching([$estimator->id]);
+        $kept->members()->detach($estimator);
+        // The admin takes away one tick and changes the name.
+        $this->switchTo('admin')->put($url, [...$form, 'projects' => [$kept->id]])->assertSessionHasNoErrors();
+        $this->assertSame('Yeni soyad', $estimator->refresh()->full_name);
+        $this->assertEqualsCanonicalizing([$this->project->id, $tender->id], $estimator->memberProjects()->pluck('projects.id')->all());
+        // A wrong name must not make the form forget what stood there at first.
+        $this->from($url)->followingRedirects()->put($url, [...$form, 'full_name' => '', 'projects' => []])->assertSee('name="had" value="'.$form['had'].'"', false);
     }
 }

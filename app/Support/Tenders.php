@@ -88,7 +88,7 @@ class Tenders
                 throw ValidationException::withMessages(['offer_id' => 'Təsdiqlənmiş versiyanı seçin.']);
             }
             if ($offer && ! Offers::matches($offer)) {
-                throw ValidationException::withMessages(['offer_id' => "Versiya {$offer->version} təsdiqlənəndən sonra smeta dəyişib. Yeni versiya hazırlayın."]);
+                throw ValidationException::withMessages(['offer_id' => "Versiya {$offer->version} təsdiqlənəndən sonra smeta dəyişib. Yeni versiya hazırlayın və ya smetanı əvvəlki halına qaytarın."]);
             }
             $tender->forceFill(['outcome' => $data['outcome'], 'decided_on' => $data['decided_on'], 'reason' => $won ? null : $data['reason'], 'offer_id' => $offer?->id])->save();
             if (! $won) {
@@ -141,6 +141,10 @@ class Tenders
             $project->update(['status' => 'tender']);
             journal("Tender yenidən açıldı. Səbəb: {$reason}. Əvvəlki nəticə: {$was}", $project);
             Notices::tenders($project);
+            // The answer has put this notice away, but nobody has looked at the version.
+            if (($last = $project->offers()->first())?->status === 'sent') {
+                Offers::callDirectors($last);
+            }
         });
     }
 }

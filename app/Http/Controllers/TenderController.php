@@ -12,6 +12,7 @@ use App\Support\Totals;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -52,15 +53,15 @@ class TenderController extends Controller
         return view('tenders.show', [
             'project' => $project, 'tender' => $tender, 'open' => $open, 'files' => self::FILES,
             'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => Totals::sum($parts->where('estimate_id', $estimate->id))]),
-            // One thing to do next. It is the only orange button on the page.
+            // One thing to do next, and everybody reads whose turn it is. The button for it is the only orange one on the page.
             'next' => match (true) {
                 ! $project->isTender() => 'project',
-                $tender->outcome === 'accepted' => $user->editsProjects() ? 'contract' : null,
+                $tender->outcome === 'accepted' => 'contract',
                 ! $open => null,
-                $project->estimates->isEmpty() => $user->importsEstimates() ? 'estimate' : null,
-                $offer === null => $user->editsOffers() ? 'offer' : null,
+                $project->estimates->isEmpty() => 'estimate',
+                $offer === null => 'offer',
                 $offer->submitted_on === null => 'version',
-                default => $user->editsProjects() ? 'outcome' : null,
+                default => 'outcome',
             },
         ]);
     }
@@ -166,11 +167,15 @@ class TenderController extends Controller
         $project = $this->find($request, $id);
         $known = function (string $field, UploadedFile $file, Closure $fail): void {
             if (Attachment::kind($file->getRealPath()) === null) {
-                $fail('Yalnız PDF, DOCX, XLSX, DWG, JPG və PNG faylları qəbul edilir. Köhnə .doc və .xls faylını Word və ya Excel-də açıb yeni formatda saxlayın.');
+                $fail("{$file->getClientOriginalName()}: yalnız PDF, DOCX, XLSX, DWG, JPG və PNG qəbul edilir. Köhnə .doc və .xls faylını Word və ya Excel-də açıb yeni formatda saxlayın.");
             }
         };
+        // Among several files the wrong one is called by its name.
+        $named = collect(Arr::wrap($request->file('files')))->whereInstanceOf(UploadedFile::class)->flatMap(fn (UploadedFile $file, int|string $at) => [
+            "files.{$at}.max" => "{$file->getClientOriginalName()}: 10 MB-dan böyükdür.", "files.{$at}.uploaded" => "{$file->getClientOriginalName()}: yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.",
+        ]);
         $files = $this->inBag('fayllar', fn () => $request->validate(['files' => 'required|array|max:'.self::FILES, 'files.*' => ['bail', 'required', 'file', 'max:10240', $known]], [
-            'files.required' => 'Fayl seçin.', 'files.array' => 'Fayl seçin.', 'files.max' => 'Bir dəfəyə ən çox '.self::FILES.' fayl əlavə etmək olar.', 'files.*.max' => 'Fayl 10 MB-dan böyükdür.', 'files.*.uploaded' => 'Fayl yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.',
+            'files.required' => 'Fayl seçin.', 'files.array' => 'Fayl seçin.', 'files.max' => 'Bir dəfəyə ən çox '.self::FILES.' fayl əlavə etmək olar.', ...$named,
         ]))['files'];
         $added = $this->tenders->attach($project, $files, $request->user());
 

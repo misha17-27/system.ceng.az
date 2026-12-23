@@ -113,7 +113,7 @@ class Panel
 
             return [
                 'title' => "{$line->code()} {$line->name}", 'url' => null, 'value' => $line->saleOf($counted),
-                'hint' => self::hint('görülüb: '.qty($done).' '.$line->unit, 'smetada: '.qty($line->quantity)." {$line->unit}", 'qiymət: '.azn($line->sale_price)),
+                'hint' => self::hint('görülüb: '.qty($done).' '.$line->unit, 'smetada: '.qty($line->quantity)." {$line->unit}", 'qiymət: '.price($line->sale_price)),
                 'links' => $reports[$line->id]->mapWithKeys(fn (object $row) => [route('reports.show', $row->id) => date('d.m.Y', strtotime($row->work_date)).': '.qty($volumes[$row->id])])->all(),
             ];
         });

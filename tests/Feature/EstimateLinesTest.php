@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Estimate;
 use App\Models\EstimateLine;
+use App\Models\ImportDraft;
 use App\Models\LogEntry;
 use App\Models\PriceChange;
 use App\Models\Project;
@@ -12,12 +13,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
+use Tests\MakesWorkbook;
 use Tests\TestCase;
 
 /** An estimate after it is here: lines typed by hand in a tender, purchase and labour prices with their history. */
 class EstimateLinesTest extends TestCase
 {
-    use BuildsProject, RefreshDatabase;
+    use BuildsProject, MakesWorkbook, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -31,7 +33,7 @@ class EstimateLinesTest extends TestCase
     private function handmade(): Estimate
     {
         $tender = $this->tender();
-        $this->switchTo('estimator')->post(route('estimates.blank', $tender->id), ['number' => 'Ə-1', 'dated_on' => '2026-12-23', 'vat' => 'ƏDV ilə'])->assertSessionHasNoErrors();
+        $this->switchTo('estimator')->post(route('estimates.blank', $tender->id), ['number' => 'Ə-1', 'dated_on' => '2026-12-23', 'vat' => 'ƏDV ilə', 'form_key' => $this->key()])->assertSessionHasNoErrors();
 
         return $tender->estimates()->where('number', 'Ə-1')->sole();
     }
@@ -63,6 +65,100 @@ class EstimateLinesTest extends TestCase
             $this->post($url, [...$form, $field => $wrong])->assertSessionHasErrors($field);
         }
         $this->assertSame(3, $estimate->lines()->count());
+    }
+
+    public function test_a_second_press_makes_one_estimate(): void
+    {
+        $tender = $this->tender();
+        $url = route('estimates.blank', $tender->id);
+        $form = ['number' => 'Ə-1', 'dated_on' => '2026-12-23', 'vat' => 'ƏDV ilə', 'form_key' => $this->key()];
+        $this->switchTo('estimator')->post($url, $form)->assertSessionHasNoErrors();
+        $typed = $tender->estimates()->where('number', 'Ə-1')->sole();
+        $this->post($url, $form)->assertRedirect(route('estimates.show', $typed->id))->assertSessionHasNoErrors();
+        // Two presses on their way at once, and a colleague who takes the same number at the same moment.
+        $form = [...$form, 'number' => 'Ə-2', 'form_key' => $this->key()];
+        $this->meanwhile(fn () => Estimate::forceCreate([...$form, 'project_id' => $tender->id, 'file' => '', 'user_id' => $this->people['estimator']->id]));
+        $this->post($url, $form)->assertRedirect(route('estimates.show', $tender->estimates()->where('number', 'Ə-2')->sole()->id))->assertSessionHasNoErrors();
+        $this->meanwhile(fn () => Estimate::forceCreate([...$form, 'number' => 'Ə-3', 'form_key' => $this->key(), 'project_id' => $tender->id, 'file' => '', 'user_id' => $this->people['director']->id]));
+        $this->post($url, [...$form, 'number' => 'Ə-3', 'form_key' => $this->key()])->assertSessionHasErrors(['number' => 'Bu layihədə belə nömrəli smeta artıq var.']);
+        $this->post($url, [...$form, 'form_key' => 'x'])->assertSessionHasErrors('form_key');
+    }
+
+    public function test_a_second_press_saves_an_uploaded_estimate_once(): void
+    {
+        $upload = function (string $number): ImportDraft {
+            $file = $this->workbook([[1, 'B01', 'Fasad', 'Fasad paneli', null, 'Material', 'm²', 10, 20, 12, 0]], $number);
+            $this->switchTo('estimator')->post(route('estimates.upload', $this->project->id), ['file' => $file])->assertSessionHasNoErrors();
+
+            return ImportDraft::sole();
+        };
+        $url = route('estimates.store', $upload('S-7')->id);
+        $this->assertSame(1, preg_match('/name="form_key" value="([0-9a-f-]{36})"/', $this->get(route('estimates.preview', ImportDraft::sole()->id))->assertOk()->getContent(), $found));
+        $form = ['number' => 'S-7', 'vat' => 'ƏDV-siz', 'form_key' => $found[1]];
+        $this->post($url, $form)->assertSessionHas('success', 'Smeta saxlanıldı.');
+        $saved = $this->project->estimates()->where('number', 'S-7')->sole();
+        // The second press finds no draft any more, but the person sees the estimate and not an empty page.
+        $this->post($url, $form)->assertRedirect(route('estimates.show', $saved->id))->assertSessionHasNoErrors()->assertSessionHas('warning', 'Bu smeta artıq saxlanılıb, təkrar yazılmadı.');
+        $this->switchTo('director')->post($url, $form)->assertNotFound();
+        // Both presses are on their way at once.
+        $draft = $upload('S-8');
+        $file = "estimates/{$this->project->id}/".basename($draft->file);
+        $this->meanwhile(fn () => Estimate::forceCreate(['number' => 'S-8', 'vat' => 'ƏDV-siz', 'project_id' => $this->project->id, 'file' => $file, 'user_id' => $this->people['estimator']->id]));
+        $this->post(route('estimates.store', $draft->id), [...$form, 'number' => 'S-8', 'form_key' => $this->key()])->assertSessionHasNoErrors()
+            ->assertRedirect(route('estimates.show', $this->project->estimates()->where('number', 'S-8')->sole()->id));
+        // Or a colleague takes the number at that very moment: nothing breaks, and the file is still there to be saved under another one.
+        $draft = $upload('S-9');
+        $this->meanwhile(fn () => Estimate::forceCreate(['number' => 'S-9', 'vat' => 'ƏDV-siz', 'project_id' => $this->project->id, 'file' => 'x.xlsx', 'user_id' => $this->people['director']->id]));
+        $this->post(route('estimates.store', $draft->id), [...$form, 'number' => 'S-9', 'form_key' => $this->key()])->assertSessionHasErrors(['number' => 'Bu layihədə belə nömrəli smeta artıq var.']);
+        $this->post(route('estimates.store', $draft->id), [...$form, 'number' => 'S-10', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->assertSame(1, $this->project->estimates()->where('number', 'S-10')->sole()->lines()->count());
+    }
+
+    public function test_a_number_that_is_free_is_offered_and_the_day_makes_sense(): void
+    {
+        $tender = $this->tender();
+        $url = route('estimates.blank', $tender->id);
+        $offered = fn () => preg_match('/name="number"[^>]* value="([^"]*)"/', $this->get($url)->assertOk()->getContent(), $found) ? $found[1] : null;
+        $this->switchTo('estimator');
+        $this->assertSame('2', $offered());
+        Estimate::forceCreate(['project_id' => $tender->id, 'number' => '3', 'vat' => 'ƏDV-siz', 'file' => '', 'user_id' => $this->people['estimator']->id]);
+        $this->assertSame('4', $offered());
+        // "23.12.26" typed into the date box of a browser.
+        $this->post($url, ['number' => '4', 'dated_on' => '0026-12-23', 'vat' => 'ƏDV-siz', 'form_key' => $this->key()])->assertSessionHasErrors('dated_on');
+    }
+
+    public function test_the_heading_of_a_typed_estimate_can_be_corrected(): void
+    {
+        $estimate = $this->handmade();
+        $url = route('estimates.edit', $estimate->id);
+        $this->get(route('estimates.show', $estimate->id))->assertSee($url);
+        $this->get($url)->assertOk()->assertSee('value="Ə-1"', false)->assertSee('value="2026-12-23"', false);
+        $old = $this->versionOf($url);
+        // Its own number is not taken, that of another estimate is.
+        $this->put($url, ['number' => 'T-1', 'dated_on' => '', 'vat' => 'ƏDV-siz', 'version' => $old])->assertSessionHasErrors(['number' => 'Bu layihədə belə nömrəli smeta artıq var.']);
+        $this->put($url, ['number' => 'Ə-1', 'dated_on' => '', 'vat' => 'ƏDV-siz', 'version' => $old])->assertRedirect(route('estimates.show', $estimate->id))->assertSessionHasNoErrors();
+        $this->assertSame(['Ə-1', null, 'ƏDV-siz'], array_values($estimate->refresh()->only(['number', 'dated_on', 'vat'])));
+        $this->put($url, ['number' => 'Ə-7', 'dated_on' => '', 'vat' => 'ƏDV-siz', 'version' => $old])->assertSessionHasErrors('project');
+        // What stands in a file is not corrected here, and who may not load estimates does not get here at all.
+        $this->get(route('estimates.edit', $estimate->project->estimates()->where('number', 'T-1')->value('id')))->assertNotFound();
+        $this->switchTo('manager')->get($url)->assertForbidden();
+        $this->put($url, ['number' => 'x', 'vat' => 'ƏDV-siz'])->assertForbidden();
+    }
+
+    public function test_a_line_that_a_colleague_has_deleted_is_not_lost_for_whoever_was_typing(): void
+    {
+        $estimate = $this->handmade();
+        $add = route('estimates.line', $estimate->id);
+        $this->post($add, $form = $this->lineForm($estimate));
+        $url = route('estimates.line.edit', [$estimate->id, $estimate->lines()->sole()->id]);
+        $version = $this->versionOf($url);
+        $this->delete($url);
+        $this->put($url, [...$form, 'name' => 'Beton dirək, 3 m', 'version' => $version])->assertRedirect($add)->assertSessionHas('warning')->assertSessionHasInput('name', 'Beton dirək, 3 m');
+        $this->followingRedirects()->put($url, [...$form, 'name' => 'Beton dirək, 3 m', 'version' => $version])->assertSee('Bu sətir siz yazarkən silinib')->assertSee('value="Beton dirək, 3 m"', false);
+        // A line that has never been in this estimate is not there.
+        $foreign = $this->line('1', '5');
+        $this->put(route('estimates.line.edit', [$estimate->id, $foreign->id]), $form)->assertNotFound();
+        $this->get($url)->assertNotFound();
     }
 
     public function test_numbers_go_on_in_every_building_on_its_own(): void
@@ -133,12 +229,13 @@ class EstimateLinesTest extends TestCase
         $this->assertSame(1, $typed->lines()->count());
     }
 
-    private function prices(Estimate $estimate, array $typed, string $query = ''): TestResponse
+    private function prices(Estimate $estimate, array $typed, string $query = '', array $more = []): TestResponse
     {
         $url = route('estimates.prices', $estimate->id);
         $page = $this->get($url.$query)->assertOk()->getContent();
         preg_match_all('/name="lines\[(\d+)\]\[(purchase|labor)\]" value="([^"]*)"/', $page, $boxes, PREG_SET_ORDER);
-        $form = ['version' => preg_match('/name="version" value="(\w+)"/', $page, $found) ? $found[1] : ''];
+        preg_match_all('/<input type="hidden" name="(version|sehife|q|bina|natamam)" value="([^"]*)">/', $page, $hidden);
+        $form = [...array_combine($hidden[1], $hidden[2]), ...$more];
         foreach ($boxes as [, $line, $box, $value]) {
             $form['lines'][$line][$box] = $typed[$line][$box] ?? $value;
         }
@@ -184,6 +281,36 @@ class EstimateLinesTest extends TestCase
         $this->assertSame([4, 2], [PriceChange::count(), PriceChange::distinct()->count('user_id')]);
         // The journal says that prices were changed, and names none.
         $this->assertSame(['Smeta S-1: 1 mövqenin alış və ya işçilik qiyməti dəyişdirildi', 'Smeta S-1: 2 mövqenin alış və ya işçilik qiyməti dəyişdirildi'], LogEntry::where('text', 'like', 'Smeta S-1%')->latest('id')->pluck('text')->all());
+    }
+
+    public function test_a_price_with_more_than_two_places_is_shown_whole(): void
+    {
+        $line = $this->line('1', '10000', more: ['purchase_price' => '12.121', 'labor_price' => '0.0375', 'sale_price' => '22.005']);
+        $estimate = $this->project->estimates()->sole();
+        $this->switchTo('estimator')->prices($estimate, [$line->id => ['purchase' => '12,124']])->assertSessionHasNoErrors();
+        $this->get(route('estimates.prices', $estimate->id))->assertSee('Alış: 12,121 → 12,124');
+        $this->get(route('estimates.show', $estimate->id))->assertSee('data-l="Satış">22,005', false)->assertSee('data-l="Alış">12,124', false)->assertSee('data-l="İşçilik">0,0375', false);
+        $this->project->update(['status' => 'closed']);
+        $this->get(route('estimates.prices', $estimate->id))->assertSee('data-l="Alış">12,124', false)->assertSee('data-l="İşçilik">0,0375', false);
+    }
+
+    public function test_turning_the_page_of_costs_keeps_what_was_typed(): void
+    {
+        $first = $this->line('1', '1', more: ['purchase_price' => null, 'labor_price' => null]);
+        $estimate = $this->project->estimates()->sole();
+        EstimateLine::insert(array_map(fn (int $n) => [...$first->getAttributes(), 'id' => $first->id + $n, 'position' => $n + 1, 'seq' => (string) ($n + 1)], range(1, 219)));
+        $url = route('estimates.prices', $estimate->id);
+        $this->switchTo('estimator')->get($url)->assertSee('value="next"', false)->assertDontSee('sehife=2');
+        $typed = array_fill_keys(range($first->id, $first->id + 99), ['purchase' => '3', 'labor' => '1']);
+        $this->prices($estimate, $typed, more: ['action' => 'next'])->assertRedirect(route('estimates.prices', [$estimate->id, 'sehife' => 2]));
+        $this->assertSame(100, $estimate->lines()->where('purchase_price', '3')->count());
+        // Without a price there are 120 left. The next hundred is typed, and the last twenty come on the same page.
+        $typed = array_fill_keys(range($first->id + 100, $first->id + 199), ['purchase' => '4', 'labor' => '1']);
+        $this->prices($estimate, $typed, '?natamam=1', ['action' => 'next'])->assertRedirect(route('estimates.prices', [$estimate->id, 'natamam' => 1]));
+        $this->assertSame([$first->id + 200, 20], [$this->boxes($estimate, '?natamam=1')[0], count($this->boxes($estimate, '?natamam=1'))]);
+        // The search box belongs to the same form.
+        $this->prices($estimate, [$first->id + 200 => ['purchase' => '5']], '?natamam=1', ['yeni_q' => 'B01-001', 'yeni_natamam' => ''])->assertRedirect(route('estimates.prices', [$estimate->id, 'q' => 'B01-001']));
+        $this->assertSame('5.0000', $estimate->lines()->find($first->id + 200)->purchase_price);
     }
 
     public function test_a_wrong_price_is_named_at_its_box_and_nothing_is_saved(): void
@@ -252,8 +379,9 @@ class EstimateLinesTest extends TestCase
         $this->assertSame([['T-1'], 0], [$tender->estimates()->pluck('number')->all(), EstimateLine::where('estimate_id', $wrong->id)->count()]);
         Storage::assertMissing('estimates/wrong.xlsx');
 
-        // What has been offered to a customer stays.
+        // Once the customer has answered, it stays.
         $this->offer($tender);
+        $this->accept($tender);
         $left = $tender->estimates()->sole();
         $this->switchTo('estimator')->get(route('estimates.show', $left->id))->assertDontSee('Smetanı sil');
         $this->delete(route('estimates.drop', $left->id))->assertSessionHasErrors('project');

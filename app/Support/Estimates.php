@@ -18,14 +18,46 @@ class Estimates
 {
     private const LINE = ['site_id', 'position', 'seq', 'section', 'name', 'spec', 'kind', 'unit', 'quantity', 'sale_price', 'purchase_price', 'labor_price'];
 
-    /** An estimate without a file: a private customer often has none. */
+    /** An estimate without a file: a private customer often has none. Pressing the button twice makes one. */
     public function blank(Project $project, User $user, array $info): Estimate
     {
         return Tenders::change($project, function () use ($project, $user, $info) {
+            if ($known = $project->estimates()->firstWhere('form_key', $info['form_key'])) {
+                return $known;
+            }
+            $this->mustBeFree($project, $info['number']);
             $estimate = Estimate::create([...$info, 'project_id' => $project->id, 'user_id' => $user->id, 'file' => '']);
             journal("Smeta yaradıldı: {$estimate->number}", $project);
 
             return $estimate;
+        });
+    }
+
+    /** Somebody may have taken the number while the form was on its way. */
+    private function mustBeFree(Project $project, string $number, ?Estimate $except = null): void
+    {
+        if ($project->estimates()->where('number', $number)->whereKeyNot($except?->id)->exists()) {
+            throw ValidationException::withMessages(['number' => Estimate::TAKEN]);
+        }
+    }
+
+    /**
+     * The number, the day and the VAT of an estimate typed in by hand.
+     *
+     * @param  callable  $unchanged  refuses if someone else has saved them in the meantime
+     */
+    public function describe(Estimate $estimate, array $info, callable $unchanged): void
+    {
+        Tenders::change($estimate->project, function () use ($estimate, $info, $unchanged) {
+            $estimate->refresh();
+            $unchanged();
+            $this->mustBeFree($estimate->project, $info['number'], $estimate);
+            $before = collect([$estimate->number, $estimate->dated_on?->format('d.m.Y'), $estimate->vat])->filter()->implode(', ');
+            $estimate->fill($info);
+            if ($estimate->isDirty()) {
+                $estimate->save();
+                journal("Smeta {$estimate->number}: nömrə, tarix və ya ƏDV düzəldildi. Əvvəl: {$before}", $estimate->project);
+            }
         });
     }
 
@@ -79,18 +111,10 @@ class Estimates
         });
     }
 
-    /** Only in a tender that is still in work, and only while no approved offer stands on it. */
-    public function canBeDropped(Estimate $estimate): bool
-    {
-        return $estimate->project->isUndecided() && DB::table('offer_lines')->where('estimate_id', $estimate->id)->doesntExist();
-    }
-
+    /** Only while the tender is in work. The versions of the offer that were approved with it have a copy of their own. */
     public function remove(Estimate $estimate): void
     {
         Tenders::change($estimate->project, function () use ($estimate) {
-            if (! $this->canBeDropped($estimate)) {
-                throw ValidationException::withMessages(['project' => 'Bu smeta təsdiqlənmiş qiymət təklifinə daxildir. Onu silmək olmaz.']);
-            }
             $estimate->lines()->reorder()->delete();
             $estimate->delete();
             if (! $estimate->isHandmade()) {

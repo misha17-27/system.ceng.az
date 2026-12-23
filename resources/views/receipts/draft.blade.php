@@ -18,7 +18,7 @@
 <td class="code">{{ $item->code() }}</td><td class="what">@include('partials.item')</td>
 @if ($receipt->order)<td class="n" data-l="Sifarişdə qalıb">@if ($line->orderLine){{ qty(Brick\Math\BigDecimal::max(Brick\Math\BigDecimal::of($line->orderLine->quantity)->minus($received[$line->order_line_id] ?? 0), 0)) }} {{ $item->unit }}@else sifarişdə yoxdur @endif</td>@endif
 <td class="n edit">@include('partials.cell', ['key' => "lines.{$line->id}.quantity", 'label' => "Gəlib, {$item->unit}", 'value' => Brick\Math\BigDecimal::of($line->quantity)->isZero() ? '' : str_replace("\u{00A0}", '', qty($line->quantity))])</td>
-@if ($priced)@if ($line->order_line_id)<td class="n" data-l="Qiymət, AZN">@if ($line->price === null)<span class="unknown">məlum deyil</span>@else{{ azn($line->price) }}@endif</td>@else<td class="n edit">@include('partials.cell', ['key' => "lines.{$line->id}.price", 'label' => "1 {$item->unit} üçün qiymət, AZN", 'value' => str_replace("\u{00A0}", '', qty($line->price))])</td>@endif @endif
+@if ($priced)@if ($line->order_line_id)<td class="n" data-l="Qiymət, AZN">@if ($line->price === null)<span class="unknown">məlum deyil</span>@else{{ price($line->price) }}@endif</td>@else<td class="n edit">@include('partials.cell', ['key' => "lines.{$line->id}.price", 'label' => "1 {$item->unit} üçün qiymət, AZN", 'value' => str_replace("\u{00A0}", '', qty($line->price))])</td>@endif @endif
 <td>@unless ($line->order_line_id)<button class="btn quiet" name="action" value="remove-{{ $line->id }}">Sil</button>@endunless</td>
 </tr>@endforeach</tbody></table>
 @error('over')<label class="check"><input type="checkbox" name="confirm_over" value="1"> <span>Bəli, miqdar düzdür, sifarişdən çox gəlib</span></label>@enderror

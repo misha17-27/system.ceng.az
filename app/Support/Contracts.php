@@ -7,6 +7,7 @@ use App\Models\Contract;
 use App\Models\Offer;
 use App\Models\Project;
 use App\Models\User;
+use App\Rules\Amount;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -62,6 +63,9 @@ class Contracts
             $contract->forceFill(['project_id' => $project->id, 'offer_id' => $project->tender?->offer_id, 'user_id' => $user->id, 'form_key' => $data['form_key'], 'estimate_amount' => self::expected($project)?->__toString()]);
             $this->mustExplain($contract);
             $total = Totals::of($project);
+            if ($total->sale->isGreaterThanOrEqualTo(Amount::LIMIT) || $total->cost->isGreaterThanOrEqualTo(Amount::LIMIT)) {
+                throw ValidationException::withMessages(['project' => 'Smetaların cəmi çox böyük alınır. Miqdarları və qiymətləri yoxlayın.']);
+            }
             $contract->forceFill(['budget' => (string) $total->cost, 'unpriced' => $total->incomplete])->save();
             Attachment::keep($file, $contract, $user);
             $project->update([
@@ -120,19 +124,21 @@ class Contracts
      * A mistake in what was written down. The earlier words stay in the journal.
      *
      * @param  callable  $unchanged  refuses if someone else has saved it in the meantime
+     * @return bool whether the days of the project have changed with it
      */
-    public function correct(Contract $contract, array $data, string $reason, callable $unchanged): void
+    public function correct(Contract $contract, array $data, string $reason, callable $unchanged): bool
     {
-        $contract->project->exclusively(function () use ($contract, $data, $reason, $unchanged) {
+        return $contract->project->exclusively(function () use ($contract, $data, $reason, $unchanged) {
             $contract->refresh();
             $unchanged();
             $contract->fill($data);
             $this->mustExplain($contract);
             if (! $contract->isDirty()) {
-                return;
+                return false;
             }
             $changed = array_intersect_key(self::NAMES, $contract->getDirty());
             $before = collect($changed)->map(fn (string $name, string $field) => "{$name} ".self::said($field, $contract->getOriginal($field)))->implode(', ');
+            $moved = $this->moveDays($contract);
             $contract->save();
             journal("{$contract->title()} düzəldildi. Səbəb: {$reason}. Əvvəl: {$before}", $contract->project);
             if (isset($changed['manager_id'])) {
@@ -140,7 +146,27 @@ class Contracts
                 Notices::settle("contract:{$contract->project_id}");
                 $this->appoint($contract);
             }
+
+            return $moved;
         });
+    }
+
+    /** The project has got its days from the contract, so they are corrected together. A day that somebody has planned otherwise stays. */
+    private function moveDays(Contract $contract): bool
+    {
+        $project = $contract->project;
+        foreach (['starts_on', 'ends_on'] as $day) {
+            if ($contract->isDirty($day) && $project->$day?->isSameDay($contract->getOriginal($day))) {
+                $project->$day = $contract->$day;
+            }
+        }
+        if (! $project->isDirty() || ($project->starts_on && $project->ends_on?->isBefore($project->starts_on))) {
+            $project->refresh();
+
+            return false;
+        }
+
+        return $project->save();
     }
 
     public function attach(Contract $contract, UploadedFile $file, User $user): bool

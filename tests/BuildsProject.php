@@ -396,7 +396,7 @@ trait BuildsProject
     {
         $page = $this->get(route('offers.show', $offer->id).$query)->assertOk()->getContent();
         preg_match_all('/name="rows\[(\d+)\]" value="([^"]*)"/', $page, $rows);
-        preg_match_all('/<input type="hidden" name="(version|sehife|q|bina|qiymetsiz)" value="([^"]*)">/', $page, $hidden);
+        preg_match_all('/<input type="hidden" name="(version|sehife|q|bina|natamam)" value="([^"]*)">/', $page, $hidden);
 
         return [...array_combine($hidden[1], $hidden[2]), 'action' => 'keep', 'rows' => array_replace(array_combine($rows[1], $rows[2]), $typed)];
     }

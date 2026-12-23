@@ -22,7 +22,10 @@ class Offers
     private const COPIED = ['estimate_id', 'site_id', 'position', 'seq', 'section', 'name', 'spec', 'kind', 'unit', 'quantity', 'purchase_price', 'labor_price'];
 
     /** What a line says to the customer. If any of it has changed, the version does not fit the estimate any more. */
-    private const PROMISED = ['site_id', 'seq', 'section', 'name', 'spec', 'unit', 'quantity'];
+    private const PROMISED = ['estimate_vat', 'site_id', 'seq', 'section', 'name', 'spec', 'unit', 'quantity'];
+
+    /** For whom and for what the offer is. */
+    private const HEADING = ['customer_name', 'object_name', 'object_address', 'tender_number'];
 
     /**
      * The lines of a version with their prices, all under the same names; id is the line of the estimate.
@@ -32,21 +35,29 @@ class Offers
     {
         if ($offer->isApproved()) {
             return DB::table('offer_lines')->where('offer_id', $offer->id)->orderBy('estimate_id')->orderBy('position')
-                ->select(['estimate_line_id as id', ...self::COPIED, 'sale_price']);
+                ->select(['estimate_line_id as id', 'estimate_number', 'estimate_vat', ...self::COPIED, 'sale_price']);
         }
 
         // Without a price of its own in this version, a line has the one that came with the estimate.
         return DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->where('estimates.project_id', $offer->project_id)
             ->leftJoin('offer_prices', fn ($join) => $join->on('offer_prices.estimate_line_id', '=', 'estimate_lines.id')->where('offer_prices.offer_id', $offer->id))
             ->orderBy('estimate_lines.estimate_id')->orderBy('estimate_lines.position')
-            ->select(['estimate_lines.id', ...array_map(fn (string $column) => "estimate_lines.{$column}", self::COPIED)])
+            ->select(['estimate_lines.id', 'estimates.number as estimate_number', 'estimates.vat as estimate_vat', ...array_map(fn (string $column) => "estimate_lines.{$column}", self::COPIED)])
             ->selectRaw('case when offer_prices.offer_id is null then estimate_lines.sale_price else offer_prices.price end as sale_price');
     }
 
-    /** A mark of what the person saw: the lines, their volumes and all their prices. */
-    public static function mark(Collection $rows): string
+    /** @return array<string, ?string> from the tender's card until the version is approved, after that its own copy */
+    public static function heading(Offer $offer): array
     {
-        return md5(json_encode($rows->map(fn (object $row) => [$row->id, $row->name, $row->unit, $row->quantity, $row->sale_price, $row->purchase_price, $row->labor_price])));
+        $project = $offer->project;
+
+        return $offer->isApproved() ? $offer->only(self::HEADING) : array_combine(self::HEADING, [$project->customer->name, $project->name, $project->address, $project->tender->number]);
+    }
+
+    /** A mark of what the person saw: everything that the lines say, with all their prices. */
+    public static function mark(Collection $rows, array $heading = []): string
+    {
+        return seen([$heading, $rows->values()]);
     }
 
     /** One version is in work at a time: the button opens it if there is one already. */
@@ -54,7 +65,8 @@ class Offers
     {
         return Tenders::change($project, function () use ($project, $user, $key) {
             $last = $project->offers()->first();
-            if ($last && (! $last->isApproved() || $last->form_key === $key)) {
+            // A press that comes late may have started a version that is not even the last one any more.
+            if ($last && (! $last->isApproved() || $project->offers()->where('form_key', $key)->exists())) {
                 return $last;
             }
             $offer = new Offer(['project_id' => $project->id, 'version' => ($last?->version ?? 0) + 1, 'user_id' => $user->id, 'form_key' => $key]);
@@ -87,13 +99,17 @@ class Offers
     /**
      * @param  array<int, ?string>  $prices  by line of the estimate
      * @param  callable(Collection): void  $unchanged  refuses if someone else has changed these prices in the meantime
+     * @return int how many of them are new
      */
-    public function setPrices(Offer $offer, array $prices, callable $unchanged): void
+    public function setPrices(Offer $offer, array $prices, callable $unchanged): int
     {
-        $this->change($offer, function () use ($offer, $prices, $unchanged) {
-            $rows = self::rows($offer)->whereIn('estimate_lines.id', array_keys($prices))->get();
+        return $this->change($offer, function () use ($offer, $prices, $unchanged) {
+            $rows = self::rows($offer)->whereIn('estimate_lines.id', array_keys($prices))->get()->keyBy('id');
             $unchanged($rows);
-            $this->put($offer, array_intersect_key($prices, $rows->keyBy('id')->all()));
+            $this->put($offer, $prices = array_intersect_key($prices, $rows->all()));
+            $said = fn (mixed $price) => $price === null ? null : (string) decimal($price);
+
+            return count(array_filter($prices, fn (?string $price, int $line) => $said($price) !== $said($rows[$line]->sale_price), ARRAY_FILTER_USE_BOTH));
         });
     }
 
@@ -141,19 +157,31 @@ class Offers
             if (! $offer->refresh()->isOpen()) {
                 return;
             }
-            $this->mustBePriced(Totals::ofRows(self::rows($offer)->cursor()));
+            $this->mustBeComplete(Totals::ofRows(self::rows($offer)->cursor()));
             $offer->forceFill(['status' => 'sent', 'sent_at' => now()])->save();
             journal("{$offer->title()} təsdiqə göndərildi", $offer->project);
             Notices::settle("offer:{$offer->id}");
-            $directors = User::where('is_active', true)->whereHas('roles', fn ($query) => $query->where('role', Role::Director->value))->get();
-            Notices::tell('offer', "offer:{$offer->id}", $offer->project, $directors, "{$offer->project->title()}. {$offer->title()}, {$offer->user->full_name}");
+            self::callDirectors($offer);
         });
     }
 
-    private function mustBePriced(Totals $total): void
+    /** Somebody has to look at it and to approve it. */
+    public static function callDirectors(Offer $offer): void
     {
-        if ($total->unpriced || ! $total->count) {
-            throw ValidationException::withMessages(['project' => $total->count ? "{$total->unpriced} mövqenin satış qiyməti yoxdur. Onları yazın, sonra təklifi göndərin." : 'Smetada mövqe yoxdur.']);
+        $directors = User::where('is_active', true)->whereHas('roles', fn ($query) => $query->where('role', Role::Director->value))->get();
+        Notices::tell('offer', "offer:{$offer->id}", $offer->project, $directors, "{$offer->project->title()}. {$offer->title()}, {$offer->user->full_name}");
+    }
+
+    private function mustBeComplete(Totals $total): void
+    {
+        $problem = match (true) {
+            ! $total->count => 'Smetada mövqe yoxdur.',
+            $total->unpriced > 0 => "{$total->unpriced} mövqenin satış qiyməti yoxdur. Onları yazın, sonra təklifi göndərin.",
+            $total->sale->isGreaterThanOrEqualTo(Amount::LIMIT) => 'Təklifin məbləği çox böyük alınır. Miqdarları və qiymətləri yoxlayın.',
+            default => null,
+        };
+        if ($problem) {
+            throw ValidationException::withMessages(['project' => $problem]);
         }
     }
 
@@ -170,10 +198,10 @@ class Offers
             $rows = self::rows($offer)->get();
             $unchanged($rows);
             $total = Totals::ofRows($rows);
-            $this->mustBePriced($total);
-            DB::table('offer_lines')->insertUsing(['estimate_line_id', ...self::COPIED, 'sale_price', 'offer_id'], self::rows($offer)->reorder()->selectRaw("{$offer->id} as offer_id"));
+            $this->mustBeComplete($total);
+            DB::table('offer_lines')->insertUsing(['estimate_line_id', 'estimate_number', 'estimate_vat', ...self::COPIED, 'sale_price', 'offer_id'], self::rows($offer)->reorder()->selectRaw("{$offer->id} as offer_id"));
             DB::table('offer_prices')->where('offer_id', $offer->id)->delete();
-            $offer->forceFill(['status' => 'approved', 'amount' => (string) $total->sale, 'approved_by' => $user->id, 'approved_at' => now(), 'return_reason' => null])->save();
+            $offer->forceFill([...self::heading($offer), 'status' => 'approved', 'amount' => (string) $total->sale, 'approved_by' => $user->id, 'approved_at' => now(), 'return_reason' => null])->save();
             journal("{$offer->title()} təsdiqləndi", $offer->project);
             Notices::settle("offer:{$offer->id}");
             Notices::tell('offer_ok', "offer:{$offer->id}", $offer->project, [$offer->user], "{$offer->project->title()}. {$offer->title()}");
@@ -237,7 +265,7 @@ class Offers
     {
         $said = fn (object $row) => implode('|', array_map(fn (string $column) => $column === 'quantity' ? (string) decimal($row->$column) : $row->$column, self::PROMISED));
         $now = DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->where('project_id', $offer->project_id)
-            ->get(['estimate_lines.id', ...self::PROMISED])->mapWithKeys(fn (object $row) => [$row->id => $said($row)])->all();
+            ->get(['estimate_lines.id', 'estimates.vat as estimate_vat', ...array_slice(self::PROMISED, 1)])->mapWithKeys(fn (object $row) => [$row->id => $said($row)])->all();
         $offered = self::rows($offer)->get();
 
         return $offered->count() === count($now) && $offered->every(fn (object $row) => ($now[(int) $row->id] ?? null) === $said($row));

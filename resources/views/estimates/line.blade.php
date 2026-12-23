@@ -14,7 +14,8 @@
 <h2 style="margin-top:32px">1 vahidin qiyməti, AZN</h2><p class="hint">Qiymət məlum deyilsə, xananı boş saxlayın. Sıfır yazsanız, pulsuz sayılacaq.</p>
 @include('partials.input', ['name' => 'purchase_price', 'label' => 'Alış', 'value' => box($line->purchase_price), 'optional' => true, 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
 @include('partials.input', ['name' => 'labor_price', 'label' => 'İşçilik', 'value' => box($line->labor_price), 'optional' => true, 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
-@include('partials.input', ['name' => 'sale_price', 'label' => 'Satış', 'value' => box($line->sale_price), 'optional' => true, 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off'], 'hint' => 'Sonra qiymət təklifində də yazmaq və ya hesablamaq olar.'])
+@if ($offer)<p>{{ $offer->isApproved() ? 'Satış qiymətini təklifin növbəti versiyasında yazacaqsınız. Son versiya:' : 'Satış qiyməti təklifdə yazılır:' }} <a href="{{ route('offers.show', $offer->id) }}">{{ $offer->title() }}</a></p>
+@else @include('partials.input', ['name' => 'sale_price', 'label' => 'Satış', 'value' => box($line->sale_price), 'optional' => true, 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off'], 'hint' => 'Sonra qiymət təklifində də yazmaq və ya hesablamaq olar.'])@endif
 <div class="actions"><button class="btn">{{ $new ? 'Əlavə et' : 'Yadda saxla' }}</button><a class="btn quiet" href="{{ route('estimates.show', $estimate->id) }}">Geri</a></div></form>
 @unless ($new)<hr>@include('partials.danger', ['bag' => 'sil', 'action' => route('estimates.line.edit', [$estimate->id, $line->id]), 'text' => 'Sətri sil', 'question' => 'Bu mövqe smetadan silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])@endunless</div>
 @endsection

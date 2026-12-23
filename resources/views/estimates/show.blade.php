@@ -6,7 +6,7 @@
 @php($work = $types && ! $version)
 <p class="crumb"><a href="{{ $version ? route('estimates.show', $estimate->id) : $project->url() }}">{{ $version ? "Smeta {$estimate->number}" : $project->title() }}</a></p>
 <div class="head"><div><h1>Smeta {{ $estimate->number }}</h1><p class="hint">{{ collect([$estimate->dated_on?->format('d.m.Y'), $estimate->vat])->filter()->implode(', ') }}. {{ $estimate->isHandmade() ? 'Yazdı' : 'Yüklədi' }}: {{ $estimate->user->full_name }}</p></div>
-@unless ($version)<div class="actions">@if ($work)<a class="btn" href="{{ route('estimates.line', $estimate->id) }}">Mövqe əlavə et</a>@endif @can('import-estimates')<a class="btn quiet" href="{{ route('estimates.prices', $estimate->id) }}">Alış və işçilik</a>@endcan @if ($costs && ! $estimate->isHandmade())<a class="btn quiet" href="{{ route('estimates.file', $estimate->id) }}">Excel faylı</a>@endif</div>@endunless</div>
+@unless ($version)<div class="actions">@if ($work)<a class="btn" href="{{ route('estimates.line', $estimate->id) }}">Mövqe əlavə et</a>@endif @can('import-estimates')<a class="btn quiet" href="{{ route('estimates.prices', $estimate->id) }}">Alış və işçilik</a>@endcan @if ($costs && ! $estimate->isHandmade())<a class="btn quiet" href="{{ route('estimates.file', $estimate->id) }}">Excel faylı</a>@endif @if ($work)<a class="btn quiet" href="{{ route('estimates.edit', $estimate->id) }}">Düzəliş et</a>@endif</div>@endunless</div>
 @if ($version)<p class="note warning">Bu, əvvəlki smetadır: {{ $version->name() }}. {{ $version->created_at->format('d.m.Y') }} tarixində onu yeni versiya əvəz edib.</p>
 @elseif ($estimate->versions->isNotEmpty())<p class="hint">{{ $estimate->versionName() }}. Əvvəlkilər: @foreach ($estimate->versions as $old)<a href="{{ route('estimates.version', [$estimate->id, $old->version]) }}">{{ $old->name() }}</a>{{ $loop->last ? '' : ', ' }}@endforeach</p>@endif
 @if ($work && $total->count === 0 && $query === '' && $chosen === '')<p class="empty">Hələ mövqe yoxdur. “Mövqe əlavə et” düyməsini basın və ilk işi və ya materialı yazın.</p>
@@ -23,13 +23,13 @@
 <td class="code">{{ $line->code() }}</td>
 <td class="what"><strong>{{ $line->name }}</strong><span class="hint">{{ collect([$line->section, $line->spec])->filter()->implode(', ') }}</span></td>
 <td class="n" data-l="Miqdar">{{ qty($line->quantity) }} {{ $line->unit }}</td>
-@if ($sale)<td class="n" data-l="Satış">@if ($line->sale_price === null)<span class="unknown">yazılmayıb</span>@else{{ azn($line->sale_price) }}@endif</td>@endif
-@if ($costs)<td class="n" data-l="Alış">@if ($line->purchase_price === null)<span class="unknown">{{ $line->kind === 'work' ? '–' : 'məlum deyil' }}</span>@else{{ azn($line->purchase_price) }}@endif</td>
-<td class="n" data-l="İşçilik">@if ($line->labor_price === null)<span class="unknown">məlum deyil</span>@else{{ azn($line->labor_price) }}@endif</td>@endif
+@if ($sale)<td class="n" data-l="Satış">@if ($line->sale_price === null)<span class="unknown">yazılmayıb</span>@else{{ price($line->sale_price) }}@endif</td>@endif
+@if ($costs)<td class="n" data-l="Alış">@if ($line->purchase_price === null)<span class="unknown">{{ $line->kind === 'work' ? '–' : 'məlum deyil' }}</span>@else{{ price($line->purchase_price) }}@endif</td>
+<td class="n" data-l="İşçilik">@if ($line->labor_price === null)<span class="unknown">məlum deyil</span>@else{{ price($line->labor_price) }}@endif</td>@endif
 @if ($sale)@php($sum = $line->saleTotal())<td class="n" data-l="Məbləğ">@if ($sum === null)<span class="unknown">qiymət yoxdur</span>@else{{ azn($sum) }}@endif</td>@endif
 @if ($costs)@php($profit = $line->profit())<td class="n {{ $profit?->isNegative() ? 'loss' : '' }}" data-l="Mənfəət">@if ($profit === null)<span class="unknown">natamam</span>@else{{ azn($profit) }}@endif</td>@endif
 @if ($work)<td><a class="btn quiet" href="{{ route('estimates.line.edit', [$estimate->id, $line->id]) }}" aria-label="{{ $line->code() }}: dəyiş">Dəyiş</a></td>@endif
 </tr>@endforeach</tbody></table>
 @include('partials.pages', ['list' => $lines, 'back' => 'Əvvəlki səhifə', 'next' => 'Növbəti səhifə'])@endif @endif
-@if ($drops)<hr>@include('partials.danger', ['bag' => 'sil', 'action' => route('estimates.drop', $estimate->id), 'text' => 'Smetanı sil', 'question' => 'Smeta bütün mövqeləri ilə birlikdə silinəcək. Bunu geri qaytarmaq olmaz.', 'yes' => 'Bəli, sil', 'deletes' => true])@endif
+@if ($drops)<hr>@include('partials.danger', ['bag' => 'sil', 'action' => route('estimates.drop', $estimate->id), 'text' => 'Smetanı sil', 'question' => 'Smeta bütün mövqeləri ilə birlikdə silinəcək. Bunu geri qaytarmaq olmaz.'.($offered ? ' Təsdiqlənmiş təkliflər dəyişmir.' : ''), 'yes' => 'Bəli, sil', 'deletes' => true])@endif
 @endsection

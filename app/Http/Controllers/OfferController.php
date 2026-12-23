@@ -2,14 +2,13 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\PricesLines;
 use App\Models\EstimateLine;
 use App\Models\Offer;
-use App\Models\Site;
 use App\Rules\Amount;
 use App\Support\Notices;
 use App\Support\Offers;
 use App\Support\OfferSheet;
-use App\Support\Text;
 use App\Support\Totals;
 use Closure;
 use Illuminate\Http\Request;
@@ -20,8 +19,7 @@ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 class OfferController extends Controller
 {
-    /** Each line has a box to type in, and a phone cannot open thousands of them at once. */
-    private const LINES = 100;
+    use PricesLines;
 
     /** How a price is counted from the cost of a unit. */
     public const WAYS = ['sum' => 'Vahid maya dəyəri + məbləğ, AZN', 'percent' => 'Vahid maya dəyəri + faiz, %'];
@@ -49,58 +47,51 @@ class OfferController extends Controller
         $offer = $this->find($request, $id);
         $rows = Offers::rows($offer)->get();
         $sites = $offer->project->sites->whereIn('id', $rows->pluck('site_id')->unique())->keyBy('id');
-        $found = $rows->filter($this->chosen($request, $offer->project->sites))->values();
+        $filter = $this->filter($request);
+        $found = $rows->filter($this->offered($offer, $filter))->values();
         $page = $this->paged($found, size: self::LINES);
         $shown = Offers::mark($page->getCollection());
         $page->setCollection(EstimateLine::hydrate($page->items())->each(fn (EstimateLine $line) => $line->setRelation('site', $sites[$line->site_id]))->toBase());
         $total = Totals::ofRows($rows);
+        $heading = Offers::heading($offer);
         $versions = $offer->project->offers()->get();
         $previous = $versions->firstWhere('version', '<', $offer->version);
         $open = $offer->project->tender->outcome === null;
 
         return view('offers.show', [
-            'offer' => $offer, 'project' => $offer->project, 'total' => $total, 'sites' => $sites, 'filter' => $this->filter($request), 'found' => $found->count(), 'lines' => $page,
+            'offer' => $offer, 'project' => $offer->project, 'total' => $total, 'sites' => $sites, 'filter' => $filter, 'found' => $found->count(), 'lines' => $page,
             'previous' => $previous, 'change' => $previous ? $total->sale->minus($previous->amount) : null,
-            'open' => $open, 'edits' => $open && $offer->isOpen() && $user->editsOffers(), 'shown' => $shown, 'whole' => Offers::mark($rows),
+            'heading' => $heading, 'estimates' => $rows->unique('estimate_id')->map(fn (object $row) => "Smeta {$row->estimate_number}, {$row->estimate_vat}"),
+            'open' => $open, 'edits' => $open && $offer->isOpen() && $user->editsOffers(), 'shown' => $shown, 'whole' => Offers::mark($rows, $heading),
             'outdated' => $open && $offer->isApproved() && $offer->is($versions->first()) && ! Offers::matches($offer),
         ]);
     }
 
-    /** What the list shows, from the address line or from the form under it. */
-    private function filter(Request $request): array
+    private function offered(Offer $offer, array $filter): Closure
     {
-        $text = fn (string $key) => is_string($request->input($key)) ? trim(mb_substr($request->input($key), 0, 100)) : '';
-
-        return array_filter(['q' => $text('q'), 'bina' => $text('bina'), 'qiymetsiz' => $text('qiymetsiz')], fn (string $value) => $value !== '');
-    }
-
-    /** @param Collection<int, Site> $sites */
-    private function chosen(Request $request, Collection $sites): Closure
-    {
-        [$filter, $codes] = [$this->filter($request), $sites->pluck('code', 'id')];
-        $words = array_filter(explode(' ', Text::fold($filter['q'] ?? '')));
-
-        return fn (object $row) => (! isset($filter['bina']) || $codes[$row->site_id] === $filter['bina'])
-            && (! isset($filter['qiymetsiz']) || $row->sale_price === null)
-            && ($words === [] || collect($words)->every(fn (string $word) => str_contains(Text::fold(EstimateLine::codeOf($codes[$row->site_id], $row->seq)." {$row->name} {$row->spec} {$row->section}"), $word)));
+        return $this->chosen($filter, $offer->project->sites, fn (object $row) => $row->sale_price === null);
     }
 
     /** One form, several buttons: whatever is pressed, the typed prices are kept. */
     public function save(Request $request, int $id)
     {
         $offer = $this->find($request, $id);
-        $this->offers->setPrices($offer, $this->typed($request), fn (Collection $rows) => $this->mustBeSeen($request, $rows));
-        $back = redirect()->route('offers.show', [$id, ...$this->filter($request), ...array_filter(['sehife' => $request->integer('sehife')], fn (int $page) => $page > 1)]);
-        if ($request->input('action') === 'count') {
-            return $back->with($this->count($request, $offer));
-        }
+        $changed = $this->offers->setPrices($offer, $typed = $this->typed($request), fn (Collection $rows) => $this->mustBeSeen($request, $rows));
         if ($request->input('action') === 'send') {
             $this->offers->send($offer);
 
             return redirect()->route('offers.show', $id)->with('success', $request->user()->isDirector() ? 'Təklif hazırdır. Rəqəmləri yoxlayın və təsdiqləyin.' : 'Təklif rəhbərə göndərildi.');
         }
 
-        return $back->with('success', 'Qiymətlər saxlanıldı.');
+        $said = match (true) {
+            $request->input('action') === 'count' => $this->count($request, $offer),
+            $changed > 0 || ! $this->onTheWay($request) => ['success' => 'Qiymətlər saxlanıldı.'],
+            default => [],
+        };
+        $rows = Offers::rows($offer)->get();
+        $found = $rows->filter($this->offered($offer, $this->nextFilter($request)));
+
+        return redirect()->route('offers.show', [$id, ...$this->onward($request, $rows->pluck('id'), $found->pluck('id'), array_keys($typed))])->with($said);
     }
 
     /** @return array<int, ?string> an empty box means that there is no price yet, and zero means zero */
@@ -129,7 +120,7 @@ class OfferController extends Controller
     private function count(Request $request, Offer $offer): array
     {
         $data = $request->validate(['way' => ['required', Rule::in(array_keys(self::WAYS))], 'more' => ['required', new Amount(allowZero: true)]]);
-        [$counted, $unknown] = $this->offers->countPrices($offer, $this->chosen($request, $offer->project->sites), $data['way'], Amount::parse($data['more']));
+        [$counted, $unknown] = $this->offers->countPrices($offer, $this->offered($offer, $this->filter($request)), $data['way'], Amount::parse($data['more']));
 
         return array_filter([
             'success' => $counted ? "{$counted} mövqenin qiyməti hesablandı." : null,
@@ -140,8 +131,8 @@ class OfferController extends Controller
     public function approve(Request $request, int $id)
     {
         $offer = $this->find($request, $id);
-        $this->offers->approve($offer, $request->user(), function (Collection $rows) use ($request) {
-            if ($request->input('version') !== Offers::mark($rows)) {
+        $this->offers->approve($offer, $request->user(), function (Collection $rows) use ($request, $offer) {
+            if ($request->input('version') !== Offers::mark($rows, Offers::heading($offer))) {
                 throw ValidationException::withMessages(['project' => 'Siz baxarkən smeta və ya qiymətlər dəyişib. Yeni rəqəmləri yoxlayın və yenidən təsdiqləyin.']);
             }
         });

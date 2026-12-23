@@ -235,6 +235,14 @@ class EstimateImporter
     {
         $project = $draft->project;
         $save = function () use ($project, $draft, $info, $user) {
+            $file = "estimates/{$project->id}/".basename($draft->file);
+            // Two presses at once: the first one has just saved it.
+            if ($known = $project->estimates()->firstWhere('file', $file)) {
+                return $known;
+            }
+            if ($project->estimates()->where('number', $info['number'])->exists()) {
+                throw ValidationException::withMessages(['number' => Estimate::TAKEN]);
+            }
             // While the file was being looked at, the tender may have become a project.
             if (! $project->refresh()->isTender() && in_array(null, array_column($draft->data['rows'], 'sale_price'), true)) {
                 throw ValidationException::withMessages(['project' => 'Müqavilədən sonra hər mövqenin satış qiyməti olmalıdır. Faylı yenidən yükləyin.']);
@@ -243,7 +251,6 @@ class EstimateImporter
                 $project->sites()->firstOrCreate(['code' => (string) $code], ['name' => $name]);
             }
             $sites = $project->sites()->pluck('id', 'code');
-            $file = "estimates/{$project->id}/".basename($draft->file);
             Storage::copy($draft->file, $file);
             $estimate = Estimate::create([...$info, 'project_id' => $project->id, 'user_id' => $user->id, 'file' => $file]);
             $rows = [];

@@ -16,7 +16,7 @@
 <td class="n" data-l="Sifariş">{{ qty($line->quantity) }} {{ $item->unit }}</td>
 <td class="n" data-l="Gəlib">{{ qty($came) }} {{ $item->unit }}</td>
 <td class="n" data-l="Açıq qalıb">{{ $order->status === 'cancelled' ? '0' : qty(Brick\Math\BigDecimal::max(Brick\Math\BigDecimal::of($line->quantity)->minus($came), 0)) }} {{ $item->unit }}</td>
-@if ($priced)<td class="n" data-l="Qiymət">@if ($line->price === null)<span class="unknown">məlum deyil</span>@else{{ azn($line->price) }}@endif</td><td class="n" data-l="Məbləğ">@if ($line->price === null)<span class="unknown">məlum deyil</span>@else{{ azn($line->total()) }}@endif</td>@endif
+@if ($priced)<td class="n" data-l="Qiymət">@if ($line->price === null)<span class="unknown">məlum deyil</span>@else{{ price($line->price) }}@endif</td><td class="n" data-l="Məbləğ">@if ($line->price === null)<span class="unknown">məlum deyil</span>@else{{ azn($line->total()) }}@endif</td>@endif
 </tr>@endforeach</tbody></table>
 @if ($open && $order->isOpen())<div class="actions" style="margin-top:20px">
 @can('keep-stock')<a class="btn" href="{{ route('receipts.create', [$order->project_id, 'sifaris' => $order->id]) }}">Material gəlib, qəbul et</a>@endcan

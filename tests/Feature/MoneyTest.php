@@ -510,8 +510,9 @@ class MoneyTest extends TestCase
         foreach (['İnvoys № ', 'Ödəniş № ', 'Xərc № ', 'Sifarişçidən daxilolma: Bank', 'Qalığın düzəlişi: Bank. Səbəb: Komissiya'] as $said) {
             $this->assertStringContainsString($said, $texts);
         }
+        // Numbers of the documents may be any, so they are left out of the search.
         foreach (['11.11', '11,11', '111', '22', '33', '44', '55'] as $sum) {
-            $this->assertStringNotContainsString($sum, preg_replace('/INV-\w+/', '', $texts));
+            $this->assertStringNotContainsString($sum, preg_replace('/INV-\w+|№ \d+/u', '', $texts));
         }
     }
 }

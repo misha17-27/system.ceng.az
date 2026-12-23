@@ -2,12 +2,15 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\PricesLines;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\PriceChange;
 use App\Rules\Amount;
 use App\Support\Estimates;
-use App\Support\Text;
+use Closure;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
@@ -16,22 +19,11 @@ use Illuminate\Validation\ValidationException;
 /** The lines of an estimate after it is here: typed in by hand in a tender, and the purchase and labour prices of any of them. */
 class EstimateLineController extends Controller
 {
+    use PricesLines;
+
     private const PRICES = ['purchase' => 'purchase_price', 'labor' => 'labor_price'];
 
-    /** Every line has two boxes to type in. */
-    private const LINES = 100;
-
     public function __construct(private Estimates $estimates) {}
-
-    /** A file that somebody has sent never changes. Only what was typed here does, and only until the customer has answered. */
-    private function handmade(Request $request, int $id): Estimate
-    {
-        $estimate = $this->estimate($request, $id);
-        abort_unless($estimate->isHandmade(), 404);
-        $this->mustBeUndecided($estimate->project);
-
-        return $estimate;
-    }
 
     public function create(Request $request, int $id)
     {
@@ -52,7 +44,10 @@ class EstimateLineController extends Controller
 
     private function form(Estimate $estimate, EstimateLine $line)
     {
-        return view('estimates.line', ['estimate' => $estimate, 'project' => $estimate->project, 'line' => $line, 'sites' => $estimate->project->sites, 'version' => self::version($line->withoutRelations())]);
+        return view('estimates.line', [
+            'estimate' => $estimate, 'project' => $estimate->project, 'line' => $line, 'sites' => $estimate->project->sites, 'version' => self::version($line->withoutRelations()),
+            'offer' => $estimate->project->offers()->first(),
+        ]);
     }
 
     private function validated(Request $request, Estimate $estimate): array
@@ -71,8 +66,21 @@ class EstimateLineController extends Controller
         foreach (['quantity', 'sale_price', 'purchase_price', 'labor_price'] as $field) {
             $data[$field] = isset($data[$field]) ? (string) Amount::parse($data[$field]) : null;
         }
+        // Once there is an offer, the sale price is written there. In two places it would soon be two prices.
+        if ($estimate->project->offers()->exists()) {
+            unset($data['sale_price']);
+        }
 
         return ['spec' => null, ...$data, 'site_id' => (int) $data['site_id']];
+    }
+
+    /** @param array<string, string> $said */
+    private function saved(Request $request, Estimate $estimate, array $said): RedirectResponse
+    {
+        // The offer was started while the form was open, so the box for the sale price was still there.
+        $lost = $request->filled('sale_price') && $estimate->project->offers()->exists() ? ['warning' => 'Satış qiyməti yazılmadı: təklif artıq hazırlanır. Onu təklifdə yazın.'] : [];
+
+        return redirect()->route('estimates.show', $estimate->id)->with([...$said, ...$lost]);
     }
 
     public function store(Request $request, int $id)
@@ -80,16 +88,23 @@ class EstimateLineController extends Controller
         $estimate = $this->handmade($request, $id);
         $line = $this->estimates->add($estimate, $this->validated($request, $estimate));
 
-        return redirect()->route('estimates.show', $id)->with(...$line->wasRecentlyCreated ? ['success', "{$line->code()} əlavə edildi."] : ['warning', "{$line->code()} artıq əlavə edilib, təkrar yazılmadı."]);
+        return $this->saved($request, $estimate, $line->wasRecentlyCreated ? ['success' => "{$line->code()} əlavə edildi."] : ['warning' => "{$line->code()} artıq əlavə edilib, təkrar yazılmadı."]);
     }
 
     public function update(Request $request, int $id, int $line)
     {
         $estimate = $this->handmade($request, $id);
-        $found = $estimate->lines()->findOrFail($line);
-        $this->estimates->change($found, $this->validated($request, $estimate), $request->user(), fn () => $this->guardVersion($request, $found->withoutRelations()));
+        try {
+            $found = $estimate->lines()->findOrFail($line);
+            $this->estimates->change($found, $this->validated($request, $estimate), $request->user(), fn () => $this->guardVersion($request, $found->withoutRelations()));
+        } catch (ModelNotFoundException) {
+            // A colleague has just deleted it. What was typed is not lost: it stands in the form for a new line.
+            abort_if(EstimateLine::whereKey($line)->exists(), 404);
 
-        return redirect()->route('estimates.show', $id)->with('success', 'Dəyişiklik saxlanıldı.');
+            return redirect()->route('estimates.line', $id)->withInput($request->except(['_method', 'version']))->with('warning', 'Bu sətir siz yazarkən silinib. Yazdıqlarınız aşağıda qalıb: lazımdırsa, onu yeni mövqe kimi əlavə edin.');
+        }
+
+        return $this->saved($request, $estimate, ['success' => 'Dəyişiklik saxlanıldı.']);
     }
 
     public function destroy(Request $request, int $id, int $line)
@@ -108,9 +123,7 @@ class EstimateLineController extends Controller
         $estimate = $this->estimate($request, $id);
         $lines = $estimate->lines()->with('site')->get()->toBase();
         $filter = $this->filter($request);
-        $words = array_filter(explode(' ', Text::fold($filter['q'] ?? '')));
-        $found = $lines->filter(fn (EstimateLine $line) => (! isset($filter['bina']) || $line->site->code === $filter['bina']) && (! isset($filter['natamam']) || $line->unitCost() === null)
-            && ($words === [] || collect($words)->every(fn (string $word) => str_contains(Text::fold("{$line->code()} {$line->name} {$line->spec} {$line->section}"), $word))));
+        $found = $lines->filter($this->estimated($estimate, $filter));
         $page = $this->paged($found->values(), size: self::LINES);
 
         return view('estimates.prices', [
@@ -120,31 +133,35 @@ class EstimateLineController extends Controller
         ]);
     }
 
-    private function filter(Request $request): array
+    private function estimated(Estimate $estimate, array $filter): Closure
     {
-        $text = fn (string $key) => is_string($request->input($key)) ? trim(mb_substr($request->input($key), 0, 100)) : '';
-
-        return array_filter(['q' => $text('q'), 'bina' => $text('bina'), 'natamam' => $text('natamam')], fn (string $value) => $value !== '');
+        return $this->chosen($filter, $estimate->project->sites, fn (EstimateLine $line) => $line->unitCost() === null);
     }
 
     /** @param Collection<int, EstimateLine> $lines */
     private static function mark(Collection $lines): string
     {
-        return md5(json_encode($lines->map(fn (EstimateLine $line) => [$line->id, $line->purchase_price, $line->labor_price])->values()));
+        return seen($lines->map(fn (EstimateLine $line) => [$line->id, $line->purchase_price, $line->labor_price])->values());
     }
 
     public function savePrices(Request $request, int $id)
     {
         $estimate = $this->estimate($request, $id);
         $this->mustBeOpen($estimate->project);
-        $changed = $this->estimates->setCosts($estimate, $this->typed($request, $estimate), $request->user(), function (Collection $lines) use ($request) {
+        $changed = $this->estimates->setCosts($estimate, $typed = $this->typed($request, $estimate), $request->user(), function (Collection $lines) use ($request) {
             if ($request->input('version') !== self::mark($lines)) {
                 throw ValidationException::withMessages(['project' => 'Siz yazarkən başqa əməkdaş bu qiymətləri dəyişib. Yazdıqlarınız aşağıda qalıb: yoxlayın və yenidən saxlayın.']);
             }
         });
-        $back = [$id, ...$this->filter($request), ...array_filter(['sehife' => $request->integer('sehife')], fn (int $page) => $page > 1)];
+        $said = match (true) {
+            $changed > 0 => ['success' => "{$changed} mövqenin qiyməti dəyişdi."],
+            $this->onTheWay($request) => [],
+            default => ['success' => 'Heç bir qiymət dəyişmədi.'],
+        };
+        $lines = $estimate->lines()->get()->toBase();
+        $found = $lines->filter($this->estimated($estimate, $this->nextFilter($request)));
 
-        return redirect()->route('estimates.prices', $back)->with('success', $changed ? "{$changed} mövqenin qiyməti dəyişdi." : 'Heç bir qiymət dəyişmədi.');
+        return redirect()->route('estimates.prices', [$id, ...$this->onward($request, $lines->pluck('id'), $found->pluck('id'), array_keys($typed))])->with($said);
     }
 
     /** @return array<int, array<string, ?string>> an empty box means that the price is not known, and zero means zero */

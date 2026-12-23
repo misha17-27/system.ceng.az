@@ -50,7 +50,7 @@ class TenderRightsTest extends TestCase
         // An open tender with an approved version, one more in work and an estimate typed by hand.
         $this->tender = $this->tender(['name' => 'Anbar binası', 'representative' => 'Rauf Əliyev'], self::LINE);
         $this->offer = $this->offer($this->tender, null);
-        $this->switchTo('estimator')->post(route('estimates.blank', $this->tender->id), ['number' => 'Ə-1', 'vat' => 'ƏDV-siz'])->assertSessionHasNoErrors();
+        $this->switchTo('estimator')->post(route('estimates.blank', $this->tender->id), ['number' => 'Ə-1', 'vat' => 'ƏDV-siz', 'form_key' => $this->key()])->assertSessionHasNoErrors();
         $this->typed = $this->tender->estimates()->where('number', 'Ə-1')->sole();
         $this->line('7', '1', project: $this->tender)->forceFill(['estimate_id' => $this->typed->id])->save();
         // And a project with a contract, from the same kind of tender.
@@ -71,7 +71,7 @@ class TenderRightsTest extends TestCase
             [route('tenders'), self::SEES], [route('tenders.show', $tender), self::SEES], [route('offers.show', $this->offer->id), self::SEES], [route('offers.excel', $this->offer->id), self::SEES], [route('offers.print', $this->offer->id), self::SEES],
             [route('tenders.create'), self::RUNS], [route('tenders.edit', $tender), self::RUNS], [route('tenders.outcome', $tender), self::RUNS], [route('contracts.create', $plain->id), self::RUNS], [route('contracts.edit', $project), self::RUNS],
             [route('contracts.show', $project), self::CONTRACTS],
-            [route('estimates.blank', $tender), self::PRICES], [route('estimates.line', $typed->id), self::PRICES], [route('estimates.line.edit', [$typed->id, $typed->lines()->value('id')]), self::PRICES], [route('estimates.prices', $loaded), self::PRICES],
+            [route('estimates.blank', $tender), self::PRICES], [route('estimates.edit', $typed->id), self::PRICES], [route('estimates.line', $typed->id), self::PRICES], [route('estimates.line.edit', [$typed->id, $typed->lines()->value('id')]), self::PRICES], [route('estimates.prices', $loaded), self::PRICES],
             [route('estimates.show', $loaded), self::ESTIMATES], [route('estimates.version', [$loaded, 1]), self::ESTIMATES],
         ];
         foreach (self::ROLES as $role) {
@@ -97,7 +97,7 @@ class TenderRightsTest extends TestCase
             ['post', route('contracts.create', $project), self::RUNS], ['put', route('contracts.edit', $project), self::RUNS], ['post', route('contracts.attach', $project), self::RUNS],
             ['post', route('tenders.attach', $tender), self::SEES], ['delete', route('tenders.detach', [$tender, 1]), self::SEES],
             ['post', route('offers.start', $tender), self::PRICES], ['post', route('offers.save', $offer), self::PRICES], ['delete', route('offers.drop', $offer), self::PRICES],
-            ['post', route('estimates.blank', $tender), self::PRICES], ['delete', route('estimates.drop', $this->project->estimates()->sole()->id), self::PRICES], ['post', route('estimates.line', $typed->id), self::PRICES],
+            ['post', route('estimates.blank', $tender), self::PRICES], ['put', route('estimates.edit', $typed->id), self::PRICES], ['delete', route('estimates.drop', $this->project->estimates()->sole()->id), self::PRICES], ['post', route('estimates.line', $typed->id), self::PRICES],
             ['put', route('estimates.line.edit', [$typed->id, $line]), self::PRICES], ['delete', route('estimates.line.edit', [$typed->id, $line + 1000]), self::PRICES], ['post', route('estimates.prices', $typed->id), self::PRICES],
             ['post', route('offers.approve', $offer), ['director']], ['post', route('offers.back', $offer), ['director']],
         ];
@@ -132,7 +132,7 @@ class TenderRightsTest extends TestCase
             ['get', route('tenders.outcome', $tender)], ['post', route('tenders.outcome', $tender)], ['post', route('tenders.reopen', $tender)], ['post', route('offers.start', $tender)],
             ['get', route('offers.show', $offer)], ['get', route('offers.excel', $offer)], ['get', route('offers.print', $offer)], ['post', route('offers.save', $offer)], ['delete', route('offers.drop', $offer)], ['post', route('offers.submit', $offer)], ['post', route('offers.takeback', $offer)],
             ['get', route('contracts.show', $project)], ['get', route('contracts.create', $project)], ['post', route('contracts.create', $project)], ['get', route('contracts.edit', $project)], ['put', route('contracts.edit', $project)], ['post', route('contracts.attach', $project)],
-            ['get', route('estimates.blank', $tender)], ['post', route('estimates.blank', $tender)], ['delete', route('estimates.drop', $typed)], ['get', route('estimates.line', $typed)], ['post', route('estimates.line', $typed)],
+            ['get', route('estimates.blank', $tender)], ['post', route('estimates.blank', $tender)], ['get', route('estimates.edit', $typed)], ['put', route('estimates.edit', $typed)], ['delete', route('estimates.drop', $typed)], ['get', route('estimates.line', $typed)], ['post', route('estimates.line', $typed)],
             ['get', route('estimates.line.edit', [$typed, $line])], ['put', route('estimates.line.edit', [$typed, $line])], ['delete', route('estimates.line.edit', [$typed, $line])], ['get', route('estimates.prices', $typed)], ['post', route('estimates.prices', $typed)],
             ['get', route('estimates.show', $typed)], ['get', route('estimates.version', [$this->project->estimates()->sole()->id, 1])],
         ] as [$method, $url]) {
