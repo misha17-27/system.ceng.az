@@ -17,6 +17,6 @@
 ])->filter()->implode(', ') }}</span>@include('partials.status', ['status' => $row['state'], 'names' => $expense::STATUSES])</a>
 @empty<p class="empty">{{ $query !== '' || $chosen !== '' ? 'Uyğun xərc tapılmadı.' : 'Hələ xərc yazılmayıb.' }}</p>@endforelse</div>
 @include('partials.pages', ['list' => $expenses])
-@can('direct')<section id="kateqoriya"><h2>Yeni kateqoriya</h2><form class="narrow left" method="post" action="{{ route('expenses.category') }}">@csrf
+@can('direct')<section id="kateqoriya"><h2>Yeni kateqoriya</h2>@include('partials.said', ['at' => 'kateqoriya'])<form class="narrow left" method="post" action="{{ route('expenses.category') }}">@csrf
 @include('partials.input', ['name' => 'name', 'label' => 'Kateqoriyanın adı', 'hint' => 'Siyahıda olmayan xərc növü. Məsələn: Sığorta', 'extra' => ['maxlength' => 100]])<button class="btn quiet">Əlavə et</button></form></section>@endcan
 @endsection

@@ -210,7 +210,7 @@ class ReportController extends Controller
         $quantity = (string) Amount::parse($request->validate(['quantity' => ['required', new Amount]])['quantity']);
         $this->reporting->putWork($report, $line, $quantity);
 
-        return redirect()->to(route('reports.show', $id).'#isler')->with('success', "{$line->code()} yazıldı: ".qty($quantity)." {$line->unit}.");
+        return $this->toPart(route('reports.show', $id), 'isler')->with('success', "{$line->code()} yazıldı: ".qty($quantity)." {$line->unit}.");
     }
 
     /**
@@ -234,10 +234,10 @@ class ReportController extends Controller
         return $here;
     }
 
-    private function material(DailyReport $report, mixed $ref): EstimateLine|ExtraMaterial
+    private function material(Request $request, DailyReport $report, mixed $ref): EstimateLine|ExtraMaterial
     {
         abort_unless(is_string($ref), 404);
-        $item = Items::find($report->project, $ref);
+        $item = Items::find($report->project, $ref, $request->user());
         abort_unless($item->isApproved() && in_array($item->site_id, $this->siteIds($report), true), 404);
 
         return $item;
@@ -250,7 +250,7 @@ class ReportController extends Controller
         $page = $this->picking($request, $report);
         $at = fn (EstimateLine|ExtraMaterial $item, string $owner) => $onSite["{$item->ref()}.{$owner}"] ?? BigDecimal::zero();
         if ($ref = $this->word($request, 'movqe')) {
-            $item = $this->material($report, $ref);
+            $item = $this->material($request, $report, $ref);
             $known = $report->materials()->ofItem($item)->pluck('quantity', 'owner');
             // Whose material it was is asked only when there is a choice.
             $both = $known->has('customer') || Supply::stockOf($item, $report->project_id)->has('customer');
@@ -265,7 +265,7 @@ class ReportController extends Controller
         $text = $this->word($request, 'q');
         $total = fn (EstimateLine|ExtraMaterial $item) => $at($item, 'company')->plus($at($item, 'customer'));
         $sites = $this->siteIds($report);
-        $found = Items::search($report->project, '', $text, withExtras: true)
+        $found = Items::search($report->project, '', $text, withExtrasFor: $request->user())
             ->filter(fn (EstimateLine|ExtraMaterial $item) => $item->isApproved() && in_array($item->site_id, $sites, true))
             ->sortByDesc(fn (EstimateLine|ExtraMaterial $item) => $total($item)->isPositive())->values();
 
@@ -279,12 +279,12 @@ class ReportController extends Controller
     public function saveMaterial(Request $request, int $id)
     {
         $report = $this->editable($request, $id);
-        $item = $this->material($report, $request->input('movqe'));
+        $item = $this->material($request, $report, $request->input('movqe'));
         $data = $request->validate(['owner' => ['required', Rule::in(array_keys(StockMovement::OWNERS))], 'quantity' => ['required', new Amount]]);
         $quantity = (string) Amount::parse($data['quantity']);
         $this->reporting->putMaterial($report, $item, $data['owner'], $quantity);
 
-        return redirect()->to(route('reports.show', $id).'#materiallar')->with('success', "{$item->code()} yazıldı: ".qty($quantity)." {$item->unit}.");
+        return $this->toPart(route('reports.show', $id), 'materiallar')->with('success', "{$item->code()} yazıldı: ".qty($quantity)." {$item->unit}.");
     }
 
     public function photos(Request $request, int $id)
@@ -293,7 +293,7 @@ class ReportController extends Controller
         $limit = DailyReport::PHOTOS;
         $added = $this->inBag('fotolar', fn () => $this->reporting->addPhotos($report, $request->user(), $this->small($request, $limit)));
 
-        return redirect()->to(route('reports.show', $id).'#fotolar')->with(...$added ? ['success', "{$added} foto əlavə edildi."] : ['warning', 'Bu fotolar artıq hesabatdadır.']);
+        return $this->toPart(route('reports.show', $id), 'fotolar')->with(...$added ? ['success', "{$added} foto əlavə edildi."] : ['warning', 'Bu fotolar artıq hesabatdadır.']);
     }
 
     /** @return array<array{name: string, content: string}> */
@@ -325,7 +325,7 @@ class ReportController extends Controller
             $this->reporting->remove($report, $line);
         }
 
-        return redirect()->to(route('reports.show', $id).['is' => '#isler', 'material' => '#materiallar', 'foto' => '#fotolar'][$part])->with('success', 'Silindi.');
+        return $this->toPart(route('reports.show', $id), ['is' => 'isler', 'material' => 'materiallar', 'foto' => 'fotolar'][$part])->with('success', 'Silindi.');
     }
 
     public function destroy(Request $request, int $id, int $report)

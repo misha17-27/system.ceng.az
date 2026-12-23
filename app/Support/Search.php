@@ -23,8 +23,11 @@ class Search
 {
     public const SHOWN = 20;
 
-    /** What the word that names a page begins with, the strongest first: people also say "borcu" and "qalığı". */
-    private const PAGES = ['borc' => 'debts', 'qaliq' => 'balances', 'qalig' => 'balances', 'smeta' => 'estimates', 'techizatci' => 'suppliers'];
+    /** The words that name a page, the strongest first. */
+    private const PAGES = ['borc' => 'debts', 'qali[qg]' => 'balances', 'smeta' => 'estimates', 'techizatci' => 'suppliers'];
+
+    /** What may follow them: people also say "borcu", "qalığından" and "smetaları", but "Borçalı" is a name. */
+    private const ENDINGS = '(lar)?([iu]|s[iu]|[iu]?[mn]|[iu]?[mn][iu]z)?(n?[iua]|ya|la|n?[iu]n|n?da(n|k[iu])?)?(d[iu]r)?';
 
     private const HEADINGS = ['debts' => 'Borc', 'balances' => 'Qalıq', 'estimates' => 'Smetalar', 'suppliers' => 'Təchizatçılar'];
 
@@ -42,8 +45,8 @@ class Search
     public function __construct(private User $user, string $text)
     {
         $this->rest = $this->words = Text::words($text);
-        foreach (self::PAGES as $start => $page) {
-            $others = array_values(array_filter($this->rest, fn (string $word) => ! str_starts_with($word, $start)));
+        foreach (self::PAGES as $name => $page) {
+            $others = array_values(array_filter($this->rest, fn (string $word) => ! preg_match("/^{$name}".self::ENDINGS.'$/', $word)));
             if (count($others) < count($this->rest)) {
                 $this->page ??= $page;
                 $this->rest = $others;
@@ -172,7 +175,7 @@ class Search
             }
         }
         $lines = EstimateLine::with(['site', 'estimate'])->findMany(array_keys($ids))->keyBy('id');
-        $extras = ExtraMaterial::with('site')->whereIn('project_id', $this->projects->keys())->when($moved, fn ($query) => $query->whereIn('id', $inStore('extra_material_id')))->orderByDesc('id')->get()->toBase()
+        $extras = ExtraMaterial::visibleTo($this->user)->with('site')->whereIn('project_id', $this->projects->keys())->when($moved, fn ($query) => $query->whereIn('id', $inStore('extra_material_id')))->orderByDesc('id')->get()->toBase()
             ->filter(fn (ExtraMaterial $extra) => self::fits($words, "{$extra->code()} {$extra->name}", $this->projects[$extra->project_id]->title()));
 
         return collect($ids)->map(fn (int $project, int $id) => $lines[$id]->setAttribute('project_id', $project))->values()->concat($extras)->take(self::SHOWN + 1);

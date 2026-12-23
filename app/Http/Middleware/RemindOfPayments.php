@@ -15,9 +15,11 @@ class RemindOfPayments
     {
         $today = today()->format('Y-m-d');
         if ($request->isMethod('get') && $request->user()?->editsMoney() && $request->session()->get('reminded_on') !== $today) {
-            // A reminder that could not be written must not keep anyone from the page.
-            rescue(fn () => Money::exclusively(fn () => Notices::payments()));
-            $request->session()->put('reminded_on', $today);
+            // A reminder that could not be written must not keep anyone from the page. The next page tries again.
+            rescue(function () use ($request, $today) {
+                Money::exclusively(fn () => Notices::payments());
+                $request->session()->put('reminded_on', $today);
+            });
         }
 
         return $next($request);

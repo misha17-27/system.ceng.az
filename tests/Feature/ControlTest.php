@@ -120,6 +120,47 @@ class ControlTest extends TestCase
         $page->assertSeeInOrder(['Hesabat verib: 0 / 5', '16.12.2026', '17.12.2026', '18.12.2026', '21.12.2026', '22.12.2026', 'Vaxtında görülən tapşırıq']);
     }
 
+    public function test_the_manager_is_not_asked_about_reports_of_other_projects(): void
+    {
+        // What the foreman does with this manager has not begun. The project that goes on is somebody else's.
+        $other = $this->makeProject('Gizli obyekt');
+        $other->members()->attach($this->people['foreman']);
+        $this->project->update(['status' => 'preparing']);
+        $this->dutiesSince('2026-12-21');
+        $this->control()->assertSeeInOrder(['Hesabat verməyənlər, 22.12.2026', 'Foreman', 'Gizli obyekt', 'Vaxtı keçmiş tapşırıqlar']);
+        $this->control('manager')->assertSee('Həmin gün üçün hesabat gözlənilmirdi.')->assertDontSee('Gizli obyekt');
+        $this->project->update(['status' => 'active']);
+        $this->control('manager')->assertSeeInOrder(['Hesabat verməyənlər, 22.12.2026', 'Foreman', 'Məktəb', 'Vaxtı keçmiş tapşırıqlar'])->assertDontSee('Gizli obyekt');
+    }
+
+    public function test_correcting_a_report_of_someone_else_is_not_writing_ones_own(): void
+    {
+        $this->people['manager']->setRoles([Role::Manager->value, Role::Foreman->value]);
+        $this->dutiesSince('2026-12-21');
+        $correct = function (DailyReport $report, string $who, array $more = []): DailyReport {
+            $this->switchTo($who)->post(route('reports.correct', $report->id), ['reason' => 'Səhv yazılıb'])->assertSessionHasNoErrors();
+            $new = DailyReport::where('corrects_id', $report->id)->sole();
+            if ($more) {
+                $this->put(route('reports.edit', $new->id), ['site_id' => $new->site_id, 'work_date' => $new->work_date->format('Y-m-d'), 'weather' => 'clear', 'workers' => '12', 'version' => $this->versionOf(route('reports.edit', $new->id)), ...$more])->assertSessionHasNoErrors();
+            }
+            $this->post(route('reports.send', $new->id))->assertSessionHasNoErrors();
+
+            return $new;
+        };
+        $report = $this->reported([[$this->line('1', '100'), '5']], daysAgo: 1);
+        $this->approve($report)->assertSessionHasNoErrors();
+        $correct($report, 'manager');
+        $this->control()->assertSeeInOrder(['Hesabat verməyənlər, 22.12.2026', 'Manager', 'Vaxtı keçmiş tapşırıqlar']);
+        $this->assertSame(['0 / 2', '1 / 2'], [$this->numbers('Manager')[0], $this->numbers('Foreman')[0]]);
+        // Their own report, corrected because it was for another day, is a report for that day.
+        $own = $this->report('manager', 'B02', ['work_date' => '2026-12-22']);
+        $this->fill($own, [[$this->line('2', '100', 'B02'), '5']]);
+        $this->post(route('reports.send', $own->id))->assertSessionHasNoErrors();
+        $this->approve($own, 'director')->assertSessionHasNoErrors();
+        $correct($own, 'manager', ['work_date' => '2026-12-21']);
+        $this->assertSame('2 / 2', $this->numbers('Manager')[0]);
+    }
+
     public function test_requests_that_wait_more_than_two_days(): void
     {
         [$first, $second, $third] = [$this->line('1', '100'), $this->line('2', '100'), $this->line('3', '100')];

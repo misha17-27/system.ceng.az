@@ -101,7 +101,7 @@ class PurchasesTest extends TestCase
                 $this->bring($items[$code], $quantity);
             }
         }
-        $extra = ExtraMaterial::forceCreate(['project_id' => $this->project->id, 'site_id' => $items['B01-014']->site_id, 'name' => 'Vint', 'unit' => 'ədəd', 'reason' => 'Bərkitmək üçün', 'user_id' => $this->people['foreman']->id]);
+        $extra = ExtraMaterial::forceCreate(['project_id' => $this->project->id, 'site_id' => $items['B01-014']->site_id, 'name' => 'Vint', 'unit' => 'ədəd', 'reason' => 'Bərkitmək üçün', 'user_id' => $this->people['pricer']->id]);
         $this->bring($extra, '33');
         // Asked for in the opposite order, so the place in the list says nothing about the number.
         $this->ask($extra, '1');

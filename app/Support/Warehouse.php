@@ -162,6 +162,7 @@ class Warehouse
                 $this->purchasing->received($receipt->order);
             }
             journal("{$receipt->title()} təsdiqləndi: {$receipt->sourceText()}, {$lines->count()} sətir", $receipt->project);
+            $this->remind();
             Notices::extras($receipt->project, $lines->pluck('extraMaterial'));
 
             return true;
@@ -212,6 +213,9 @@ class Warehouse
             ]);
             $movement->setItem($item)->save();
             journal(StockMovement::KINDS[$kind].": {$item->code()}, ".qty($quantity)." {$item->unit}".(($data['reason'] ?? null) ? ". Səbəb: {$data['reason']}" : ''), $project);
+            if ($kind === 'supplier_return') {
+                $this->remind();
+            }
 
             return $movement;
         });
@@ -252,7 +256,20 @@ class Warehouse
             }
             $item = $movement->item();
             journal('Geri alındı ('.StockMovement::KINDS[$movement->kind]."): {$item->code()}, ".qty($movement->quantity)." {$item->unit}. Səbəb: {$reason}", $project);
+            if (in_array($movement->kind, ['receipt', 'supplier_return'], true)) {
+                $this->remind();
+                Notices::extrasChecked($project->id);
+            }
         });
+    }
+
+    /**
+     * What came from a supplier and what went back decides how much the company owes. Always in this order:
+     * the project first, then the money, then the notifications, or two people would wait for each other for ever.
+     */
+    private function remind(): void
+    {
+        Money::exclusively(fn () => Notices::payments());
     }
 
     public function cancelReceipt(Receipt $receipt, string $reason, User $user): void
@@ -270,6 +287,7 @@ class Warehouse
             if ($receipt->order) {
                 $this->purchasing->received($receipt->order);
             }
+            $this->remind();
             Notices::extrasChecked($receipt->project_id);
             journal("{$receipt->title()} ləğv edildi: {$reason}", $receipt->project);
         });

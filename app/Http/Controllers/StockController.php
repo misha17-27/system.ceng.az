@@ -58,7 +58,7 @@ class StockController extends Controller
     public function show(Request $request, int $id, string $item)
     {
         $project = $this->project($request, $id);
-        $found = Items::find($project, $item);
+        $found = Items::find($project, $item, $request->user());
         $column = $found instanceof EstimateLine ? 'estimate_line_id' : 'extra_material_id';
 
         return view('stock.item', [
@@ -83,7 +83,7 @@ class StockController extends Controller
     public function form(Request $request, int $id, string $item, string $action)
     {
         $project = $this->openProject($request, $id);
-        $found = Items::find($project, $item);
+        $found = Items::find($project, $item, $request->user());
         [$kind, $title, $places] = self::ACTIONS[$action] ?? abort(404);
         $stock = Supply::stockOf($found, $id);
         if (! $owners = $this->owners($found, $stock, $action)) {
@@ -102,7 +102,7 @@ class StockController extends Controller
     public function store(Request $request, int $id, string $item, string $action)
     {
         $project = $this->openProject($request, $id);
-        $found = Items::find($project, $item);
+        $found = Items::find($project, $item, $request->user());
         [$kind, $title] = self::ACTIONS[$action] ?? abort(404);
         $needsReason = in_array($kind, ['write_off', 'supplier_return'], true);
         $data = $request->validate([
@@ -138,7 +138,7 @@ class StockController extends Controller
 
     public function approve(Request $request, int $id)
     {
-        $extra = ExtraMaterial::with('site')->whereIn('project_id', $request->user()->visibleProjects()->select('projects.id'))->findOrFail($id);
+        $extra = ExtraMaterial::visibleTo($request->user())->with('site')->whereIn('project_id', $request->user()->visibleProjects()->select('projects.id'))->findOrFail($id);
         $project = $this->mustBeOpen(Project::findOrFail($extra->project_id));
         $project->exclusively(function () use ($extra, $project, $request) {
             if (! $extra->refresh()->isApproved()) {

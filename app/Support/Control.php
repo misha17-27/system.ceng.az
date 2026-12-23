@@ -23,10 +23,15 @@ class Control
             ->when(! $viewer->isDirector(), fn (Builder $query) => $query->whereHas('memberProjects', fn (Builder $query) => $query->whereIn('projects.id', $viewer->visibleProjects()->select('projects.id'))));
     }
 
-    /** @return array{int, Collection<int, User>} how many had to write a report for that day, and who of them has not */
+    /**
+     * The manager is asked about people who have a report to write in the projects the manager sees, and not about their other work.
+     *
+     * @return array{int, Collection<int, User>} how many had to write a report for that day, and who of them has not
+     */
     public static function reportsOn(User $viewer, string $day): array
     {
-        $people = self::people($viewer)->where('is_active', true)->with(['memberProjects' => fn ($query) => $query->where('status', 'active')->whereIn('projects.id', $viewer->visibleProjects()->select('projects.id'))])->findMany(array_keys(Duties::days($day, $day)))->toBase();
+        $people = self::people($viewer)->where('is_active', true)->with(['memberProjects' => fn ($query) => $query->where('status', 'active')->whereIn('projects.id', $viewer->visibleProjects()->select('projects.id'))])->findMany(array_keys(Duties::days($day, $day)))->toBase()
+            ->filter(fn (User $person) => $viewer->isDirector() || $person->memberProjects->isNotEmpty());
 
         return [$people->count(), $people->whereNotIn('id', array_keys(Duties::handedIn($day, $day)))->values()];
     }

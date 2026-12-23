@@ -98,9 +98,48 @@ class TasksTest extends TestCase
         $this->switchTo('manager')->post(route('tasks.create', $this->project->id), $form)->assertSessionHas('success', 'Tapşırıq verildi: Foreman.');
         $this->post(route('tasks.create', $this->project->id), $form)->assertSessionHas('warning')->assertRedirect(route('tasks.show', Task::sole()->id));
         $this->move(Task::sole(), 'done', answer: 'Hazırdır');
+        $this->move(Task::sole(), 'done', answer: 'Hazırdır')->assertSessionHas('success', 'Tapşırıq yerinə yetirildi.')->assertSessionMissing('warning');
         $this->move(Task::sole(), 'done', answer: 'Başqa söz')->assertSessionHasNoErrors();
         $this->assertSame('Hazırdır', Task::sole()->answer);
         $this->assertSame(1, LogEntry::where('text', 'like', 'Tapşırıq yerinə yetirildi%')->count());
+    }
+
+    public function test_the_answer_of_the_second_one_is_not_lost_without_a_word(): void
+    {
+        // Both have the task open. The manager closes it, then the foreman writes what was done.
+        $task = $this->task();
+        $this->move($task, 'done', 'manager')->assertSessionHas('success', 'Tapşırıq yerinə yetirildi.');
+        $this->move($task, 'done', answer: 'İki vərəq <çatmır>, sifariş verin')->assertSessionMissing('success')->assertRedirect(route('tasks.show', $task->id));
+        $this->get(route('tasks.show', $task->id))->assertSee('Bu tapşırıq artıq bağlanıb, cavabınız yazılmadı: “İki vərəq <çatmır>, sifariş verin”');
+        $this->assertNull($task->fresh()->answer);
+    }
+
+    public function test_another_day_or_other_words_are_told_again(): void
+    {
+        $this->travelTo('2026-12-23 09:00');
+        $task = $this->task(more: ['due_on' => '2026-12-30']);
+        $save = fn (array $more, ?Task $other = null) => $this->switchTo('manager')->put($page = route('tasks.edit', $other ?? $task), [...$this->taskForm(more: $more), 'version' => $this->versionOf($page)])->assertSessionHasNoErrors();
+        $this->switchTo('foreman')->get(route('tasks.show', $task->id));
+        $this->assertSame(0, Notices::unread($this->people['foreman']));
+
+        $save(['due_on' => '2026-12-24']);
+        $this->assertSame(1, Notices::unread($this->people['foreman']));
+        $this->switchTo('foreman')->get(route('notices'))->assertSee('Dam örtüyünü yoxla. Yeni son tarix: 24.12.2026')->assertDontSee('30.12.2026');
+        $save(['due_on' => '2026-12-24', 'title' => 'Damı təmir et']);
+        $this->switchTo('foreman')->get(route('notices'))->assertSee('Damı təmir et. Son tarix: 24.12.2026')->assertDontSee('Dam örtüyünü yoxla');
+        // Where neither has changed, nobody is called.
+        $this->post(route('notices.read'));
+        $save(['due_on' => '2026-12-24', 'title' => 'Damı təmir et', 'comment' => 'Açar anbardadır']);
+        $this->assertSame(0, Notices::unread($this->people['foreman']));
+
+        // Whoever moves the day of a task of their own knows it, and finds no other day in the list.
+        $own = $this->taskForm('manager', ['due_on' => '2026-12-28']);
+        $this->switchTo('director')->post(route('tasks.create', $this->project->id), $own)->assertSessionHasNoErrors();
+        $task = Task::where('form_key', $own['form_key'])->sole();
+        $this->switchTo('manager')->get(route('tasks.show', $task->id));
+        $save(['due_on' => '2026-12-29', 'assignee_id' => $this->people['manager']->id], $task);
+        $this->assertSame(0, Notices::unread($this->people['manager']));
+        $this->get(route('notices'))->assertSee('29.12.2026')->assertDontSee('28.12.2026');
     }
 
     public function test_others_look_but_do_not_touch(): void

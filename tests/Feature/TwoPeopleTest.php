@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\LogEntry;
 use App\Models\MoneyOperation;
+use App\Models\Notice;
 use App\Models\StockMovement;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
@@ -47,16 +48,18 @@ class TwoPeopleTest extends TestCase
     }
 
     /**
+     * @param  string|array{string, string}  $who  one for both, or each their own; the same with the action
      * @param  array<string>  $first  what the first person does, round by round
      * @param  ?array<string>  $second  the same when not given
      * @return array<array<string>> answers by person
      */
-    private function together(string $who, string $action, array $first, ?array $second = null): array
+    private function together(string|array $who, string|array $action, array $first, ?array $second = null): array
     {
         DB::disconnect();
         $people = [];
         foreach ([1 => $first, 2 => $second ?? $first] as $number => $what) {
-            $command = [PHP_BINARY, base_path('tests/at-once.php'), $this->folder, $number, $this->project->id, $this->people[$who]->id, $action, ...$what];
+            [$person, $does] = [is_array($who) ? $who[$number - 1] : $who, is_array($action) ? $action[$number - 1] : $action];
+            $command = [PHP_BINARY, base_path('tests/at-once.php'), $this->folder, $number, $this->project->id, $this->people[$person]->id, $does, ...$what];
             $people[$number] = new Process(array_map(strval(...), $command), env: ['DB_DATABASE' => config('database.connections.'.config('database.default').'.database')], timeout: 90);
             $people[$number]->start();
         }
@@ -188,5 +191,20 @@ class TwoPeopleTest extends TestCase
         }
         $this->assertSame(2 * self::ROUNDS, MoneyOperation::count());
         $this->assertNumbers([(string) (10 * self::ROUNDS), '0'], [$this->debt()->debt(), $this->debt()->paid]);
+    }
+
+    public function test_goods_returned_and_their_invoice_posted_at_once_leave_no_reminder(): void
+    {
+        [$lines, $invoices] = [[], []];
+        foreach (range(1, self::ROUNDS) as $round) {
+            $item = $this->line((string) $round, '100');
+            $lines[] = '10:'.$this->bring($item, '10', '10')->lines()->sole()->id;
+            $invoices[] = (string) $this->invoice([[$item, '10', '10']], ['number' => "N-{$round}", 'dated_on' => today()->subDays(20)->format('Y-m-d'), 'due_on' => today()->subDay()->format('Y-m-d')], post: false)->id;
+        }
+        // One waits for the project and the money, the other only for the money: neither waits for ever.
+        $answers = $this->together(['storekeeper', 'finance'], ['return', 'post'], $lines, $invoices);
+        $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
+        $this->assertNumbers(['0', (string) (100 * self::ROUNDS)], [$this->debt()->debt(), $this->debt()->invoiced]);
+        $this->assertSame(0, Notice::whereIn('type', ['due', 'late'])->count());
     }
 }

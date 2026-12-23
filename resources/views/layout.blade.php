@@ -27,9 +27,7 @@
 </div></header>
 @endauth
 <main>
-  @foreach (['success', 'warning'] as $kind)
-    @if (session($kind))<p class="note {{ $kind }}" role="status">{{ session($kind) }}</p>@endif
-  @endforeach
+  @include('partials.said', ['at' => null])
   @error('project')<p class="note error" role="alert">{{ $message }}</p>@enderror
   @yield('content')
 </main>

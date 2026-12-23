@@ -85,7 +85,7 @@ class RequestController extends Controller
     private function pickFor(Request $request, Project $project, string $title, string $back, string $backText)
     {
         $ref = $this->word($request, 'movqe');
-        $need = $ref === '' ? null : collect(Supply::needs($project, [Items::find($project, $ref)]))->first();
+        $need = $ref === '' ? null : collect(Supply::needs($project, [Items::find($project, $ref, $request->user())]))->first();
 
         return $this->pick($request, $project, ['title' => $title, 'back' => $back, 'backText' => $backText, 'fields' => 'requests.fields', 'need' => $need]);
     }

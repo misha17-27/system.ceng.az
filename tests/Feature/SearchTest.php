@@ -100,6 +100,58 @@ class SearchTest extends TestCase
         $this->find('qalıq qış')->assertRedirect(route('stock.item', [$this->project->id, $extra->ref()]));
     }
 
+    public function test_a_material_from_an_unsent_draft_is_known_to_its_author_alone(): void
+    {
+        $line = $this->ask($this->cement, '1', ['movqe' => null, 'esas' => 'yox', 'site_id' => $this->cement->site_id, 'name' => 'Qış əlavəsi', 'unit' => 'kq', 'extra_reason' => 'Şaxta'], send: false);
+        $extra = $line->item();
+        $pick = fn (array $more) => route('requests.create', [$this->project->id, ...$more]);
+        $this->find('qis elavesi', 'foreman')->assertSee("{$extra->code()} Qış əlavəsi");
+        $this->get($pick(['q' => 'elavesi']))->assertSee('Qış əlavəsi');
+        $this->get(route('stock.item', [$this->project->id, $extra->ref()]))->assertOk();
+        foreach (['director', 'manager', 'estimator', 'buyer', 'storekeeper', 'finance'] as $who) {
+            $this->find('elavesi', $who)->assertOk()->assertDontSee('Qış əlavəsi');
+            $this->get(route('stock.item', [$this->project->id, $extra->ref()]))->assertNotFound();
+        }
+        $this->switchTo('buyer')->get($pick(['q' => 'elavesi']))->assertOk()->assertDontSee('Qış əlavəsi');
+        $this->get($pick(['movqe' => $extra->ref()]))->assertNotFound();
+        $this->post($pick([]), $this->requestForm($extra, '1'))->assertNotFound();
+        $this->switchTo('estimator')->post(route('extras.approve', $extra->id))->assertNotFound();
+
+        $this->switchTo('foreman')->post(route('requests.send', $line->request_id))->assertSessionHasNoErrors();
+        foreach (['director', 'manager', 'estimator', 'buyer', 'storekeeper', 'finance'] as $who) {
+            $this->find('elavesi', $who)->assertSee('Qış əlavəsi');
+            $this->get(route('stock.item', [$this->project->id, $extra->ref()]))->assertOk();
+        }
+        $this->switchTo('buyer')->get($pick(['q' => 'elavesi']))->assertSee('Qış əlavəsi');
+    }
+
+    public function test_the_words_of_the_patterns_are_understood_with_their_endings(): void
+    {
+        $this->invoice([[$this->cement, '100', '17']]);
+        $this->bring($this->cement, '120', '8');
+        foreach ([
+            [route('suppliers.show', $this->supplier->id).'#hesablasma', 'Metal', 'borc borcu borcum borcumuz borclar borcları borcunu borcundan borcdur'],
+            [route('stock.item', [$this->project->id, $this->cement->id]), 'sement', 'qalıq qaliq qalığı qalıqlar qalıqları qalığını qalığından qalıqda'],
+            [route('estimates.show', $this->roof->estimate_id), 'məktəb', 'smeta smetası smetalar smetaları smetanı smetasında smetadan'],
+            [route('suppliers.show', $this->supplier->id), 'Metal', 'təchizatçı təchizatçılar təchizatçısı təchizatçının təchizatçıya təchizatçıları'],
+        ] as [$page, $what, $words]) {
+            foreach (explode(' ', $words) as $word) {
+                $this->find("{$word} {$what}", 'finance')->assertRedirect($page);
+            }
+        }
+    }
+
+    public function test_a_word_that_only_begins_like_a_pattern_is_a_name(): void
+    {
+        Supplier::create(['name' => 'Norm Sement']);
+        foreach (['Borçalı', 'Borcam', 'Borclu', 'Qalıqsız', 'Smetaçı', 'Təchizatçılıq'] as $index => $name) {
+            $this->line((string) (30 + $index), '10', more: ['name' => "{$name} sement", 'kind' => 'material']);
+            foreach (["{$name} sement", mb_strtolower($name), "sement {$name}"] as $text) {
+                $this->find($text)->assertOk()->assertSee('B01-0'.(30 + $index)." {$name} sement")->assertDontSee('Norm Sement');
+            }
+        }
+    }
+
     public function test_estimate_and_supplier_open_their_pages(): void
     {
         foreach (['smeta məktəb', 'Mekteb smetası', 'smeta L-001', 'smeta S-1'] as $text) {

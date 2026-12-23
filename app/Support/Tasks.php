@@ -39,9 +39,9 @@ class Tasks
         });
     }
 
-    private function tell(Task $task): void
+    private function tell(Task $task, string $day = 'Son tarix'): void
     {
-        Notices::tell('task', "task:{$task->id}", $task->project, [$task->assignee], "{$task->title}. Son tarix: {$task->due_on->format('d.m.Y')}");
+        Notices::tell('task', "task:{$task->id}", $task->project, [$task->assignee], "{$task->title}. {$day}: {$task->due_on->format('d.m.Y')}");
     }
 
     /** @param callable $unchanged refuses if someone else has saved this task in the meantime */
@@ -62,6 +62,8 @@ class Tasks
                 $task->status = 'new';
                 $task->save();
                 $this->tell($task);
+            } elseif ($before->title !== $task->title || ! $before->due_on->equalTo($task->due_on)) {
+                $this->tell($task, $before->due_on->equalTo($task->due_on) ? 'Son tarix' : 'Yeni son tarix');
             }
         });
     }
@@ -87,11 +89,12 @@ class Tasks
         });
     }
 
-    public function finish(Task $task, ?string $answer): void
+    /** @return bool false if it was done before and this answer has not been written down */
+    public function finish(Task $task, ?string $answer): bool
     {
-        $task->project->exclusively(function () use ($task, $answer) {
+        return $task->project->exclusively(function () use ($task, $answer) {
             if ($task->refresh()->status === 'done') {
-                return;
+                return $answer === null || $answer === $task->answer;
             }
             if (! $task->isOpen()) {
                 throw ValidationException::withMessages(['project' => 'Bu tapşırıq ləğv edilib.']);
@@ -99,6 +102,8 @@ class Tasks
             $task->forceFill(['status' => 'done', 'done_at' => now(), 'answer' => $answer])->save();
             Notices::settle("task:{$task->id}");
             journal("Tapşırıq yerinə yetirildi: {$task->title}", $task->project);
+
+            return true;
         });
     }
 

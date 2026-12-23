@@ -304,7 +304,7 @@ class ReportsTest extends TestCase
     public function test_material_outside_the_estimate_is_reported_after_the_check(): void
     {
         $line = $this->line('14', '100');
-        $extra = ExtraMaterial::create(['project_id' => $this->project->id, 'site_id' => $line->site_id, 'name' => 'Vint', 'unit' => 'ədəd', 'reason' => 'Bərkitmə', 'user_id' => $this->people['foreman']->id]);
+        $extra = ExtraMaterial::create(['project_id' => $this->project->id, 'site_id' => $line->site_id, 'name' => 'Vint', 'unit' => 'ədəd', 'reason' => 'Bərkitmə', 'user_id' => $this->people['pricer']->id]);
         $report = $this->report();
         $this->get(route('reports.material', $report->id))->assertDontSee('Vint');
         $this->post(route('reports.material', $report->id), ['movqe' => $extra->ref(), 'quantity' => '1', 'owner' => 'company'])->assertNotFound();
@@ -527,6 +527,22 @@ class ReportsTest extends TestCase
         $this->assertSame('sent', $report->fresh()->status);
         $this->approve($report)->assertSessionHasNoErrors();
         $this->assertSame('90.0', $this->percent());
+    }
+
+    public function test_what_has_been_done_is_said_in_the_part_of_the_page_that_opens(): void
+    {
+        $line = $this->line('14', '100');
+        $report = $this->report();
+        $write = fn (string $page, array $more = []) => $this->post(route($page, $report->id), ['movqe' => $line->ref(), 'quantity' => '25', ...$more]);
+        $photo = $this->picture();
+        $send = fn () => $this->post(route('reports.photos', $report->id), ['photos' => [$this->upload('foto.jpg', $photo->getContent())]]);
+        $this->assertSaidIn('isler', 'B01-014 yazıldı: 25', $write('reports.work'));
+        $this->assertSaidIn('materiallar', 'B01-014 yazıldı: 25', $write('reports.material', ['owner' => 'company']));
+        $this->assertSaidIn('fotolar', '1 foto əlavə edildi.', $send());
+        $this->assertSaidIn('fotolar', 'Bu fotolar artıq hesabatdadır.', $send());
+        foreach (['is' => ['isler', $report->works()], 'material' => ['materiallar', $report->materials()], 'foto' => ['fotolar', $report->attachments()]] as $kind => [$part, $lines]) {
+            $this->assertSaidIn($part, 'Silindi.', $this->delete(route('reports.remove', [$report->id, $kind, $lines->sole()->id])));
+        }
     }
 
     public function test_photos_are_made_small_and_kept_once(): void

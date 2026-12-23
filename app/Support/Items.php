@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
+use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
@@ -19,12 +20,12 @@ class Items
     }
 
     /** Work without material cannot be ordered or stored. */
-    public static function find(Project $project, string $ref): EstimateLine|ExtraMaterial
+    public static function find(Project $project, string $ref, User $user): EstimateLine|ExtraMaterial
     {
         abort_unless(preg_match('/^'.self::REF.'$/', $ref) === 1, 404);
 
         return str_starts_with($ref, 'e')
-            ? ExtraMaterial::with('site')->where('project_id', $project->id)->findOrFail((int) substr($ref, 1))
+            ? ExtraMaterial::visibleTo($user)->with('site')->where('project_id', $project->id)->findOrFail((int) substr($ref, 1))
             : self::lines($project)->where('kind', '!=', 'work')->findOrFail((int) $ref);
     }
 
@@ -47,12 +48,13 @@ class Items
             ->concat(ExtraMaterial::with('site')->where('project_id', $project->id)->whereIn('id', $extras->map(fn (string $ref) => (int) substr($ref, 1))->all())->orderBy('id')->get());
     }
 
-    public static function search(Project $project, string $site, string $text, bool $withExtras): Collection
+    /** @param ?User $withExtrasFor also the materials outside the estimate, those that this person may know of */
+    public static function search(Project $project, string $site, string $text, ?User $withExtrasFor = null): Collection
     {
         $inSite = fn (Builder $query) => $query->whereHas('site', fn (Builder $query) => $query->where('code', $site));
         $found = self::lines($project)->where('kind', '!=', 'work')->when($site !== '', $inSite)->orderBy('estimate_id')->orderBy('position')->get()->toBase();
-        if ($withExtras) {
-            $found = $found->concat(ExtraMaterial::with('site')->where('project_id', $project->id)->when($site !== '', $inSite)->orderBy('id')->get());
+        if ($withExtrasFor) {
+            $found = $found->concat(ExtraMaterial::visibleTo($withExtrasFor)->with('site')->where('project_id', $project->id)->when($site !== '', $inSite)->orderBy('id')->get());
         }
 
         return self::matching($found, $text);

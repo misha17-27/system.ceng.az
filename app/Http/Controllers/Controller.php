@@ -6,6 +6,7 @@ use App\Models\Project;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Collection;
@@ -46,6 +47,12 @@ abstract class Controller
         $page = Paginator::resolveCurrentPage($name);
 
         return (new Paginator($items->slice(($page - 1) * $size, $size + 1)->values(), $size, $page, ['path' => Paginator::resolveCurrentPath(), 'pageName' => $name]))->withQueryString();
+    }
+
+    /** To one part of a long page. The browser goes straight there, so what has been done is said in that part and not at the top. */
+    protected function toPart(string $url, string $part): RedirectResponse
+    {
+        return redirect()->to("{$url}#{$part}")->with('place', $part);
     }
 
     /** A short text from the address line; anything that is not text counts as empty. */

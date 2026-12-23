@@ -61,15 +61,18 @@ class CabinetController extends Controller
     public function choose(Request $request, int $id)
     {
         $project = $this->openProject($request, $id);
-        $data = $request->validate(['shown' => 'required|array|max:'.self::PHOTOS, 'shown.*' => 'integer', 'ticked' => 'array', 'ticked.*' => 'integer']);
-        [$new, $old] = $this->cabinet->choose($project, $data['shown'], $data['ticked'] ?? []);
-
-        return redirect(url()->previous(route('cabinet.files', $id)).'#fotolar')->with('success', match (true) {
+        $data = $request->validate(['shown' => 'required|array|max:'.self::PHOTOS, 'shown.*' => 'required|boolean', 'ticked' => 'array', 'ticked.*' => 'integer']);
+        $shown = array_map(fn (mixed $open) => (bool) $open, array_filter($data['shown'], is_int(...), ARRAY_FILTER_USE_KEY));
+        [$new, $old, $others] = $this->cabinet->choose($project, $shown, array_map(fn (mixed $photo) => (int) $photo, $data['ticked'] ?? []));
+        $done = match (true) {
             $new && $old => "Sifarişçi üçün {$new} foto açıldı, {$old} foto bağlandı.",
             $new > 0 => "Sifarişçi üçün {$new} foto açıldı.",
             $old > 0 => "Sifarişçi üçün {$old} foto bağlandı.",
             default => 'Heç nə dəyişmədi.',
-        });
+        };
+
+        return $this->toPart(url()->previous(route('cabinet.files', $id)), 'fotolar')
+            ->with(...($others ? ['warning', "{$done} Bu arada başqa əməkdaş {$others} fotonu açıb və ya bağlayıb, onun seçimi saxlanıldı. Siyahını yoxlayın."] : ['success', $done]));
     }
 
     public function upload(Request $request, int $id)

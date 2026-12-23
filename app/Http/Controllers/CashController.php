@@ -108,7 +108,7 @@ class CashController extends Controller
         $reason = $this->reason($request, "geri{$id}");
         $back = $this->inBag("geri{$id}", fn () => $this->money->reverse($operation, $reason, $request->user()));
 
-        return redirect()->to($operation->isPayment() ? route('payments.show', $id) : route('cash').'#emeliyyatlar')->with(array_filter(['success' => 'Əməliyyat geri alındı.', 'warning' => $this->money->warning($back)]));
+        return ($operation->isPayment() ? redirect()->route('payments.show', $id) : $this->toPart(route('cash'), 'emeliyyatlar'))->with(array_filter(['success' => 'Əməliyyat geri alındı.', 'warning' => $this->money->warning($back)]));
     }
 
     public function report(Request $request)

@@ -11,25 +11,35 @@ use Illuminate\Http\UploadedFile;
 class Cabinet
 {
     /**
-     * The choice on one page of photos.
+     * The choice on one page of photos. Only what this person has changed on it counts: a page opened
+     * before a colleague closed a photo must not show that photo to the customer again.
      *
-     * @param  array<int>  $shown  the photos that were on the page
-     * @param  array<int>  $open  those of them the customer is to see
-     * @return array{int, int} how many were opened and closed
+     * @param  array<int, bool>  $shown  the photos that were on the page, and whether the customer saw them at that time
+     * @param  array<int>  $ticked  those of them the customer is to see
+     * @return array{int, int, int} how many were opened, how many closed, and how many a colleague has changed in the meantime
      */
-    public function choose(Project $project, array $shown, array $open): array
+    public function choose(Project $project, array $shown, array $ticked): array
     {
-        return $project->exclusively(function () use ($project, $shown, $open) {
-            $photos = Attachment::forCabinet($project)->where('attachable_type', 'report')->whereKey($shown)->get();
-            $new = $photos->where('visible_to_customer', false)->whereIn('id', $open);
-            $old = $photos->where('visible_to_customer', true)->whereNotIn('id', $open);
-            $new->each(fn (Attachment $photo) => $photo->forceFill(['visible_to_customer' => true])->save());
-            $old->each(fn (Attachment $photo) => $photo->forceFill(['visible_to_customer' => false])->save());
-            if ($new->isNotEmpty() || $old->isNotEmpty()) {
-                journal("Sifarişçi üçün fotolar: açıldı {$new->count()}, bağlandı {$old->count()}", $project);
+        return $project->exclusively(function () use ($project, $shown, $ticked) {
+            [$opened, $closed, $others] = [0, 0, 0];
+            foreach (Attachment::forCabinet($project)->where('attachable_type', 'report')->whereKey(array_keys($shown))->get() as $photo) {
+                $wish = in_array($photo->id, $ticked, true);
+                if ($photo->visible_to_customer === $wish) {
+                    continue;
+                }
+                if ($shown[$photo->id] === $wish) {
+                    $others++;
+
+                    continue;
+                }
+                $photo->forceFill(['visible_to_customer' => $wish])->save();
+                $wish ? $opened++ : $closed++;
+            }
+            if ($opened || $closed) {
+                journal("Sifarişçi üçün fotolar: açıldı {$opened}, bağlandı {$closed}", $project);
             }
 
-            return [$new->count(), $old->count()];
+            return [$opened, $closed, $others];
         });
     }
 

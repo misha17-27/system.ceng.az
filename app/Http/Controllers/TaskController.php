@@ -125,9 +125,15 @@ class TaskController extends Controller
         }
         $this->mustBeOpen($task->project);
         $data = $request->validate(['action' => 'required|in:start,done', 'answer' => 'nullable|string|max:1000']);
-        $data['action'] === 'done' ? $this->tasks->finish($task, $data['answer'] ?? null) : $this->tasks->start($task);
+        if ($data['action'] === 'start') {
+            $this->tasks->start($task);
 
-        return redirect()->route('tasks.show', $id)->with('success', $data['action'] === 'done' ? 'Tapşırıq yerinə yetirildi.' : 'Tapşırıq icradadır.');
+            return redirect()->route('tasks.show', $id)->with('success', 'Tapşırıq icradadır.');
+        }
+        $answer = $data['answer'] ?? null;
+
+        return redirect()->route('tasks.show', $id)->with(...($this->tasks->finish($task, $answer)
+            ? ['success', 'Tapşırıq yerinə yetirildi.'] : ['warning', "Bu tapşırıq artıq bağlanıb, cavabınız yazılmadı: “{$answer}”"]));
     }
 
     private function editable(Request $request, int $id): Task

@@ -411,6 +411,15 @@ trait BuildsProject
         $this->assertSame($expected, array_map(fn (?BigDecimal $number) => $number === null ? 'unknown' : (string) $number->strippedOfTrailingZeros()->toScale(max(0, $number->strippedOfTrailingZeros()->getScale())), $actual));
     }
 
+    /** The browser goes straight to one part of the page, so what has been done must be said in that part, and only there. */
+    protected function assertSaidIn(string $part, string $text, TestResponse $answer): void
+    {
+        $this->assertStringEndsWith("#{$part}", $url = $answer->headers->get('Location'));
+        $page = $this->get($url)->assertOk()->getContent();
+        $section = explode('</section>', explode("<section id=\"{$part}\"", $page, 2)[1] ?? '', 2)[0];
+        $this->assertSame([1, 1], [substr_count($section, e($text)), substr_count($page, e($text))], $text);
+    }
+
     /** A real file: Laravel's fake ones report the type by name, and here the content must decide. */
     protected function upload(string $name, string $content): UploadedFile
     {

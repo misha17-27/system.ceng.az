@@ -14,6 +14,12 @@ class Notice extends Model
         'due' => 'Ödəniş vaxtı yaxınlaşır', 'late' => 'Ödəniş vaxtı keçib', 'extra' => 'Material yoxlama gözləyir', 'task' => 'Yeni tapşırıq',
     ];
 
+    /** The right that opens the page it leads to, see User. */
+    private const RIGHTS = [
+        'request' => 'seesRequests', 'report' => 'seesReports', 'returned' => 'seesReports',
+        'due' => 'seesMoney', 'late' => 'seesMoney', 'extra' => 'seesStock', 'task' => 'seesTasks',
+    ];
+
     protected $table = 'notifications';
 
     protected $keyType = 'string';
@@ -30,11 +36,12 @@ class Notice extends Model
         return $this->belongsTo(Project::class);
     }
 
-    /** Someone who has left the team does not read about its project any more. */
+    /** Someone who has left the team does not read about its project any more, and someone who has changed the role about the old work. */
     public function scopeFor(Builder $query, User $user): void
     {
         $query->where('notifiable_type', $user->getMorphClass())->where('notifiable_id', $user->id)
-            ->whereIn('project_id', $user->visibleProjects()->select('projects.id'));
+            ->whereIn('project_id', $user->visibleProjects()->select('projects.id'))
+            ->whereIn('type', array_keys(array_filter(self::RIGHTS, fn (string $right) => $user->$right())));
     }
 
     /** The page it is about. That page checks the rights itself. */

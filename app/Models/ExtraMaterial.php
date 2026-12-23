@@ -51,6 +51,15 @@ class ExtraMaterial extends Model
         return $this->approved_at !== null;
     }
 
+    /** A draft belongs to its author alone, and so does the material that stands only in it. */
+    public function scopeVisibleTo(Builder $query, User $user): void
+    {
+        $query->where(fn (Builder $query) => $query->where('user_id', $user->id)
+            ->orWhereIn('id', MaterialRequestLine::select('extra_material_id')->whereNotNull('extra_material_id')->whereHas('request', fn (Builder $request) => $request->where('status', '!=', 'draft')))
+            ->orWhereIn('id', InvoiceLine::select('extra_material_id')->whereNotNull('extra_material_id')->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', '!=', 'draft')))
+            ->orWhereIn('id', StockMovement::select('extra_material_id')->whereNotNull('extra_material_id')));
+    }
+
     /** Waiting for the estimator. Unsent drafts are nobody else's business yet, and what was cancelled needs no check. */
     public function scopeWaiting(Builder $query): void
     {

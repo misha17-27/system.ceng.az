@@ -7,8 +7,15 @@ use App\Models\ExtraMaterial;
 use App\Models\Invoice;
 use App\Models\MaterialRequest;
 use App\Models\Notice;
+use App\Models\ReceiptLine;
+use App\Models\StockMovement;
 use App\Support\Notices;
+use App\Support\Role;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
+use RuntimeException;
 use Tests\BuildsProject;
 use Tests\TestCase;
 
@@ -103,6 +110,33 @@ class NoticesTest extends TestCase
         $this->assertSame(['buyer' => ['request']], $this->unread());
     }
 
+    public function test_one_notification_names_every_material_that_waits(): void
+    {
+        $site = $this->line('1', '100')->site_id;
+        foreach (['Bolt', 'Qayka'] as $name) {
+            $form = ['name' => $name, 'unit' => 'ədəd', 'site_id' => $site, 'extra_reason' => 'x', 'esas' => 'yox', 'quantity' => '5', 'needed_on' => '2026-12-26', 'form_key' => $this->key()];
+            $this->switchTo('foreman')->post(route('requests.create', $this->project->id), $form)->assertSessionHasNoErrors();
+            $this->post(route('requests.send', MaterialRequest::latest('id')->first()->id))->assertSessionHasNoErrors();
+        }
+        $this->switchTo('estimator')->get(route('notices'))->assertSee('Qayka, Bolt');
+        $approve = fn (string $name) => $this->post(route('extras.approve', ExtraMaterial::where('name', $name)->sole()->id))->assertSessionHasNoErrors();
+        $approve('Qayka');
+        $this->assertSame(['Bolt', '1'], [Notice::where('type', 'extra')->sole()->data['text'], $this->bell('estimator')]);
+        $approve('Bolt');
+        $this->assertSame('', $this->bell('estimator'));
+    }
+
+    public function test_a_material_that_is_gone_does_not_wait_any_more(): void
+    {
+        $receipt = $this->startReceipt(null);
+        $this->post(route('receipts.line', $receipt->id), ['esas' => 'yox', 'site_id' => $this->line('1', '100')->site_id, 'name' => 'Bolt', 'unit' => 'ədəd', 'extra_reason' => 'x', 'quantity' => '5', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->postReceipt($receipt, ['5'])->assertSessionHasNoErrors();
+        $this->assertSame(['estimator' => ['extra']], $this->unread());
+        // Turned back on the page of the material, and not together with the whole receipt.
+        $this->post(route('stock.reverse', StockMovement::sole()->id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->assertSame([0, []], [ExtraMaterial::waiting()->count(), $this->unread()]);
+    }
+
     public function test_a_payment_is_reminded_of_three_days_ahead_and_when_it_is_late(): void
     {
         $invoice = $this->invoice([[$this->line('1', '100'), '10', '10']], ['due_on' => '2026-12-27']);
@@ -152,6 +186,90 @@ class NoticesTest extends TestCase
         $other->members()->attach($this->people['finance']);
         $this->invoice([[$this->line('1', '100'), '10', '10'], [$this->line('1', '50', project: $other), '5', '10']], ['due_on' => '2026-12-24']);
         $this->assertSame(['finance' => ['due']], $this->unread());
+    }
+
+    public function test_a_reminder_leads_to_the_project_where_something_is_still_owed(): void
+    {
+        $other = $this->makeProject('Bağça');
+        $other->members()->attach($this->people['finance']);
+        $invoice = $this->invoice([[$this->line('1', '100'), '10', '10'], [$this->line('1', '50', project: $other), '5', '10']], ['due_on' => '2026-12-24']);
+        $this->assertSame($this->project->id, Notice::sole()->project_id);
+        $payment = $this->paid($this->account(), '100', ["{$invoice->id}-{$this->project->id}" => '100']);
+        $this->assertSame(['0.00', '50.00', $other->id], [(string) $this->debt()->debt(), (string) $this->debt($other)->debt(), Notice::sole()->project_id]);
+        $this->assertSame(['finance' => ['due']], $this->unread());
+
+        // Owed in both again, but the person pays only for the second one from now on.
+        $this->reverse($payment)->assertSessionHasNoErrors();
+        $this->assertSame($this->project->id, Notice::sole()->project_id);
+        $this->project->members()->detach($this->people['finance']);
+        $this->travelTo('2026-12-24 08:00');
+        $this->assertSame('1', $this->bell('finance'));
+        $this->get(route('notices'))->assertSee('Bağça')->assertDontSee('Məktəb');
+    }
+
+    public function test_goods_that_go_back_to_the_supplier_end_the_reminder(): void
+    {
+        $line = $this->line('1', '100');
+        $this->bring($line, '10', '10');
+        $this->invoice([[$line, '10', '10']], ['dated_on' => '2026-12-01', 'due_on' => '2026-12-20']);
+        $back = fn (string $quantity) => $this->move($line, 'techizatciya', $quantity, ['receipt_line_id' => ReceiptLine::sole()->id, 'reason' => 'Yararsızdır'])->assertSessionHasNoErrors();
+        $back('4');
+        $this->assertSame(['60.00', ['finance' => ['late']]], [(string) $this->debt()->debt(), $this->unread()]);
+        $back('6');
+        $this->assertSame(['0.00', []], [(string) $this->debt()->debt(), $this->unread()]);
+        // The second return was a mistake: the goods are here, and they have to be paid for.
+        $this->post(route('stock.reverse', StockMovement::where('kind', 'supplier_return')->latest('id')->first()->id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->assertSame(['60.00', ['finance' => ['late']]], [(string) $this->debt()->debt(), $this->unread()]);
+    }
+
+    public function test_a_reminder_that_could_not_be_written_is_tried_again(): void
+    {
+        $this->invoice([[$this->line('1', '100'), '10', '10']], ['due_on' => '2026-12-27']);
+        $this->travelTo('2026-12-24 08:00');
+        $broken = true;
+        DB::listen(function (QueryExecuted $query) use (&$broken): void {
+            if ($broken && preg_match('/^insert.*notifications/', $query->sql)) {
+                throw new RuntimeException('Out of order');
+            }
+        });
+        Exceptions::fake();
+        $this->switchTo('finance')->get(route('home'))->assertOk();
+        Exceptions::assertReported(RuntimeException::class);
+        $this->assertSame([], $this->unread());
+        $broken = false;
+        $this->get(route('home'))->assertOk();
+        $this->assertSame(['finance' => ['due']], $this->unread());
+    }
+
+    public function test_whatever_the_role_is_now_no_notification_leads_to_a_refusal(): void
+    {
+        $line = $this->line('1', '100');
+        [$request, $report, $task] = [$this->ask($line, '10')->request_id, $this->reported([[$line, '5']])->id, $this->task()->id];
+        $invoice = $this->invoice([[$line, '10', '10']])->id;
+        // One of every kind for one person, who gets a new role again and again.
+        $subjects = ['request' => "request:{$request}", 'report' => "report:{$report}", 'returned' => "report:{$report}", 'due' => "invoice:{$invoice}", 'late' => "invoice:{$invoice}", 'extra' => "extras:{$this->project->id}", 'task' => "task:{$task}"];
+        $this->assertSame(array_keys(Notice::TYPES), array_keys($subjects));
+        $person = $this->people['estimator'];
+        foreach ($subjects as $type => $subject) {
+            Notices::tell($type, $subject, $this->project, [$person], "Söz: {$type}.");
+        }
+        $this->assertSame(7, Notice::where('notifiable_id', $person->id)->count());
+        foreach ([
+            [Role::Director, ['request', 'report', 'returned', 'due', 'late', 'extra', 'task']], [Role::Manager, ['request', 'report', 'returned', 'due', 'late', 'extra', 'task']],
+            [Role::Estimator, ['request', 'report', 'returned', 'extra', 'task']], [Role::Foreman, ['request', 'report', 'returned', 'extra', 'task']],
+            [Role::Buyer, ['request', 'due', 'late', 'extra', 'task']], [Role::Storekeeper, ['request', 'extra', 'task']], [Role::Finance, ['due', 'late', 'extra', 'task']],
+        ] as [$role, $types]) {
+            $person->setRoles([$role->value]);
+            Notice::where('notifiable_id', $person->id)->update(['read_at' => null]);
+            $this->assertSame(count($types), Notices::unread($person), $role->value);
+            // The reminders are left as they are today.
+            $page = $this->switchTo($person)->withSession(['reminded_on' => today()->format('Y-m-d')])->get(route('notices'))->assertOk();
+            foreach (Notice::where('notifiable_id', $person->id)->get() as $notice) {
+                $listed = in_array($notice->type, $types, true);
+                $listed ? $page->assertSee("Söz: {$notice->type}.") : $page->assertDontSee("Söz: {$notice->type}.");
+                $this->followingRedirects()->get(route('notices.open', $notice->id))->assertStatus($listed ? 200 : 404);
+            }
+        }
     }
 
     public function test_a_new_task_calls_the_one_who_has_to_do_it(): void

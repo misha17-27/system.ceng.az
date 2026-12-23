@@ -4,7 +4,7 @@
  * Works in a process of its own, so that two people really press the button at the same moment.
  * Usage: php at-once.php <folder for signals> <own number> <project> <user> issue <quantity>:<position>[:<form key>] ...
  *        php at-once.php <folder for signals> <own number> <project> <user> approve <report> ...
- *        ... pay <amount>:<account>[:<form key>], settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>
+ *        ... pay <amount>:<account>[:<form key>], settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
  */
 
 use App\Models\DailyReport;
@@ -13,6 +13,7 @@ use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\MoneyOperation;
 use App\Models\Project;
+use App\Models\ReceiptLine;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Support\Billing;
@@ -37,6 +38,12 @@ $prepare = [
         $line = EstimateLine::findOrFail($id);
 
         return fn () => app(Warehouse::class)->move($project, $line, 'issue', ['owner' => 'company', 'quantity' => $quantity, 'happened_on' => '2026-12-23', 'given_by' => 'a', 'taken_by' => 'b', 'form_key' => $key], $user);
+    },
+    'return' => function (string $what) use ($project, $user): Closure {
+        [$quantity, $id] = explode(':', $what);
+        $item = ReceiptLine::with(ReceiptLine::ITEM)->findOrFail($id)->item();
+
+        return fn () => app(Warehouse::class)->move($project, $item, 'supplier_return', ['owner' => 'company', 'quantity' => $quantity, 'happened_on' => '2026-12-23', 'given_by' => 'a', 'reason' => 'x', 'receipt_line_id' => (int) $id, 'form_key' => (string) Str::uuid()], $user);
     },
     'approve' => function (string $what) use ($user): Closure {
         $report = DailyReport::findOrFail($what);

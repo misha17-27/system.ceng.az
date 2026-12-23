@@ -36,7 +36,6 @@ class User extends Authenticatable
         return $this->roles->pluck('role')->intersect(array_column($roles, 'value'))->isNotEmpty();
     }
 
-    /** @param array<string> $roles */
     /** The password is handed over once, and the person has to replace it at the first sign-in. */
     public function giveTemporaryPassword(): string
     {
@@ -47,6 +46,7 @@ class User extends Authenticatable
         return $this->password = "{$part()}-{$part()}-{$part()}";
     }
 
+    /** @param array<string> $roles */
     public function setRoles(array $roles): void
     {
         $this->roles()->delete();

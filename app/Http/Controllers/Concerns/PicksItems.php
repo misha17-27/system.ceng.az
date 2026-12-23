@@ -24,23 +24,23 @@ trait PicksItems
         $extra = $this->word($request, 'elave') !== '';
         $parent = $this->word($request, 'esas');
         if ($ref = $this->word($request, 'movqe')) {
-            return view('items.form', [...$page, 'item' => Items::find($project, $ref), 'parent' => null]);
+            return view('items.form', [...$page, 'item' => Items::find($project, $ref, $request->user()), 'parent' => null]);
         }
         if ($extra && $parent === '') {
             return view('items.question', $page);
         }
         if ($extra && $parent !== 'sec') {
-            return view('items.form', [...$page, 'item' => null, 'parent' => $parent === 'yox' ? null : $this->parent($project, $parent), 'sites' => $project->sites]);
+            return view('items.form', [...$page, 'item' => null, 'parent' => $parent === 'yox' ? null : $this->parent($request, $project, $parent), 'sites' => $project->sites]);
         }
         [$site, $text] = [$this->word($request, 'bina'), $this->word($request, 'q')];
-        $found = Items::search($project, $site, $text, withExtras: ! $extra);
+        $found = Items::search($project, $site, $text, withExtrasFor: $extra ? null : $request->user());
 
         return view('items.pick', [...$page, 'items' => $found->take(self::SHOWN), 'total' => $found->count(), 'sites' => $project->sites, 'chosen' => $site, 'query' => $text, 'forParent' => $extra]);
     }
 
-    private function parent(Project $project, string $ref): EstimateLine
+    private function parent(Request $request, Project $project, string $ref): EstimateLine
     {
-        $line = Items::find($project, $ref);
+        $line = Items::find($project, $ref, $request->user());
         abort_unless($line instanceof EstimateLine, 404);
 
         return $line;
@@ -55,7 +55,7 @@ trait PicksItems
     protected function chosen(Request $request, Project $project, array $rules, array $texts = []): array
     {
         if ($request->filled('movqe')) {
-            return [Items::find($project, $request->string('movqe')->toString()), $request->validate($rules, $texts)];
+            return [Items::find($project, $request->string('movqe')->toString(), $request->user()), $request->validate($rules, $texts)];
         }
         $about = [
             'esas' => 'required|string|max:16',
@@ -67,7 +67,7 @@ trait PicksItems
 
         return [[
             'name' => $data['name'], 'unit' => $data['unit'], 'reason' => $data['extra_reason'], 'site_id' => (int) $data['site_id'],
-            'parent_line_id' => $data['esas'] === 'yox' ? null : $this->parent($project, $data['esas'])->id,
+            'parent_line_id' => $data['esas'] === 'yox' ? null : $this->parent($request, $project, $data['esas'])->id,
         ], array_diff_key($data, $about)];
     }
 }

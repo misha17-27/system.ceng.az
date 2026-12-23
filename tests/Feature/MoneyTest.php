@@ -199,7 +199,7 @@ class MoneyTest extends TestCase
         $this->assertSame(['İş haqqı', 'Nəqliyyat', 'İcarə', 'Texnika', 'Alət', 'Rabitə', 'Yaşayış yeri', 'Subpodrat', 'Digər'], ExpenseCategory::orderBy('id')->pluck('name')->all());
         $this->switchTo('finance')->get(route('expenses'))->assertDontSee('Yeni kateqoriya');
         $this->post(route('expenses.category'), ['name' => 'Sığorta'])->assertForbidden();
-        $this->switchTo('director')->post(route('expenses.category'), ['name' => 'Sığorta'])->assertSessionHasNoErrors();
+        $this->assertSaidIn('kateqoriya', '«Sığorta» kateqoriyası əlavə edildi.', $this->switchTo('director')->post(route('expenses.category'), ['name' => 'Sığorta'])->assertSessionHasNoErrors());
         $this->post(route('expenses.category'), ['name' => 'Sığorta'])->assertSessionHasErrors('name');
         $this->get(route('expenses.create', ['layihe' => $this->project->id]))->assertSee('Sığorta');
     }
@@ -295,7 +295,7 @@ class MoneyTest extends TestCase
         // Taking an income back can do the same.
         $this->income($bank, '520', $day(1))->assertSessionHas('success')->assertSessionMissing('warning');
         $this->pay($bank, '500')->assertSessionMissing('warning');
-        $this->reverse(MoneyOperation::where('kind', 'customer_income')->sole())->assertSessionHas('success')->assertSessionHas('warning');
+        $this->assertSaidIn('emeliyyatlar', 'hesabında qalıq mənfiyə düşür', $this->reverse(MoneyOperation::where('kind', 'customer_income')->sole())->assertSessionHas('success')->assertSessionHas('warning'));
         $this->assertSame('-520.00', $this->balance($bank));
         // There is enough today, but five days ago there was not.
         $other = $this->account('Kapital', '100');

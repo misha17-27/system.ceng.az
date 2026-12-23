@@ -55,12 +55,54 @@ class CabinetTest extends TestCase
         return $this->upload($name, ob_get_clean());
     }
 
-    /** @param array<Attachment> $shown @param array<Attachment> $open */
+    /** With the page as it is at this moment. @param array<Attachment> $shown @param array<Attachment> $open */
     private function choose(array $shown, array $open, ?Project $project = null)
     {
-        $ids = fn (array $files) => array_map(fn (Attachment $file) => $file->id, $files);
+        return $this->switchTo('manager')->post(route('cabinet.photos', ($project ?? $this->project)->id), [
+            'shown' => collect($shown)->mapWithKeys(fn (Attachment $file) => [$file->id => (int) $file->fresh()->visible_to_customer])->all(),
+            'ticked' => array_map(fn (Attachment $file) => $file->id, $open),
+        ]);
+    }
 
-        return $this->switchTo('manager')->post(route('cabinet.photos', ($project ?? $this->project)->id), ['shown' => $ids($shown), 'ticked' => $ids($open)]);
+    /** The page with photos as it stands, with other ticks: what the browser sends when the button is pressed. @param ?array<Attachment> $ticked */
+    private function photoForm(?array $ticked = null): array
+    {
+        $page = $this->get(route('cabinet.files', $this->project->id))->assertOk()->getContent();
+        $this->assertSame(1, preg_match('/<form[^>]+'.preg_quote(route('cabinet.photos', $this->project->id), '/').'".*?<\/form>/s', $page, $form));
+        preg_match_all('/<input type="hidden" name="shown\[(\d+)\]" value="([01])">/', $form[0], $shown);
+        preg_match_all('/<input type="checkbox" name="ticked\[\]" value="(\d+)"[^>]* checked/', $form[0], $checked);
+
+        return ['shown' => array_combine($shown[1], $shown[2]), 'ticked' => $ticked === null ? $checked[1] : array_map(fn (Attachment $file) => $file->id, $ticked)];
+    }
+
+    public function test_an_old_page_does_not_undo_what_a_colleague_has_chosen(): void
+    {
+        $this->people['manager2'] = $this->person('manager2', [Role::Manager]);
+        $this->project->members()->attach($this->people['manager2']);
+        $save = fn (string $who, array $form) => $this->switchTo($who)->from(route('cabinet.files', $this->project->id))->post(route('cabinet.photos', $this->project->id), $form)->assertRedirect(route('cabinet.files', $this->project->id).'#fotolar');
+        $seen = fn () => [$this->photo->fresh()->visible_to_customer, $this->second->fresh()->visible_to_customer];
+
+        $this->choose([$this->photo, $this->second], [$this->photo]);
+        $old = $this->switchTo('manager')->photoForm();
+        $this->assertSame([[$this->photo->id => '1', $this->second->id => '0'], [(string) $this->photo->id]], [$old['shown'], $old['ticked']]);
+        // A colleague closes the first photo and opens the second one. The old page is saved as it stands.
+        $save('manager2', $this->switchTo('manager2')->photoForm([$this->second]))->assertSessionHas('success', 'Sifarişçi üçün 1 foto açıldı, 1 foto bağlandı.');
+        $this->assertSame([false, true], $seen());
+        $warning = 'Heç nə dəyişmədi. Bu arada başqa əməkdaş 2 fotonu açıb və ya bağlayıb, onun seçimi saxlanıldı. Siyahını yoxlayın.';
+        $this->assertSaidIn('fotolar', $warning, $save('manager', $old)->assertSessionMissing('success')->assertSessionHas('warning', $warning));
+        $this->assertSame([false, true], $seen(), 'the customer sees a photo that a colleague has closed');
+        $this->switchTo('customer')->get(route('files.show', $this->photo->id))->assertNotFound();
+
+        // What the person has really changed on the old page is done.
+        $old = $this->switchTo('manager')->photoForm([$this->photo, $this->second]);
+        $save('manager2', $this->switchTo('manager2')->photoForm([]));
+        $save('manager', $old)->assertSessionHas('warning', 'Sifarişçi üçün 1 foto açıldı. Bu arada başqa əməkdaş 1 fotonu açıb və ya bağlayıb, onun seçimi saxlanıldı. Siyahını yoxlayın.');
+        $this->assertSame([true, false], $seen());
+        // Both have wished for the same: there is nothing to warn about.
+        $old = $this->switchTo('manager')->photoForm([]);
+        $save('manager2', $this->switchTo('manager2')->photoForm([]));
+        $save('manager', $old)->assertSessionHas('success', 'Heç nə dəyişmədi.')->assertSessionMissing('warning');
+        $this->assertSame([false, false], $seen());
     }
 
     private function document(string $name = 'Müqavilə.pdf', string $content = "%PDF-1.4\nmüqavilə"): Attachment
@@ -172,6 +214,8 @@ class CabinetTest extends TestCase
         $this->choose([$this->photo], []);
         $this->assertSame([false, true], [$this->photo->fresh()->visible_to_customer, $this->second->fresh()->visible_to_customer]);
         $this->post(route('cabinet.photos', $this->project->id), ['shown' => ['x']])->assertSessionHasErrors('shown.0');
+        $this->post(route('cabinet.photos', $this->project->id), ['shown' => ['x' => 1], 'ticked' => [$this->photo->id]])->assertSessionHas('success', 'Heç nə dəyişmədi.');
+        $this->assertFalse($this->photo->fresh()->visible_to_customer);
     }
 
     public function test_papers_with_prices_never_get_into_the_cabinet(): void

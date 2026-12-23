@@ -183,6 +183,6 @@ class ExpenseController extends Controller
         ExpenseCategory::create(['name' => $name]);
         journal("Xərc kateqoriyası əlavə edildi: {$name}");
 
-        return redirect()->to(route('expenses').'#kateqoriya')->with('success', "«{$name}» kateqoriyası əlavə edildi.");
+        return $this->toPart(route('expenses'), 'kateqoriya')->with('success', "«{$name}» kateqoriyası əlavə edildi.");
     }
 }

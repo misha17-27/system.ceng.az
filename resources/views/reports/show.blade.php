@@ -16,6 +16,7 @@
 @if ($edits)<p><a class="btn quiet" href="{{ route('reports.edit', $report->id) }}">Düzəliş et</a></p>@endif
 
 <section id="isler"><div class="head"><h2>Görülən işlər</h2>@if ($edits)<a class="btn {{ $ready ? 'quiet' : '' }}" href="{{ route('reports.work', $report->id) }}">İş əlavə et</a>@endif</div>
+@include('partials.said', ['at' => 'isler'])
 @foreach ($errors->getBag('isler')->all() as $message)<p class="note error" role="alert">{{ $message }}</p>@endforeach
 @if ($report->works->isEmpty())<p class="empty">{{ $edits ? 'Görülən işi seçin və həcmini yazın.' : 'Həmin gün iş görülməyib.' }}</p>@else
 <table class="grid"><thead><tr><th>Kod</th><th>İş</th><th class="n">Görülüb</th>@if ($before !== null)<th class="n">Smetada</th><th class="n">Əvvəl görülüb</th><th class="n">Qalır</th>@endif @if ($edits)<th></th>@endif</tr></thead><tbody>
@@ -30,6 +31,7 @@
 </tr>@endforeach</tbody></table>@endif</section>
 
 <section id="materiallar"><div class="head"><h2>İstifadə olunan material</h2>@if ($edits)<a class="btn quiet" href="{{ route('reports.material', $report->id) }}">Material əlavə et</a>@endif</div>
+@include('partials.said', ['at' => 'materiallar'])
 @if ($errors->getBag('materiallar')->any())<div class="note error" role="alert">@foreach ($errors->getBag('materiallar')->all() as $message)<p>{{ $message }}</p>@endforeach<p>Anbardar materialı sahəyə versin, sonra təsdiqləyin. Səhv yazılıbsa, hesabatı geri qaytarın.</p></div>@endif
 @if ($report->materials->isEmpty())<p class="empty">{{ $edits ? 'Material istifadə olunubsa, onu da yazın.' : 'Material yazılmayıb.' }}</p>@else
 <table class="grid"><thead><tr><th>Kod</th><th>Material</th><th class="n">İstifadə olunub</th>@if ($onSite !== null)<th class="n">Sahədə var</th>@endif @if ($edits)<th></th>@endif</tr></thead><tbody>
@@ -43,6 +45,7 @@
 </tr>@endforeach</tbody></table>@endif</section>
 
 @if ($edits || $report->attachments->isNotEmpty())<section id="fotolar"><h2>Fotolar</h2>
+@include('partials.said', ['at' => 'fotolar'])
 @if ($report->attachments->isNotEmpty())<ul class="album">@foreach ($report->attachments as $photo)<li><a href="{{ route('files.show', $photo->id) }}" target="_blank" rel="noopener"><img src="{{ route('files.show', $photo->id) }}" alt="Foto {{ $loop->iteration }}: {{ $photo->original_name }}" loading="lazy"></a>
 @if ($edits)<form method="post" action="{{ route('reports.remove', [$report->id, 'foto', $photo->id]) }}">@csrf @method('delete')<button class="btn quiet" aria-label="Foto {{ $loop->iteration }}: sil">Sil</button></form>@endif</li>@endforeach</ul>@endif
 @if ($edits && $report->attachments->count() < $report::PHOTOS)@php($wrong = collect($errors->getBag('fotolar')->all())->unique())

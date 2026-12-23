@@ -59,11 +59,16 @@ class Duties
         return array_map(fn (array $set) => array_keys($set), $days);
     }
 
-    /** @return array<int, list<string>> days for which a report was handed in, by person. One report a day is enough, whatever became of it later. */
+    /**
+     * One report a day is enough, whatever became of it later. Correcting a report of somebody else is not writing one's own.
+     *
+     * @return array<int, list<string>> days for which a report was handed in, by person
+     */
     public static function handedIn(string $from, string $to): array
     {
         $days = [];
-        foreach (DailyReport::where('status', '!=', 'draft')->whereDate('work_date', '>=', $from)->whereDate('work_date', '<=', $to)->toBase()->get(['user_id', 'work_date']) as $row) {
+        $own = fn (Builder $query) => $query->whereNull('corrects_id')->orWhereExists(fn ($query) => $query->from('daily_reports as first')->whereColumn('first.id', 'daily_reports.corrects_id')->whereColumn('first.user_id', 'daily_reports.user_id'));
+        foreach (DailyReport::where('status', '!=', 'draft')->where($own)->whereDate('work_date', '>=', $from)->whereDate('work_date', '<=', $to)->toBase()->get(['user_id', 'work_date']) as $row) {
             $days[$row->user_id][substr($row->work_date, 0, 10)] = true;
         }
 

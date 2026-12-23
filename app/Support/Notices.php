@@ -23,6 +23,7 @@ class Notices
     /** @param iterable<User> $people the one who has just done it is left out */
     public static function tell(string $type, string $subject, Project $project, iterable $people, string $text): void
     {
+        self::reword($type, $subject, $text);
         $rows = collect($people)->unique('id')->where('id', '!=', auth()->id())->map(fn (User $user) => self::row($type, $subject, $project->id, $user, $text))->values()->all();
         DB::table('notifications')->upsert($rows, ['notifiable_type', 'notifiable_id', 'type', 'subject'], ['project_id', 'data', 'read_at', 'created_at', 'updated_at']);
     }
@@ -31,8 +32,13 @@ class Notices
     {
         return [
             'id' => (string) Str::uuid(), 'type' => $type, 'notifiable_type' => $user->getMorphClass(), 'notifiable_id' => $user->id, 'project_id' => $projectId, 'subject' => $subject,
-            'data' => json_encode(['text' => Str::limit($text, 250)], JSON_UNESCAPED_UNICODE), 'read_at' => null, 'created_at' => now(), 'updated_at' => now(),
+            'data' => self::data($text), 'read_at' => null, 'created_at' => now(), 'updated_at' => now(),
         ];
+    }
+
+    private static function data(string $text): string
+    {
+        return json_encode(['text' => Str::limit($text, 250)], JSON_UNESCAPED_UNICODE);
     }
 
     /** Dealt with, by whoever it was. */
@@ -55,24 +61,34 @@ class Notices
     /** @param iterable<?ExtraMaterial> $materials from a document that has just been sent or posted */
     public static function extras(Project $project, iterable $materials): void
     {
-        $waiting = collect($materials)->filter(fn (?ExtraMaterial $material) => $material && ! $material->isApproved())->unique('id');
-        if ($waiting->isNotEmpty()) {
-            self::tell('extra', "extras:{$project->id}", $project, $project->inCharge(Role::Estimator), $waiting->pluck('name')->implode(', '));
+        if (collect($materials)->contains(fn (?ExtraMaterial $material) => $material && ! $material->isApproved())) {
+            self::tell('extra', "extras:{$project->id}", $project, $project->inCharge(Role::Estimator), self::waiting($project->id));
         }
     }
 
-    /** After a material outside the estimate was confirmed, or the document that brought it was cancelled. */
+    /** After a material outside the estimate was confirmed, or what brought it was cancelled. */
     public static function extrasChecked(int $projectId): void
     {
-        if (ExtraMaterial::waiting()->where('project_id', $projectId)->doesntExist()) {
-            self::settle("extras:{$projectId}");
-        }
+        $left = self::waiting($projectId);
+        $left === '' ? self::settle("extras:{$projectId}") : self::reword('extra', "extras:{$projectId}", $left);
+    }
+
+    /** There is one notification for the whole project, so it names every material that waits, the newest first. */
+    private static function waiting(int $projectId): string
+    {
+        return ExtraMaterial::waiting()->where('project_id', $projectId)->orderByDesc('id')->pluck('name')->implode(', ');
+    }
+
+    /** What it is about has changed. For whoever knows of that already it is nothing new, but the old words must not stay. */
+    private static function reword(string $type, string $subject, string $text): void
+    {
+        Notice::where('type', $type)->where('subject', $subject)->update(['data' => self::data($text)]);
     }
 
     /**
      * Invoices that are to be paid within three days and those that should have been paid already. A reminder lives
-     * as long as something is left to pay. Nothing runs here at night, so this is called after every change of a debt
-     * and with the first page that a person who pays opens in a day.
+     * as long as something is left to pay, and leads to a project where it is. Nothing runs here at night, so this is
+     * called after every change of a debt and with the first page that a person who pays opens in a day.
      */
     public static function payments(): void
     {
@@ -95,8 +111,10 @@ class Notices
                 }
             }
         }
-        $known = Notice::whereIn('type', self::PAYMENTS)->get(['id', 'type', 'notifiable_id', 'subject'])->keyBy(fn (Notice $notice) => "{$notice->notifiable_id} {$notice->type} {$notice->subject}");
+        $known = Notice::whereIn('type', self::PAYMENTS)->get(['id', 'type', 'notifiable_id', 'subject', 'project_id'])->keyBy(fn (Notice $notice) => "{$notice->notifiable_id} {$notice->type} {$notice->subject}");
         Notice::whereKey($known->diffKeys($wanted)->pluck('id'))->delete();
         DB::table('notifications')->insertOrIgnore(array_values(array_diff_key($wanted, $known->all())));
+        // One invoice may be for several projects: paid in the first one, it is still owed in the second.
+        $known->intersectByKeys($wanted)->each(fn (Notice $notice, string $key) => $notice->forceFill(['project_id' => $wanted[$key]['project_id']])->save());
     }
 }

@@ -8,6 +8,7 @@
 <div class="cards">@foreach ($accounts as $account)<a class="card" href="{{ route('cash', ['hesab' => $account->id]) }}#emeliyyatlar"><span class="tag">{{ $account::KINDS[$account->kind] }}</span><h2>{{ $account->name }}</h2><dl style="margin-top:12px"><div><dt>Qalıq</dt><dd class="{{ $balances[$account->id]->isNegative() ? 'loss' : '' }}">{{ azn($balances[$account->id]) }} AZN</dd></div></dl></a>@endforeach</div>
 @if ($writes)<div class="actions" style="margin-top:20px"><a class="btn" href="{{ route('cash.create', 'daxilolma') }}">Daxilolma yaz</a><a class="btn quiet" href="{{ route('cash.create', 'kocurme') }}">Köçürmə</a><a class="btn quiet" href="{{ route('cash.create', 'duzelis') }}">Qalığı düzəlt</a><a class="btn quiet" href="{{ route('cash.account') }}">Yeni hesab</a></div>@endif
 <section id="emeliyyatlar"><div class="head"><h2>Əməliyyatlar{{ $chosen ? ": {$chosen->name}" : '' }}</h2>@if ($chosen)<a href="{{ route('cash') }}#emeliyyatlar">Bütün hesablar</a>@endif</div>
+@include('partials.said', ['at' => 'emeliyyatlar'])
 @if ($operations->isEmpty())<p class="empty">Hələ əməliyyat yoxdur.</p>@else
 <table class="grid"><thead><tr><th>Tarix</th><th>Əməliyyat</th><th>Hesab</th><th class="n">Məbləğ, AZN</th>@if ($writes)<th></th>@endif</tr></thead><tbody>
 @foreach ($operations as $operation)@php($first = $operation->reverses ?? $operation)@php($open = $first->isWithin($mine))<tr>
