@@ -5,10 +5,15 @@
 @php($costs = auth()->user()->seesCosts())
 @php($work = $types && ! $version)
 <p class="crumb"><a href="{{ $version ? route('estimates.show', $estimate->id) : $project->url() }}">{{ $version ? "Smeta {$estimate->number}" : $project->title() }}</a></p>
-<div class="head"><div><h1>Smeta {{ $estimate->number }}</h1><p class="hint">{{ collect([$estimate->dated_on?->format('d.m.Y'), $estimate->vat])->filter()->implode(', ') }}. {{ $estimate->isHandmade() ? 'Yazdı' : 'Yüklədi' }}: {{ $estimate->user->full_name }}</p></div>
-@unless ($version)<div class="actions">@if ($work)<a class="btn" href="{{ route('estimates.line', $estimate->id) }}">Mövqe əlavə et</a>@endif @can('import-estimates')<a class="btn quiet" href="{{ route('estimates.prices', $estimate->id) }}">Alış və işçilik</a>@endcan @if ($costs && ! $estimate->isHandmade())<a class="btn quiet" href="{{ route('estimates.file', $estimate->id) }}">Excel faylı</a>@endif @if ($work)<a class="btn quiet" href="{{ route('estimates.edit', $estimate->id) }}">Düzəliş et</a>@endif</div>@endunless</div>
+@php($shown = $version ?? $estimate)
+<div class="head"><div><h1>Smeta {{ $estimate->number }}</h1><p class="hint">{{ collect([$shown->dated_on?->format('d.m.Y'), $estimate->vat])->filter()->implode(', ') }}. {{ $shown->origin === 'contract' ? 'Müqaviləni yazdı' : ($shown->file === '' ? 'Yazdı' : 'Yüklədi') }}: {{ $estimate->authorOf($shown->version)->full_name }}</p></div>
+<div class="actions">@if ($work)<a class="btn" href="{{ route('estimates.line', $estimate->id) }}">Mövqe əlavə et</a>@endif @if ($renews)<a class="btn quiet" href="{{ route('estimates.renew', $estimate->id) }}">Yeni versiya</a>@endif
+@unless ($version) @can('import-estimates')<a class="btn quiet" href="{{ route('estimates.prices', $estimate->id) }}">Alış və işçilik</a>@endcan @endunless
+@if ($costs && $shown->file !== '')<a class="btn quiet" href="{{ route('estimates.file', $version ? [$estimate->id, $version->version] : $estimate->id) }}">Excel faylı</a>@endif
+@if ($work)<a class="btn quiet" href="{{ route('estimates.edit', $estimate->id) }}">Düzəliş et</a>@endif</div></div>
 @if ($version)<p class="note warning">Bu, əvvəlki smetadır: {{ $version->name() }}. {{ $version->created_at->format('d.m.Y') }} tarixində onu yeni versiya əvəz edib.</p>
-@elseif ($estimate->versions->isNotEmpty())<p class="hint">{{ $estimate->versionName() }}. Əvvəlkilər: @foreach ($estimate->versions as $old)<a href="{{ route('estimates.version', [$estimate->id, $old->version]) }}">{{ $old->name() }}</a>{{ $loop->last ? '' : ', ' }}@endforeach</p>@endif
+@elseif ($estimate->versions->isNotEmpty())<p class="hint">{{ $estimate->versionName() }}, {{ $estimate->versions->first()->created_at->format('d.m.Y') }}. Əvvəlkilər: @foreach ($estimate->versions as $old)<a href="{{ route('estimates.version', [$estimate->id, $old->version]) }}">{{ $old->name() }}</a>{{ $loop->last ? '' : ', ' }}@endforeach</p>@endif
+@if ($shown->note)<p><strong>Nə dəyişib:</strong> {{ $shown->note }}</p>@endif
 @if ($work && $total->count === 0 && $query === '' && $chosen === '')<p class="empty">Hələ mövqe yoxdur. “Mövqe əlavə et” düyməsini basın və ilk işi və ya materialı yazın.</p>
 @else<form class="filter" method="get" role="search">
   <input name="q" value="{{ $query }}" placeholder="Ad, kod və ya marka" aria-label="Axtarış">
@@ -31,5 +36,8 @@
 @if ($work)<td><a class="btn quiet" href="{{ route('estimates.line.edit', [$estimate->id, $line->id]) }}" aria-label="{{ $line->code() }}: dəyiş">Dəyiş</a></td>@endif
 </tr>@endforeach</tbody></table>
 @include('partials.pages', ['list' => $lines, 'back' => 'Əvvəlki səhifə', 'next' => 'Növbəti səhifə'])@endif @endif
+@if ($removed->isNotEmpty())<section id="cixan"><h2>Smetadan çıxarılan mövqelər</h2><p class="hint">Planda yoxdur. Onlar üzrə sifariş, qəbul və hesabatlar qalır.{{ $renews ? ' Yeni versiyada yenə olsalar, hamısı ilə birlikdə geri qayıdacaqlar.' : '' }}</p>
+@foreach ($removed as $line)<div class="row"><strong><span class="code">{{ $line->code() }}</span> {{ $line->name }}</strong><span class="hint">{{ qty($line->quantity) }} {{ $line->unit }}. Versiya {{ $line->removed_in }} ilə çıxarılıb</span>@if ($line->kind !== 'work' && ! $project->isTender() && auth()->user()->can('see-stock'))<a class="btn quiet" href="{{ route('stock.item', [$project->id, $line->ref()]) }}">Hərəkətlər</a>@endif</div>@endforeach
+@include('partials.pages', ['list' => $removed, 'back' => 'Əvvəlki səhifə', 'next' => 'Növbəti səhifə'])</section>@endif
 @if ($drops)<hr>@include('partials.danger', ['bag' => 'sil', 'action' => route('estimates.drop', $estimate->id), 'text' => 'Smetanı sil', 'question' => 'Smeta bütün mövqeləri ilə birlikdə silinəcək. Bunu geri qaytarmaq olmaz.'.($offered ? ' Təsdiqlənmiş təkliflər dəyişmir.' : ''), 'yes' => 'Bəli, sil', 'deletes' => true])@endif
 @endsection

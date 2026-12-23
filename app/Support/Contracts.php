@@ -59,6 +59,7 @@ class Contracts
             if ($project->isTender()) {
                 $this->agree($project, $this->accepted($project), $user);
             }
+            $project->estimates()->update(['agreed_version' => DB::raw('version')]);
             $contract = new Contract(collect($data)->except('form_key')->all());
             $contract->forceFill(['project_id' => $project->id, 'offer_id' => $project->tender?->offer_id, 'user_id' => $user->id, 'form_key' => $data['form_key'], 'estimate_amount' => self::expected($project)?->__toString()]);
             $this->mustExplain($contract);
@@ -99,7 +100,7 @@ class Contracts
         foreach ($project->estimates()->get() as $estimate) {
             Estimates::archive($estimate, $user);
             $estimate->lines()->reorder()->update(['sale_price' => DB::raw("(select offer_lines.sale_price from offer_lines where offer_lines.offer_id = {$offer->id} and offer_lines.estimate_line_id = estimate_lines.id)")]);
-            $estimate->forceFill(['version' => $estimate->version + 1, 'origin' => 'contract'])->save();
+            $estimate->forceFill(['version' => $estimate->version + 1, 'origin' => 'contract', 'note' => null])->save();
         }
     }
 

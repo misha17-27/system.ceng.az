@@ -13,6 +13,7 @@ use App\Rules\Amount;
 use App\Support\Billing;
 use App\Support\Debts;
 use App\Support\InvoiceRows;
+use App\Support\Items;
 use App\Support\Notices;
 use App\Support\Text;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -162,7 +163,9 @@ class InvoiceController extends Controller
                 : view('invoices.projects', ['projects' => $open, 'title' => 'Material hansı layihə üçündür?', 'back' => route('invoices.show', $id), 'backText' => $invoice->title(), 'to' => fn ($project) => route('invoices.line', [$id, $project->id])]);
         }
 
-        return $this->pick($request, $this->openProject($request, $project), ['title' => 'Material əlavə et', 'back' => route('invoices.show', $id), 'backText' => $invoice->title(), 'fields' => 'invoices.fields']);
+        $found = $this->openProject($request, $project);
+
+        return $this->pick($request, $found, ['title' => 'Material əlavə et', 'back' => route('invoices.show', $id), 'backText' => $invoice->title(), 'fields' => 'invoices.fields', 'also' => Items::leftBehind($found)]);
     }
 
     public function addLine(Request $request, int $id, int $project)

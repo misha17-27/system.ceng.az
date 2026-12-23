@@ -15,7 +15,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class EstimateController extends Controller
@@ -30,12 +29,9 @@ class EstimateController extends Controller
         return response()->download(resource_path('templates/Smeta_sablonu.xlsx'));
     }
 
-    /** A closed project and a tender that has been decided take no more estimates. */
     private function taking(Request $request, int $id): Project
     {
-        $project = $this->mustBeOpen($this->project($request, $id, tenders: true));
-
-        return $project->isTender() ? $this->mustBeUndecided($project) : $project;
+        return $this->mustTakeEstimates($this->project($request, $id, tenders: true));
     }
 
     /** Lines are typed in by hand only in a tender. */
@@ -103,29 +99,19 @@ class EstimateController extends Controller
     public function upload(Request $request, int $id)
     {
         $project = $this->taking($request, $id);
-        $request->validate(['file' => 'required|file|extensions:xlsx|max:5120'], [
-            'file.extensions' => 'Yalnız .xlsx faylı qəbul edilir. Foto, skan və PDF yüklənmir.',
-            'file.max' => 'Fayl 5 MB-dan böyükdür.',
-            'file.uploaded' => 'Fayl yüklənmədi. Ölçüsü 5 MB-dan çox olmamalıdır.',
-        ]);
-        $file = $request->file('file');
+        $request->validate(ImportDraft::RULES, ImportDraft::TEXTS);
         try {
-            $data = $this->importer->parse($file->getRealPath(), $project);
+            $draft = $this->importer->receive($request->file('file'), $project, $request->user());
         } catch (ImportProblem $problem) {
             return back()->withErrors(['file' => $problem->getMessage()]);
         }
-        ImportDraft::where('project_id', $project->id)->where('user_id', $request->user()->id)->get()->each->delete();
-        $draft = ImportDraft::create([
-            'project_id' => $project->id, 'user_id' => $request->user()->id, 'data' => $data,
-            'filename' => mb_substr($file->getClientOriginalName(), 0, 200), 'file' => $file->storeAs('drafts', Str::random(40).'.xlsx'),
-        ]);
 
         return redirect()->route('estimates.preview', $draft->id);
     }
 
     private function draft(Request $request, int $id): ImportDraft
     {
-        $draft = ImportDraft::where('user_id', $request->user()->id)->findOrFail($id);
+        $draft = ImportDraft::where('user_id', $request->user()->id)->whereNull('estimate_id')->findOrFail($id);
         $draft->setRelation('project', $this->project($request, $draft->project_id, tenders: true));
 
         return $draft;
@@ -153,18 +139,21 @@ class EstimateController extends Controller
 
     public function show(Request $request, int $id)
     {
-        $estimate = $this->estimate($request, $id)->load(['user', 'lines.site', 'versions']);
-        $changes = $request->user()->importsEstimates() && $estimate->project->isUndecided();
+        $estimate = $this->estimate($request, $id)->load(['user', 'lines.site', 'versions.user']);
+        [$project, $loads] = [$estimate->project, $request->user()->importsEstimates()];
+        $changes = $loads && $project->isUndecided();
 
         return $this->page($request, $estimate, $estimate->lines, [
             'types' => $changes && $estimate->isHandmade(), 'drops' => $changes, 'offered' => $changes && DB::table('offer_lines')->where('estimate_id', $id)->exists(),
+            'renews' => $loads && $estimate->lines->isNotEmpty() && ($project->isTender() ? $changes : ! $project->isClosed()),
+            'removed' => $estimate->removedLines()->with('site')->simplePaginate(self::PAGE, pageName: 'cixan')->withQueryString()->fragment('cixan'),
         ]);
     }
 
     /** As it was before the next version took its place. */
     public function past(Request $request, int $id, int $number)
     {
-        $estimate = $this->estimate($request, $id)->load(['user', 'versions']);
+        $estimate = $this->estimate($request, $id)->load(['user', 'versions.user']);
         $version = $estimate->versions->firstWhere('version', $number) ?? abort(404);
         $lines = Estimates::linesOf($version);
         $sites = $estimate->project->sites->keyBy('id');
@@ -185,7 +174,7 @@ class EstimateController extends Controller
             $lines = $lines->filter(fn (EstimateLine $line) => str_contains(Text::fold("{$line->code()} {$line->name} {$line->spec} {$line->section}"), $word));
         }
 
-        return view('estimates.show', ['estimate' => $estimate, 'project' => $estimate->project, 'total' => new Totals($lines), 'lines' => $this->paged($lines, size: self::LINES), ...compact('sites', 'chosen', 'query'), 'version' => null, 'types' => false, 'drops' => false, ...$more]);
+        return view('estimates.show', ['estimate' => $estimate, 'project' => $estimate->project, 'total' => new Totals($lines), 'lines' => $this->paged($lines, size: self::LINES), ...compact('sites', 'chosen', 'query'), 'version' => null, 'types' => false, 'renews' => false, 'drops' => false, 'removed' => collect(), ...$more]);
     }
 
     /** Loaded or started by mistake. */
@@ -200,11 +189,13 @@ class EstimateController extends Controller
         return redirect()->to($estimate?->project->url() ?? route('tenders'))->with('success', 'Smeta silindi.');
     }
 
-    public function file(Request $request, int $id)
+    /** The file that somebody has sent, byte for byte. */
+    public function file(Request $request, int $id, ?int $number = null)
     {
         $estimate = $this->estimate($request, $id);
-        abort_if($estimate->isHandmade(), 404);
+        $version = $number === null ? $estimate : $estimate->versions()->where('version', $number)->firstOrFail();
+        abort_if($version->file === '', 404);
 
-        return Storage::download($estimate->file, "{$estimate->project->code}_smeta.xlsx");
+        return Storage::download($version->file, "{$estimate->project->code}_smeta".($number === null ? '' : "_v{$number}").'.xlsx');
     }
 }

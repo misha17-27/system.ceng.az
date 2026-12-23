@@ -16,6 +16,7 @@ use App\Support\Progress;
 use App\Support\Reporting;
 use App\Support\Supply;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -163,11 +164,22 @@ class ReportController extends Controller
         return $report->project->sites()->whereIn('code', [$report->site->code, Site::GENERAL])->pluck('id')->all();
     }
 
+    /**
+     * What there is to do. A line that has left the estimate is still offered in the report that speaks of it.
+     *
+     * @param  array<int>  $also
+     */
+    private function works(DailyReport $report, array $also = []): Builder
+    {
+        return Items::works($report->project, $this->siteIds($report), also: [...$report->works()->pluck('estimate_line_id')->all(), ...$also]);
+    }
+
     private function workLine(DailyReport $report, mixed $ref): EstimateLine
     {
         abort_unless(is_string($ref) && preg_match('/^[0-9]{1,15}$/', $ref) === 1, 404);
 
-        return Items::works($report->project, $this->siteIds($report))->findOrFail((int) $ref);
+        // While the form was open, a new version of the estimate may have left this line out. The work is done all the same.
+        return $this->works($report, also: [(int) $ref])->findOrFail((int) $ref);
     }
 
     /** What the pages of choosing a line have in common. */
@@ -188,18 +200,18 @@ class ReportController extends Controller
             return view('reports.line', [...$page,
                 'item' => $line, 'title' => 'Görülən iş', 'other' => 'Başqa iş seç', 'label' => 'Görülən həcm', 'quantity' => $known?->whole(), 'owners' => [],
                 'figures' => array_filter([
-                    'Smetada' => $line->quantity, 'Əvvəl görülüb' => $before,
+                    'Smetada' => $line->plan(), 'Əvvəl görülüb' => $before,
                     'Təsdiq gözləyir' => Progress::waiting($report->project_id, [$line->id], except: $report->id)[$line->id] ?? null,
-                    'Qalıb' => BigDecimal::max(BigDecimal::of($line->quantity)->minus($before), 0),
+                    'Qalıb' => BigDecimal::max($line->plan()->minus($before), 0),
                 ], fn ($figure) => $figure !== null),
             ]);
         }
         $text = $this->word($request, 'q');
-        $found = Items::matching(Items::works($report->project, $this->siteIds($report))->get()->toBase(), $text);
+        $found = Items::matching($this->works($report)->get()->toBase(), $text);
 
         return view('items.lines', [...$page,
             'title' => 'Görülən iş', 'intro' => 'İşi tapın və üzərinə basın.', 'empty' => 'Bu binanın smetasında hələ iş yoxdur.',
-            'items' => $found->take(self::SHOWN), 'total' => $found->count(), 'query' => $text, 'beside' => $found->mapWithKeys(fn (EstimateLine $line) => [$line->ref() => qty($line->quantity).' '.$line->unit]),
+            'items' => $found->take(self::SHOWN), 'total' => $found->count(), 'query' => $text, 'beside' => $found->mapWithKeys(fn (EstimateLine $line) => [$line->ref() => qty($line->plan()).' '.$line->unit]),
         ]);
     }
 
@@ -265,7 +277,9 @@ class ReportController extends Controller
         $text = $this->word($request, 'q');
         $total = fn (EstimateLine|ExtraMaterial $item) => $at($item, 'company')->plus($at($item, 'customer'));
         $sites = $this->siteIds($report);
-        $found = Items::search($report->project, '', $text, withExtrasFor: $request->user())
+        // Material can be left on the site although its line is not in the estimate any more.
+        $left = collect($onSite)->filter(fn (BigDecimal $here) => $here->isPositive())->keys()->map(fn (string $key) => strtok($key, '.'))->filter(fn (string $ref) => ctype_digit($ref))->all();
+        $found = Items::search($report->project, '', $text, withExtrasFor: $request->user(), also: $left)
             ->filter(fn (EstimateLine|ExtraMaterial $item) => $item->isApproved() && in_array($item->site_id, $sites, true))
             ->sortByDesc(fn (EstimateLine|ExtraMaterial $item) => $total($item)->isPositive())->values();
 

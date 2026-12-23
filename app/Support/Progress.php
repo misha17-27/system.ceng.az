@@ -22,7 +22,8 @@ class Progress
         $this->plan = ($estimates ?? Totals::of($project))->sale;
         $this->done = BigDecimal::zero();
         $volumes = self::volumes($project->id);
-        $lines = EstimateLine::whereIn('id', self::works($project->id, 'approved', null, null)->select('estimate_line_id'));
+        // Work on a line that is not in the estimate any more is in neither of the two sums.
+        $lines = EstimateLine::whereNull('removed_in')->whereIn('id', self::works($project->id, 'approved', null, null)->select('estimate_line_id'));
         foreach ($lines->get(['id', 'quantity', 'sale_price']) as $line) {
             // What went over the estimate does not count.
             $this->done = $this->done->plus($line->saleOf(BigDecimal::min($volumes[$line->id] ?? 0, $line->quantity)));

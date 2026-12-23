@@ -11,6 +11,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 abstract class Controller
@@ -52,6 +53,14 @@ abstract class Controller
         return $project;
     }
 
+    /** A closed project and a tender that has been decided take no more estimates and no new versions of them. */
+    protected function mustTakeEstimates(Project $project): Project
+    {
+        $this->mustBeOpen($project);
+
+        return $project->isTender() ? $this->mustBeUndecided($project) : $project;
+    }
+
     protected function estimate(Request $request, int $id): Estimate
     {
         return Estimate::with('project')->whereIn('project_id', $request->user()->visibleProjects(tenders: true)->select('projects.id'))->findOrFail($id);
@@ -61,10 +70,23 @@ abstract class Controller
     protected function handmade(Request $request, int $id): Estimate
     {
         $estimate = $this->estimate($request, $id);
-        abort_unless($estimate->isHandmade(), 404);
+        if (! $estimate->isHandmade()) {
+            abort_unless($estimate->versions()->where('file', '')->exists(), 404);
+            // A colleague has gone on with it in Excel while the form was open.
+            throw new HttpResponseException(redirect()->route('estimates.show', $id)->with('warning', Estimate::FROM_FILE.$this->unsaved($request)));
+        }
         $this->mustBeUndecided($estimate->project);
 
         return $estimate;
+    }
+
+    /** What was typed about a line of the estimate and has no form to go back to. */
+    private function unsaved(Request $request): string
+    {
+        $typed = $request->isMethod('get') ? $request->old() : $request->all();
+        $said = collect([$typed['name'] ?? '', $typed['spec'] ?? '', trim(($typed['quantity'] ?? '').' '.($typed['unit'] ?? ''))])->filter()->implode(', ');
+
+        return $said === '' ? '' : ' Yazdığınız mövqe saxlanılmadı: '.Str::limit($said, 400).'.';
     }
 
     /** A page of a list that was put together here and not by the database. */

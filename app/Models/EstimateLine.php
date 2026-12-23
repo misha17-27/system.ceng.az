@@ -33,10 +33,22 @@ class EstimateLine extends Model
         return (string) $this->id;
     }
 
-    /** The code is unique only inside one estimate, so the estimate's number goes next to it. */
+    /** The code is unique only inside one estimate, so the estimate's number goes next to it. A line that is gone may have the code of another one. */
     public function hint(): string
     {
-        return collect(["Smeta {$this->estimate->number}", $this->section, $this->spec])->filter()->implode(', ');
+        return collect(["Smeta {$this->estimate->number}", $this->section, $this->spec, $this->isRemoved() ? 'smetadan çıxarılıb' : null])->filter()->implode(', ');
+    }
+
+    /** A newer version of the estimate does not have it. */
+    public function isRemoved(): bool
+    {
+        return $this->removed_in !== null;
+    }
+
+    /** How much of it the estimate has now. */
+    public function plan(): BigDecimal
+    {
+        return $this->isRemoved() ? BigDecimal::zero() : BigDecimal::of($this->quantity);
     }
 
     /** Only materials outside the estimate wait for the estimator. */

@@ -183,7 +183,7 @@ class Reporting
             $works = $report->works()->with('line')->get();
             $before = Progress::volumes($report->project_id, $works->pluck('estimate_line_id')->all(), except: $old?->id);
             foreach ($works as $work) {
-                $left = BigDecimal::max(BigDecimal::of($work->line->quantity)->minus($before[$work->estimate_line_id] ?? 0), 0);
+                $left = BigDecimal::max($work->line->plan()->minus($before[$work->estimate_line_id] ?? 0), 0);
                 $over = BigDecimal::max($work->whole()->minus($left), 0);
                 $work->update(['quantity' => (string) $work->whole()->minus($over), 'extra_quantity' => (string) $over]);
             }

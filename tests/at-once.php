@@ -5,12 +5,14 @@
  * Usage: php at-once.php <folder for signals> <own number> <project> <user> issue <quantity>:<position>[:<form key>] ...
  *        php at-once.php <folder for signals> <own number> <project> <user> approve <report> ...
  *        ... pay <amount>:<account>[:<form key>], settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
- *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>]
+ *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>
  */
 
 use App\Models\DailyReport;
+use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Expense;
+use App\Models\ImportDraft;
 use App\Models\Invoice;
 use App\Models\MoneyOperation;
 use App\Models\Offer;
@@ -20,6 +22,8 @@ use App\Models\Supplier;
 use App\Models\User;
 use App\Support\Billing;
 use App\Support\Contracts;
+use App\Support\EstimateChanges;
+use App\Support\Estimates;
 use App\Support\Money;
 use App\Support\Offers;
 use App\Support\Reporting;
@@ -28,6 +32,7 @@ use App\Support\Warehouse;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -36,6 +41,7 @@ require __DIR__.'/../vendor/autoload.php';
 
 [, $signals, $number, $project, $user, $action] = $argv;
 [$project, $user] = [Project::findOrFail($project), User::findOrFail($user)];
+config(['filesystems.disks.local.root' => "{$signals}/files"]);
 /** Everything is found before the signal, as on a page that is already open. */
 $prepare = [
     'issue' => function (string $what) use ($project, $user): Closure {
@@ -100,12 +106,24 @@ $prepare = [
 
         return fn () => app(Contracts::class)->sign($tender, $user, ['number' => 'M-1', 'dated_on' => '2026-12-23', 'amount' => '2200', 'vat' => 'ƏDV-siz', 'starts_on' => '2026-12-23', 'ends_on' => '2027-06-23', 'customer_name' => 'x', 'manager_id' => $user->id, 'form_key' => $key], null);
     },
+    'renew' => function (string $what) use ($user): Closure {
+        $draft = ImportDraft::findOrFail($what);
+        $estimate = Estimate::findOrFail($draft->estimate_id);
+        Storage::put($draft->file, 'x');
+        $mark = (new EstimateChanges($estimate, $draft))->mark();
+
+        return fn () => app(Estimates::class)->renew($estimate, $draft, $user, ['dated_on' => null, 'note' => null], function (EstimateChanges $now) use ($mark): void {
+            if ($now->mark() !== $mark) {
+                throw ValidationException::withMessages(['project' => 'x']);
+            }
+        });
+    },
 ][$action];
 // Every second round has a pause between reading the balance and writing the movement:
 // without a lock both people then read the same 40. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts)"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts)"/', $query->sql)) {
         usleep($pause);
     }
 });

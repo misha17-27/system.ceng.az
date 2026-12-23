@@ -10,13 +10,16 @@ use App\Models\User;
 use Brick\Math\BigDecimal;
 use Brick\Math\Exception\MathException;
 use Brick\Math\RoundingMode;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
+use RuntimeException;
 use Throwable;
 use ZipArchive;
 
@@ -24,6 +27,9 @@ use ZipArchive;
 class EstimateImporter
 {
     public const MAX_ROWS = 5000;
+
+    /** How far down the list of buildings is read. */
+    private const MAX_SITES = 300;
 
     private const MAX_UNPACKED = 150 * 1024 * 1024;
 
@@ -34,7 +40,7 @@ class EstimateImporter
         'işçilik qiyməti, azn' => 'labor_price', 'qeyd' => 'note',
     ];
 
-    /** In a tender the sale price may be empty: the offer is still to be made. */
+    /** In a tender the sale price may be empty: the offer is still to be made. In a new version it means "as it was". */
     private const REQUIRED = [
         'seq' => 'Sıra №', 'site' => 'Bina kodu', 'section' => 'Bölmə', 'name' => 'Ad', 'kind' => 'Növ',
         'unit' => 'Vahid', 'quantity' => 'Miqdar', 'sale_price' => 'Satış qiyməti',
@@ -47,14 +53,32 @@ class EstimateImporter
 
     private const LIMITS = ['seq' => 20, 'section' => 200, 'name' => 300, 'spec' => 300, 'unit' => 20, 'note' => 300];
 
-    /** @return array{info: array, rows: array, errors: array, new_sites: array} */
-    public function parse(string $path, Project $project): array
+    /**
+     * Keeps the file and what was read from it until the person has looked at it. A person has one such draft
+     * for the new estimates of a project and one for every estimate that is being renewed.
+     */
+    public function receive(UploadedFile $file, Project $project, User $user, ?Estimate $estimate = null): ImportDraft
+    {
+        $data = $this->parse($file->getRealPath(), $project, priced: ! $project->isTender() && $estimate === null);
+        ImportDraft::where(['project_id' => $project->id, 'user_id' => $user->id, 'estimate_id' => $estimate?->id])->get()->each->delete();
+
+        return ImportDraft::create([
+            'project_id' => $project->id, 'user_id' => $user->id, 'estimate_id' => $estimate?->id, 'data' => $data,
+            'filename' => mb_substr($file->getClientOriginalName(), 0, 200), 'file' => $file->storeAs('drafts', Str::random(40).'.xlsx'),
+        ]);
+    }
+
+    /**
+     * @param  bool  $priced  every line must have a sale price
+     * @return array{info: array, rows: array, errors: array, new_sites: array}
+     */
+    private function parse(string $path, Project $project, bool $priced): array
     {
         $book = $this->open($path);
         $sheet = $book->getSheetByName('Smeta') ?? throw new ImportProblem('“Smeta” vərəqi tapılmadı. Bizim şablondan istifadə edin.');
         [$info, $declared] = $this->readInfo($book->getSheetByName('Layihə'));
         $known = $project->sites()->pluck('code')->all();
-        [$rows, $errors] = $this->readRows($sheet, array_merge($known, array_map(strval(...), array_keys($declared))), $project->isTender() ? array_diff_key(self::REQUIRED, ['sale_price' => '']) : self::REQUIRED);
+        [$rows, $errors] = $this->readRows($sheet, array_merge($known, array_map(strval(...), array_keys($declared))), $priced ? self::REQUIRED : array_diff_key(self::REQUIRED, ['sale_price' => '']));
         $book->disconnectWorksheets();
         if (! $rows) {
             throw new ImportProblem('“Smeta” vərəqində doldurulmuş sətir yoxdur.');
@@ -105,7 +129,7 @@ class EstimateImporter
         $info = ['number' => '', 'dated_on' => '', 'vat' => ''];
         $sites = [];
         $listing = false;
-        foreach ($sheet?->rangeToArray('A1:B60', null, false, false) ?? [] as [$first, $second]) {
+        foreach ($sheet?->rangeToArray('A1:B'.self::MAX_SITES, null, false, false) ?? [] as [$first, $second]) {
             $label = Text::clean($first);
             if ($label === 'Bina kodu') {
                 $listing = true;
@@ -230,14 +254,28 @@ class EstimateImporter
         }
     }
 
+    private static function place(ImportDraft $draft): string
+    {
+        return "estimates/{$draft->project_id}/".basename($draft->file);
+    }
+
+    /** The file goes on lying next to the estimate. Without it nothing is saved. */
+    public static function keep(ImportDraft $draft): string
+    {
+        if (! Storage::copy($draft->file, self::place($draft))) {
+            throw new RuntimeException("The file of the estimate could not be copied: {$draft->file}");
+        }
+
+        return self::place($draft);
+    }
+
     /** @param array{number: string, dated_on: ?string, vat: string} $info */
     public function save(ImportDraft $draft, array $info, User $user): Estimate
     {
         $project = $draft->project;
         $save = function () use ($project, $draft, $info, $user) {
-            $file = "estimates/{$project->id}/".basename($draft->file);
             // Two presses at once: the first one has just saved it.
-            if ($known = $project->estimates()->firstWhere('file', $file)) {
+            if ($known = $project->estimates()->firstWhere('file', self::place($draft))) {
                 return $known;
             }
             if ($project->estimates()->where('number', $info['number'])->exists()) {
@@ -251,8 +289,7 @@ class EstimateImporter
                 $project->sites()->firstOrCreate(['code' => (string) $code], ['name' => $name]);
             }
             $sites = $project->sites()->pluck('id', 'code');
-            Storage::copy($draft->file, $file);
-            $estimate = Estimate::create([...$info, 'project_id' => $project->id, 'user_id' => $user->id, 'file' => $file]);
+            $estimate = Estimate::create([...$info, 'project_id' => $project->id, 'user_id' => $user->id, 'file' => self::keep($draft)]);
             $rows = [];
             foreach ($draft->data['rows'] as $index => $row) {
                 $rows[] = [

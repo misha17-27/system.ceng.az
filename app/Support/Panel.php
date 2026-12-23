@@ -106,7 +106,7 @@ class Panel
             ->whereNotExists(fn ($query) => $query->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'))
             ->orderBy('work_date')->orderBy('daily_reports.id')->get(['daily_reports.id', 'work_date', 'estimate_line_id', 'quantity', 'extra_quantity'])->groupBy('estimate_line_id');
 
-        return EstimateLine::with(['site', 'estimate'])->findMany($reports->keys())->sortBy(['estimate_id', 'position'])->toBase()->values()->map(function (EstimateLine $line) use ($reports) {
+        return EstimateLine::with(['site', 'estimate'])->whereNull('removed_in')->findMany($reports->keys())->sortBy(['estimate_id', 'position'])->toBase()->values()->map(function (EstimateLine $line) use ($reports) {
             $volumes = $reports[$line->id]->mapWithKeys(fn (object $row) => [$row->id => decimal($row->quantity)->plus(decimal($row->extra_quantity))]);
             $done = $volumes->reduce(fn (BigDecimal $sum, BigDecimal $volume) => $sum->plus($volume), BigDecimal::zero());
             $counted = BigDecimal::min($done, $line->quantity);

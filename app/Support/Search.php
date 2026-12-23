@@ -146,7 +146,7 @@ class Search
      * Lines of the estimates and materials outside them. The database leaves out most of the lines, the rest are checked one by one.
      *
      * @param  bool  $materials  without work, which is never stored
-     * @param  bool  $moved  only what has been in the store
+     * @param  bool  $moved  only what has been in the store, even if it is not in the estimate any more
      * @return Collection<int, EstimateLine|ExtraMaterial> with project_id
      */
     private function positions(array $words, bool $materials = false, bool $moved = false): Collection
@@ -156,6 +156,7 @@ class Search
         $own = "(sites.code || '-00' || seq || ' ' || sites.code || '-0' || seq || ' ' || sites.code || '-' || seq || ' ' || estimate_lines.name || ' ' || coalesce(spec, '') || ' ' || section)";
         $query = DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->join('sites', 'sites.id', '=', 'estimate_lines.site_id')->join('projects', 'projects.id', '=', 'estimates.project_id')
             ->whereIn('estimates.project_id', $this->projects->keys())
+            ->when(! $moved, fn (Builder $query) => $query->whereNull('removed_in'))
             ->when($materials, fn (Builder $query) => $query->where('kind', '!=', 'work'))
             ->when($moved, fn (Builder $query) => $query->whereIn('estimate_lines.id', $inStore('estimate_line_id')))
             ->orderByRaw("case when projects.status = 'closed' then 1 else 0 end")->orderByDesc('projects.id')->orderBy('estimate_lines.estimate_id')->orderBy('estimate_lines.position');

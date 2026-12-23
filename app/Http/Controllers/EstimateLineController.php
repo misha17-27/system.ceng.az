@@ -8,6 +8,7 @@ use App\Models\EstimateLine;
 use App\Models\PriceChange;
 use App\Rules\Amount;
 use App\Support\Estimates;
+use App\Support\Text;
 use Closure;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\RedirectResponse;
@@ -66,12 +67,16 @@ class EstimateLineController extends Controller
         foreach (['quantity', 'sale_price', 'purchase_price', 'labor_price'] as $field) {
             $data[$field] = isset($data[$field]) ? (string) Amount::parse($data[$field]) : null;
         }
+        // A text pasted from elsewhere brings its double spaces along. The estimate goes to Excel and back, and there they are lost.
+        foreach (['section', 'name', 'spec', 'unit'] as $field) {
+            $data[$field] = isset($data[$field]) ? Text::clean($data[$field]) : null;
+        }
         // Once there is an offer, the sale price is written there. In two places it would soon be two prices.
         if ($estimate->project->offers()->exists()) {
             unset($data['sale_price']);
         }
 
-        return ['spec' => null, ...$data, 'site_id' => (int) $data['site_id']];
+        return [...$data, 'site_id' => (int) $data['site_id']];
     }
 
     /** @param array<string, string> $said */
@@ -129,7 +134,7 @@ class EstimateLineController extends Controller
         return view('estimates.prices', [
             'estimate' => $estimate, 'project' => $estimate->project, 'lines' => $page, 'found' => $found->count(), 'incomplete' => $lines->filter(fn (EstimateLine $line) => $line->unitCost() === null)->count(),
             'sites' => $lines->pluck('site')->unique('id')->sortBy('code'), 'filter' => $filter, 'version' => self::mark($page->getCollection()), 'edits' => ! $estimate->project->isClosed() && $estimate->project->status !== 'lost',
-            'changes' => PriceChange::with(['user', 'line.site'])->whereIn('estimate_line_id', $estimate->lines()->reorder()->select('id'))->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'tarixce')->withQueryString()->fragment('tarixce'),
+            'changes' => PriceChange::with(['user', 'line.site'])->whereIn('estimate_line_id', EstimateLine::where('estimate_id', $estimate->id)->select('id'))->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'tarixce')->withQueryString()->fragment('tarixce'),
         ]);
     }
 

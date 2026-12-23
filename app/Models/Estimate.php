@@ -12,8 +12,10 @@ class Estimate extends Model
 
     public const TAKEN = 'Bu layihədə belə nömrəli smeta artıq var.';
 
+    public const FROM_FILE = 'Bu smetanın yeni versiyası Excel faylı ilə saxlanılıb. İndi mövqelər yalnız fayl ilə dəyişir.';
+
     /** What the present version was made by. */
-    public const ORIGINS = ['file' => 'ilkin smeta', 'contract' => 'müqavilə smetası'];
+    public const ORIGINS = ['file' => 'ilkin smeta', 'contract' => 'müqavilə smetası', 'update' => 'yenilənmiş smeta'];
 
     protected $fillable = ['project_id', 'number', 'dated_on', 'vat', 'file', 'user_id', 'form_key'];
 
@@ -34,9 +36,16 @@ class Estimate extends Model
         return $this->belongsTo(User::class);
     }
 
+    /** Those of the present version. What was taken out of the estimate is in removedLines(). */
     public function lines(): HasMany
     {
-        return $this->hasMany(EstimateLine::class)->orderBy('position');
+        return $this->hasMany(EstimateLine::class)->whereNull('removed_in')->orderBy('position');
+    }
+
+    /** They are not in the plan any more, but whatever was asked for, received or done on them is still here. */
+    public function removedLines(): HasMany
+    {
+        return $this->hasMany(EstimateLine::class)->whereNotNull('removed_in')->orderByDesc('removed_in')->orderBy('position');
     }
 
     /** Those that came before the present one. */
@@ -49,6 +58,12 @@ class Estimate extends Model
     public function isHandmade(): bool
     {
         return $this->file === '';
+    }
+
+    /** Whoever put the former version away has made the next one. The first one came with the estimate. */
+    public function authorOf(int $version): User
+    {
+        return $this->versions->firstWhere('version', $version - 1)?->user ?? $this->user;
     }
 
     public function versionName(): string

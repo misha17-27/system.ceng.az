@@ -83,7 +83,8 @@ class ExpenseController extends Controller
     {
         abort_unless(preg_match('/^[0-9]{1,15}$/', $ref) === 1, 404);
 
-        return Items::works($project, $project->sites->modelKeys())->findOrFail((int) $ref);
+        // While the form was open, a new version of the estimate may have left this line out. The expense is still about it.
+        return Items::works($project, $project->sites->modelKeys(), also: [(int) $ref])->findOrFail((int) $ref);
     }
 
     public function pickLine(Request $request, int $id)

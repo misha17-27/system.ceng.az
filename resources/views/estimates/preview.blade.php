@@ -5,11 +5,7 @@
 @php($unpriced = count(array_filter($rows, fn ($row) => $row['sale_price'] === null)))
 <p class="crumb"><a href="{{ $draft->project->url() }}">{{ $draft->project->title() }}</a></p><h1>Smetanın yoxlanması</h1><p class="hint">{{ $draft->filename }}, {{ count($rows) }} mövqe</p>
 @if ($problems)
-<p class="note error" role="alert"><strong>{{ count($problems) }} səhv tapıldı.</strong> Smeta saxlanılmadı. Səhvləri Excel faylında düzəldin və faylı yenidən yükləyin.</p>
-<table class="grid"><thead><tr><th>Sətir</th><th>Ad</th><th>Səhv</th></tr></thead><tbody>
-@foreach (array_slice($problems, 0, 200) as $problem)<tr><td class="code">{{ $problem['row'] }}</td><td class="what"><strong>{{ $problem['name'] ?: 'Adsız' }}</strong></td><td class="wrong">{{ $problem['text'] }}</td></tr>@endforeach</tbody></table>
-@if (count($problems) > 200)<p class="hint">İlk 200 səhv göstərilir.</p>@endif
-<p><a class="btn" href="{{ route('estimates.create', $draft->project_id) }}">Düzəldilmiş faylı yüklə</a></p>
+@include('estimates.errors', ['again' => route('estimates.create', $draft->project_id)])
 @else
 <p class="note success">Səhv tapılmadı. Məlumatları yoxlayın və saxlayın.</p>
 @if ($unpriced)<p class="note warning">{{ $unpriced }} mövqenin satış qiyməti yoxdur. Onları sonra qiymət təklifində yazacaqsınız.</p>@endif

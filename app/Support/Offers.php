@@ -39,7 +39,7 @@ class Offers
         }
 
         // Without a price of its own in this version, a line has the one that came with the estimate.
-        return DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->where('estimates.project_id', $offer->project_id)
+        return DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->where('estimates.project_id', $offer->project_id)->whereNull('estimate_lines.removed_in')
             ->leftJoin('offer_prices', fn ($join) => $join->on('offer_prices.estimate_line_id', '=', 'estimate_lines.id')->where('offer_prices.offer_id', $offer->id))
             ->orderBy('estimate_lines.estimate_id')->orderBy('estimate_lines.position')
             ->select(['estimate_lines.id', 'estimates.number as estimate_number', 'estimates.vat as estimate_vat', ...array_map(fn (string $column) => "estimate_lines.{$column}", self::COPIED)])
@@ -264,7 +264,7 @@ class Offers
     public static function matches(Offer $offer): bool
     {
         $said = fn (object $row) => implode('|', array_map(fn (string $column) => $column === 'quantity' ? (string) decimal($row->$column) : $row->$column, self::PROMISED));
-        $now = DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->where('project_id', $offer->project_id)
+        $now = DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->where('project_id', $offer->project_id)->whereNull('removed_in')
             ->get(['estimate_lines.id', 'estimates.vat as estimate_vat', ...array_slice(self::PROMISED, 1)])->mapWithKeys(fn (object $row) => [$row->id => $said($row)])->all();
         $offered = self::rows($offer)->get();
 

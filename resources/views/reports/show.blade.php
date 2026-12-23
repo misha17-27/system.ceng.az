@@ -21,12 +21,12 @@
 @if ($report->works->isEmpty())<p class="empty">{{ $edits ? 'Görülən işi seçin və həcmini yazın.' : 'Həmin gün iş görülməyib.' }}</p>@else
 <table class="grid"><thead><tr><th>Kod</th><th>İş</th><th class="n">Görülüb</th>@if ($before !== null)<th class="n">Smetada</th><th class="n">Əvvəl görülüb</th><th class="n">Qalır</th>@endif @if ($edits)<th></th>@endif</tr></thead><tbody>
 @foreach ($report->works as $work)@php($line = $work->line)
-@php($left = $before === null ? null : Brick\Math\BigDecimal::of($line->quantity)->minus($before[$line->id] ?? 0)->minus($work->whole()))
+@php($left = $before === null ? null : $line->plan()->minus($before[$line->id] ?? 0)->minus($work->whole()))
 @php($over = $before === null ? Brick\Math\BigDecimal::of($work->extra_quantity) : Brick\Math\BigDecimal::min(Brick\Math\BigDecimal::max($left->negated(), 0), $work->whole()))<tr>
 <td class="code">{{ $line->code() }}</td>
 <td class="what"><strong>{{ $line->name }}</strong><span class="hint">{{ $line->hint() }}</span>@if ($over->isPositive())<span class="tag preparing">Smetadan artıq: {{ qty($over) }} {{ $line->unit }}</span><span class="hint">Artıq hissə ayrıca saxlanır, icra faizinə daxil olmur.</span>@endif</td>
 <td class="n" data-l="Görülüb"><strong>{{ qty($work->whole()) }} {{ $line->unit }}</strong></td>
-@if ($before !== null)<td class="n" data-l="Smetada">{{ qty($line->quantity) }} {{ $line->unit }}</td><td class="n" data-l="Əvvəl görülüb">{{ qty($before[$line->id] ?? 0) }} {{ $line->unit }}</td><td class="n" data-l="Qalır">{{ qty(Brick\Math\BigDecimal::max($left, 0)) }} {{ $line->unit }}</td>@endif
+@if ($before !== null)<td class="n" data-l="Smetada">{{ qty($line->plan()) }} {{ $line->unit }}</td><td class="n" data-l="Əvvəl görülüb">{{ qty($before[$line->id] ?? 0) }} {{ $line->unit }}</td><td class="n" data-l="Qalır">{{ qty(Brick\Math\BigDecimal::max($left, 0)) }} {{ $line->unit }}</td>@endif
 @if ($edits)<td><div class="actions"><a class="btn quiet" href="{{ route('reports.work', [$report->id, 'movqe' => $line->ref()]) }}">Dəyiş</a><form method="post" action="{{ route('reports.remove', [$report->id, 'is', $work->id]) }}">@csrf @method('delete')<button class="btn quiet">Sil</button></form></div></td>@endif
 </tr>@endforeach</tbody></table>@endif</section>
 

@@ -9,6 +9,7 @@ use App\Http\Controllers\ControlController;
 use App\Http\Controllers\CustomerController;
 use App\Http\Controllers\EstimateController;
 use App\Http\Controllers\EstimateLineController;
+use App\Http\Controllers\EstimateUpdateController;
 use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\InvoiceController;
 use App\Http\Controllers\NoticeController;
@@ -167,6 +168,11 @@ Route::middleware('auth')->group(function () {
         Route::get('smeta/{id}/setir/{line}', [EstimateLineController::class, 'edit'])->name('estimates.line.edit');
         Route::put('smeta/{id}/setir/{line}', [EstimateLineController::class, 'update']);
         Route::delete('smeta/{id}/setir/{line}', [EstimateLineController::class, 'destroy']);
+        Route::get('smeta/{id}/yeni-versiya', [EstimateUpdateController::class, 'create'])->name('estimates.renew');
+        Route::post('smeta/{id}/yeni-versiya', [EstimateUpdateController::class, 'upload']);
+        Route::get('smeta/{id}/yeni-versiya/muqayise', [EstimateUpdateController::class, 'compare'])->name('estimates.compare');
+        Route::post('smeta/{id}/yeni-versiya/muqayise', [EstimateUpdateController::class, 'store']);
+        Route::get('smeta/{id}/excel', [EstimateUpdateController::class, 'excel'])->name('estimates.excel');
         Route::get('smeta/{id}/qiymetler', [EstimateLineController::class, 'prices'])->name('estimates.prices');
         Route::post('smeta/{id}/qiymetler', [EstimateLineController::class, 'savePrices']);
         Route::get('smeta/yoxlama/{id}', [EstimateController::class, 'preview'])->name('estimates.preview');
@@ -178,7 +184,7 @@ Route::middleware('auth')->group(function () {
         Route::get('smeta/{id}', [EstimateController::class, 'show'])->name('estimates.show');
         Route::get('smeta/{id}/versiya/{number}', [EstimateController::class, 'past'])->name('estimates.version');
     });
-    Route::get('smeta/{id}/fayl', [EstimateController::class, 'file'])->middleware(['can:see-estimates', 'can:see-costs'])->name('estimates.file');
+    Route::get('smeta/{id}/fayl/{number?}', [EstimateController::class, 'file'])->middleware(['can:see-estimates', 'can:see-costs'])->name('estimates.file');
     Route::middleware('can:see-purchases')->group(function () {
         Route::get('techizatcilar', [SupplierController::class, 'index'])->name('suppliers');
         Route::get('techizatci/{id}', [SupplierController::class, 'show'])->name('suppliers.show');

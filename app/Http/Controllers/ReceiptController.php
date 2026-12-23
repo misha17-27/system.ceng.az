@@ -10,6 +10,7 @@ use App\Models\ReceiptLine;
 use App\Models\Supplier;
 use App\Rules\Amount;
 use App\Support\Coverage;
+use App\Support\Items;
 use App\Support\Supply;
 use App\Support\Warehouse;
 use Illuminate\Http\Request;
@@ -90,7 +91,7 @@ class ReceiptController extends Controller
             return redirect()->route('receipts.show', $id)->with('warning', Receipt::FIXED);
         }
 
-        return $this->pick($request, $receipt->project, ['title' => 'Material əlavə et', 'back' => route('receipts.show', $id), 'backText' => $receipt->title(), 'fields' => 'receipts.fields', 'priced' => $this->entersPrice($request, $receipt)]);
+        return $this->pick($request, $receipt->project, ['title' => 'Material əlavə et', 'back' => route('receipts.show', $id), 'backText' => $receipt->title(), 'fields' => 'receipts.fields', 'priced' => $this->entersPrice($request, $receipt), 'also' => Items::leftBehind($receipt->project)]);
     }
 
     /** A price is typed only by someone allowed to see prices, and only when no order has set it. */

@@ -5,9 +5,11 @@ namespace App\Support;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\EstimateVersion;
+use App\Models\ImportDraft;
 use App\Models\PriceChange;
 use App\Models\Project;
 use App\Models\User;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -17,6 +19,12 @@ use Illuminate\Validation\ValidationException;
 class Estimates
 {
     private const LINE = ['site_id', 'position', 'seq', 'section', 'name', 'spec', 'kind', 'unit', 'quantity', 'sale_price', 'purchase_price', 'labor_price'];
+
+    /** Where a line of the estimate can be met, and how that is called. */
+    private const OPERATIONS = ['material_request_lines' => 'sifariş', 'receipt_lines' => 'qəbul', 'invoice_lines' => 'invoys', 'report_materials' => 'istifadə', 'report_works' => 'görülən iş', 'expenses' => 'xərc'];
+
+    /** Those that a line without material cannot have. */
+    public const WITH_MATERIAL = ['sifariş', 'qəbul', 'invoys', 'istifadə'];
 
     /** An estimate without a file: a private customer often has none. Pressing the button twice makes one. */
     public function blank(Project $project, User $user, array $info): Estimate
@@ -48,8 +56,7 @@ class Estimates
      */
     public function describe(Estimate $estimate, array $info, callable $unchanged): void
     {
-        Tenders::change($estimate->project, function () use ($estimate, $info, $unchanged) {
-            $estimate->refresh();
+        self::byHand($estimate, function () use ($estimate, $info, $unchanged) {
             $unchanged();
             $this->mustBeFree($estimate->project, $info['number'], $estimate);
             $before = collect([$estimate->number, $estimate->dated_on?->format('d.m.Y'), $estimate->vat])->filter()->implode(', ');
@@ -61,10 +68,22 @@ class Estimates
         });
     }
 
+    /** Lines are typed until a version comes from a file, and that may have happened while this form was on its way. */
+    private static function byHand(Estimate $estimate, callable $work): mixed
+    {
+        return Tenders::change($estimate->project, function () use ($estimate, $work) {
+            if (! $estimate->refresh()->isHandmade()) {
+                throw ValidationException::withMessages(['project' => Estimate::FROM_FILE]);
+            }
+
+            return $work();
+        });
+    }
+
     /** Pressing the button twice adds one line: the very same work is not in one estimate twice in a row. */
     public function add(Estimate $estimate, array $data): EstimateLine
     {
-        return Tenders::change($estimate->project, function () use ($estimate, $data) {
+        return self::byHand($estimate, function () use ($estimate, $data) {
             $last = $estimate->lines()->reorder()->orderByDesc('position')->first();
             if ($last && $this->fill(clone $last, $data)->isClean()) {
                 return $last;
@@ -94,7 +113,7 @@ class Estimates
     public function change(EstimateLine $line, array $data, User $user, callable $unchanged): void
     {
         $estimate = $line->estimate;
-        Tenders::change($estimate->project, function () use ($estimate, $line, $data, $user, $unchanged) {
+        self::byHand($estimate, function () use ($estimate, $line, $data, $user, $unchanged) {
             $line->refresh();
             $unchanged();
             if ((int) $data['site_id'] !== $line->site_id) {
@@ -115,18 +134,20 @@ class Estimates
     public function remove(Estimate $estimate): void
     {
         Tenders::change($estimate->project, function () use ($estimate) {
-            $estimate->lines()->reorder()->delete();
+            // A colleague may be comparing a new file with it at this moment.
+            $files = $estimate->versions()->pluck('file')->push($estimate->file)->merge(ImportDraft::where('estimate_id', $estimate->id)->pluck('file'))->filter()->unique()->values()->all();
+            // The former versions hold on to the lines, so they go first.
+            $estimate->versions()->reorder()->delete();
+            EstimateLine::where('estimate_id', $estimate->id)->delete();
             $estimate->delete();
-            if (! $estimate->isHandmade()) {
-                DB::afterCommit(fn () => Storage::delete($estimate->file));
-            }
+            DB::afterCommit(fn () => Storage::delete($files));
             journal("Smeta silindi: {$estimate->number}", $estimate->project);
         });
     }
 
     public function drop(EstimateLine $line): void
     {
-        Tenders::change($line->estimate->project, function () use ($line) {
+        self::byHand($line->estimate, function () use ($line) {
             journal("Smeta {$line->estimate->number}: {$line->code()} silindi", $line->estimate->project);
             $line->delete();
         });
@@ -181,11 +202,97 @@ class Estimates
         }
     }
 
+    /**
+     * A corrected file takes the place of the present version. A line that is still there stays the same line,
+     * and with it stays whatever was asked for, received or done. A line that is gone only leaves the plan.
+     *
+     * @param  array{dated_on: ?string, note: ?string}  $about
+     * @param  callable(EstimateChanges): void  $unchanged  refuses if it is not the comparison the person has looked at
+     * @return ?EstimateChanges null if this file has been saved already
+     */
+    public function renew(Estimate $estimate, ImportDraft $draft, User $user, array $about, callable $unchanged): ?EstimateChanges
+    {
+        return self::open($estimate->project, function () use ($estimate, $draft, $user, $about, $unchanged) {
+            if (! $draft = ImportDraft::find($draft->id)) {
+                return null;
+            }
+            $changes = new EstimateChanges($estimate->refresh(), $draft);
+            $unchanged($changes);
+            if ($problem = $changes->problems()[0] ?? null) {
+                throw ValidationException::withMessages(['project' => $problem]);
+            }
+            if ($changes->isEmpty()) {
+                throw ValidationException::withMessages(['project' => 'Bu fayl smetada heç nəyi dəyişmir.']);
+            }
+            self::archive($estimate, $user);
+            $this->replace($estimate, $changes, $user);
+            $estimate->forceFill([...$about, 'version' => $estimate->version + 1, 'origin' => 'update', 'file' => EstimateImporter::keep($draft)])->save();
+            ImportDraft::whereKey($draft->id)->delete();
+            DB::afterCommit(fn () => Storage::delete($draft->file));
+            journal("Smeta {$estimate->number}: versiya {$estimate->version} saxlanıldı. {$changes->summary()}".($about['note'] ? ". {$about['note']}" : ''), $estimate->project);
+
+            return $changes;
+        });
+    }
+
+    /** What belongs to an estimate changes while the project is open, and in a tender until the customer has answered. */
+    private static function open(Project $project, callable $work): mixed
+    {
+        return $project->isTender() ? Tenders::change($project, $work) : $project->exclusively($work);
+    }
+
+    private function replace(Estimate $estimate, EstimateChanges $changes, User $user): void
+    {
+        foreach ($changes->newSites() as $code => $name) {
+            $estimate->project->sites()->firstOrCreate(['code' => (string) $code], ['name' => $name]);
+        }
+        $sites = $estimate->project->sites()->pluck('id', 'code');
+        $lines = DB::table('estimate_lines')->where('estimate_id', $estimate->id);
+        $lines->clone()->whereIntegerInRaw('id', $changes->removed()->modelKeys())->update(['removed_in' => $estimate->version + 1]);
+        // A number can pass from one line to another, so first all of them give up the old ones.
+        $numbered = array_filter($changes->pairs(), fn (int $id, int $index) => $changes->line($index)->seq !== $changes->rows[$index]['seq'], ARRAY_FILTER_USE_BOTH);
+        $lines->clone()->whereIntegerInRaw('id', $numbered)->update(['seq' => DB::raw("'~' || id")]);
+        $new = $changed = [];
+        foreach ($changes->rows as $index => $row) {
+            $values = [...$changes->after($index), 'seq' => $row['seq'], 'position' => $index + 1, 'removed_in' => null];
+            if ($line = $changes->line($index)) {
+                $after = (clone $line)->forceFill($values);
+                if ($after->isDirty()) {
+                    $lines->clone()->where('id', $line->id)->update($after->getDirty());
+                    $changed[] = [$line->id, $line, $after];
+                }
+            } else {
+                $new[] = [...$values, 'estimate_id' => $estimate->id, 'site_id' => $sites[$row['site']]];
+            }
+        }
+        foreach (array_chunk($new, 200) as $chunk) {
+            EstimateLine::insert($chunk);
+        }
+        $this->remember($changed, $user);
+    }
+
+    /**
+     * @param  array<int>  $lineIds
+     * @return array<int, list<string>> what has been done on these lines, in words
+     */
+    public static function operations(array $lineIds): array
+    {
+        $found = [];
+        foreach (self::OPERATIONS as $table => $name) {
+            $papers = DB::table($table)->whereIntegerInRaw('estimate_line_id', $lineIds)->when($table === 'material_request_lines', fn (Builder $query) => $query->where('status', '!=', 'cancelled'));
+            foreach ($papers->distinct()->pluck('estimate_line_id') as $id) {
+                $found[$id][] = $name;
+            }
+        }
+
+        return $found;
+    }
+
     /** Puts the estimate away as it is now. The lines themselves stay: requests, receipts and reports hold on to them. */
     public static function archive(Estimate $estimate, User $user): void
     {
         $version = new EstimateVersion;
-        $version->forceFill(['estimate_id' => $estimate->id, 'version' => $estimate->version, 'origin' => $estimate->origin, 'user_id' => $user->id])->save();
+        $version->forceFill(['estimate_id' => $estimate->id, ...$estimate->only(['version', 'origin', 'file', 'dated_on', 'note']), 'user_id' => $user->id])->save();
         DB::table('estimate_version_lines')->insertUsing(['estimate_version_id', 'estimate_line_id', ...self::LINE], $estimate->lines()->reorder()->toBase()->selectRaw("{$version->id} as estimate_version_id")->addSelect(['id', ...self::LINE]));
     }
 

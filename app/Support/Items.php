@@ -14,9 +14,24 @@ class Items
 {
     public const REF = 'e?[0-9]{1,15}';
 
+    /** With those that a newer version of the estimate does not have: orders, stock and reports still speak of them. */
     private static function lines(Project $project): Builder
     {
         return EstimateLine::with(['site', 'estimate'])->whereIn('estimate_id', $project->estimates()->reorder()->select('id'));
+    }
+
+    /** @param array<int|string> $also lines to offer even though they are not in the estimate any more */
+    private static function present(Project $project, array $also): Builder
+    {
+        return self::lines($project)->where(fn (Builder $query) => $query->whereNull('removed_in')->orWhereIn('id', $also))->orderBy('estimate_id')->orderBy('position');
+    }
+
+    /** @return array<int> lines that left the estimate after their material was asked for or received: its invoice can still come */
+    public static function leftBehind(Project $project): array
+    {
+        $done = Estimates::operations(self::lines($project)->whereNotNull('removed_in')->pluck('id')->all());
+
+        return array_keys(array_filter($done, fn (array $names) => array_intersect($names, Estimates::WITH_MATERIAL) !== []));
     }
 
     /** Work without material cannot be ordered or stored. */
@@ -33,10 +48,11 @@ class Items
      * Any line of the estimate can be reported as done, a material one too: it has a sale price and counts in the percent.
      *
      * @param  array<int>  $siteIds
+     * @param  array<int>  $also
      */
-    public static function works(Project $project, array $siteIds): Builder
+    public static function works(Project $project, array $siteIds, array $also = []): Builder
     {
-        return self::lines($project)->whereIn('site_id', $siteIds)->orderBy('estimate_id')->orderBy('position');
+        return self::present($project, $also)->whereIn('site_id', $siteIds);
     }
 
     /** @param array<string> $refs */
@@ -48,11 +64,14 @@ class Items
             ->concat(ExtraMaterial::with('site')->where('project_id', $project->id)->whereIn('id', $extras->map(fn (string $ref) => (int) substr($ref, 1))->all())->orderBy('id')->get());
     }
 
-    /** @param ?User $withExtrasFor also the materials outside the estimate, those that this person may know of */
-    public static function search(Project $project, string $site, string $text, ?User $withExtrasFor = null): Collection
+    /**
+     * @param  ?User  $withExtrasFor  also the materials outside the estimate, those that this person may know of
+     * @param  array<int>  $also
+     */
+    public static function search(Project $project, string $site, string $text, ?User $withExtrasFor = null, array $also = []): Collection
     {
         $inSite = fn (Builder $query) => $query->whereHas('site', fn (Builder $query) => $query->where('code', $site));
-        $found = self::lines($project)->where('kind', '!=', 'work')->when($site !== '', $inSite)->orderBy('estimate_id')->orderBy('position')->get()->toBase();
+        $found = self::present($project, $also)->where('kind', '!=', 'work')->when($site !== '', $inSite)->get()->toBase();
         if ($withExtrasFor) {
             $found = $found->concat(ExtraMaterial::visibleTo($withExtrasFor)->with('site')->where('project_id', $project->id)->when($site !== '', $inSite)->orderBy('id')->get());
         }

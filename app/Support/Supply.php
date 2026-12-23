@@ -152,7 +152,7 @@ class Supply
             $ref = $item->ref();
             $here = $stock[$ref] ?? new ItemStock;
             $needs[$ref] = new Need(
-                $item instanceof EstimateLine ? BigDecimal::of($item->quantity) : null,
+                $item instanceof EstimateLine ? $item->plan() : null,
                 $here->used(), $here->onHand(), $onWay[$ref] ?? BigDecimal::zero(), $requested[$ref] ?? BigDecimal::zero(),
             );
         }

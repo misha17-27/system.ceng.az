@@ -89,7 +89,7 @@ class Totals
     {
         $parts = [];
         $line = new EstimateLine;
-        $rows = DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->whereIn('project_id', $projectIds)
+        $rows = DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->whereIn('project_id', $projectIds)->whereNull('removed_in')
             ->select(['project_id', 'estimate_id', 'site_id', 'kind', 'quantity', 'sale_price', 'purchase_price', 'labor_price']);
         foreach ($rows->cursor() as $row) {
             $part = $parts["{$row->estimate_id}.{$row->site_id}"] ??= (object) ['project_id' => (int) $row->project_id, 'estimate_id' => (int) $row->estimate_id, 'site_id' => (int) $row->site_id, 'total' => new self];

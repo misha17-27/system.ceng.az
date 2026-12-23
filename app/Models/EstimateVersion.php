@@ -10,6 +10,11 @@ class EstimateVersion extends Model
 {
     public const UPDATED_AT = null;
 
+    protected function casts(): array
+    {
+        return ['dated_on' => 'date'];
+    }
+
     public function estimate(): BelongsTo
     {
         return $this->belongsTo(Estimate::class);

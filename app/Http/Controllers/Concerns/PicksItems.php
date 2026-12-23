@@ -17,7 +17,7 @@ trait PicksItems
 {
     private const SHOWN = 50;
 
-    /** @param array{title: string, back: string, backText: string, fields: string} $page */
+    /** @param array{title: string, back: string, backText: string, fields: string, also?: array<int>} $page */
     protected function pick(Request $request, Project $project, array $page)
     {
         $page += ['project' => $project, 'url' => $request->url()];
@@ -33,7 +33,7 @@ trait PicksItems
             return view('items.form', [...$page, 'item' => null, 'parent' => $parent === 'yox' ? null : $this->parent($request, $project, $parent), 'sites' => $project->sites]);
         }
         [$site, $text] = [$this->word($request, 'bina'), $this->word($request, 'q')];
-        $found = Items::search($project, $site, $text, withExtrasFor: $extra ? null : $request->user());
+        $found = Items::search($project, $site, $text, withExtrasFor: $extra ? null : $request->user(), also: $extra ? [] : $page['also'] ?? []);
 
         return view('items.pick', [...$page, 'items' => $found->take(self::SHOWN), 'total' => $found->count(), 'sites' => $project->sites, 'chosen' => $site, 'query' => $text, 'forParent' => $extra]);
     }

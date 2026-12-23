@@ -3,11 +3,14 @@
 namespace Tests\Feature;
 
 use App\Models\Contract;
+use App\Models\Estimate;
+use App\Models\ImportDraft;
 use App\Models\LogEntry;
 use App\Models\MoneyOperation;
 use App\Models\Notice;
 use App\Models\Offer;
 use App\Models\StockMovement;
+use App\Support\Estimates;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -255,5 +258,27 @@ class TwoPeopleTest extends TestCase
             $this->assertNotSame($answer, $second[$round]);
         }
         $this->assertSame([self::ROUNDS, self::ROUNDS, 2], [Contract::count(), DB::table('estimate_versions')->count(), (int) DB::table('estimates')->max('version')]);
+    }
+
+    public function test_of_two_new_versions_saved_at_once_the_second_has_to_be_looked_at_again(): void
+    {
+        [$estimates, $first, $second] = [[], [], []];
+        foreach (range(1, self::ROUNDS) as $round) {
+            $estimates[] = $estimate = Estimate::create(['project_id' => $this->project->id, 'number' => "Y-{$round}", 'vat' => 'ƏDV-siz', 'file' => 'x.xlsx', 'user_id' => $this->people['director']->id]);
+            $this->line('1', '100', more: ['estimate_id' => $estimate->id]);
+            $draft = fn (string $who, string $quantity) => (string) ImportDraft::create([
+                'project_id' => $this->project->id, 'estimate_id' => $estimate->id, 'user_id' => $this->people[$who]->id, 'filename' => 'x.xlsx', 'file' => "drafts/{$who}-{$round}.xlsx",
+                'data' => ['info' => ['number' => '', 'dated_on' => '', 'vat' => ''], 'errors' => [], 'new_sites' => [], 'rows' => [['seq' => '1', 'site' => 'B01', 'section' => 'Dam işləri', 'name' => 'Dam örtüyü', 'spec' => '', 'kind' => 'both', 'unit' => 'm²', 'quantity' => $quantity, 'sale_price' => '22', 'purchase_price' => '12', 'labor_price' => '5', 'note' => '']]],
+            ])->id;
+            [$first[], $second[]] = [$draft('manager', '120'), $draft('director', '130')];
+        }
+        $answers = $this->together(['manager', 'director'], 'renew', $first, $second);
+        foreach ($estimates as $round => $estimate) {
+            $this->assertNotSame($answers[1][$round], $answers[2][$round]);
+            $this->assertSame([2, $answers[1][$round] === 'passed' ? '120.0000' : '130.0000'], [$estimate->refresh()->version, $estimate->lines()->sole()->quantity]);
+            $this->assertSame('100.0000', Estimates::linesOf($estimate->versions()->sole())->sole()->quantity);
+        }
+        // What was refused waits for its person with the new comparison.
+        $this->assertSame(self::ROUNDS, ImportDraft::count());
     }
 }
