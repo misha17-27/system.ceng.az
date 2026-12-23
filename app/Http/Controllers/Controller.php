@@ -41,11 +41,11 @@ abstract class Controller
     }
 
     /** A page of a list that was put together here and not by the database. */
-    protected function paged(Collection $items, string $name = 'sehife'): Paginator
+    protected function paged(Collection $items, string $name = 'sehife', int $size = self::PAGE): Paginator
     {
         $page = Paginator::resolveCurrentPage($name);
 
-        return (new Paginator($items->slice(($page - 1) * self::PAGE, self::PAGE + 1)->values(), self::PAGE, $page, ['path' => Paginator::resolveCurrentPath(), 'pageName' => $name]))->withQueryString();
+        return (new Paginator($items->slice(($page - 1) * $size, $size + 1)->values(), $size, $page, ['path' => Paginator::resolveCurrentPath(), 'pageName' => $name]))->withQueryString();
     }
 
     /** A short text from the address line; anything that is not text counts as empty. */

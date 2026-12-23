@@ -37,6 +37,16 @@ class User extends Authenticatable
     }
 
     /** @param array<string> $roles */
+    /** The password is handed over once, and the person has to replace it at the first sign-in. */
+    public function giveTemporaryPassword(): string
+    {
+        $alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
+        $part = fn () => implode('', array_map(fn () => $alphabet[random_int(0, strlen($alphabet) - 1)], range(1, 4)));
+        $this->must_change_password = true;
+
+        return $this->password = "{$part()}-{$part()}-{$part()}";
+    }
+
     public function setRoles(array $roles): void
     {
         $this->roles()->delete();

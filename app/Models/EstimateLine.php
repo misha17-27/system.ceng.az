@@ -55,33 +55,37 @@ class EstimateLine extends Model
         return $site.'-'.(ctype_digit($seq) ? str_pad($seq, 3, '0', STR_PAD_LEFT) : $seq);
     }
 
+    /** As it is in the database. A cast makes a text for the page, and on thousands of lines that takes longer than the sums. */
+    private function number(string $name): ?BigDecimal
+    {
+        return isset($this->attributes[$name]) ? decimal($this->attributes[$name]) : null;
+    }
+
     /** Purchase + labour, or null while a price that applies is unknown. */
     public function unitCost(): ?BigDecimal
     {
-        $purchase = $this->purchase_price ?? ($this->kind === 'work' ? '0' : null);
-        if ($purchase === null || $this->labor_price === null) {
-            return null;
-        }
+        $purchase = $this->number('purchase_price') ?? ($this->attributes['kind'] === 'work' ? BigDecimal::zero() : null);
+        $labor = $this->number('labor_price');
 
-        return BigDecimal::of($purchase)->plus($this->labor_price);
+        return $purchase === null || $labor === null ? null : $purchase->plus($labor);
     }
 
     public function saleTotal(): BigDecimal
     {
-        return $this->saleOf(BigDecimal::of($this->quantity));
+        return $this->saleOf($this->number('quantity'));
     }
 
     /** The same for a part of the line. */
     public function saleOf(BigDecimal $quantity): BigDecimal
     {
-        return $quantity->multipliedBy($this->sale_price)->toScale(2, RoundingMode::HalfUp);
+        return self::rounded($quantity->multipliedBy($this->number('sale_price')));
     }
 
     public function costTotal(): ?BigDecimal
     {
         $cost = $this->unitCost();
 
-        return $cost === null ? null : $this->times($cost);
+        return $cost === null ? null : self::rounded($cost->multipliedBy($this->number('quantity')));
     }
 
     public function profit(): ?BigDecimal
@@ -92,8 +96,8 @@ class EstimateLine extends Model
     }
 
     /** Each line is rounded to the qəpik on its own. */
-    private function times(BigDecimal $price): BigDecimal
+    private static function rounded(BigDecimal $sum): BigDecimal
     {
-        return $price->multipliedBy($this->quantity)->toScale(2, RoundingMode::HalfUp);
+        return $sum->toScale(2, RoundingMode::HalfUp);
     }
 }

@@ -3,14 +3,14 @@
 @section('content')
 <div class="head"><h1>Layihələr</h1>@can('edit-projects')<a class="btn" href="{{ route('projects.create') }}">Yeni layihə</a>@endcan</div>
 <div class="cards">
-@forelse ($cards as ['project' => $project, 'total' => $total])
+@forelse ($cards as ['project' => $project, 'count' => $count, 'total' => $total])
   <a class="card" href="{{ route('projects.show', $project->id) }}">
     <span class="code">{{ $project->code }}</span><span class="tag {{ $project->status }}">{{ $project::STATUSES[$project->status] }}</span>
     <h2>{{ $project->name }}</h2>
     <p class="hint">{{ $project->customer->name }}</p>
     @can('see-estimates')<dl>
       <div><dt>Smeta</dt><dd>{{ $project->estimates->count() }}</dd></div>
-      <div><dt>Mövqe</dt><dd>{{ $total->count }}</dd></div>
+      <div><dt>Mövqe</dt><dd>{{ $count }}</dd></div>
       @can('see-sale')<div><dt>Satış, AZN</dt><dd>{{ azn($total->sale) }}</dd></div>@endcan
       @can('see-costs')<div><dt>Plan mənfəəti, AZN</dt><dd>{{ azn($total->profit) }} @if ($total->incomplete)<span class="partial" title="Bəzi qiymətlər məlum deyil">natamam</span>@endif</dd></div>@endcan
     </dl>@endcan

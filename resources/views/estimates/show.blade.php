@@ -11,7 +11,7 @@
   <button class="btn">Axtar</button>@if ($query !== '' || $chosen !== '')<a class="btn quiet" href="{{ route('estimates.show', $estimate->id) }}">Təmizlə</a>@endif
 </form>
 @if ($sale) @include('partials.totals') @endif
-<p class="hint">{{ $total->count }} mövqe</p>
+<p class="hint">{{ $total->count }} mövqe @if ($lines->hasPages() && $lines->isNotEmpty())(burada {{ $lines->firstItem() }}–{{ $lines->lastItem() }})@endif</p>
 @if ($lines->isEmpty())<p class="empty">Uyğun mövqe tapılmadı.</p>@else
 <table class="grid"><thead><tr><th>Kod</th><th>Ad</th><th class="n">Miqdar</th>@if ($sale)<th class="n">Satış</th>@endif @if ($costs)<th class="n">Alış</th><th class="n">İşçilik</th>@endif @if ($sale)<th class="n">Məbləğ</th>@endif @if ($costs)<th class="n">Mənfəət</th>@endif</tr></thead><tbody>
 @foreach ($lines as $line)<tr>
@@ -23,5 +23,6 @@
 <td class="n" data-l="İşçilik">@if ($line->labor_price === null)<span class="unknown">məlum deyil</span>@else{{ azn($line->labor_price) }}@endif</td>@endif
 @if ($sale)<td class="n" data-l="Məbləğ">{{ azn($line->saleTotal()) }}</td>@endif
 @if ($costs)@php($profit = $line->profit())<td class="n {{ $profit?->isNegative() ? 'loss' : '' }}" data-l="Mənfəət">@if ($profit === null)<span class="unknown">natamam</span>@else{{ azn($profit) }}@endif</td>@endif
-</tr>@endforeach</tbody></table>@endif
+</tr>@endforeach</tbody></table>
+@include('partials.pages', ['list' => $lines, 'back' => 'Əvvəlki səhifə', 'next' => 'Növbəti səhifə'])@endif
 @endsection

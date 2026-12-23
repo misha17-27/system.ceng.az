@@ -16,6 +16,9 @@ use Illuminate\Validation\Rule;
 
 class EstimateController extends Controller
 {
+    /** Lines on one page. A phone cannot open thousands of them at once. */
+    private const LINES = 200;
+
     public function __construct(private EstimateImporter $importer) {}
 
     public function template()
@@ -99,7 +102,7 @@ class EstimateController extends Controller
             $lines = $lines->filter(fn (EstimateLine $line) => str_contains(Text::fold("{$line->code()} {$line->name} {$line->spec} {$line->section}"), $word));
         }
 
-        return view('estimates.show', ['estimate' => $estimate, 'project' => $estimate->project, 'total' => new Totals($lines), ...compact('lines', 'sites', 'chosen', 'query')]);
+        return view('estimates.show', ['estimate' => $estimate, 'project' => $estimate->project, 'total' => new Totals($lines), 'lines' => $this->paged($lines, size: self::LINES), ...compact('sites', 'chosen', 'query')]);
     }
 
     public function file(Request $request, int $id)

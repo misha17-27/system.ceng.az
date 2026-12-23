@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Expense;
 use App\Models\Invoice;
@@ -36,9 +37,8 @@ class Panel
 
     public function __construct(public readonly Project $project)
     {
-        $lines = EstimateLine::whereIn('estimate_id', $project->estimates()->reorder()->select('id'))->get(['id', 'estimate_id', 'kind', 'quantity', 'sale_price', 'purchase_price', 'labor_price']);
-        $this->estimates = new Totals($lines);
-        $this->progress = Progress::of($project, $lines);
+        $this->estimates = Totals::of($project);
+        $this->progress = new Progress($project, $this->estimates);
         $this->money = new ProjectMoney($project);
         $this->income = Debts::sum(self::incomes($project)->pluck('amount'));
         $this->late = $this->lateThings();
@@ -67,11 +67,7 @@ class Panel
     {
         return match ($what) {
             'icra' => $this->doneWork(),
-            'smeta' => $this->project->estimates()->with('lines')->get()->toBase()->map(function ($estimate) {
-                $total = new Totals($estimate->lines);
-
-                return ['title' => "Smeta {$estimate->number}", 'hint' => self::hint($estimate->dated_on?->format('d.m.Y'), "{$total->count} mövqe", $estimate->vat), 'url' => route('estimates.show', $estimate->id), 'value' => $total->sale];
-            }),
+            'smeta' => $this->estimateRows(),
             'maya' => $this->usedMaterial()->concat($this->expenses()),
             'odenilib' => $this->payments(),
             'borc' => $this->debts(),
@@ -91,6 +87,17 @@ class Panel
     private static function incomes(Project $project): Collection
     {
         return MoneyOperation::with('toAccount')->where('kind', 'customer_income')->where('project_id', $project->id)->whereNull('reverses_id')->whereDoesntHave('reversal')->orderByDesc('happened_on')->orderByDesc('id')->get()->toBase();
+    }
+
+    private function estimateRows(): Collection
+    {
+        $parts = Totals::parts([$this->project->id])->groupBy('estimate_id');
+
+        return $this->project->estimates()->get()->toBase()->map(function (Estimate $estimate) use ($parts) {
+            $total = Totals::sum($parts->get($estimate->id, []));
+
+            return ['title' => "Smeta {$estimate->number}", 'hint' => self::hint($estimate->dated_on?->format('d.m.Y'), "{$total->count} mövqe", $estimate->vat), 'url' => route('estimates.show', $estimate->id), 'value' => $total->sale];
+        });
     }
 
     private function doneWork(): Collection

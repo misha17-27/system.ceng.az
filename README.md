@@ -21,6 +21,19 @@
 
 Для копии скопируйте эти три места. Файл `.env` никому не пересылайте.
 
+## На сервере
+
+Проверено на копии с PostgreSQL 16 и настройками ниже. Настоящего сервера ещё нет.
+
+1. `composer install --no-dev --optimize-autoloader`
+2. Файл `.env` из `.env.example`: `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://…`, `SESSION_SECURE_COOKIE=true`, `DB_CONNECTION=pgsql` и доступ к базе. Потом `php artisan key:generate`.
+3. `php artisan migrate --force`, потом `php artisan optimize`
+4. Первый руководитель: `php artisan director логин "Имя Фамилия"`. Команда покажет пароль для первого входа.
+
+- PHP: `memory_limit=512M` (смета на 5 000 строк не помещается в обычные 128M), `upload_max_filesize=10M`, `post_max_size=64M`, `max_input_vars=20000`. В `start.bat` это уже задано.
+- Nginx: корень сайта в папке `public`, `client_max_body_size 64m`, заголовки `Permissions-Policy: microphone=(self)`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`.
+- Обновление: `php artisan down`, новый код, пункты 1 и 3, `php artisan up`. Очереди и расписание не нужны.
+
 ## Поиск голосом
 
 Микрофон работает на этом компьютере и на сайте с HTTPS. Chrome и Edge распознают азербайджанский сами. Для остальных браузеров на сервере нужен Whisper: его команда пишется в `.env` в строке `WHISPER_COMMAND`, пример есть в `.env.example`. Без неё кнопка предлагает искать текстом.
@@ -35,4 +48,3 @@
 - Задачи: `app/Support/Tasks.php`, контроль: `app/Support/Control.php`, панель: `app/Support/Panel.php`, кабинет заказчика: `app/Support/Cabinet.php`, уведомления: `app/Support/Notices.php`
 - Поиск: `app/Support/Search.php`, речь в текст: `app/Support/Voice.php`, микрофон: `public/js/ses.js`
 - Тесты: `composer install`, затем `vendor/bin/phpunit`
-- Пределы на сервере: `upload_max_filesize=10M`, `post_max_size=64M`, `max_input_vars=20000` (в `start.bat` уже заданы)

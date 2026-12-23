@@ -16,23 +16,17 @@ class Progress
 
     public BigDecimal $done;
 
-    /**
-     * @param  iterable<EstimateLine>  $lines
-     * @param  array<int, BigDecimal>  $volumes  by line
-     */
-    public function __construct(iterable $lines, array $volumes)
+    /** @param ?Totals $estimates of the whole project, if they are counted already */
+    public function __construct(Project $project, ?Totals $estimates = null)
     {
-        $this->plan = $this->done = BigDecimal::zero();
-        foreach ($lines as $line) {
-            $this->plan = $this->plan->plus($line->saleTotal());
+        $this->plan = ($estimates ?? Totals::of($project))->sale;
+        $this->done = BigDecimal::zero();
+        $volumes = self::volumes($project->id);
+        $lines = EstimateLine::whereIn('id', self::works($project->id, 'approved', null, null)->select('estimate_line_id'));
+        foreach ($lines->get(['id', 'quantity', 'sale_price']) as $line) {
             // What went over the estimate does not count.
             $this->done = $this->done->plus($line->saleOf(BigDecimal::min($volumes[$line->id] ?? 0, $line->quantity)));
         }
-    }
-
-    public static function of(Project $project, iterable $lines): self
-    {
-        return new self($lines, self::volumes($project->id));
     }
 
     /** Null when there is nothing to divide by: then the page says why, and does not show 0%. */

@@ -70,10 +70,8 @@ class UserController extends Controller
     {
         $person = new User;
         $data = $this->validated($request, $person);
-        $code = $this->temporaryPassword();
-        DB::transaction(function () use ($person, $data, $request, $code) {
-            $person->password = $code;
-            $person->must_change_password = true;
+        $code = $person->giveTemporaryPassword();
+        DB::transaction(function () use ($person, $data, $request) {
             $this->fill($person, $data, $request);
             journal("Əməkdaş yaradıldı: {$person->username}");
         });
@@ -102,9 +100,7 @@ class UserController extends Controller
 
     public function reset(User $user)
     {
-        $code = $this->temporaryPassword();
-        $user->password = $code;
-        $user->must_change_password = true;
+        $code = $user->giveTemporaryPassword();
         $user->save();
         journal("Parol yeniləndi: {$user->username}");
 
@@ -114,13 +110,5 @@ class UserController extends Controller
     private function issued(User $person, string $code)
     {
         return response()->view('users.issued', compact('person', 'code'))->header('Cache-Control', 'no-store');
-    }
-
-    private function temporaryPassword(): string
-    {
-        $alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
-        $part = fn () => implode('', array_map(fn () => $alphabet[random_int(0, strlen($alphabet) - 1)], range(1, 4)));
-
-        return "{$part()}-{$part()}-{$part()}";
     }
 }

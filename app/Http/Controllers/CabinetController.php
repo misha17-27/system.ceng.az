@@ -3,7 +3,6 @@
 namespace App\Http\Controllers;
 
 use App\Models\Attachment;
-use App\Models\EstimateLine;
 use App\Models\Project;
 use App\Support\Cabinet;
 use App\Support\Progress;
@@ -35,7 +34,7 @@ class CabinetController extends Controller
 
         return view('cabinet.show', [
             'project' => $project,
-            'percent' => Progress::of($project, EstimateLine::whereIn('estimate_id', $project->estimates()->reorder()->select('id'))->get())->percent(),
+            'percent' => (new Progress($project))->percent(),
             'documents' => $files('project')->orderBy('original_name')->get(),
             'photos' => $this->photos($files('report')),
         ]);

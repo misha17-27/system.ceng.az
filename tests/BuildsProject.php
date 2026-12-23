@@ -270,7 +270,7 @@ trait BuildsProject
 
     protected function percent(): string
     {
-        $percent = Progress::of($this->project, EstimateLine::whereIn('estimate_id', $this->project->estimates()->select('id'))->get())->percent();
+        $percent = (new Progress($this->project))->percent();
 
         return $percent === null ? 'unknown' : (string) $percent;
     }

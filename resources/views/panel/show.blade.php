@@ -12,5 +12,5 @@
 <{{ $tag }} class="row" @if ($row['url']) href="{{ $row['url'] }}" @endif><strong>{{ $row['title'] }}</strong><span class="hint">{{ $row['hint'] }}@foreach ($row['links'] ?? [] as $url => $text)@if ($loop->first)<br>Hesabatlar: @endif<a href="{{ $url }}">{{ $text }}</a>@unless ($loop->last), @endunless @endforeach</span>
 @if (array_key_exists('value', $row))<b>@if ($row['value'] === null)<span class="unknown">qiymət məlum deyil</span>@else{{ azn($row['value']) }}@endif</b>@endif</{{ $tag }}>
 @empty<p class="empty">{{ $what === 'gecikme' ? 'Gecikmə yoxdur.' : 'Hələ əməliyyat yoxdur.' }}</p>@endforelse</div>
-@include('partials.pages', ['list' => $rows])
+@include('partials.pages', ['list' => $rows, 'back' => 'Əvvəlki səhifə', 'next' => 'Növbəti səhifə'])
 @endsection

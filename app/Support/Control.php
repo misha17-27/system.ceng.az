@@ -42,14 +42,14 @@ class Control
     {
         return MaterialRequest::visibleTo($viewer)->with(['project', 'user'])->whereIn('status', MaterialRequest::OPEN)->where('sent_at', '<', now()->subDays(self::WAITING))
             ->whereHas('lines', fn (Builder $query) => $query->where('status', 'waiting'))->whereHas('project', fn (Builder $query) => $query->where('status', '!=', 'closed'))
-            ->orderBy('sent_at')->get()->toBase();
+            ->orderBy('sent_at')->orderBy('id')->get()->toBase();
     }
 
     /** @return Collection<int, DailyReport> sent back to their authors and not sent again */
     public static function returnedReports(User $viewer): Collection
     {
         return DailyReport::visibleTo($viewer)->with(['project', 'site', 'user'])->where('status', 'returned')->whereHas('project', fn (Builder $query) => $query->where('status', '!=', 'closed'))
-            ->orderBy('work_date')->get()->toBase();
+            ->orderBy('work_date')->orderBy('id')->get()->toBase();
     }
 
     /**
@@ -67,7 +67,7 @@ class Control
         $inTime = $tasks->filter(fn (Task $task) => $task->isDoneInTime() && $within($task->done_at->format('Y-m-d')))->groupBy('assignee_id');
         $late = $tasks->filter(fn (Task $task) => $within($task->due_on->format('Y-m-d')) && ($task->status === 'done' ? ! $task->isDoneInTime() : $task->state() === 'late' && ! $task->project->isClosed()))->groupBy('assignee_id');
         $returned = DailyReport::visibleTo($viewer)->with(['project', 'site'])->whereNotNull('return_reason')->whereDate('work_date', '>=', $from)->whereDate('work_date', '<=', $to)
-            ->when($personId, fn (Builder $query) => $query->where('user_id', $personId))->orderBy('work_date')->get()->toBase()->groupBy('user_id');
+            ->when($personId, fn (Builder $query) => $query->where('user_id', $personId))->orderBy('work_date')->orderBy('id')->get()->toBase()->groupBy('user_id');
 
         return self::people($viewer)->when($personId, fn (Builder $query) => $query->whereKey($personId))->get()->toBase()
             ->map(function (User $person) use ($expected, $handedIn, $inTime, $late, $returned) {

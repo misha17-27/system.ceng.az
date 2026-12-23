@@ -22,10 +22,12 @@ class ProjectController extends Controller
         if ($request->user()->isOutsider()) {
             return app(CabinetController::class)->index($request);
         }
-        $projects = $request->user()->visibleProjects()->with(['customer', 'estimates.lines'])->orderByDesc('id')->get();
+        $projects = $request->user()->visibleProjects()->with(['customer', 'estimates' => fn ($query) => $query->withCount('lines')])->orderByDesc('id')->get();
+        // Adding up every line of every project takes time, so it is done only for those who see the sums.
+        $parts = $request->user()->seesSale() ? Totals::parts($projects->modelKeys())->groupBy('project_id') : collect();
 
         return view('projects.index', ['cards' => $projects->map(fn (Project $project) => [
-            'project' => $project, 'total' => new Totals($project->estimates->flatMap->lines),
+            'project' => $project, 'count' => $project->estimates->sum('lines_count'), 'total' => Totals::sum($parts->get($project->id, [])),
         ])]);
     }
 
@@ -34,19 +36,19 @@ class ProjectController extends Controller
         if ($request->user()->isOutsider()) {
             return app(CabinetController::class)->show($request, $id);
         }
-        $project = $request->user()->visibleProjects()->with(['customer', 'members.roles', 'sites', 'estimates.lines'])->findOrFail($id);
-        $lines = $project->estimates->flatMap->lines;
-        $bySite = $lines->groupBy('site_id');
+        $project = $request->user()->visibleProjects()->with(['customer', 'members.roles', 'sites', 'estimates'])->findOrFail($id);
+        $parts = Totals::parts([$id]);
+        $total = Totals::sum($parts);
 
         return view('projects.show', [
             'project' => $project,
-            'total' => new Totals($lines),
-            'progress' => Progress::of($project, $lines),
+            'total' => $total,
+            'progress' => new Progress($project, $total),
             'money' => $request->user()->seesCash() ? new ProjectMoney($project) : null,
             'late' => $request->user()->seesTasks() ? Task::where('project_id', $id)->late()->count() : 0,
             'waiting' => $request->user()->approvesReports() ? DailyReport::where('project_id', $id)->where('status', 'sent')->count() : 0,
-            'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => new Totals($estimate->lines)]),
-            'sites' => $project->sites->map(fn ($site) => ['site' => $site, 'total' => new Totals($bySite->get($site->id, []))]),
+            'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => Totals::sum($parts->where('estimate_id', $estimate->id))]),
+            'sites' => $project->sites->map(fn ($site) => ['site' => $site, 'total' => Totals::sum($parts->where('site_id', $site->id))]),
         ]);
     }
 

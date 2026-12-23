@@ -65,7 +65,7 @@ PHP 8.3+, Laravel 13, Blade, обычный CSS в `public/css/app.css`. Лок�
 
 - `routes/web.php`: адреса
 - `app/Models/User.php`, `app/Providers/AppServiceProvider.php`: права
-- `app/Support/EstimateImporter.php`: загрузка сметы; `Totals.php`: итоги; `Text.php`: поиск без учёта регистра и букв; `Role.php`: роли
+- `app/Support/EstimateImporter.php`: загрузка сметы; `Totals.php`: итоги, целые проекты через `parts()`; `Text.php`: поиск без учёта регистра и букв; `Role.php`: роли
 - `app/Support/Purchasing.php`: заявки, решения снабженца, заказы; `Warehouse.php`: приёмка и движения; `Supply.php`: остатки, «в пути», «нужно купить»; `Items.php`: поиск позиции
 - `app/Support/Reporting.php`: ежедневный отчёт от черновика до исправления; `Progress.php`: процент выполнения; `Photo.php`: сжатие фото
 - `app/Support/Billing.php`: инвойсы; `Money.php`: оплаты, расходы, счета; `SupplierDebt.php` и `Debts.php`: долг и аванс; `Coverage.php`: о каком товаре каждая строка инвойса, возвраты и цены из инвойсов; `Cash.php`: остатки счетов и отчёт; `ProjectMoney.php`: суммы проекта
@@ -74,6 +74,7 @@ PHP 8.3+, Laravel 13, Blade, обычный CSS в `public/css/app.css`. Лок�
 - `app/Http/Controllers/Controller.php`: чужой и закрытый проект, ошибки в нужной форме, одновременная правка, проверка даты (`DAY`) и периода
 - `app/Http/Middleware`: `KeepAccountValid.php` отключённый аккаунт и временный пароль; `RefuseBrokenInput.php` список вместо текста или наоборот, битый текст; `RemindOfPayments.php` напоминания о сроках оплаты
 - `app/helpers.php`: `azn()`, `qty()`, `journal()`
+- `routes/console.php`: команда `director`, первый руководитель на сервере
 - `resources/views/partials`: готовые части страниц: `input` поле, `danger` отмена с причиной, `pages` длинный список, `files` файлы, `once` защита от повторного нажатия, `tabs` вкладки раздела, `bell` счётчик уведомлений
 - `resources/templates/Smeta_sablonu.xlsx`: шаблон сметы, колонки не менять
 - `tests/Feature/FirstPartTest.php`: образец тестов. Для смены пользователя в тесте бери `switchTo()`
