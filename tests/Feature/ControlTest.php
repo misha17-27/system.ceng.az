@@ -214,7 +214,8 @@ class ControlTest extends TestCase
             $this->travelTo("2026-12-{$day} 18:00");
             $this->switchTo('foreman')->post(route('tasks.move', $tasks[$name]->id), ['action' => 'done'])->assertSessionHasNoErrors();
         }
-        $this->switchTo('manager')->post(route('tasks.cancel', $tasks['ləğv']->id), ['reason' => 'x'])->assertSessionHasNoErrors();
+        $page = route('tasks.show', $tasks['ləğv']->id);
+        $this->post(route('tasks.cancel', $tasks['ləğv']->id), ['reason' => 'x', 'version' => $this->switchTo('manager')->versionOf($page)])->assertSessionHasNoErrors();
         $this->travelTo('2026-12-23 10:00');
 
         $this->assertSame(['4 / 8', '2', '2', '1'], $this->numbers('Foreman'));

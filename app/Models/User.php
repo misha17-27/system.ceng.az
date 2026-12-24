@@ -220,6 +220,18 @@ class User extends Authenticatable
         return $this->hasRole(Role::Director, Role::Manager);
     }
 
+    /** Visits to the site, and what has to be ready there before the work begins. The cost of that only with seesCosts(). */
+    public function seesPreparations(): bool
+    {
+        return $this->seesTasks();
+    }
+
+    /** Plans them. How it goes is said by the one who answers for it too: see Preparation::canBeMovedBy(). */
+    public function editsPreparations(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager);
+    }
+
     /** Everyone who works on projects. A customer has a few pages and no use for it. */
     public function searches(): bool
     {

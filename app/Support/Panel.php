@@ -8,6 +8,7 @@ use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\MoneyOperation;
 use App\Models\PaymentAllocation;
+use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Task;
@@ -181,6 +182,7 @@ class Panel
 
         return collect($ends?->isBefore(today()) && $this->project->status !== 'handed' ? [$row('Layihənin bitmə tarixi keçib', 'Bitməli idi', $ends, route('projects.show', $this->project->id))] : [])
             ->concat(Task::where('project_id', $this->project->id)->late()->with('assignee')->orderBy('due_on')->orderBy('id')->get()->map(fn (Task $task) => $row("Tapşırıq: {$task->title}, {$task->assignee->full_name}", 'Son tarix', $task->due_on, route('tasks.show', $task->id))))
+            ->concat(Preparation::where('project_id', $this->project->id)->late()->with('responsible')->orderBy('planned_on')->orderBy('id')->get()->map(fn (Preparation $work) => $row("Hazırlıq: {$work->title}, {$work->responsible->full_name}", 'Hazır olmalı idi', $work->planned_on, route('preparations.show', $work->id))))
             ->concat($invoices)
             ->concat(PurchaseOrder::where('project_id', $this->project->id)->whereIn('status', PurchaseOrder::OPEN)->whereDate('expected_on', '<', today())->with('supplier')->orderBy('expected_on')->orderBy('id')->get()
                 ->map(fn (PurchaseOrder $order) => $row("{$order->title()}, {$order->supplier->name}", 'Material gəlməli idi', $order->expected_on, route('orders.show', $order->id))))

@@ -9,6 +9,9 @@
 <section id="menim" style="margin-top:20px"><h2>Mənə verilən</h2>
 @include('tasks.rows', ['tasks' => $mine, 'empty' => 'Sizə verilən açıq tapşırıq yoxdur.'])
 @include('partials.pages', ['list' => $mine])</section>
+@if ($works->isNotEmpty())<section id="hazirliq"><h2>Mənim hazırlıq işlərim</h2>
+@foreach ($works as $work)<a class="row" href="{{ route('preparations.show', $work->id) }}"><strong>{{ $work->title }}</strong><span class="hint">hazır olmalıdır: {{ $work->planned_on->format('d.m.Y') }}, {{ $work->project->title() }}</span>@include('partials.status', ['status' => $work->state(), 'names' => $work::STATUSES])</a>
+@endforeach</section>@endif
 <section id="basqa"><h2>Başqa əməkdaşlara verilən</h2>
 @include('tasks.rows', ['tasks' => $others, 'who' => true, 'empty' => $gives ? 'Açıq tapşırıq yoxdur. Birinə iş vermək üçün “Yeni tapşırıq” düyməsini basın.' : 'Açıq tapşırıq yoxdur.'])
 @include('partials.pages', ['list' => $others])</section>

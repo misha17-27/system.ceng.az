@@ -386,8 +386,10 @@ class DrawingsTest extends TestCase
         $this->assertSame(1, Difference::count());
         $last = Drawing::latest('id')->first();
         $line = $last->lines()->sole();
+        $edit = route('drawings.line.edit', [$last->id, $line->id]);
+        $seen = $this->versionOf($edit, last: true);
         foreach ([1, 2] as $time) {
-            $this->delete(route('drawings.line.edit', [$last->id, $line->id]))->assertSessionHas('success');
+            $this->delete($edit, ['version' => $seen])->assertSessionHas('success', 'Həcm silindi.');
         }
         foreach ([1, 2] as $time) {
             $this->dropDrawing($last)->assertSessionHas('success');

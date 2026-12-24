@@ -56,7 +56,7 @@ class DrawingController extends Controller
 
     private function find(Request $request, int $id): Drawing
     {
-        return Drawing::with(['project', 'user', 'checker', 'attachments'])->whereIn('project_id', $request->user()->visibleProjects(tenders: true)->select('projects.id'))->findOrFail($id);
+        return Drawing::with(['project', 'user', 'checker', 'attachments'])->where('kind', '!=', Drawing::VISIT)->whereIn('project_id', $request->user()->visibleProjects(tenders: true)->select('projects.id'))->findOrFail($id);
     }
 
     /** A former version is only looked at. */

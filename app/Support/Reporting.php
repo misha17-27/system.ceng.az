@@ -92,23 +92,7 @@ class Reporting
      */
     public function addPhotos(DailyReport $report, User $user, array $photos): int
     {
-        return $this->change($report, function () use ($report, $user, $photos) {
-            // The same photo sent twice, by a second press or by mistake, is kept once.
-            $known = $report->attachments()->get()->map(fn (Attachment $file) => "{$file->size} {$file->original_name}")->all();
-            $new = [];
-            foreach ($photos as $photo) {
-                $new[strlen($photo['content']).' '.$photo['name']] = $photo;
-            }
-            $new = array_diff_key($new, array_flip($known));
-            if (count($known) + count($new) > DailyReport::PHOTOS) {
-                throw ValidationException::withMessages(['photos' => 'Hesabatda ən çox '.DailyReport::PHOTOS.' foto ola bilər. İndi '.count($known).' foto var, siz daha '.count($new).' seçmisiniz.']);
-            }
-            foreach ($new as $photo) {
-                Attachment::keepPhoto($photo['content'], $photo['name'], $report, $user);
-            }
-
-            return count($new);
-        });
+        return $this->change($report, fn () => Photo::keep($report, $user, $photos, 'Hesabatda'));
     }
 
     /** A draft that nobody has seen can simply go away. */

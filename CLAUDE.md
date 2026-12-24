@@ -69,6 +69,7 @@ PHP 8.3+, Laravel 13, Blade, обычный CSS в `public/css/app.css`. Лок�
 - `app/Support/Purchasing.php`: заявки, решения снабженца, заказы; `Warehouse.php`: приёмка и движения; `Supply.php`: остатки, «в пути», «нужно купить»; `Items.php`: поиск позиции
 - `app/Support/Tenders.php`: тендер от карточки до итога; `Offers.php`: версии предложения и их цены; `OfferSheet.php`: файл для заказчика, без внутренних цен; `Contracts.php`: договор; `Estimates.php`: строки вручную, цены закупки и работы с историей, версии сметы; `EstimateChanges.php`: чем новый файл отличается от нынешней сметы; `EstimateSheet.php`: нынешняя смета в шаблоне
 - `app/Support/Drawings.php`: чертежи, объёмы из них и решения; `DrawingCheck.php`: чем чертежи отличаются от сметы; `Gap.php`: одна разница; `DrawingSheet.php`: таблица объёмов в Excel; `DrawingMerge.php`: что из этой таблицы новое, исправленное или спорное; `Workbook.php`: чтение любого Excel
+- `app/Support/Visits.php`: осмотры объекта и работы, найденные на них; `Preparations.php`: подготовка к работам и готовые списки
 - `app/Support/Reporting.php`: ежедневный отчёт от черновика до исправления; `Progress.php`: процент выполнения; `Photo.php`: сжатие фото
 - `app/Support/Billing.php`: инвойсы; `Money.php`: оплаты, расходы, счета; `SupplierDebt.php` и `Debts.php`: долг и аванс; `Coverage.php`: о каком товаре каждая строка инвойса, возвраты и цены из инвойсов; `Cash.php`: остатки счетов и отчёт; `ProjectMoney.php`: суммы проекта
 - `app/Support/Tasks.php`: задачи; `Duties.php`: от кого ждём отчёт; `Control.php`: списки и сводка по людям; `Panel.php`: числа панели и что за ними; `Cabinet.php`: что открыто заказчику; `Notices.php`: уведомления; `Menu.php`: меню и вкладки
@@ -77,8 +78,8 @@ PHP 8.3+, Laravel 13, Blade, обычный CSS в `public/css/app.css`. Лок�
 - `app/Http/Middleware`: `KeepAccountValid.php` отключённый аккаунт и временный пароль; `RefuseBrokenInput.php` список вместо текста или наоборот, битый текст; `RemindOfDates.php` напоминания о сроках оплаты и подачи тендера
 - `app/helpers.php`: `azn()` сумма, `qty()` количество, `price()` цена до 4 знаков, `box()` число в поле формы, `decimal()` число из базы, `seen()` отпечаток того, что человек видел на странице, `journal()`
 - `routes/console.php`: команда `director`, первый руководитель на сервере
-- `resources/views/partials`: готовые части страниц: `input` поле, `danger` отмена с причиной, `pages` длинный список, `files` файлы, `once` защита от повторного нажатия, `filter` поиск в длинном списке, `tabs` вкладки раздела, `bell` счётчик уведомлений
+- `resources/views/partials`: готовые части страниц: `input` поле, `danger` отмена с причиной, `photos` фото, `pages` длинный список, `files` файлы, `once` защита от повторного нажатия, `filter` поиск в длинном списке, `tabs` вкладки раздела, `bell` счётчик уведомлений
 - `resources/templates/Smeta_sablonu.xlsx`: шаблон сметы, колонки не менять
 - `tests/Feature/FirstPartTest.php`: образец тестов. Для смены пользователя в тесте бери `switchTo()`
-- `tests/BuildsProject.php`: готовые действия для тестов: заявка, заказ, приёмка, движение, отчёт, инвойс, оплата, расход, задача, тендер, предложение, договор; `tests/MakesWorkbook.php`: Excel со сметой; `tests/ChecksDrawings.php`: сверка с чертежами
+- `tests/BuildsProject.php`: готовые действия для тестов: заявка, заказ, приёмка, движение, отчёт, инвойс, оплата, расход, задача, тендер, предложение, договор, чертёж, осмотр, подготовка; `tests/MakesWorkbook.php`: Excel со сметой; `tests/ChecksDrawings.php`: сверка с чертежами
 

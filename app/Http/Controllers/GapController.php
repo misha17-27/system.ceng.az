@@ -148,7 +148,7 @@ class GapController extends Controller
             return view('check.link', ['project' => $project, 'gap' => $gap, 'line' => $this->workOf($project, $line)]);
         }
 
-        return $this->pickWork($request, $project, ['title' => 'Smetada tap', 'intro' => "“{$gap->name()}” smetada hansı mövqedir və ya hansı işin tərkibindədir? Tapın və üzərinə basın.", 'back' => $back, 'backText' => $gap->title()]);
+        return $this->pickWork($request, $project, ['title' => 'Smetada tap', 'intro' => "“{$gap->name()}” smetada ".($gap->isFromVisit() ? '' : 'hansı mövqedir və ya ').'hansı işin tərkibindədir? Tapın və üzərinə basın.', 'back' => $back, 'backText' => $gap->title()]);
     }
 
     public function link(Request $request, int $id, string $ref)

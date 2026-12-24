@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\ExtraMaterial;
 use App\Models\Notice;
+use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\Tender;
 use App\Models\User;
@@ -96,6 +97,19 @@ class Notices
     public static function reword(string $type, string $subject, string $text): void
     {
         Notice::where('type', $type)->where('subject', $subject)->update(['data' => self::data($text)]);
+    }
+
+    /** One notification for everything that this person still has to get ready on this site, the nearest day first. */
+    public static function preparations(Project $project, User $person, bool $isNew): void
+    {
+        $subject = "preparations:{$project->id}/{$person->id}";
+        $left = Preparation::open()->where('project_id', $project->id)->where('responsible_id', $person->id)->orderBy('planned_on')->orderBy('id')->get()
+            ->map(fn (Preparation $work) => "{$work->title} ({$work->planned_on->format('d.m.Y')})")->implode(', ');
+        match (true) {
+            $left === '' => self::settle($subject),
+            $isNew => self::tell('preparation', $subject, $project, [$person], $left),
+            default => self::reword('preparation', $subject, $left),
+        };
     }
 
     /**

@@ -49,6 +49,12 @@ class DrawingLine extends Model
         return $this->belongsTo(User::class);
     }
 
+    /** A mark of it and of what was decided about it: nobody deletes what they have not seen. */
+    public function mark(): string
+    {
+        return seen([$this->getAttributes(), Difference::about($this->drawing->project_id, [$this->root()])->modelKeys()]);
+    }
+
     /** The same line in the version where it was written first. */
     public function root(): int
     {
@@ -61,11 +67,14 @@ class DrawingLine extends Model
         return $this->estimateLine?->isRemoved() ? null : $this->estimateLine;
     }
 
-    /** It is not that line of the estimate after all. One that is called the same would be found again by itself, so this is kept as well. Not saved yet. */
+    /**
+     * It is not that line of the estimate after all. One that is called the same would be found again by itself, so this is kept as well. Not saved yet.
+     * Work that was found on the site is never looked for in the estimate: it is more than the estimate has, whatever it is called.
+     */
     public function detach(): void
     {
         if ($was = $this->estimateLine) {
-            $this->fill([...self::FREE, 'is_apart' => $this->isCalledLike($was)]);
+            $this->fill([...self::FREE, 'is_apart' => $this->drawing->isVisit() || $this->isCalledLike($was)]);
         }
     }
 
@@ -105,7 +114,11 @@ class DrawingLine extends Model
     /** "520 m²" */
     public function said(): string
     {
-        return $this->quantity === null ? 'həcm oxunmur' : qty($this->quantity)." {$this->unit}";
+        return match (true) {
+            $this->quantity !== null => qty($this->quantity)." {$this->unit}",
+            $this->drawing->isVisit() => 'həcm məlum deyil',
+            default => 'həcm oxunmur',
+        };
     }
 
     /** "Fasad suvağı, 520 m², vərəq 3" */

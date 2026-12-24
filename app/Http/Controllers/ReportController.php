@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\TakesPhotos;
 use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
@@ -11,7 +12,6 @@ use App\Models\StockMovement;
 use App\Rules\Amount;
 use App\Support\Items;
 use App\Support\Notices;
-use App\Support\Photo;
 use App\Support\Progress;
 use App\Support\Reporting;
 use App\Support\Supply;
@@ -19,12 +19,13 @@ use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
-use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class ReportController extends Controller
 {
+    use TakesPhotos;
+
     /** How many positions are offered at a time. */
     private const SHOWN = 50;
 
@@ -305,28 +306,9 @@ class ReportController extends Controller
     {
         $report = $this->editable($request, $id);
         $limit = DailyReport::PHOTOS;
-        $added = $this->inBag('fotolar', fn () => $this->reporting->addPhotos($report, $request->user(), $this->small($request, $limit)));
+        $added = $this->inBag('fotolar', fn () => $this->reporting->addPhotos($report, $request->user(), $this->small($request, $limit, 'Bir hesabatda')));
 
         return $this->toPart(route('reports.show', $id), 'fotolar')->with(...$added ? ['success', "{$added} foto əlavə edildi."] : ['warning', 'Bu fotolar artıq hesabatdadır.']);
-    }
-
-    /** @return array<array{name: string, content: string}> */
-    private function small(Request $request, int $limit): array
-    {
-        $request->validate(['photos' => "required|array|max:{$limit}", 'photos.*' => 'file|mimes:jpg,png|max:10240'], [
-            'photos.required' => 'Əvvəlcə foto seçin.', 'photos.max' => "Bir hesabatda ən çox {$limit} foto ola bilər.", 'photos.*.max' => 'Fotolardan biri 10 MB-dan böyükdür.',
-            'photos.*.mimes' => 'Yalnız JPG və ya PNG fotosu qəbul edilir.', 'photos.*.uploaded' => 'Fotolardan biri yüklənmədi. Hər fotonun ölçüsü 10 MB-dan çox olmamalıdır.',
-        ]);
-        $photos = [];
-        foreach ($request->file('photos') as $file) {
-            // Large photos take a second or two each; this happens before the project is locked.
-            set_time_limit(60);
-            $name = $file->getClientOriginalName();
-            $content = Photo::shrink($file->getRealPath()) ?? throw ValidationException::withMessages(['photos' => "«{$name}» açılmır. Başqa foto seçin."]);
-            $photos[] = ['name' => mb_substr(Str::contains($name, '.') ? Str::beforeLast($name, '.') : $name, 0, 190).'.jpg', 'content' => $content];
-        }
-
-        return $photos;
     }
 
     /** @param string $part is, material or foto */

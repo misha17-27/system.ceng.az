@@ -170,11 +170,47 @@ class TasksTest extends TestCase
         $this->switchTo('foreman')->get(route('tasks'))->assertSeeInOrder(['Sizə verilən açıq tapşırıq yoxdur', 'Dam örtüyünü yoxla', 'Storekeeper']);
     }
 
+    /** Given to somebody else in the very moment when the former one says that it is done. */
+    public function test_the_former_one_does_not_finish_what_is_somebody_elses_now(): void
+    {
+        $task = $this->task();
+        foreach (['start', 'done'] as $action) {
+            $this->switchTo('foreman');
+            $this->meanwhile(fn () => Task::whereKey($task->id)->update(['assignee_id' => $this->people['storekeeper']->id]));
+            $this->post(route('tasks.move', $task->id), ['action' => $action])->assertSessionHasErrors(['project' => 'Bu tapşırıq artıq başqa əməkdaşa verilib.']);
+        }
+        $this->assertSame('new', $task->fresh()->status);
+    }
+
+    /** Opened again and done again since the page was opened: the new answer does not get lost. */
+    public function test_an_old_page_does_not_take_back_a_new_answer(): void
+    {
+        $task = $this->task();
+        $this->move($task, 'done', answer: 'Bitdi');
+        $old = $this->reason('Qapı bağlanmır', $task);
+        $this->switchTo('director')->post(route('tasks.reopen', $task->id), $this->reason('Boya qalıb', $task))->assertSessionHasNoErrors();
+        $this->move($task, 'done', answer: 'İndi hamısı bitdi');
+        $this->switchTo('manager')->post(route('tasks.reopen', $task->id), $old)->assertSessionHasErrorsIn('ac', 'reason');
+        $this->assertSame(['done', 'İndi hamısı bitdi'], [$task->fresh()->status, $task->fresh()->answer]);
+        // Nor is a task cancelled that has become another one.
+        $other = $this->task(more: ['title' => 'Qapını düzəlt']);
+        $old = $this->reason('Lazım deyil', $other);
+        $this->move($other, 'start');
+        $this->switchTo('manager')->post(route('tasks.cancel', $other->id), $old)->assertSessionHasErrorsIn('legv', 'reason');
+        $this->assertSame('working', $other->fresh()->status);
+    }
+
+    /** What the question under this task sends, as it looks to the manager now. */
+    private function reason(string $reason, Task $task): array
+    {
+        return ['reason' => $reason, 'version' => $this->switchTo('manager')->versionOf(route('tasks.show', $task->id))];
+    }
+
     public function test_cancelling_and_opening_again_need_a_reason(): void
     {
         [$first, $second] = [$this->task(), $this->task(more: ['title' => 'Qapını düzəlt'])];
         $this->switchTo('manager')->post(route('tasks.cancel', $first->id))->assertSessionHasErrorsIn('legv', ['reason' => 'Səbəbi yazın.']);
-        $this->post(route('tasks.cancel', $first->id), ['reason' => 'Artıq lazım deyil'])->assertSessionHasNoErrors();
+        $this->post(route('tasks.cancel', $first->id), $this->reason('Artıq lazım deyil', $first))->assertSessionHasNoErrors();
         $this->get(route('tasks.show', $first->id))->assertSee('Səbəb: Artıq lazım deyil')->assertDontSee('Yenidən aç')->assertDontSee('Düzəliş et');
         // What is closed does not change any more.
         $this->move($first, 'done')->assertSessionHasErrors(['project' => 'Bu tapşırıq ləğv edilib.']);
@@ -185,7 +221,7 @@ class TasksTest extends TestCase
         $this->move($second, 'done', answer: 'Bitdi');
         $this->assertSame(0, Notices::unread($this->people['foreman']));
         $this->switchTo('manager')->post(route('tasks.reopen', $second->id))->assertSessionHasErrorsIn('ac', 'reason');
-        $this->post(route('tasks.reopen', $second->id), ['reason' => 'Qapı bağlanmır'])->assertSessionHasNoErrors();
+        $this->post(route('tasks.reopen', $second->id), $this->reason('Qapı bağlanmır', $second))->assertSessionHasNoErrors();
         $second->refresh();
         $this->assertSame(['new', null, null], [$second->status, $second->done_at, $second->answer]);
         $this->switchTo('foreman')->get(route('notices'))->assertSee('Yenidən açılıb: Qapı bağlanmır');

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Concerns\TakesFiles;
 use App\Models\Customer;
 use App\Models\Project;
+use App\Models\SiteVisit;
 use App\Models\Tender;
 use App\Support\DrawingCheck;
 use App\Support\Notices;
@@ -51,7 +52,7 @@ class TenderController extends Controller
         $open = $tender->outcome === null;
 
         return view('tenders.show', [
-            'project' => $project, 'tender' => $tender, 'open' => $open, 'files' => self::FILES, 'check' => DrawingCheck::of($project),
+            'project' => $project, 'tender' => $tender, 'open' => $open, 'files' => self::FILES, 'check' => DrawingCheck::of($project), 'visited' => SiteVisit::where('project_id', $id)->orderByDesc('dated_on')->first(),
             'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => Totals::sum($parts->where('estimate_id', $estimate->id))]),
             // One thing to do next, and everybody reads whose turn it is. The button for it is the only orange one on the page.
             'next' => match (true) {

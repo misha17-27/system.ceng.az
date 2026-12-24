@@ -30,7 +30,7 @@ class DrawingCheck
     /** @var Collection<string, Gap> what the drawings and the estimate agree about */
     public readonly Collection $equal;
 
-    /** @var Collection<string, Collection<int, Gap>> all of them by what they are about, see Gap::material() */
+    /** @var Collection<string, Collection<int, Gap>> all of them by what they are about, see Gap::material(). What was found on the site is a question of its own, whatever it is called */
     private readonly Collection $named;
 
     /** @var Collection<int, Gap> by line of the drawings, see Gap::roots() */
@@ -42,24 +42,26 @@ class DrawingCheck
     public function __construct(public readonly Project $project)
     {
         $this->drawings = Drawing::present($project)->load(['user', 'checker', 'attachments']);
-        $lines = DrawingLine::with(['site', 'estimateLine.site', 'estimateLine.estimate'])->whereIntegerInRaw('drawing_id', $this->drawings->modelKeys())->orderBy('drawing_id')->orderBy('position')->orderBy('id')->get()
-            ->each(fn (DrawingLine $line) => $line->setRelation('drawing', $this->drawings->find($line->drawing_id)));
+        // What was found on the site is asked about in the same way.
+        $papers = $this->drawings->concat(Drawing::with('visit')->where('project_id', $project->id)->where('kind', Drawing::VISIT)->get());
+        $lines = DrawingLine::with(['site', 'estimateLine.site', 'estimateLine.estimate'])->whereIntegerInRaw('drawing_id', $papers->modelKeys())->orderBy('drawing_id')->orderBy('position')->orderBy('id')->get()
+            ->each(fn (DrawingLine $line) => $line->setRelation('drawing', $papers->find($line->drawing_id)));
 
         [$known, $outside] = $lines->toBase()->partition(fn (DrawingLine $line) => $line->planned() !== null && ! $line->is_part);
         [$this->equal, $this->gaps] = $known->groupBy('estimate_line_id')->map($this->compare(...))->sortBy(fn (Gap $gap) => [$gap->line->estimate_id, $gap->line->position])->values()
-            // The same material stands on several sheets, and that is still one question.
-            ->concat($outside->groupBy(fn (DrawingLine $line) => $line->material()."\n".$line->planned()?->id)->map($this->outside(...))->values())
+            // The same material stands on several sheets, and that is still one question. What was found on the site comes on top of that.
+            ->concat($outside->groupBy(fn (DrawingLine $line) => $line->drawing->isVisit() ? "found\n{$line->id}" : $line->material()."\n".$line->planned()?->id)->map($this->outside(...))->values())
             ->keyBy('ref')->partition(fn (Gap $gap) => $gap->kind === 'none');
         $all = $this->gaps->concat($this->equal);
-        $this->named = $all->groupBy(fn (Gap $gap) => $gap->material());
+        $this->named = $all->reject(fn (Gap $gap) => $gap->isFromVisit())->groupBy(fn (Gap $gap) => $gap->material());
         $this->holding = $all->flatMap(fn (Gap $gap) => array_map(fn (int $root) => [$root, $gap], $gap->roots()))->mapWithKeys(fn (array $pair) => [$pair[0] => $pair[1]]);
         $this->remember();
     }
 
-    /** Null when the project has no drawings: then there is nothing to say about them. */
+    /** Null when the project has no drawings and nothing was found on the site: then there is nothing to say. */
     public static function of(Project $project): ?self
     {
-        return $project->drawings()->exists() ? new self($project) : null;
+        return $project->drawings()->where(fn (Builder $query) => $query->where('kind', '!=', Drawing::VISIT)->orWhereHas('lines'))->exists() ? new self($project) : null;
     }
 
     /**
@@ -221,7 +223,7 @@ class DrawingCheck
         $near = $this->holding->only($row->lines)->unique('ref')->filter(fn (Gap $gap) => $gap->isOutside() || ($row->estimateLine?->isRemoved() ?? true));
 
         // Of two volumes that it was about, one may have turned out to be something else.
-        return [$near->filter(fn (Gap $gap) => $gap->material() === $row->material() || $gap->sources->contains($row->isStill(...))), $near];
+        return [$near->filter(fn (Gap $gap) => $gap->isFromVisit() || $gap->material() === $row->material() || $gap->sources->contains($row->isStill(...))), $near];
     }
 
     private function at(string $ref): ?Gap

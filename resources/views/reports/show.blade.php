@@ -45,13 +45,7 @@
 </tr>@endforeach</tbody></table>@endif</section>
 
 @if ($edits || $report->attachments->isNotEmpty())<section id="fotolar"><h2>Fotolar</h2>
-@include('partials.said', ['at' => 'fotolar'])
-@if ($report->attachments->isNotEmpty())<ul class="album">@foreach ($report->attachments as $photo)<li><a href="{{ route('files.show', $photo->id) }}" target="_blank" rel="noopener"><img src="{{ route('files.show', $photo->id) }}" alt="Foto {{ $loop->iteration }}: {{ $photo->original_name }}" loading="lazy"></a>
-@if ($edits)<form method="post" action="{{ route('reports.remove', [$report->id, 'foto', $photo->id]) }}">@csrf @method('delete')<button class="btn quiet" aria-label="Foto {{ $loop->iteration }}: sil">Sil</button></form>@endif</li>@endforeach</ul>@endif
-@if ($edits && $report->attachments->count() < $report::PHOTOS)@php($wrong = collect($errors->getBag('fotolar')->all())->unique())
-<form class="narrow left" method="post" action="{{ route('reports.photos', $report->id) }}" enctype="multipart/form-data">@csrf
-<div class="field @if ($wrong->isNotEmpty()) bad @endif"><label for="photos">Foto seçin</label><input id="photos" type="file" name="photos[]" multiple required accept="image/jpeg,image/png"><div class="hint">Bir neçə foto seçmək olar, cəmi ən çox {{ $report::PHOTOS }}. İndi: {{ $report->attachments->count() }}.</div>
-@foreach ($wrong as $message)<p class="wrong" role="alert">{{ $message }}</p>@endforeach</div><button class="btn quiet">Fotoları əlavə et</button></form>@endif</section>@endif
+@include('partials.photos', ['photos' => $report->attachments, 'most' => $report::PHOTOS, 'add' => route('reports.photos', $report->id), 'remove' => fn ($photo) => route('reports.remove', [$report->id, 'foto', $photo->id])])</section>@endif
 
 @if ($edits || $approves || $corrects)<div class="actions" style="margin-top:28px">
 @if ($edits && $ready)<form method="post" action="{{ route('reports.send', $report->id) }}">@csrf<button class="btn">Hesabatı göndər</button></form>@endif

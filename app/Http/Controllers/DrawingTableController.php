@@ -19,7 +19,7 @@ class DrawingTableController extends Controller
 
     private function find(Request $request, int $id): Drawing
     {
-        $drawing = Drawing::with('project')->whereIn('project_id', $request->user()->visibleProjects(tenders: true)->select('projects.id'))->findOrFail($id);
+        $drawing = Drawing::with('project')->where('kind', '!=', Drawing::VISIT)->whereIn('project_id', $request->user()->visibleProjects(tenders: true)->select('projects.id'))->findOrFail($id);
         $this->mustBeInWork($drawing->project);
 
         return $this->mustBeLast($drawing);

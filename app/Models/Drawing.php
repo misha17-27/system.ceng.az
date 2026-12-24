@@ -6,12 +6,16 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
 
 /** One version of a drawing, a specification or an explanation. The system does not read the file: the engineer writes down what is in it. */
 class Drawing extends Model
 {
     public const KINDS = ['drawing' => 'Cizgi', 'spec' => 'Spesifikasiya', 'note' => 'İzahat', 'other' => 'Başqa sənəd'];
+
+    /** No document at all: what was found on the site is written down in the same way, see SiteVisit. It has no file and no versions. */
+    public const VISIT = 'visit';
 
     protected $fillable = ['project_id', 'first_id', 'version', 'kind', 'name', 'dated_on', 'note', 'user_id', 'form_key'];
 
@@ -40,7 +44,23 @@ class Drawing extends Model
 
     public function lines(): HasMany
     {
-        return $this->hasMany(DrawingLine::class)->orderBy('position')->orderBy('id');
+        return $this->hasMany(DrawingLine::class)->orderBy('position')->orderBy('id')->chaperone();
+    }
+
+    public function visit(): HasOne
+    {
+        return $this->hasOne(SiteVisit::class);
+    }
+
+    public function isVisit(): bool
+    {
+        return $this->kind === self::VISIT;
+    }
+
+    /** The page where its lines are. */
+    public function url(): string
+    {
+        return $this->isVisit() ? route('visits.show', $this->visit->id) : route('drawings.show', $this->id);
     }
 
     /** There is one file in every version. */
@@ -79,7 +99,7 @@ class Drawing extends Model
      */
     public static function present(Project $project): Collection
     {
-        $last = self::where('project_id', $project->id)->toBase()->selectRaw('max(id) as id')->groupByRaw('coalesce(first_id, id)')->pluck('id');
+        $last = self::where('project_id', $project->id)->where('kind', '!=', self::VISIT)->toBase()->selectRaw('max(id) as id')->groupByRaw('coalesce(first_id, id)')->pluck('id');
 
         return self::whereIntegerInRaw('id', $last->all())->orderBy('name')->orderBy('id')->get();
     }

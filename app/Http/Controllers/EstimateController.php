@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Drawing;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\ImportDraft;
@@ -144,7 +145,7 @@ class EstimateController extends Controller
         $changes = $loads && $project->isUndecided();
 
         return $this->page($request, $estimate, $estimate->lines, [
-            'types' => $changes && $estimate->isHandmade(), 'drops' => $changes, 'offered' => $changes && DB::table('offer_lines')->where('estimate_id', $id)->exists(), 'drawn' => $changes && $project->drawings()->exists(),
+            'types' => $changes && $estimate->isHandmade(), 'drops' => $changes, 'offered' => $changes && DB::table('offer_lines')->where('estimate_id', $id)->exists(), 'drawn' => $changes && $project->drawings()->where('kind', '!=', Drawing::VISIT)->exists(),
             'renews' => $loads && $estimate->lines->isNotEmpty() && $project->isInWork(),
             'removed' => $estimate->removedLines()->with('site')->simplePaginate(self::PAGE, pageName: 'cixan')->withQueryString()->fragment('cixan'),
         ]);

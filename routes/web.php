@@ -21,6 +21,8 @@ use App\Http\Controllers\NoticeController;
 use App\Http\Controllers\OfferController;
 use App\Http\Controllers\PanelController;
 use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\PreparationController;
+use App\Http\Controllers\PreparationTemplateController;
 use App\Http\Controllers\ProjectController;
 use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\ReceiptController;
@@ -32,6 +34,7 @@ use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\TaskController;
 use App\Http\Controllers\TenderController;
 use App\Http\Controllers\UserController;
+use App\Http\Controllers\VisitController;
 use App\Support\Gap;
 use App\Support\Items;
 use App\Support\Panel;
@@ -187,6 +190,40 @@ Route::middleware('auth')->group(function () {
         Route::post('layihe/{id}/ferq/{ref}/vahid', [GapController::class, 'convert'])->name('gaps.convert');
         Route::get('layihe/{id}/ferq/{ref}/movqe', [GapController::class, 'pick'])->name('gaps.link');
         Route::post('layihe/{id}/ferq/{ref}/movqe', [GapController::class, 'link']);
+    });
+
+    Route::middleware('can:see-preparations')->group(function () {
+        Route::get('layihe/{id}/hazirliq', [PreparationController::class, 'index'])->name('preparations');
+        Route::get('hazirliq/{id}', [PreparationController::class, 'show'])->name('preparations.show');
+        // Whether it is the person who answers for this work is checked there.
+        Route::post('hazirliq/{id}', [PreparationController::class, 'move'])->name('preparations.move');
+        Route::post('hazirliq/{id}/fayl', [PreparationController::class, 'attach'])->name('preparations.attach');
+        Route::delete('hazirliq/{id}/fayl/{line}', [PreparationController::class, 'detach'])->name('preparations.detach');
+        Route::get('baxis/{id}', [VisitController::class, 'show'])->name('visits.show');
+    });
+    Route::middleware('can:edit-preparations')->group(function () {
+        Route::get('layihe/{id}/hazirliq/yeni', [PreparationController::class, 'create'])->name('preparations.create');
+        Route::post('layihe/{id}/hazirliq/yeni', [PreparationController::class, 'store']);
+        Route::get('layihe/{id}/hazirliq/sablon', [PreparationController::class, 'pick'])->name('preparations.pick');
+        Route::post('layihe/{id}/hazirliq/sablon', [PreparationController::class, 'take']);
+        Route::post('layihe/{id}/hazirliq/saxla', [PreparationController::class, 'keep'])->name('preparations.keep');
+        Route::get('hazirliq/{id}/duzelis', [PreparationController::class, 'edit'])->name('preparations.edit');
+        Route::put('hazirliq/{id}/duzelis', [PreparationController::class, 'update']);
+        Route::post('hazirliq/{id}/lazim-deyil', [PreparationController::class, 'skip'])->name('preparations.skip');
+        Route::post('hazirliq/{id}/ac', [PreparationController::class, 'reopen'])->name('preparations.reopen');
+        Route::get('hazirliq/sablonlar', [PreparationTemplateController::class, 'index'])->name('preparations.templates');
+        Route::get('hazirliq/sablonlar/yeni', [PreparationTemplateController::class, 'create'])->name('preparations.templates.create');
+        Route::post('hazirliq/sablonlar/yeni', [PreparationTemplateController::class, 'store']);
+        Route::get('hazirliq/sablonlar/{id}', [PreparationTemplateController::class, 'edit'])->name('preparations.templates.edit');
+        Route::put('hazirliq/sablonlar/{id}', [PreparationTemplateController::class, 'update']);
+        Route::delete('hazirliq/sablonlar/{id}', [PreparationTemplateController::class, 'destroy']);
+        Route::get('layihe/{id}/baxis/yeni', [VisitController::class, 'create'])->name('visits.create');
+        Route::post('layihe/{id}/baxis/yeni', [VisitController::class, 'store']);
+        Route::delete('baxis/{id}', [VisitController::class, 'destroy'])->name('visits.drop');
+        Route::get('baxis/{id}/duzelis', [VisitController::class, 'edit'])->name('visits.edit');
+        Route::put('baxis/{id}/duzelis', [VisitController::class, 'update']);
+        Route::post('baxis/{id}/foto', [VisitController::class, 'photos'])->name('visits.photos');
+        Route::delete('baxis/{id}/foto/{line}', [VisitController::class, 'removePhoto'])->name('visits.photo');
     });
 
     Route::middleware('can:import-estimates')->group(function () {

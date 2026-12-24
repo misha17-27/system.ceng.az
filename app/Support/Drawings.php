@@ -177,7 +177,7 @@ class Drawings
             if ($known = DrawingLine::firstWhere('form_key', $data['form_key'])) {
                 return $known;
             }
-            $line = new DrawingLine([...$data, 'drawing_id' => $drawing->id, 'user_id' => $user->id, 'written_at' => now(), 'position' => 1 + (int) $drawing->lines()->reorder()->max('position')]);
+            $line = (new DrawingLine([...$data, 'drawing_id' => $drawing->id, 'is_apart' => $drawing->isVisit(), 'user_id' => $user->id, 'written_at' => now(), 'position' => 1 + (int) $drawing->lines()->reorder()->max('position')]))->setRelation('drawing', $drawing);
             self::recognize($drawing->project, [$line]);
             $line->save();
             journal("{$drawing->title()}: {$line->name}, {$line->said()} yazıldı", $drawing->project);
@@ -203,12 +203,29 @@ class Drawings
         });
     }
 
-    public function erase(DrawingLine $line): void
+    /** @param callable $unchanged refuses if somebody has corrected it or decided about it since the person has seen it */
+    public function erase(DrawingLine $line, callable $unchanged): void
     {
-        $this->change($line->drawing, function () use ($line) {
+        $this->change($line->drawing, function () use ($line, $unchanged) {
+            $line->refresh();
+            $unchanged();
             $line->delete();
+            if ($line->drawing->isVisit()) {
+                self::forget($line->drawing->project, [$line->root()]);
+            }
             journal("{$line->drawing->title()}: {$line->name}, {$line->said()} silindi", $line->drawing->project);
         });
+    }
+
+    /**
+     * What was found on the site is taken back. Nothing else in the project is about it, so what was decided about it goes as well.
+     *
+     * @param  array<int>  $roots
+     */
+    public static function forget(Project $project, array $roots): void
+    {
+        Difference::about($project->id, $roots)->each->delete();
+        self::settle($project);
     }
 
     /**
@@ -229,7 +246,7 @@ class Drawings
     private static function rename(DrawingLine $line): void
     {
         if (! $line->isDirty('estimate_line_id') && ($line->is_found || $line->planned() === null) && Text::key($line->site_id, $line->name) !== Text::key($line->getOriginal('site_id'), $line->getOriginal('name'))) {
-            $line->fill(DrawingLine::FREE);
+            $line->fill([...DrawingLine::FREE, 'is_apart' => $line->drawing->isVisit()]);
         }
     }
 
@@ -276,6 +293,7 @@ class Drawings
     /**
      * Finds the line of the estimate that a volume speaks of: the one with its name in its building. Until somebody has said which line it is, this is looked up anew every time.
      * Where somebody has said that it is another one, nothing is looked for. What one unit makes may have been confirmed for that line already, and then it is not asked once more.
+     * Work that was found on the site is more than the estimate has, whatever it is called.
      *
      * @param  array<DrawingLine>  $lines  not saved yet
      */
@@ -480,7 +498,7 @@ class Drawings
             'source' => mb_substr($gap->source(), 0, 500), 'decided_by' => $user->id, 'decided_at' => now(),
         ]);
         $gap->history->prepend($row);
-        journal("Cizgi ilə fərq: {$gap->title()}. {$gap->summary()}. Qərar: ".Difference::DECISIONS[$row->decision], $project);
+        journal(($gap->isFromVisit() ? 'Baxışda aşkar edilən iş' : 'Cizgi ilə fərq').": {$gap->title()}. {$gap->summary()}. Qərar: ".Difference::DECISIONS[$row->decision], $project);
         if ($row->decision === Difference::OPEN) {
             Notices::tell('difference', $row->subject(), $project, [$row->responsible], $gap->notice());
         }
@@ -529,9 +547,12 @@ class Drawings
     {
         return $this->about($project, $ref, $unchanged, function (Gap $gap, callable $unchanged) use ($project, $to, $isPart, $only, $user) {
             $unchanged();
+            if (! $isPart && $gap->isFromVisit()) {
+                throw ValidationException::withMessages(['project' => 'Baxışda aşkar edilən iş smetadakı həcmin üzərinə gəlir. O, ya başqa işin tərkibindədir, ya da ayrıca qərar tələb edir.']);
+            }
             $lines = $gap->sources->filter(fn (DrawingLine $line) => in_array($line->id, $only, true))->values()->all() ?: throw ValidationException::withMessages(['ticked' => 'Ən azı bir həcmi seçin.']);
             foreach ($lines as $line) {
-                $line->fill([...DrawingLine::FREE, 'estimate_line_id' => $to->id, 'is_part' => $isPart]);
+                $line->fill([...DrawingLine::FREE, 'estimate_line_id' => $to->id, 'is_part' => $isPart, 'is_apart' => $gap->isFromVisit()]);
             }
             self::recognize($project, $lines);
             array_walk($lines, fn (DrawingLine $line) => $line->save());
@@ -557,7 +578,7 @@ class Drawings
             if ($to = $line->refresh()->estimateLine) {
                 $line->detach();
                 $line->save();
-                journal("Cizgidəki “{$line->name}” artıq smetanın {$to->code()} {$to->name} mövqeyinə aid deyil", $line->drawing->project);
+                journal(($line->drawing->isVisit() ? 'Baxışda aşkar edilən' : 'Cizgidəki')." “{$line->name}” artıq smetanın {$to->code()} {$to->name} mövqeyinə aid deyil", $line->drawing->project);
             }
         });
     }

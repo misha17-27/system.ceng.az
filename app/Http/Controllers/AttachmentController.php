@@ -10,8 +10,10 @@ use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
+use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\Receipt;
+use App\Models\SiteVisit;
 use App\Models\Tender;
 use App\Models\User;
 use Illuminate\Http\Request;
@@ -32,6 +34,8 @@ class AttachmentController extends Controller
             $owner instanceof Project => ($user->editsProjects() || ($user->seesCabinet() && $file->visible_to_customer)) && $user->visibleProjects()->whereKey($owner->id)->exists(),
             $owner instanceof Tender => $user->seesTenders() && $user->visibleProjects(tenders: true)->whereKey($owner->project_id)->exists(),
             $owner instanceof Drawing => $user->checksDrawings() && $user->visibleProjects(tenders: true)->whereKey($owner->project_id)->exists(),
+            $owner instanceof SiteVisit => $user->seesPreparations() && $user->visibleProjects(tenders: true)->whereKey($owner->project_id)->exists(),
+            $owner instanceof Preparation => $user->seesPreparations() && Preparation::visibleTo($user)->whereKey($owner->id)->exists(),
             $owner instanceof Contract => $user->seesContracts() && $user->visibleProjects()->whereKey($owner->project_id)->exists(),
             // The paper shows every project and every price of the invoice.
             $owner instanceof Invoice => $user->seesMoney() && $user->seesOrderPrices() && Invoice::visibleTo($user)->whereKey($owner->id)->exists() && $owner->isWholeFor($user),

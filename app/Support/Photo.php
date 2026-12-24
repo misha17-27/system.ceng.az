@@ -2,7 +2,12 @@
 
 namespace App\Support;
 
+use App\Models\Attachment;
+use App\Models\DailyReport;
+use App\Models\SiteVisit;
+use App\Models\User;
 use GdImage;
+use Illuminate\Validation\ValidationException;
 
 /** Makes a photo from a phone small enough to keep, and to open on a building site. */
 class Photo
@@ -41,6 +46,31 @@ class Photo
         imagejpeg($small, null, self::QUALITY);
 
         return ob_get_clean();
+    }
+
+    /**
+     * Keeps photos that have been made small. The same one sent twice, by a second press or by mistake, is kept once.
+     *
+     * @param  array<array{name: string, content: string}>  $photos
+     * @param  string  $where  "in one report", for the refusal
+     * @return int how many were new
+     */
+    public static function keep(DailyReport|SiteVisit $owner, User $user, array $photos, string $where): int
+    {
+        $known = $owner->attachments()->get()->map(fn (Attachment $file) => "{$file->size} {$file->original_name}")->all();
+        $new = [];
+        foreach ($photos as $photo) {
+            $new[strlen($photo['content']).' '.$photo['name']] = $photo;
+        }
+        $new = array_diff_key($new, array_flip($known));
+        if (count($known) + count($new) > $owner::PHOTOS) {
+            throw ValidationException::withMessages(['photos' => "{$where} ən çox ".$owner::PHOTOS.' foto ola bilər. İndi '.count($known).' foto var, siz daha '.count($new).' seçmisiniz.']);
+        }
+        foreach ($new as $photo) {
+            Attachment::keepPhoto($photo['content'], $photo['name'], $owner, $user);
+        }
+
+        return count($new);
     }
 
     /** A 48-megapixel photo needs about 200 MB for a moment. */

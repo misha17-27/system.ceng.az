@@ -44,6 +44,8 @@
 @forelse ($estimates as ['estimate' => $estimate, 'total' => $sum])<a class="row" href="{{ route('estimates.show', $estimate->id) }}"><strong>Smeta {{ $estimate->number }}</strong><span class="hint">{{ collect([$estimate->dated_on?->format('d.m.Y'), "{$sum->count} mövqe", $estimate->vat])->filter()->implode(', ') }}@if ($sum->unpriced)<br>{{ $sum->unpriced }} mövqenin satış qiyməti yoxdur @endif</span><b>{{ azn($sum->sale) }} AZN</b></a>
 @empty<p class="empty">Hələ smeta yoxdur.</p>@endforelse</section>
 @include('check.section')
+<section><h2>Əraziyə baxış</h2>
+<a class="row" href="{{ route('preparations', $project->id) }}"><strong>Baxış qeydləri</strong><span class="hint">Obyektin vəziyyəti, giriş məhdudiyyətləri, ölçülər və fotolar</span>@if ($visited)<b>{{ $visited->dated_on->format('d.m.Y') }}</b>@endif</a></section>
 
 <section id="fayllar"><h2>Fayllar</h2>
 @include('partials.said', ['at' => 'fayllar'])

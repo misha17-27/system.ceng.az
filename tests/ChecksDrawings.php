@@ -78,7 +78,8 @@ trait ChecksDrawings
 
     protected function eraseVolume(DrawingLine $line): void
     {
-        $this->switchTo('manager')->delete(route('drawings.line.edit', [$line->drawing_id, $line->id]))->assertSessionHas('success');
+        $url = route('drawings.line.edit', [$line->drawing_id, $line->id]);
+        $this->switchTo('manager')->delete($url, ['version' => $this->versionOf($url, last: true)])->assertSessionHas('success');
     }
 
     protected function dropDrawing(Drawing $drawing): TestResponse

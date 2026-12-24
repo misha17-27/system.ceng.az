@@ -80,10 +80,19 @@ class Tasks
         });
     }
 
-    /** Pressing the button twice changes nothing. */
-    public function start(Task $task): void
+    /** The task may have been given to somebody else while the page was open. */
+    private static function mustBeOurs(Task $task, User $user): void
     {
-        $this->open($task, function () use ($task) {
+        if (! $task->canBeMovedBy($user)) {
+            throw ValidationException::withMessages(['project' => 'Bu tapşırıq artıq başqa əməkdaşa verilib.']);
+        }
+    }
+
+    /** Pressing the button twice changes nothing. */
+    public function start(Task $task, User $user): void
+    {
+        $this->open($task, function () use ($task, $user) {
+            self::mustBeOurs($task, $user);
             $task->status = 'working';
             $task->save();
             Notices::settle("task:{$task->id}");
@@ -91,10 +100,11 @@ class Tasks
     }
 
     /** @return bool false if it was done before and this answer has not been written down */
-    public function finish(Task $task, ?string $answer): bool
+    public function finish(Task $task, User $user, ?string $answer): bool
     {
-        return $task->project->exclusively(function () use ($task, $answer) {
-            if ($task->refresh()->status === 'done') {
+        return $task->project->exclusively(function () use ($task, $user, $answer) {
+            self::mustBeOurs($task->refresh(), $user);
+            if ($task->status === 'done') {
                 return $answer === null || $answer === $task->answer;
             }
             if (! $task->isOpen()) {
@@ -108,22 +118,29 @@ class Tasks
         });
     }
 
-    /** It turned out not to be done after all. */
-    public function reopen(Task $task, string $reason): void
+    /**
+     * It turned out not to be done after all.
+     *
+     * @param  callable  $unchanged  refuses if somebody else has changed this task since the question was asked
+     */
+    public function reopen(Task $task, string $reason, callable $unchanged): void
     {
-        $task->project->exclusively(function () use ($task, $reason) {
+        $task->project->exclusively(function () use ($task, $reason, $unchanged) {
             if ($task->refresh()->status !== 'done') {
                 throw ValidationException::withMessages(['project' => 'Yalnız yerinə yetirilmiş tapşırığı yenidən açmaq olar.']);
             }
+            $unchanged();
             $task->forceFill(['status' => 'new', 'done_at' => null, 'answer' => null])->save();
             journal("Tapşırıq yenidən açıldı: {$task->title}. Səbəb: {$reason}", $task->project);
             Notices::tell('task', "task:{$task->id}", $task->project, [$task->assignee], "{$task->title}. Yenidən açılıb: {$reason}");
         });
     }
 
-    public function cancel(Task $task, string $reason): void
+    /** @param callable $unchanged refuses if somebody else has changed this task since the question was asked */
+    public function cancel(Task $task, string $reason, callable $unchanged): void
     {
-        $this->open($task, function () use ($task, $reason) {
+        $this->open($task, function () use ($task, $reason, $unchanged) {
+            $unchanged();
             $task->forceFill(['status' => 'cancelled', 'cancel_reason' => $reason])->save();
             Notices::settle("task:{$task->id}");
             journal("Tapşırıq ləğv edildi: {$task->title}. Səbəb: {$reason}", $task->project);

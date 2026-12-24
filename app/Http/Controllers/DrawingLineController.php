@@ -9,6 +9,8 @@ use App\Models\EstimateLine;
 use App\Rules\Amount;
 use App\Support\Drawings;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
+use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -31,7 +33,11 @@ class DrawingLineController extends Controller
     public function create(Request $request, int $id)
     {
         $drawing = $this->drawing($request, $id);
-        $back = ['back' => route('drawings.show', $id), 'backText' => $drawing->title()];
+        // Work that was found on the site is not in the estimate: there is nothing to look for.
+        if ($drawing->isVisit()) {
+            return $this->form($drawing, new DrawingLine, null);
+        }
+        $back = ['back' => $drawing->url(), 'backText' => $drawing->title()];
         if ($ref = $this->word($request, 'movqe')) {
             return $this->form($drawing, new DrawingLine, $this->workOf($drawing->project, $ref));
         }
@@ -45,7 +51,7 @@ class DrawingLineController extends Controller
     private function form(Drawing $drawing, DrawingLine $line, ?EstimateLine $work)
     {
         return view('drawings.line', [
-            'drawing' => $drawing, 'project' => $drawing->project, 'line' => $line, 'work' => $work, 'version' => self::version($line->withoutRelations()), 'sites' => $drawing->project->sites,
+            'drawing' => $drawing, 'project' => $drawing->project, 'line' => $line, 'work' => $work, 'version' => self::version($line->withoutRelations()), 'mark' => $line->exists ? $line->mark() : null, 'sites' => $drawing->project->sites,
             // Lines are written down one after another, mostly from the same sheet and for the same building.
             'last' => $line->exists ? null : $drawing->lines()->reorder()->orderByDesc('position')->first(),
             // A specification often repeats what stands in the drawing.
@@ -73,11 +79,11 @@ class DrawingLineController extends Controller
     public function store(Request $request, int $id)
     {
         $drawing = $this->drawing($request, $id);
-        $work = $request->filled('movqe') ? $this->workOf($drawing->project, $request->input('movqe')) : null;
+        $work = $request->filled('movqe') && ! $drawing->isVisit() ? $this->workOf($drawing->project, $request->input('movqe')) : null;
         $data = [...$this->validated($request, $drawing, $work, mayBeNone: $work !== null), ...$request->validate(['form_key' => 'required|uuid']), 'estimate_line_id' => $work?->id, ...$work ? ['name' => $work->name, 'site_id' => $work->site_id] : []];
         $line = $this->drawings->write($drawing, $data, $request->user());
 
-        return $this->toPart(route('drawings.show', $id), 'hecmler')->with(...$line->wasRecentlyCreated ? ['success', "Yazıldı: {$line->name}, {$line->said()}."] : ['warning', 'Bu həcm artıq yazılıb, təkrar yazılmadı.']);
+        return $this->toPart($drawing->url(), 'hecmler')->with(...$line->wasRecentlyCreated ? ['success', "Yazıldı: {$line->name}, {$line->said()}."] : ['warning', $drawing->isVisit() ? 'Bu iş artıq yazılıb, təkrar yazılmadı.' : 'Bu həcm artıq yazılıb, təkrar yazılmadı.']);
     }
 
     private function line(Drawing $drawing, int $id): DrawingLine
@@ -106,21 +112,38 @@ class DrawingLineController extends Controller
             $line = $this->line($drawing, $line);
             $this->drawings->correct($line, $this->validated($request, $drawing, $this->workBehind($line), mayBeNone: true), $request->user(), fn () => $this->guardVersion($request, $line->withoutRelations()));
         } catch (ModelNotFoundException) {
-            return $this->toPart(route('drawings.show', $id), 'hecmler')->with('warning', 'Bu həcm siz yazarkən silinib.');
+            return $this->back($drawing)->with('warning', $drawing->isVisit() ? 'Bu iş siz yazarkən silinib.' : 'Bu həcm siz yazarkən silinib.');
         }
 
-        return $this->toPart(route('drawings.show', $id), 'hecmler')->with('success', "Saxlanıldı: {$line->name}, {$line->said()}.");
+        return $this->toPart($drawing->url(), 'hecmler')->with('success', "Saxlanıldı: {$line->name}, {$line->said()}.");
+    }
+
+    /** To the lines of this document. It may be gone itself by now, and then to the list where it was. */
+    private function back(Drawing $drawing): RedirectResponse
+    {
+        return match (true) {
+            Drawing::whereKey($drawing->id)->exists() => $this->toPart($drawing->url(), 'hecmler'),
+            $drawing->isVisit() => $this->toPart(route('preparations', $drawing->project_id), 'baxis'),
+            default => redirect()->route('drawings', $drawing->project_id),
+        };
     }
 
     public function destroy(Request $request, int $id, int $line)
     {
         $drawing = $this->drawing($request, $id);
-        // A second press finds nothing, and that is just what was asked for.
-        if ($found = $drawing->lines()->find($line)) {
-            $this->drawings->erase($found->setRelation('drawing', $drawing));
+        try {
+            $line = $this->line($drawing, $line);
+            $this->drawings->erase($line, function () use ($request, $drawing, $line) {
+                if ($request->input('version') !== $line->mark()) {
+                    // What it is now and what was decided stands in the document itself.
+                    throw new HttpResponseException($this->back($drawing)->with('warning', 'Siz baxarkən bu '.($drawing->isVisit() ? 'iş' : 'həcm').' dəyişib və ya onun üzrə qərar yazılıb. Heç nə silinmədi: baxın və yenidən silin.'));
+                }
+            });
+        } catch (ModelNotFoundException) {
+            // A second press finds nothing, and that is just what was asked for.
         }
 
-        return $this->toPart(route('drawings.show', $id), 'hecmler')->with('success', 'Həcm silindi.');
+        return $this->back($drawing)->with('success', $drawing->isVisit() ? 'İş silindi.' : 'Həcm silindi.');
     }
 
     /** It is not that line of the estimate after all. */
@@ -130,6 +153,6 @@ class DrawingLineController extends Controller
         $line = $this->line($drawing, $line);
         $this->drawings->unlink($line);
 
-        return redirect()->route('gaps.show', [$drawing->project_id, "c{$line->root()}"])->with('success', 'Ayrıldı. İndi bu, smetada olmayan material kimi sayılır.');
+        return redirect()->route('gaps.show', [$drawing->project_id, "c{$line->root()}"])->with('success', 'Ayrıldı. İndi bu, smetada olmayan '.($drawing->isVisit() ? 'iş' : 'material').' kimi sayılır.');
     }
 }

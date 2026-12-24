@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\DailyReport;
 use App\Models\MaterialRequest;
+use App\Models\Preparation;
 use App\Models\Task;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -40,6 +41,12 @@ class Control
     public static function lateTasks(User $viewer): Collection
     {
         return Task::visibleTo($viewer)->late()->with(['project', 'site', 'assignee'])->orderBy('due_on')->orderBy('id')->get()->toBase();
+    }
+
+    /** @return Collection<int, Preparation> what should have been ready on the site already */
+    public static function latePreparations(User $viewer): Collection
+    {
+        return Preparation::visibleTo($viewer)->late()->with(['project', 'responsible'])->orderBy('planned_on')->orderBy('id')->get()->toBase();
     }
 
     /** @return Collection<int, MaterialRequest> sent more than two days ago, and the buyer has not decided about all of it */

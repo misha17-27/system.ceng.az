@@ -10,6 +10,9 @@
 <section><h2>Vaxtı keçmiş tapşırıqlar</h2>
 @forelse ($late as $task)<a class="row" href="{{ route('tasks.show', $task->id) }}"><strong>{{ $task->title }}</strong><span class="hint">{{ $task->assignee->full_name }}, son tarix: {{ $task->due_on->format('d.m.Y') }}, {{ $task->project->title() }}</span><span class="tag loss">{{ $days($task->due_on) }} gün gecikir</span></a>
 @empty<p class="empty">Vaxtı keçmiş tapşırıq yoxdur.</p>@endforelse</section>
+@if ($unready->isNotEmpty())<section><h2>Vaxtı keçmiş hazırlıq işləri</h2>
+@foreach ($unready as $work)<a class="row" href="{{ route('preparations.show', $work->id) }}"><strong>{{ $work->title }}</strong><span class="hint">{{ $work->responsible->full_name }}, hazır olmalı idi: {{ $work->planned_on->format('d.m.Y') }}, {{ $work->project->title() }}</span><span class="tag loss">{{ $work->daysLate() }} gün gecikir</span></a>
+@endforeach</section>@endif
 <section><h2>{{ App\Support\Control::WAITING }} gündən çox gözləyən material sifarişləri</h2>
 @forelse ($waiting as $asked)<a class="row" href="{{ route('requests.show', $asked->id) }}"><strong>{{ $asked->title() }}</strong><span class="hint">{{ $asked->user->full_name }}, göndərib: {{ $asked->sent_at->format('d.m.Y H:i') }}, {{ $asked->project->title() }}</span><span class="tag loss">{{ $days($asked->sent_at) }} gün gözləyir</span></a>
 @empty<p class="empty">Çox gözləyən sifariş yoxdur.</p>@endforelse</section>

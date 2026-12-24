@@ -7,20 +7,21 @@
 @php($last = $gap->isChanged() ? null : $gap->last())
 @php($units = $gap->units())
 @php($decides = $edits && $gap->decisions())
+@php($found = $gap->isFromVisit())
 <p class="crumb"><a href="{{ route('check', $project->id) }}">Cizgi ilə yoxlama</a></p>
 <div class="head"><div><span class="code">{{ $gap->code() }}</span><h1>{{ $gap->name() }}</h1><p class="hint">{{ $gap::KINDS[$gap->kind] }}. {{ $gap->site()->name }}</p></div>@include('partials.status', ['status' => $gap->state(), 'names' => $gap::STATES])</div>
 @if ($gap->isChanged() && $gap->isOpen())<p class="note warning">Son qərardan sonra cizgi və ya smeta dəyişib. Yeni rəqəmlərə baxın və qərarı yenidən yazın.</p>@endif
 <dl class="sums small"><div><dt>Smetada</dt><dd>@if ($gap->planned() === null)yoxdur @else{{ qty($gap->planned()) }} {{ $gap->unit() }}@endif</dd></div>
-<div><dt>Cizgidə</dt><dd>@if ($gap->drawn === null)məlum deyil @else{{ qty($gap->drawn) }} {{ $gap->unit() }}@endif</dd></div>
+<div><dt>{{ $found ? 'Baxışda' : 'Cizgidə' }}</dt><dd>@if ($gap->drawn === null)məlum deyil @else{{ qty($gap->drawn) }} {{ $gap->unit() }}@endif</dd></div>
 @if ($gap->kind === 'quantity')<div><dt>Fərq</dt><dd>{{ $more->isPositive() ? '+' : '' }}{{ qty($more) }} {{ $gap->unit() }}</dd></div>
 @php($sale = $gap->sale())<div><dt>Satış qiyməti ilə</dt><dd>@if ($sale === null)məlum deyil @else{{ $sale->isPositive() ? '+' : '' }}{{ azn($sale) }} AZN @endif</dd></div>@endif
 @if ($costs && $gap->isOutside() || $costs && $gap->kind === 'quantity')@php($cost = $gap->cost())<div><dt>Ehtimal olunan xərc</dt><dd>@if ($cost === null)məlum deyil @else{{ $gap->kind === 'quantity' && $cost->isPositive() ? '+' : '' }}{{ azn($cost) }} AZN @endif</dd></div>@endif</dl>
 @if ($gap->kind === 'part')<p class="note"><span class="code">{{ $gap->line->code() }}</span> {{ $gap->line->name }} işinin tərkibindədir: onun qiymətinə daxildir, ikinci dəfə xərc yazılmır.</p>@endif
 
 <section><h2>Haradan götürülüb</h2>
-<table class="grid"><thead><tr><th>Sənəd</th><th>Vərəq və ya kod</th><th class="n">Cizgidə</th>@if ($edits)<th></th>@endif</tr></thead><tbody>
-@foreach ($gap->sources as $line)<tr><td class="what"><strong><a href="{{ route('drawings.show', $line->drawing_id) }}">{{ $line->drawing->title() }}</a></strong>@if (App\Support\Text::plain($line->name) !== App\Support\Text::plain($gap->name()))<span class="hint">Orada adı: {{ $line->name }}</span>@endif</td><td>{{ $line->place }}</td>
-<td class="n" data-l="Cizgidə">@if ($line->quantity === null)<span class="unknown">oxunmur</span>@else{{ qty($line->quantity) }} {{ $line->unit }}@endif</td>
+<table class="grid"><thead><tr><th>Sənəd</th><th>{{ $found ? 'Harada' : 'Vərəq və ya kod' }}</th><th class="n">{{ $found ? 'Həcmi' : 'Cizgidə' }}</th>@if ($edits)<th></th>@endif</tr></thead><tbody>
+@foreach ($gap->sources as $line)<tr><td class="what"><strong><a href="{{ $line->drawing->url() }}">{{ $line->drawing->title() }}</a></strong>@if (App\Support\Text::plain($line->name) !== App\Support\Text::plain($gap->name()))<span class="hint">Orada adı: {{ $line->name }}</span>@endif</td><td>{{ $line->place }}</td>
+<td class="n" data-l="{{ $found ? 'Həcmi' : 'Cizgidə' }}">@if ($line->quantity === null)<span class="unknown">{{ $found ? 'məlum deyil' : 'oxunmur' }}</span>@else{{ qty($line->quantity) }} {{ $line->unit }}@endif</td>
 @if ($edits)<td><a class="btn quiet" href="{{ route('drawings.line.edit', [$line->drawing_id, $line->id]) }}" aria-label="{{ $line->source() }}: dəyiş">Dəyiş</a></td>@endif</tr>@endforeach</tbody></table>
 @if ($gap->sources->contains(fn ($line) => $line->quantity === null))<p class="hint">Həcmi öyrənəndə “Dəyiş” düyməsi ilə yazın. O vaxta qədər sual açıq qalır.</p>@endif</section>
 
@@ -33,7 +34,7 @@
 <p class="hint">Məsələn, bir boru 6 metrdirsə: 6 m = 1 ədəd.</p>
 <button class="btn {{ $gap->kind === 'unit' ? '' : 'quiet' }}">Vahidi təsdiqlə</button></form>@if ($gap->kind !== 'unit')</details>@endif @endif</section>@endif
 
-@if ($edits && $gap->isOutside())<section><h2>Bu, smetada varmı?</h2><p>{{ $gap->kind === 'part' ? 'Başqa işə aiddirsə, onu seçin.' : 'Smetada başqa adla yazılıbsa və ya başqa işin tərkibindədirsə, onu göstərin.' }}</p>
+@if ($edits && $gap->isOutside())<section><h2>Bu, smetada varmı?</h2><p>{{ match (true) { $gap->kind === 'part' => 'Başqa işə aiddirsə, onu seçin.', $found => 'Smetadakı bir işin qiymətinə artıq daxildirsə, həmin işi göstərin.', default => 'Smetada başqa adla yazılıbsa və ya başqa işin tərkibindədirsə, onu göstərin.' } }}</p>
 @if ($namesakes->isNotEmpty())<p>Smetada eyni adlı mövqe var:</p>@foreach ($namesakes as $line)<a class="row" href="{{ route('gaps.link', [$project->id, $gap->ref, 'movqe' => $line->ref()]) }}"><strong><span class="code">{{ $line->code() }}</span> {{ $line->name }}</strong><span class="hint">{{ $line->hint() }}</span><b>{{ qty($line->plan()) }} {{ $line->unit }}</b></a>@endforeach
 @endif<p><a class="btn quiet" href="{{ route('gaps.link', [$project->id, $gap->ref]) }}">Smetada tap</a></p></section>@endif
 
@@ -54,6 +55,6 @@
 <button class="btn {{ $gap->kind === 'unit' || $asks && ! $isAsked && $left->isPositive() ? 'quiet' : '' }}">{{ $last ? 'Yeni qərarı saxla' : 'Qərarı saxla' }}</button></form></section>@endif
 
 @if ($gap->history->isNotEmpty())<section><h2>Qərarların tarixçəsi</h2>
-@foreach ($gap->history as $row)<div class="row"><strong>{{ App\Models\Difference::DECISIONS[$row->decision] }}</strong><span class="hint">{{ $row->decided_at->format('d.m.Y H:i') }}, {{ $row->decider->full_name }}<br>{{ $gap::KINDS[$row->kind] }}. Smetada: {{ $row->planned === null ? 'yoxdur' : qty($row->planned)." {$row->unit}" }}, cizgidə: {{ $row->drawn === null ? 'məlum deyil' : qty($row->drawn)." {$row->unit}" }}<br>{{ $row->source }}
+@foreach ($gap->history as $row)<div class="row"><strong>{{ App\Models\Difference::DECISIONS[$row->decision] }}</strong><span class="hint">{{ $row->decided_at->format('d.m.Y H:i') }}, {{ $row->decider->full_name }}<br>{{ $gap::KINDS[$row->kind] }}. Smetada: {{ $row->planned === null ? 'yoxdur' : qty($row->planned)." {$row->unit}" }}, {{ $found ? 'baxışda' : 'cizgidə' }}: {{ $row->drawn === null ? 'məlum deyil' : qty($row->drawn)." {$row->unit}" }}<br>{{ $row->source }}
 @if ($row->comment)<br>{{ $row->comment }}@endif</span><span class="hint">Məsul: {{ $row->responsible->full_name }}@if ($row->due_on)<br>Son tarix: {{ $row->due_on->format('d.m.Y') }}@endif @if ($costs && $row->cost !== null)<br>Xərc: {{ azn($row->cost) }} AZN @endif</span></div>@endforeach</section>@endif
 @endsection

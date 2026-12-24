@@ -50,6 +50,12 @@ class Gap
         return $this->ref[0] === 'c';
     }
 
+    /** It was not read from a drawing: somebody has seen it on the site. */
+    public function isFromVisit(): bool
+    {
+        return $this->sources->first()->drawing->isVisit();
+    }
+
     public function name(): string
     {
         return $this->isOutside() ? $this->sources->first()->name : $this->line->name;
@@ -197,7 +203,7 @@ class Gap
     /** In one line: what is there and what is not. */
     public function summary(): string
     {
-        $drawn = 'cizgidə '.($this->drawn === null ? $this->sources->map(fn (DrawingLine $line) => $line->said())->implode(' + ') : qty($this->drawn)." {$this->unit()}");
+        $drawn = ($this->isFromVisit() ? 'baxışda ' : 'cizgidə ').($this->drawn === null ? $this->sources->map(fn (DrawingLine $line) => $line->said())->implode(' + ') : qty($this->drawn)." {$this->unit()}");
 
         return match (true) {
             $this->kind === 'part' => "{$this->line->code()} {$this->line->name} işinin tərkibindədir, {$drawn}",
@@ -236,10 +242,10 @@ class Gap
         })->values()->all();
     }
 
-    /** What the drawings need more than the estimate has, once it is decided that the company provides it. Work is not bought. */
+    /** What the drawings need more than the estimate has, once it is decided that the company provides it. Work is not bought, and on the site it is work that is found. */
     public function isShortage(): bool
     {
-        return ! $this->isOpen() && in_array($this->last()?->decision, Difference::PROVIDED, true) && ($this->lacking()?->isPositive() ?? false) && ($this->isOutside() || $this->line->kind !== 'work');
+        return ! $this->isFromVisit() && ! $this->isOpen() && in_array($this->last()?->decision, Difference::PROVIDED, true) && ($this->lacking()?->isPositive() ?? false) && ($this->isOutside() || $this->line->kind !== 'work');
     }
 
     /**

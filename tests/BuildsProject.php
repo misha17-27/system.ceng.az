@@ -16,9 +16,12 @@ use App\Models\Invoice;
 use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Offer;
+use App\Models\Preparation;
+use App\Models\PreparationTemplate;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Receipt;
+use App\Models\SiteVisit;
 use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\Task;
@@ -109,17 +112,19 @@ trait BuildsProject
     }
 
     /** The hidden mark in the form on this page: which state of the record the person has seen. */
-    protected function versionOf(string $url): ?string
+    protected function versionOf(string $url, bool $last = false): ?string
     {
-        return preg_match('/name="version" value="(\w+)"/', $this->get($url)->getContent(), $found) ? $found[1] : null;
+        preg_match_all('/name="version" value="(\w+)"/', $this->get($url)->getContent(), $found);
+
+        return $last ? array_pop($found[1]) : $found[1][0] ?? null;
     }
 
-    /** What another person saves while the next request waits for its turn in the project. */
-    protected function meanwhile(callable $other): void
+    /** What another person saves while the next request waits for its turn in the project, or right after it has asked the database for something else. */
+    protected function meanwhile(callable $other, string $after = 'update "projects" set "status" = status'): void
     {
         $done = false;
-        DB::listen(function (QueryExecuted $query) use (&$done, $other): void {
-            if (! $done && str_starts_with($query->sql, 'update "projects" set "status" = status')) {
+        DB::listen(function (QueryExecuted $query) use (&$done, $other, $after): void {
+            if (! $done && str_starts_with($query->sql, $after)) {
                 $done = true;
                 $other();
             }
@@ -493,6 +498,48 @@ trait BuildsProject
     protected function decideGap(Gap $gap, string $decision, array $more = [], string $who = 'manager', ?Project $project = null): TestResponse
     {
         return $this->switchTo($who)->post(route('gaps.show', [($project ?? $this->project)->id, $gap->ref]), ['decision' => $decision, 'responsible_id' => $this->people['estimator']->id, 'version' => $gap->mark(), ...$more]);
+    }
+
+    protected function visitForm(array $more = []): array
+    {
+        return ['dated_on' => today()->format('Y-m-d'), 'participants' => 'Əli Həsənov, sifarişçidən Rəşad Quliyev', 'state' => 'Köhnə hasar yarımçıq sökülüb', 'form_key' => $this->key(), ...$more];
+    }
+
+    /** Written by the manager. */
+    protected function visit(array $more = [], ?Project $project = null): SiteVisit
+    {
+        $form = $this->visitForm($more);
+        $this->switchTo('manager')->post(route('visits.create', ($project ?? $this->project)->id), $form)->assertSessionHasNoErrors();
+
+        return SiteVisit::where('form_key', $form['form_key'])->sole();
+    }
+
+    /** What the page with a ready list showed: the list itself, and which of its works the project had. @return array{version: string, here: string} */
+    protected function marksOf(PreparationTemplate $template, string $who = 'manager'): array
+    {
+        preg_match_all('/name="(version|here)" value="(\w+)"/', $this->switchTo($who)->get(route('preparations.pick', [$this->project->id, 'siyahi' => $template->id]))->assertOk()->getContent(), $marks);
+
+        return array_combine($marks[1], $marks[2]);
+    }
+
+    protected function preparationForm(string $who = 'foreman', array $more = []): array
+    {
+        return ['title' => 'Sahənin ətrafına hasar çəkmək', 'area' => 'site', 'responsible_id' => $this->people[$who]->id, 'planned_on' => today()->addDays(3)->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
+    }
+
+    /** Planned by the manager. */
+    protected function preparation(string $who = 'foreman', array $more = []): Preparation
+    {
+        $form = $this->preparationForm($who, $more);
+        $this->switchTo('manager')->post(route('preparations.create', $this->project->id), $form)->assertSessionHasNoErrors();
+
+        return Preparation::where('form_key', $form['form_key'])->sole();
+    }
+
+    /** Said to be ready by the one who answers for it. */
+    protected function finish(Preparation $work, array $more = [], ?string $who = null): TestResponse
+    {
+        return $this->switchTo($who ?? $work->responsible)->post(route('preparations.move', $work->id), ['action' => 'done', 'done_on' => today()->format('Y-m-d'), 'proof' => 'Hasar çəkilib, foto göndərilib', ...$more]);
     }
 
     protected function reverse(MoneyOperation $operation, string $reason = 'Səhv yazılıb'): TestResponse

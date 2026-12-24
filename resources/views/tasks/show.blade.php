@@ -15,6 +15,6 @@
 <div class="actions"><button class="btn" name="action" value="done">{{ $mine ? 'İşi bitirdim' : 'İş görülüb' }}</button>@if ($mine && $task->status === 'new')<button class="btn quiet" name="action" value="start" formnovalidate>İşə başladım</button>@endif</div></form>@endif
 @if ($edits && $task->status !== 'cancelled')<div class="actions">
 @if ($task->isOpen())<a class="btn quiet" href="{{ route('tasks.edit', $task->id) }}">Düzəliş et</a>
-@include('partials.danger', ['bag' => 'legv', 'action' => route('tasks.cancel', $task->id), 'text' => 'Ləğv et', 'question' => 'Tapşırıq bağlanacaq və əməkdaş onu etməyəcək. Niyə ləğv edirsiniz?', 'yes' => 'Bəli, ləğv et'])
-@else @include('partials.danger', ['bag' => 'ac', 'action' => route('tasks.reopen', $task->id), 'text' => 'Yenidən aç', 'question' => 'İş əslində bitməyibsə, tapşırıq əməkdaşa qayıdacaq. Nə çatmır?', 'yes' => 'Bəli, yenidən aç'])@endif</div>@endif
+@include('partials.danger', ['bag' => 'legv', 'action' => route('tasks.cancel', $task->id), 'text' => 'Ləğv et', 'question' => 'Tapşırıq bağlanacaq və əməkdaş onu etməyəcək. Niyə ləğv edirsiniz?', 'yes' => 'Bəli, ləğv et', 'mark' => $version])
+@else @include('partials.danger', ['bag' => 'ac', 'action' => route('tasks.reopen', $task->id), 'text' => 'Yenidən aç', 'question' => 'İş əslində bitməyibsə, tapşırıq əməkdaşa qayıdacaq. Nə çatmır?', 'yes' => 'Bəli, yenidən aç', 'mark' => $version])@endif</div>@endif
 @endsection

@@ -8,8 +8,10 @@ use App\Models\Drawing;
 use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\MaterialRequestLine;
+use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\Receipt;
+use App\Models\SiteVisit;
 use App\Models\Tender;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Model;
@@ -51,12 +53,14 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('edit-money', fn (User $user) => $user->editsMoney());
         Gate::define('see-tasks', fn (User $user) => $user->seesTasks());
         Gate::define('edit-tasks', fn (User $user) => $user->editsTasks());
+        Gate::define('see-preparations', fn (User $user) => $user->seesPreparations());
+        Gate::define('edit-preparations', fn (User $user) => $user->editsPreparations());
         Gate::define('search', fn (User $user) => $user->searches());
         Gate::define('see-cabinet', fn (User $user) => $user->seesCabinet());
         Gate::define('edit-cabinet', fn (User $user) => $user->editsCabinet());
         Gate::define('direct', fn (User $user) => $user->isDirector());
 
-        Relation::morphMap(['receipt' => Receipt::class, 'request_line' => MaterialRequestLine::class, 'report' => DailyReport::class, 'invoice' => Invoice::class, 'expense' => Expense::class, 'project' => Project::class, 'tender' => Tender::class, 'contract' => Contract::class, 'drawing' => Drawing::class, 'user' => User::class]);
+        Relation::morphMap(['receipt' => Receipt::class, 'request_line' => MaterialRequestLine::class, 'report' => DailyReport::class, 'invoice' => Invoice::class, 'expense' => Expense::class, 'project' => Project::class, 'tender' => Tender::class, 'contract' => Contract::class, 'drawing' => Drawing::class, 'visit' => SiteVisit::class, 'preparation' => Preparation::class, 'user' => User::class]);
         // With a page number out of all bounds the query itself fails.
         Paginator::currentPageResolver(fn (string $name = 'page') => min(max((int) $this->app['request']->query($name), 1), 100000));
         Password::defaults(fn () => Password::min(8)->letters()->numbers());

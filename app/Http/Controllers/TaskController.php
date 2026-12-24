@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\Site;
 use App\Models\Task;
@@ -26,6 +27,7 @@ class TaskController extends Controller
         return view('tasks.index', [
             'projects' => $projects, 'chosen' => $chosen,
             'mine' => $list('menim')(Task::visibleTo($user)->open()->where('assignee_id', $user->id)->orderBy('due_on')->orderBy('id')),
+            'works' => Preparation::visibleTo($user)->open()->with(['project', 'responsible'])->where('responsible_id', $user->id)->when($chosen, fn ($query) => $query->where('project_id', $chosen->id))->orderBy('planned_on')->orderBy('id')->get(),
             'others' => $list('basqa')(Task::visibleTo($user)->open()->where('assignee_id', '!=', $user->id)->orderBy('due_on')->orderBy('id')),
             'closed' => $list('bagli')(Task::visibleTo($user)->whereNotIn('id', Task::open()->select('id'))->orderByDesc('updated_at')->orderByDesc('id')),
         ]);
@@ -45,7 +47,7 @@ class TaskController extends Controller
         return view('tasks.show', [
             'task' => $task, 'project' => $task->project,
             'moves' => $open && $task->isOpen() && $task->canBeMovedBy($request->user()),
-            'edits' => $open && $request->user()->editsTasks(),
+            'edits' => $open && $request->user()->editsTasks(), 'version' => self::version($task->withoutRelations()),
         ]);
     }
 
@@ -126,13 +128,13 @@ class TaskController extends Controller
         $this->mustBeOpen($task->project);
         $data = $request->validate(['action' => 'required|in:start,done', 'answer' => 'nullable|string|max:1000']);
         if ($data['action'] === 'start') {
-            $this->tasks->start($task);
+            $this->tasks->start($task, $request->user());
 
             return redirect()->route('tasks.show', $id)->with('success', 'Tapşırıq icradadır.');
         }
         $answer = $data['answer'] ?? null;
 
-        return redirect()->route('tasks.show', $id)->with(...($this->tasks->finish($task, $answer)
+        return redirect()->route('tasks.show', $id)->with(...($this->tasks->finish($task, $request->user(), $answer)
             ? ['success', 'Tapşırıq yerinə yetirildi.'] : ['warning', "Bu tapşırıq artıq bağlanıb, cavabınız yazılmadı: “{$answer}”"]));
     }
 
@@ -148,7 +150,7 @@ class TaskController extends Controller
     {
         $task = $this->editable($request, $id);
         $reason = $this->reason($request, 'ac');
-        $this->tasks->reopen($task, $reason);
+        $this->inBag('ac', fn () => $this->tasks->reopen($task, $reason, fn () => $this->guardAnswer($request, $task)));
 
         return redirect()->route('tasks.show', $id)->with('success', 'Tapşırıq yenidən açıldı. Son tarixi yoxlayın.');
     }
@@ -157,7 +159,7 @@ class TaskController extends Controller
     {
         $task = $this->editable($request, $id);
         $reason = $this->reason($request, 'legv');
-        $this->tasks->cancel($task, $reason);
+        $this->inBag('legv', fn () => $this->tasks->cancel($task, $reason, fn () => $this->guardAnswer($request, $task)));
 
         return redirect()->route('tasks.show', $id)->with('success', 'Tapşırıq ləğv edildi.');
     }

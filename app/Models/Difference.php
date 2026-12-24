@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Support\Text;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -24,6 +25,17 @@ class Difference extends Model
     protected function casts(): array
     {
         return ['cost' => 'decimal:2', 'due_on' => 'date', 'decided_at' => 'datetime', 'lines' => 'array', 'responsible_id' => 'integer', 'estimate_line_id' => 'integer', 'site_id' => 'integer'];
+    }
+
+    /**
+     * What was decided about any of these volumes, the oldest first.
+     *
+     * @param  array<int>  $roots  see DrawingLine::root()
+     * @return Collection<int, self>
+     */
+    public static function about(int $project, array $roots): Collection
+    {
+        return self::where('project_id', $project)->orderBy('id')->get()->filter(fn (self $row) => array_intersect($row->lines, $roots) !== []);
     }
 
     public function responsible(): BelongsTo

@@ -5,7 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\Customer;
 use App\Models\DailyReport;
 use App\Models\LogEntry;
+use App\Models\Preparation;
 use App\Models\Project;
+use App\Models\SiteVisit;
 use App\Models\Task;
 use App\Support\DrawingCheck;
 use App\Support\Duties;
@@ -47,6 +49,9 @@ class ProjectController extends Controller
             'progress' => new Progress($project, $total),
             'money' => $request->user()->seesCash() ? new ProjectMoney($project) : null,
             'late' => $request->user()->seesTasks() ? Task::where('project_id', $id)->late()->count() : 0,
+            // In a closed project nothing is waited for any more.
+            'preparations' => $request->user()->seesPreparations() && ! $project->isClosed() ? Preparation::where('project_id', $id)->get()->countBy(fn (Preparation $work) => $work->state()) : collect(),
+            'visited' => $request->user()->seesPreparations() ? SiteVisit::where('project_id', $id)->orderByDesc('dated_on')->first() : null,
             'check' => $request->user()->checksDrawings() ? DrawingCheck::of($project) : null,
             'waiting' => $request->user()->approvesReports() ? DailyReport::where('project_id', $id)->where('status', 'sent')->count() : 0,
             'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => Totals::sum($parts->where('estimate_id', $estimate->id))]),

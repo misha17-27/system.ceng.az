@@ -158,6 +158,14 @@ abstract class Controller
         }
     }
 
+    /** A question with a reason is answered about what the page showed, and somebody may have changed it since. The refusal stands at the reason, which stays as it was typed. */
+    protected function guardAnswer(Request $request, Model $record): void
+    {
+        if ($request->input('version') !== self::version($record->withoutRelations())) {
+            throw ValidationException::withMessages(['reason' => 'Siz yazarkən başqa əməkdaş bu işi dəyişib. Yuxarıda indiki vəziyyətə baxın, lazımdırsa, yenidən basın.']);
+        }
+    }
+
     protected function reason(Request $request, string $bag): string
     {
         return $this->inBag($bag, fn () => $request->validate(['reason' => 'required|string|max:300'], ['reason.required' => 'Səbəbi yazın.'])['reason']);
