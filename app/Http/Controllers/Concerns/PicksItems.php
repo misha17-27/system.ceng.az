@@ -17,10 +17,14 @@ trait PicksItems
 {
     private const SHOWN = 50;
 
-    /** @param array{title: string, back: string, backText: string, fields: string, also?: array<int>} $page */
+    /**
+     * What is in "keep" goes from screen to screen in the address, and what is in "preset" stands in the boxes already.
+     *
+     * @param  array{title: string, back: string, backText: string, fields: string, also?: array<int>, keep?: array<string, string>, preset?: array<string, mixed>}  $page
+     */
     protected function pick(Request $request, Project $project, array $page)
     {
-        $page += ['project' => $project, 'url' => $request->url()];
+        $page += ['project' => $project, 'url' => $request->url(), 'keep' => [], 'preset' => []];
         $extra = $this->word($request, 'elave') !== '';
         $parent = $this->word($request, 'esas');
         if ($ref = $this->word($request, 'movqe')) {

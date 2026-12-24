@@ -7,6 +7,7 @@
 <div class="head"><div><h1>{{ $offer->title() }}</h1><p class="hint">{{ collect($heading)->filter()->implode(', ') }}<br>{{ $estimates->implode('; ') }}<br>Hazırladı: {{ $offer->user->full_name }}, {{ $offer->created_at->format('d.m.Y') }}@if ($offer->approved_at)<br>Təsdiqlədi: {{ $offer->approver->full_name }}, {{ $offer->approved_at->format('d.m.Y H:i') }}@endif @if ($offer->submitted_on)<br>Sifarişçiyə təqdim edilib: {{ $offer->submitted_on->format('d.m.Y') }}@endif</p></div>@include('partials.status', ['status' => $offer->state(), 'names' => $offer::STATUSES])</div>
 @if ($offer->return_reason)<p class="note {{ $offer->status === 'returned' ? 'warning' : '' }}">{{ $offer->status === 'returned' ? 'Geri qaytarılıb' : 'Əvvəl geri qaytarılmışdı' }}: {{ $offer->return_reason }}</p>@endif
 @if ($outdated)<p class="note warning">Bu versiya təsdiqlənəndən sonra smeta dəyişib. Sifarişçiyə yeni versiya hazırlayın.</p>@endif
+@if ($check)@include('check.note')@endif
 <dl class="sums"><div><dt>Satış dəyəri</dt><dd>{{ azn($total->sale) }} AZN</dd></div>
 @if ($previous)<div><dt>Versiya {{ $previous->version }} ilə fərq</dt><dd>{{ $change->isPositive() ? '+' : '' }}{{ azn($change) }} AZN</dd></div>@endif
 @if ($costs)<div><dt>Plan maya dəyəri</dt><dd>{{ azn($total->cost) }} AZN</dd></div>

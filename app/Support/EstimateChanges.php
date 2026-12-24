@@ -95,25 +95,19 @@ class EstimateChanges
         return $text === '' ? null : $text;
     }
 
-    /** People write the same thing differently: "m²" and "m2", "Dam örtüyü" and "DAM ÖRTÜYÜ.". */
-    private static function plain(?string $text): string
-    {
-        return rtrim(strtr(Text::fold(Text::clean($text)), ['²' => '2', '³' => '3']), ' .');
-    }
-
     private static function number(string $seq): string
     {
-        return ctype_digit($seq) ? ltrim($seq, '0') : self::plain($seq);
+        return ctype_digit($seq) ? ltrim($seq, '0') : Text::plain($seq);
     }
 
     /** @param array{seq: string, name: string, unit: string, spec: ?string, section: string, kind: string, quantity: ?string} $says */
     private static function say(string $site, array $says): object
     {
-        [$spec, $measure] = [self::plain($says['spec']), $site.'|'.self::plain($says['unit'])];
+        [$spec, $measure] = [Text::plain($says['spec']), $site.'|'.Text::plain($says['unit'])];
 
         return (object) [
-            'seq' => $says['seq'], 'number' => self::number($says['seq']), 'measure' => $measure, 'place' => $measure.'|'.self::plain($says['name']),
-            'spec' => $spec, 'what' => implode('|', [$spec, self::plain($says['section']), $says['kind']]), 'quantity' => $says['quantity'],
+            'seq' => $says['seq'], 'number' => self::number($says['seq']), 'measure' => $measure, 'place' => $measure.'|'.Text::plain($says['name']),
+            'spec' => $spec, 'what' => implode('|', [$spec, Text::plain($says['section']), $says['kind']]), 'quantity' => $says['quantity'],
         ];
     }
 

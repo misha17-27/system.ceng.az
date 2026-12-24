@@ -1,0 +1,3 @@
+@php($page = fn (?string $list, string $part = '') => route('check', [$project->id, ...$list ? ['hal' => $list] : []]).$part)
+<dl class="sums small">@foreach (['open' => ['Açıq sual', $page(null, '#aciq')], 'decided' => ['Qərar verilib', $page(null, '#qerar')], 'equal' => ['Smetaya uyğundur', $page('uygun')], 'silent' => ['Cizgidə yazılmayıb', $page('qalan')]] as $key => [$name, $url])<div><dt>{{ $name }}</dt><dd>@if ($counts[$key])<a href="{{ $url }}">{{ $counts[$key] }}</a>@else 0 @endif</dd></div>@endforeach
+@can('see-costs')@if ($counts['open'])<div><dt>Açıq sualların ehtimal xərci</dt><dd>{{ azn($risk) }} AZN @if ($unknown)<span class="partial">{{ $unknown }} sualın xərci məlum deyil</span>@endif</dd></div>@endif @endcan</dl>

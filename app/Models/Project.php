@@ -67,6 +67,12 @@ class Project extends Model
         return $this->hasOne(Tender::class)->chaperone();
     }
 
+    /** Every version of every drawing and specification. */
+    public function drawings(): HasMany
+    {
+        return $this->hasMany(Drawing::class)->orderBy('id');
+    }
+
     /** The newest version first. */
     public function offers(): HasMany
     {
@@ -111,6 +117,12 @@ class Project extends Model
     public function isUndecided(): bool
     {
         return $this->isTender() && $this->tender->outcome === null;
+    }
+
+    /** Estimates and drawings can still be loaded: it is not closed and, as a tender, not decided. */
+    public function isInWork(): bool
+    {
+        return $this->isTender() ? $this->isUndecided() : ! $this->isClosed();
     }
 
     /** The page of the card at its present stage. */

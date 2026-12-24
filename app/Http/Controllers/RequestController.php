@@ -3,14 +3,19 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\PicksItems;
+use App\Models\ExtraMaterial;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
 use App\Models\Project;
 use App\Rules\Amount;
+use App\Support\DrawingCheck;
+use App\Support\Gap;
 use App\Support\Items;
+use App\Support\Need;
 use App\Support\Notices;
 use App\Support\Purchasing;
 use App\Support\Supply;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 
 class RequestController extends Controller
@@ -56,12 +61,36 @@ class RequestController extends Controller
     {
         $project = $this->openProject($request, $id);
 
-        return $this->pickFor($request, $project, 'Yeni material sifarişi', route('requests', $project->id), 'Material sifarişləri');
+        return $this->pickFor($request, $project, 'Yeni material sifarişi', route('requests', $project->id), 'Material sifarişləri', ...$this->shortage($request, $project));
+    }
+
+    /**
+     * What the drawings need more than the estimate has, see App\Support\Gap. By the time it is asked for, the decision may be another one, or the estimate may have the material.
+     *
+     * @return array{?Gap, ?DrawingCheck}
+     */
+    private function shortage(Request $request, Project $project): array
+    {
+        [$ref, $item] = [(string) $request->input('ferq'), (string) $request->input('movqe')];
+        if ($ref === '') {
+            return [null, null];
+        }
+        abort_unless($request->user()->checksDrawings() && preg_match('/^'.Gap::REF.'$/', $ref) === 1, 404);
+        $check = new DrawingCheck($project);
+        $gap = $check->find($ref);
+        $isIts = fn () => $gap->isOutside() ? $item === '' || $check->materials($gap)->contains(fn (ExtraMaterial $material) => $material->ref() === $item && $gap->isIn($material->unit)) : $item === $gap->line->ref();
+        if (! $gap?->isShortage() || ! $isIts()) {
+            throw new HttpResponseException(redirect()->route('check', $project->id)->with('warning', Gap::CHANGED));
+        }
+
+        return [$gap, $check];
     }
 
     public function store(Request $request, int $id)
     {
-        return $this->saveLine($request, $this->openProject($request, $id), null);
+        $project = $this->openProject($request, $id);
+
+        return $this->saveLine($request, $project, null, $this->shortage($request, $project)[0]);
     }
 
     public function pickLine(Request $request, int $id)
@@ -82,15 +111,26 @@ class RequestController extends Controller
         return $this->saveLine($request, $this->mustBeOpen($found->project), $found);
     }
 
-    private function pickFor(Request $request, Project $project, string $title, string $back, string $backText)
+    private function pickFor(Request $request, Project $project, string $title, string $back, string $backText, ?Gap $gap = null, ?DrawingCheck $check = null)
     {
         $ref = $this->word($request, 'movqe');
-        $need = $ref === '' ? null : collect(Supply::needs($project, [Items::find($project, $ref, $request->user())]))->first();
+        $need = $ref === '' ? null : collect(Supply::needs($project, [Items::find($project, $ref, $request->user())], $check))->first();
 
-        return $this->pick($request, $project, ['title' => $title, 'back' => $back, 'backText' => $backText, 'fields' => 'requests.fields', 'need' => $need]);
+        return $this->pick($request, $project, ['title' => $title, 'back' => $back, 'backText' => $backText, 'fields' => 'requests.fields', 'need' => $need, ...$gap ? [
+            'keep' => ['ferq' => $gap->ref], 'preset' => $this->preset($gap, $need, isNew: $ref === ''),
+        ] : []]);
     }
 
-    private function saveLine(Request $request, Project $project, ?MaterialRequest $found)
+    /** What stands in the boxes already. Why more is asked for than is needed, or once more, the person says in their own words: otherwise nobody would notice it. */
+    private function preset(Gap $gap, ?Need $need, bool $isNew): array
+    {
+        $left = $gap->toOrder($need);
+        $why = mb_substr("Cizgi ilə yoxlama: {$gap->summary()} ({$gap->source()})", 0, 300);
+
+        return ['quantity' => $left->isZero() ? '' : box($left), 'name' => $gap->name(), 'unit' => $gap->unit(), 'site_id' => $gap->site()->id, $isNew ? 'extra_reason' : 'note' => $why];
+    }
+
+    private function saveLine(Request $request, Project $project, ?MaterialRequest $found, ?Gap $gap = null)
     {
         [$item, $data] = $this->chosen($request, $project, [
             'quantity' => ['required', new Amount],
@@ -102,6 +142,9 @@ class RequestController extends Controller
         ], ['needed_on.after_or_equal' => 'Bu tarix keçib. Bugünkü və ya sonrakı tarixi seçin.', 'photo.mimes' => 'Yalnız JPG və ya PNG fotosu qəbul edilir.', 'photo.max' => 'Foto 10 MB-dan böyükdür.', 'photo.uploaded' => 'Foto yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.']);
         $data['quantity'] = (string) Amount::parse($data['quantity']);
         unset($data['photo']);
+        if (is_array($item) && $gap) {
+            $item['drawing_lines'] = $gap->roots();
+        }
         $line = $this->purchasing->addLine($project, $found, $request->user(), $item, $data, $request->file('photo'));
 
         return redirect()->route('requests.show', $line->request_id)->with('success', $line->wasRecentlyCreated ? 'Material əlavə edildi.' : 'Bu material artıq əlavə edilib, təkrar yazılmadı.');

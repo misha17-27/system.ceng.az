@@ -49,6 +49,8 @@ input:not([type=checkbox]),select,textarea{width:100%;min-height:48px;padding:9p
 .grid{width:100%;border-collapse:collapse;background:var(--card);border:1px solid var(--line)}.grid th{text-align:left;font-size:.88rem;font-weight:600;color:#fff;background:var(--navy);position:sticky;top:0;z-index:1}.grid th,.grid td{padding:11px 12px;border-bottom:1px solid var(--line);vertical-align:top}.grid .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}.what strong,.what .hint{display:block}.what strong{font-weight:600}.unknown{color:#8a5a00;font-size:.88rem}.loss{color:var(--red)}
 .what>span{display:block}
 .grid .edit{width:150px}.grid .edit .field{margin:0}.grid .edit label{display:none}.grid td .field{margin:0}.grid td .pair{margin-top:10px}
+/* So much of one is so much of the other. */
+.equal{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(0,1fr);gap:0 12px;align-items:start}.equal b{margin-top:38px}
 
 .more{margin-top:12px}.more summary{list-style:none}.more summary::-webkit-details-marker{display:none}.more[open] summary{margin-bottom:12px}
 /* A dangerous action opens first, then asks for the reason. */

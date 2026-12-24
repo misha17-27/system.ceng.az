@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Text;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -9,11 +10,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /** A material that is not in the estimate. It cannot be handed out until the estimator confirms it. */
 class ExtraMaterial extends Model
 {
-    protected $fillable = ['project_id', 'site_id', 'name', 'unit', 'parent_line_id', 'reason', 'user_id'];
+    protected $fillable = ['project_id', 'site_id', 'name', 'unit', 'parent_line_id', 'drawing_lines', 'reason', 'user_id'];
 
     protected function casts(): array
     {
-        return ['approved_at' => 'datetime'];
+        return ['approved_at' => 'datetime', 'drawing_lines' => 'array'];
     }
 
     public function site(): BelongsTo
@@ -51,6 +52,12 @@ class ExtraMaterial extends Model
         return $this->approved_at !== null;
     }
 
+    /** What it is, as DrawingLine::material(). */
+    public function material(): string
+    {
+        return Text::key($this->site_id, $this->name, $this->unit);
+    }
+
     /** A draft belongs to its author alone, and so does the material that stands only in it. */
     public function scopeVisibleTo(Builder $query, User $user): void
     {
@@ -63,9 +70,15 @@ class ExtraMaterial extends Model
     /** Waiting for the estimator. Unsent drafts are nobody else's business yet, and what was cancelled needs no check. */
     public function scopeWaiting(Builder $query): void
     {
-        $query->whereNull('approved_at')->where(fn (Builder $query) => $query
+        $query->whereNull('approved_at')->wanted();
+    }
+
+    /** Somebody has asked for it and nobody has taken that back, or it is here already. */
+    public function scopeWanted(Builder $query, bool $withDrafts = false): void
+    {
+        $query->where(fn (Builder $query) => $query
             ->whereIn('id', MaterialRequestLine::select('extra_material_id')->whereNotNull('extra_material_id')->where('status', '!=', 'cancelled')
-                ->whereHas('request', fn (Builder $request) => $request->where('status', '!=', 'draft')))
+                ->when(! $withDrafts, fn (Builder $query) => $query->whereHas('request', fn (Builder $request) => $request->where('status', '!=', 'draft'))))
             ->orWhereIn('id', InvoiceLine::select('extra_material_id')->whereNotNull('extra_material_id')->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', 'posted')))
             ->orWhereIn('id', StockMovement::select('extra_material_id')->whereNotNull('extra_material_id')->whereNull('reverses_id')->whereDoesntHave('reversal')));
     }

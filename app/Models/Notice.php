@@ -13,6 +13,7 @@ class Notice extends Model
         'request' => 'Yeni material sifarişi', 'report' => 'Hesabat təsdiq gözləyir', 'returned' => 'Hesabat geri qaytarılıb',
         'due' => 'Ödəniş vaxtı yaxınlaşır', 'late' => 'Ödəniş vaxtı keçib', 'extra' => 'Material yoxlama gözləyir', 'task' => 'Yeni tapşırıq',
         'tender' => 'Tenderin son tarixi yaxınlaşır', 'offer' => 'Qiymət təklifi təsdiq gözləyir', 'offer_back' => 'Qiymət təklifi geri qaytarılıb', 'offer_ok' => 'Qiymət təklifi təsdiqlənib', 'contract' => 'Yeni müqavilə',
+        'difference' => 'Cizgi ilə fərq üzrə sual',
     ];
 
     /** The right that opens the page it leads to, see User. */
@@ -20,6 +21,7 @@ class Notice extends Model
         'request' => 'seesRequests', 'report' => 'seesReports', 'returned' => 'seesReports',
         'due' => 'seesMoney', 'late' => 'seesMoney', 'extra' => 'seesStock', 'task' => 'seesTasks',
         'tender' => 'seesTenders', 'offer' => 'seesTenders', 'offer_back' => 'seesTenders', 'offer_ok' => 'seesTenders', 'contract' => 'seesContracts',
+        'difference' => 'checksDrawings',
     ];
 
     protected $table = 'notifications';
@@ -60,6 +62,7 @@ class Notice extends Model
             'tender' => route('tenders.show', $id),
             'offer' => route('offers.show', $id),
             'contract' => route('contracts.show', $id),
+            'difference' => route('gaps.show', explode('/', $id)),
         };
     }
 }

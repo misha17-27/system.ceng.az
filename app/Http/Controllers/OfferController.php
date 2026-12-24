@@ -6,6 +6,7 @@ use App\Http\Controllers\Concerns\PricesLines;
 use App\Models\EstimateLine;
 use App\Models\Offer;
 use App\Rules\Amount;
+use App\Support\DrawingCheck;
 use App\Support\Notices;
 use App\Support\Offers;
 use App\Support\OfferSheet;
@@ -63,6 +64,7 @@ class OfferController extends Controller
             'previous' => $previous, 'change' => $previous ? $total->sale->minus($previous->amount) : null,
             'heading' => $heading, 'estimates' => $rows->unique('estimate_id')->map(fn (object $row) => "Smeta {$row->estimate_number}, {$row->estimate_vat}"),
             'open' => $open, 'edits' => $open && $offer->isOpen() && $user->editsOffers(), 'shown' => $shown, 'whole' => Offers::mark($rows, $heading),
+            'check' => $open ? DrawingCheck::of($offer->project) : null,
             'outdated' => $open && $offer->isApproved() && $offer->is($versions->first()) && ! Offers::matches($offer),
         ]);
     }

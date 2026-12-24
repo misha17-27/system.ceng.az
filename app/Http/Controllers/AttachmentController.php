@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Attachment;
 use App\Models\Contract;
 use App\Models\DailyReport;
+use App\Models\Drawing;
 use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\MaterialRequest;
@@ -30,6 +31,7 @@ class AttachmentController extends Controller
             $owner instanceof DailyReport => $user->seesReports() && DailyReport::visibleTo($user)->whereKey($owner->id)->exists(),
             $owner instanceof Project => ($user->editsProjects() || ($user->seesCabinet() && $file->visible_to_customer)) && $user->visibleProjects()->whereKey($owner->id)->exists(),
             $owner instanceof Tender => $user->seesTenders() && $user->visibleProjects(tenders: true)->whereKey($owner->project_id)->exists(),
+            $owner instanceof Drawing => $user->checksDrawings() && $user->visibleProjects(tenders: true)->whereKey($owner->project_id)->exists(),
             $owner instanceof Contract => $user->seesContracts() && $user->visibleProjects()->whereKey($owner->project_id)->exists(),
             // The paper shows every project and every price of the invoice.
             $owner instanceof Invoice => $user->seesMoney() && $user->seesOrderPrices() && Invoice::visibleTo($user)->whereKey($owner->id)->exists() && $owner->isWholeFor($user),

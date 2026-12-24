@@ -249,17 +249,18 @@ class NoticesTest extends TestCase
         $tender = $this->tender();
         $offer = $this->offer($tender)->id;
         $this->contract($tender);
+        $this->volume($this->drawing(), $line, '120');
         // One of every kind for one person, who gets a new role again and again.
         $subjects = ['request' => "request:{$request}", 'report' => "report:{$report}", 'returned' => "report:{$report}", 'due' => "invoice:{$invoice}", 'late' => "invoice:{$invoice}", 'extra' => "extras:{$this->project->id}", 'task' => "task:{$task}",
-            'tender' => "tender:{$tender->id}", 'offer' => "offer:{$offer}", 'offer_back' => "offer:{$offer}", 'offer_ok' => "offer:{$offer}", 'contract' => "contract:{$tender->id}"];
+            'tender' => "tender:{$tender->id}", 'offer' => "offer:{$offer}", 'offer_back' => "offer:{$offer}", 'offer_ok' => "offer:{$offer}", 'contract' => "contract:{$tender->id}", 'difference' => "difference:{$this->project->id}/s{$line->id}"];
         $this->assertSame(array_keys(Notice::TYPES), array_keys($subjects));
         Notice::query()->delete();
         $person = $this->people['estimator'];
         foreach ($subjects as $type => $subject) {
             Notices::tell($type, $subject, $this->project, [$person], "Söz: {$type}.");
         }
-        $this->assertSame(12, Notice::where('notifiable_id', $person->id)->count());
-        [$offers, $early] = [['tender', 'offer', 'offer_back', 'offer_ok', 'contract'], ['request', 'report', 'returned', 'extra', 'task']];
+        $this->assertSame(13, Notice::where('notifiable_id', $person->id)->count());
+        [$offers, $early] = [['tender', 'offer', 'offer_back', 'offer_ok', 'contract', 'difference'], ['request', 'report', 'returned', 'extra', 'task']];
         foreach ([
             [Role::Director, array_keys($subjects)], [Role::Manager, array_keys($subjects)],
             [Role::Estimator, [...$early, ...$offers]], [Role::Foreman, $early],

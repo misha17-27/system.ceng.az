@@ -33,10 +33,15 @@ class Purchasing
                 throw ValidationException::withMessages(['quantity' => 'Bu sifariş artıq göndərilib. Yeni sifariş yaradın.']);
             }
             $isNew = is_array($item);
+            if ($isNew && isset($item['drawing_lines'])) {
+                $this->mustBeMissing($project, $item['drawing_lines'][0]);
+            }
             $item = $isNew ? ExtraMaterial::create([...$item, 'project_id' => $project->id, 'user_id' => $user->id]) : $item;
             if (! $isNew && blank($data['excess_reason'] ?? null)) {
-                $twice = $request?->lines()->where($item instanceof EstimateLine ? 'estimate_line_id' : 'extra_material_id', $item->id)->exists() ?? false;
-                if ($problem = $this->excess(Supply::needs($project, [$item])[$item->ref()], $item->unit, $data['quantity'], $twice)) {
+                $need = Supply::needs($project, [$item])[$item->ref()];
+                $same = [$item->ref(), ...array_map(strval(...), array_keys($need->others))];
+                $twice = $request?->lines()->get()->contains(fn (MaterialRequestLine $line) => in_array($line->ref(), $same, true)) ?? false;
+                if ($problem = $this->excess($need, $item->unit, $data['quantity'], $twice)) {
                     throw ValidationException::withMessages(['excess_reason' => $problem]);
                 }
             }
@@ -53,6 +58,24 @@ class Purchasing
         });
     }
 
+    /**
+     * What the drawings have and the estimate does not is asked for once. Since the page was opened the decision may have changed, or a colleague was quicker.
+     *
+     * @param  int  $line  of the drawings, see Gap::roots()
+     */
+    private function mustBeMissing(Project $project, int $line): void
+    {
+        $check = new DrawingCheck($project);
+        $gap = $check->find("c{$line}");
+        if (! $gap?->isOutside() || ! $gap->isShortage()) {
+            throw ValidationException::withMessages(['project' => Gap::CHANGED]);
+        }
+        $known = $check->materials($gap)->map(fn (ExtraMaterial $material) => $material->id)->all();
+        if ($same = ExtraMaterial::with('user')->wanted(withDrafts: true)->whereKey($known)->first()) {
+            throw ValidationException::withMessages(['project' => "Cizgidəki bu materialı {$same->user->full_name} artıq sifarişə yazıb. Təkrar sifariş olunmasın deyə, əvvəlcə onunla danışın."]);
+        }
+    }
+
     /** More than is needed, or asked for again: allowed, but only with a reason. */
     private function excess(Need $need, string $unit, string $quantity, bool $twice = false): ?string
     {
@@ -61,7 +84,7 @@ class Purchasing
             return 'Alınmalıdır: '.qty(BigDecimal::max($toBuy, 0))." {$unit}, siz ".qty($quantity)." {$unit} yazmısınız. Miqdarı azaldın və ya səbəbini yazın.";
         }
 
-        return $twice || $need->requested->isPositive() ? 'Bu material artıq sifarişdə var. Yenə lazımdırsa, səbəbini yazın.' : null;
+        return $twice || $need->asked()->isPositive() ? 'Bu material artıq sifarişdə var. Yenə lazımdırsa, səbəbini yazın.' : null;
     }
 
     public function removeLine(MaterialRequest $request, MaterialRequestLine $line): void

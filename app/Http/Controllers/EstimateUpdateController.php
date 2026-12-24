@@ -21,7 +21,7 @@ class EstimateUpdateController extends Controller
     private function find(Request $request, int $id): Estimate
     {
         $estimate = $this->estimate($request, $id);
-        $this->mustTakeEstimates($estimate->project);
+        $this->mustBeInWork($estimate->project);
 
         return $estimate;
     }

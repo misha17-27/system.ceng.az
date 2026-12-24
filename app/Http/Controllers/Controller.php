@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Drawing;
 use App\Models\Estimate;
 use App\Models\Project;
 use Illuminate\Contracts\Validation\Validator;
@@ -53,12 +54,22 @@ abstract class Controller
         return $project;
     }
 
-    /** A closed project and a tender that has been decided take no more estimates and no new versions of them. */
-    protected function mustTakeEstimates(Project $project): Project
+    /** A closed project and a tender that has been decided take no more estimates and drawings, and no new versions of them. */
+    protected function mustBeInWork(Project $project): Project
     {
         $this->mustBeOpen($project);
 
         return $project->isTender() ? $this->mustBeUndecided($project) : $project;
+    }
+
+    /** What was written down from a former version of a drawing stays as it was. */
+    protected function mustBeLast(Drawing $drawing): Drawing
+    {
+        if (! $drawing->isPresent()) {
+            throw new HttpResponseException(redirect()->route('drawings.show', $drawing->id)->with('warning', 'Bu sənədin daha yeni versiyası var. Dəyişikliyi orada edin.'));
+        }
+
+        return $drawing;
     }
 
     protected function estimate(Request $request, int $id): Estimate

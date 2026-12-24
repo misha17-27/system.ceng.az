@@ -16,6 +16,18 @@ class Text
         return strtr(self::lower($text), ['ə' => 'e', 'ı' => 'i', 'ö' => 'o', 'ü' => 'u', 'ğ' => 'g', 'ş' => 's', 'ç' => 'c']);
     }
 
+    /** People write the same thing differently: "m²" and "m2", "Dam örtüyü" and "DAM ÖRTÜYÜ.". */
+    public static function plain(?string $text): string
+    {
+        return rtrim(strtr(self::fold(self::clean($text)), ['²' => '2', '³' => '3']), ' .');
+    }
+
+    /** One mark out of several texts: the same for whatever people would call the same, however it is written. No text has a line break after clean(). */
+    public static function key(string|int|null ...$texts): string
+    {
+        return implode("\n", array_map(fn (string|int|null $text) => self::plain((string) $text), $texts));
+    }
+
     /** @return list<string> the words to look for, without the marks that people and speech recognition put around them */
     public static function words(string $text): array
     {

@@ -1,0 +1,34 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\EstimateLine;
+use App\Support\DrawingCheck;
+use App\Support\Gap;
+use Illuminate\Http\Request;
+
+/** What the drawings say against what the estimate says. */
+class CheckController extends Controller
+{
+    public function index(Request $request, int $id)
+    {
+        $project = $this->project($request, $id, tenders: true);
+        $check = new DrawingCheck($project);
+        [$sum, $unknown] = $check->risk();
+        $silent = $check->silent();
+        $page = [
+            'project' => $project, 'check' => $check, 'edits' => $project->isInWork(), 'planned' => EstimateLine::whereNull('removed_in')->whereIn('estimate_id', $project->estimates()->reorder()->select('id'))->exists(),
+            'counts' => ['open' => $check->open()->count(), 'decided' => $check->decided()->count(), 'equal' => $check->equal->count(), 'silent' => $silent->count()],
+            'risk' => $sum, 'unknown' => $unknown, 'unread' => $check->unread(),
+        ];
+
+        return match ($this->word($request, 'hal')) {
+            'uygun' => view('check.equal', [...$page, 'gaps' => $this->paged($check->equal->values())]),
+            'qalan' => view('check.silent', [...$page, 'lines' => $silent->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()]),
+            default => view('check.index', [...$page, 'lists' => [
+                'aciq' => $this->paged($check->open(), 'aciq')->fragment('aciq'),
+                'qerar' => $this->paged($check->decided()->sortByDesc(fn (Gap $gap) => $gap->last()?->id)->values(), 'qerar')->fragment('qerar'),
+            ]]),
+        };
+    }
+}

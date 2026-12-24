@@ -33,6 +33,7 @@
 @forelse ($estimates as ['estimate' => $estimate, 'total' => $sum])
 <a class="row" href="{{ route('estimates.show', $estimate->id) }}"><strong>Smeta {{ $estimate->number }}</strong><span class="hint">{{ collect([$estimate->dated_on?->format('d.m.Y'), $sum->count.' mövqe', $estimate->vat])->filter()->implode(', ') }}</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</a>
 @empty<p class="empty">Bu layihədə hələ smeta yoxdur.</p>@endforelse</section>
+@include('check.section')
 <section><div class="head"><h2>Binalar və sahələr</h2>@can('edit-projects')<a class="btn quiet" href="{{ route('sites.create', $project->id) }}">Bina əlavə et</a>@endcan</div>
 @foreach ($sites as ['site' => $site, 'total' => $sum])<div class="row"><strong><span class="code">{{ $site->code }}</span> {{ $site->name }}</strong><span class="hint">{{ $sum->count }} mövqe</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</div>@endforeach</section>
 <section><h2>Komanda</h2>

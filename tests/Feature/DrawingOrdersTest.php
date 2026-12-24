@@ -1,0 +1,377 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\EstimateLine;
+use App\Models\ExtraMaterial;
+use App\Models\MaterialRequest;
+use App\Models\MaterialRequestLine;
+use App\Models\PurchaseOrderLine;
+use App\Support\Gap;
+use Brick\Math\BigDecimal;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Testing\TestResponse;
+use Tests\ChecksDrawings;
+use Tests\TestCase;
+
+/** What the drawings need more than the estimate has can be ordered from the question itself: all of it, and only once. */
+class DrawingOrdersTest extends TestCase
+{
+    use ChecksDrawings, RefreshDatabase;
+
+    /** Where the button on the page of the question leads to, if there is one. */
+    private function button(Gap $gap, string $who = 'manager'): ?string
+    {
+        $page = $this->switchTo($who)->get(route('gaps.show', [$this->project->id, $gap->ref]))->assertOk()->getContent();
+
+        return preg_match('/href="([^"]*ferq=[^"]*)"[^>]*>[^<]*sifariş et</', $page, $found) ? html_entity_decode($found[1]) : null;
+    }
+
+    /** Opens the form from the question and sends it as it stands. */
+    private function orderFrom(Gap $gap, string $who = 'manager', array $more = []): TestResponse
+    {
+        $url = $this->button($gap, $who) ?? route('requests.create', [$this->project->id, 'ferq' => $gap->ref, ...$gap->isOutside() ? ['elave' => 1] : ['movqe' => $gap->line->ref()]]);
+        $page = $this->get($url.(str_contains($url, 'elave=1') ? '&esas=yox' : ''))->assertOk()->getContent();
+        preg_match_all('/<input[^>]*\bname="([a-z_]+)"[^>]*?\bvalue="([^"]*)"/', $page, $boxes);
+        $form = array_map(html_entity_decode(...), array_combine($boxes[1], $boxes[2]));
+
+        return $this->post(route('requests.create', $this->project->id), [...array_diff_key($form, ['q' => 0, '_token' => 0]), 'site_id' => $gap->site()->id, 'needed_on' => '2026-12-30', ...$more]);
+    }
+
+    /** Sends the only draft of this person. */
+    private function send(string $who = 'manager', array $more = []): TestResponse
+    {
+        $draft = MaterialRequest::where('status', 'draft')->where('user_id', $this->people[$who]->id)->sole();
+
+        return $this->switchTo($who)->post(route('requests.send', $draft->id), $more);
+    }
+
+    /** @return list<string> */
+    private function asked(): array
+    {
+        return MaterialRequestLine::orderBy('id')->pluck('quantity')->map(fn (string $quantity) => str_replace("\u{00A0}", ' ', qty($quantity)))->all();
+    }
+
+    /** A confirmed shortage becomes a request, and with it goes where it came from. */
+    public function test_a_shortage_becomes_a_request(): void
+    {
+        $drawing = $this->drawing();
+        $this->volume($drawing, $this->plaster, '520', ['place' => 'vərəq 3']);
+        $film = $this->volume($drawing, 'Hidroizolyasiya', '150,5');
+        // Until it is decided there is nothing to order.
+        $this->assertStringNotContainsString('Material sifariş et', $this->gapPage($film, 'manager'));
+        $this->get(route('requests.create', [$this->project->id, 'ferq' => "c{$film->id}", 'elave' => 1]))->assertRedirect(route('check', $this->project->id))->assertSessionHas('warning');
+        $this->decideGap($this->gap($film), 'customer')->assertSessionHasNoErrors();
+        $this->assertStringNotContainsString('Material sifariş et', $this->gapPage($film, 'manager'));
+        $this->decideGap($this->gap($film), 'extra')->assertSessionHasNoErrors();
+        $this->decideGap($this->gap($this->plaster), 'included')->assertSessionHasNoErrors();
+
+        // The estimator does not order.
+        $this->assertStringNotContainsString('Material sifariş et', $this->gapPage($film));
+        $page = $this->switchTo('manager')->get(route('gaps.show', [$this->project->id, "c{$film->id}"]))->assertOk();
+        $url = route('requests.create', [$this->project->id, 'ferq' => "c{$film->id}", 'elave' => 1]);
+        $page->assertSee($url);
+        // It is asked as always whether this is an extra part of something.
+        $this->get($url)->assertOk()->assertSee('Bu əlavə detaldır?')->assertSee(route('requests.create', [$this->project->id, 'ferq' => "c{$film->id}", 'elave' => 1, 'esas' => 'yox']));
+        $form = $this->get(route('requests.create', [$this->project->id, 'ferq' => "c{$film->id}", 'elave' => 1, 'esas' => 'yox']))->assertOk()->getContent();
+        foreach (['name="ferq" value="c'.$film->id.'"', 'value="Hidroizolyasiya"', 'value="150,5"', 'value="Cizgi ilə yoxlama: Smetada yoxdur, cizgidə 150,5'] as $text) {
+            $this->assertStringContainsString($text, $form);
+        }
+        $data = ['ferq' => "c{$film->id}", 'esas' => 'yox', 'name' => 'Hidroizolyasiya', 'unit' => 'm²', 'site_id' => $film->site_id, 'extra_reason' => 'Cizgidə var', 'quantity' => '150,5', 'needed_on' => '2026-12-30', 'form_key' => $this->key()];
+        $this->post(route('requests.create', $this->project->id), $data)->assertSessionHasNoErrors();
+        $material = ExtraMaterial::sole();
+        $this->assertSame([[$film->id], 'Hidroizolyasiya', '150.5000'], [$material->drawing_lines, $material->name, MaterialRequestLine::sole()->quantity]);
+        // The estimator still has to confirm it, as every material that is not in the estimate.
+        $this->assertFalse($material->isApproved());
+        $this->assertStringContainsString("Bu material artıq sifarişə yazılıb: B01-ƏM{$material->id}", $this->gapPage($film, 'manager'));
+        // A colleague does not see the draft, but cannot order the same thing a second time either.
+        $this->assertStringNotContainsString('artıq sifarişə yazılıb', $this->gapPage($film, 'director'));
+        $this->post(route('requests.create', $this->project->id), [...$data, 'form_key' => $this->key()])->assertSessionHasErrors(['project' => 'Cizgidəki bu materialı Manager artıq sifarişə yazıb. Təkrar sifariş olunmasın deyə, əvvəlcə onunla danışın.']);
+        $this->assertSame(1, ExtraMaterial::count());
+
+        // More of something that the estimate has: where it comes from is written down already.
+        $this->orderFrom($this->gap($this->plaster))->assertSessionHasNoErrors();
+        $line = MaterialRequestLine::latest('id')->first();
+        $this->assertSame(['40.0000', 'Cizgi ilə yoxlama: Smetada 480 m², cizgidə 520 m² (AR-12 Dam planı, vərəq 3)', null], [$line->quantity, str_replace("\u{00A0}", ' ', $line->note), $line->excess_reason]);
+        // Work without material is not ordered.
+        $this->plaster->forceFill(['kind' => 'work'])->save();
+        $this->assertFalse($this->gap($this->plaster)->isShortage());
+        // Those who do not see the drawings do not get anything out of them here.
+        $this->switchTo('foreman')->get($url)->assertNotFound();
+        $this->get(route('requests.create', [$this->project->id, 'ferq' => 'c1 or 1']))->assertNotFound();
+    }
+
+    /** 520 m² in the drawing, 480 m² in the estimate: whatever is bought first, in the end there are 520. */
+    public function test_the_shortage_and_the_estimate_are_bought_together(): void
+    {
+        $this->volume($this->drawing(), $this->plaster, '520');
+        $this->assertNumbers(['480'], [$this->need($this->plaster)->toBuy()]);
+        $this->decideGap($this->gap($this->plaster), 'extra')->assertSessionHasNoErrors();
+        $this->assertNumbers(['480', '40', '520'], [$this->need($this->plaster)->plan, $this->need($this->plaster)->beyond, $this->need($this->plaster)->toBuy()]);
+        $this->assertStringContainsString('Smeta üzrə 480 m² Cizgi üzrə əlavə 40 m²', $this->page('requests.create', [$this->project->id, 'movqe' => $this->plaster->ref()], 'foreman'));
+
+        $this->ordered($this->plaster, '40', '12');
+        $this->assertNumbers(['480'], [$this->need($this->plaster)->toBuy()]);
+        $page = $this->gapPage($this->plaster, 'manager');
+        $this->assertStringContainsString('Cizgiyə görə cəmi 520 m² lazımdır, 40 m² artıq sifariş olunub və ya alınıb.', $page);
+        // The foreman asks for what the estimate has, and nobody asks why.
+        $this->ordered($this->plaster, '480', '12');
+        $this->assertNumbers(['0', '520'], [$this->need($this->plaster)->toBuy(), BigDecimal::of((string) PurchaseOrderLine::sum('quantity'))]);
+        $this->assertStringNotContainsString('Material sifariş et', $this->gapPage($this->plaster, 'manager'));
+        $this->switchTo('foreman')->post(route('requests.create', $this->project->id), $this->requestForm($this->plaster, '1'))->assertSessionHasErrors('excess_reason');
+
+        // The customer provides it after all: then there is too much of it already, and nothing is to be bought.
+        $this->decideGap($this->gap($this->plaster), 'customer')->assertSessionHasNoErrors();
+        $this->assertNull($this->need($this->plaster)->beyond);
+        $this->assertNumbers(['-40'], [$this->need($this->plaster)->toBuy()]);
+    }
+
+    /** The manager and the director order the same 40 m² from the same question. */
+    public function test_the_same_shortage_is_not_ordered_twice_unnoticed(): void
+    {
+        $this->volume($this->drawing(), $this->plaster, '520');
+        $this->decideGap($this->gap($this->plaster), 'extra')->assertSessionHasNoErrors();
+        // Both drafts are written before the first one is sent.
+        $this->orderFrom($this->gap($this->plaster))->assertSessionHasNoErrors();
+        $this->orderFrom($this->gap($this->plaster), 'director')->assertSessionHasNoErrors();
+        $this->send()->assertSessionHasNoErrors();
+        $twice = 'Bu material artıq sifarişdə var. Yenə lazımdırsa, səbəbini yazın.';
+        $second = MaterialRequestLine::latest('id')->first();
+        $this->send('director')->assertSessionHasErrors(["reasons.{$second->id}" => $twice]);
+        $this->assertNumbers(['40'], [$this->need($this->plaster)->requested]);
+        // On the page and in the form it is said as well.
+        $page = $this->gapPage($this->plaster, 'manager');
+        $this->assertStringContainsString('40 m² artıq sifariş olunub və ya alınıb', $page);
+        $this->orderFrom($this->gap($this->plaster))->assertSessionHasErrors(['excess_reason' => $twice]);
+        $this->orderFrom($this->gap($this->plaster), more: ['excess_reason' => 'İkinci mərhələ'])->assertSessionHasNoErrors();
+        $this->assertSame(['40', '40', '40'], $this->asked());
+        // Nothing of the question itself gets into the boxes.
+        $form = $this->get(route('requests.create', [$this->project->id, 'ferq' => "s{$this->plaster->id}", 'movqe' => $this->plaster->ref()]))->assertOk()->getContent();
+        $this->assertSame(1, substr_count($form, "value=\"s{$this->plaster->id}\""));
+    }
+
+    /** What the estimate does not have stands in two documents, and is asked for once, whatever happens to the documents afterwards. */
+    public function test_a_missing_material_is_ordered_once(): void
+    {
+        $plan = $this->drawing('AR-1');
+        $one = $this->volume($plan, 'Hidroizolyasiya', '100');
+        $two = $this->volume($this->drawing('Spesifikasiya'), 'Hidroizolyasiya', '50');
+        $this->decideGap($this->gap($one), 'extra')->assertSessionHasNoErrors();
+        $this->orderFrom($this->gap($one))->assertSessionHasNoErrors();
+        $this->assertSame([['150'], [$one->id, $two->id]], [$this->asked(), ExtraMaterial::sole()->drawing_lines]);
+        $refused = fn () => $this->orderFrom($this->gap($two), 'director')->assertSessionHasErrors(['project' => 'Cizgidəki bu materialı Manager artıq sifarişə yazıb. Təkrar sifariş olunmasın deyə, əvvəlcə onunla danışın.']);
+        $refused();
+        // The first document gets a new version.
+        $second = $this->newVersion($plan);
+        $refused();
+        // The volume that came first is deleted.
+        $this->eraseVolume($second->lines()->sole());
+        $this->decideGap($this->gap($two), 'extra')->assertSessionHasNoErrors();
+        $this->assertSame("c{$two->id}", $this->gap($two)->ref);
+        $refused();
+        $this->assertStringContainsString('Bu material artıq sifarişə yazılıb', $this->gapPage($two, 'manager'));
+        // It is written down anew in another document.
+        $this->eraseVolume($two);
+        $third = $this->volume($this->drawing('AR-3'), 'hidroizolyasiya', '50');
+        $this->assertFalse($this->gap($third)->isOpen());
+        $this->orderFrom($this->gap($third), 'director')->assertSessionHasErrors('project');
+        $this->assertSame(1, ExtraMaterial::count());
+        // The same thing in another building is another one.
+        $this->line('1', '5', 'B02', ['name' => 'Beton']);
+        $there = $this->volume($this->drawing('AR-4'), 'Hidroizolyasiya', '20', ['site_id' => $this->project->sites()->where('code', 'B02')->value('id')]);
+        $this->decideGap($this->gap($there), 'extra')->assertSessionHasNoErrors();
+        $this->orderFrom($this->gap($there), 'director')->assertSessionHasNoErrors();
+        $this->assertSame(['150', '20'], $this->asked());
+    }
+
+    /** The request was a mistake and is cancelled: the material is still missing, and it stays the same material. */
+    public function test_what_was_cancelled_can_be_ordered_again(): void
+    {
+        $film = $this->volume($this->drawing(), 'Hidroizolyasiya', '150');
+        $this->decideGap($this->gap($film), 'extra')->assertSessionHasNoErrors();
+        $this->orderFrom($this->gap($film))->assertSessionHasNoErrors();
+        $request = MaterialRequest::sole();
+        $this->send()->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Cizgiyə görə cəmi 150 m² lazımdır, 150 m² artıq sifariş olunub və ya alınıb.', $page = $this->gapPage($film, 'manager'));
+        $this->assertStringNotContainsString('sifariş et', $page);
+        $this->post(route('requests.cancel', $request->id), ['reason' => 'Səhv yazılıb'])->assertSessionHasNoErrors();
+
+        $material = ExtraMaterial::sole();
+        $page = $this->gapPage($film, 'manager');
+        $this->assertStringNotContainsString('artıq sifarişə yazılıb', $page);
+        $this->assertStringContainsString('çatmayan 150 m² üçün sifariş yaza bilərsiniz', $page);
+        $url = route('requests.create', [$this->project->id, 'ferq' => "c{$film->id}", 'movqe' => $material->ref()]);
+        $form = $this->get(route('gaps.show', [$this->project->id, "c{$film->id}"]))->assertSee($url)->assertOk() ? $this->get($url)->assertOk()->getContent() : '';
+        $this->assertMatchesRegularExpression('/name="quantity"[^>]*value="150"/', $form);
+        $this->post(route('requests.create', $this->project->id), $this->requestForm($material, '150', ['ferq' => "c{$film->id}"]))->assertSessionHasNoErrors();
+        $this->assertSame([1, 2], [ExtraMaterial::count(), MaterialRequestLine::count()]);
+    }
+
+    /** Everything that waits is sent and goes to a supplier. */
+    private function buyAll(): void
+    {
+        $this->send()->assertSessionHasNoErrors();
+        foreach (MaterialRequestLine::whereNull('stock_quantity')->where('status', '!=', 'cancelled')->get() as $line) {
+            $this->decide($line, '0')->assertSessionHasNoErrors();
+            $this->buy([[$line->refresh(), box($line->quantity), '10']]);
+        }
+    }
+
+    /** 150 m² are missing in the estimate and 100 of them are on their way: what goes beyond the rest is asked about, as with every position. */
+    public function test_more_than_is_missing_needs_a_reason(): void
+    {
+        $film = $this->volume($this->drawing(), 'Hidroizolyasiya', '150');
+        $this->decideGap($this->gap($film), 'extra')->assertSessionHasNoErrors();
+        $this->orderFrom($this->gap($film), more: ['quantity' => '100'])->assertSessionHasNoErrors();
+        $this->buyAll();
+        $material = ExtraMaterial::sole();
+        $this->assertNumbers(['150', '50'], [$this->need($material)->total(), $this->need($material)->toBuy()]);
+        $this->orderFrom($this->gap($film), more: ['quantity' => '150'])->assertSessionHasErrors(['excess_reason' => 'Alınmalıdır: 50 m², siz 150 m² yazmısınız. Miqdarı azaldın və ya səbəbini yazın.']);
+        $this->assertSame(['100'], $this->asked());
+        // The box has the rest already.
+        $this->orderFrom($this->gap($film))->assertSessionHasNoErrors();
+        $this->assertSame(['100', '50'], $this->asked());
+        // While this is a draft, the customer takes it over: nothing more is needed.
+        $this->decideGap($this->gap($film), 'customer', who: 'director')->assertSessionHasNoErrors();
+        $line = MaterialRequestLine::latest('id')->first();
+        $this->send()->assertSessionHasErrors(["reasons.{$line->id}" => 'Alınmalıdır: 0 m², siz 50 m² yazmısınız. Miqdarı azaldın və ya səbəbini yazın.']);
+        $this->send(more: ['reasons' => [$line->id => 'Ehtiyat']])->assertSessionHasNoErrors();
+        // A material that has nothing to do with the drawings is ordered as always.
+        $rope = ExtraMaterial::create(['project_id' => $this->project->id, 'site_id' => $film->site_id, 'name' => 'Kəndir', 'unit' => 'm', 'reason' => 'Bağlamaq üçün', 'user_id' => $this->people['foreman']->id]);
+        $this->assertSame([null, null], [$this->need($rope)->total(), $this->need($rope)->toBuy()]);
+        $this->ask($rope, '500');
+    }
+
+    /** The volume turns out to be in rolls: m² that were asked for before cannot be set off against them. */
+    public function test_a_material_in_another_unit_is_another_one(): void
+    {
+        $film = $this->volume($this->drawing(), 'Hidroizolyasiya', '150');
+        $this->decideGap($this->gap($film), 'extra')->assertSessionHasNoErrors();
+        $this->orderFrom($this->gap($film))->assertSessionHasNoErrors();
+        $this->send()->assertSessionHasNoErrors();
+        $this->correctVolume($film, ['quantity' => '15', 'unit' => 'rulon'])->assertSessionHasNoErrors();
+        $this->decideGap($this->gap($film), 'extra')->assertSessionHasNoErrors();
+        $page = $this->gapPage($film, 'manager');
+        $this->assertStringContainsString('Bu material artıq sifarişə yazılıb: B01-ƏM'.ExtraMaterial::sole()->id.' Hidroizolyasiya, m². Orada ölçü vahidi başqadır', $page);
+        $this->assertNull($this->button($this->gap($film)));
+        $this->orderFrom($this->gap($film))->assertSessionHasErrors('project');
+        $this->get(route('requests.create', [$this->project->id, 'ferq' => $this->gap($film)->ref, 'movqe' => ExtraMaterial::sole()->ref()]))->assertRedirect(route('check', $this->project->id))->assertSessionHas('warning');
+
+        // The first request is taken back, and rolls are asked for: they are another material.
+        $this->switchTo('manager')->post(route('requests.cancel', MaterialRequest::sole()->id), ['reason' => 'Səhv vahid'])->assertSessionHasNoErrors();
+        $this->orderFrom($this->gap($film))->assertSessionHasNoErrors();
+        $line = MaterialRequestLine::latest('id')->first();
+        $this->assertSame(['15.0000', 'rulon', 2], [$line->quantity, $line->item()->unit, ExtraMaterial::count()]);
+        $this->assertStringContainsString('Bu material artıq sifarişə yazılıb: B01-ƏM'.$line->extra_material_id.' Hidroizolyasiya, rulon.', $this->gapPage($film, 'manager'));
+    }
+
+    /** Two volumes were ordered as one material, and one of them turns out to be something else: that has not been ordered yet. */
+    public function test_an_order_belongs_to_the_material_that_it_names(): void
+    {
+        $drawing = $this->drawing();
+        $one = $this->volume($drawing, 'Hidroizolyasiya', '100', ['place' => '1']);
+        $two = $this->volume($drawing, 'Hidroizolyasiya', '50', ['place' => '2']);
+        $this->decideGap($this->gap($one), 'extra')->assertSessionHasNoErrors();
+        $this->orderFrom($this->gap($one))->assertSessionHasNoErrors();
+        $this->buyAll();
+        $this->correctVolume($two, ['name' => 'Buxar izolyasiyası'])->assertSessionHasNoErrors();
+        foreach ([$one, $two] as $line) {
+            $this->decideGap($this->gap($line), 'extra')->assertSessionHasNoErrors();
+        }
+        $this->assertStringNotContainsString('artıq sifariş', $this->gapPage($two, 'manager'));
+        $this->assertStringContainsString('Cizgiyə görə cəmi 100 m² lazımdır, 150 m² artıq sifariş olunub və ya alınıb.', $this->gapPage($one, 'manager'));
+        $this->assertNull($this->button($this->gap($one)));
+        $this->orderFrom($this->gap($two))->assertSessionHasNoErrors();
+        $this->assertSame([['150', '50'], 'Buxar izolyasiyası'], [$this->asked(), ExtraMaterial::latest('id')->first()->name]);
+        // Its name was only a typing error for the whole question: then the order goes along.
+        $this->correctVolume($one, ['name' => 'Hidro-izolyasiya'])->assertSessionHasNoErrors();
+        $this->decideGap($this->gap($one), 'extra')->assertSessionHasNoErrors();
+        $this->assertNull($this->button($this->gap($one)));
+    }
+
+    /** 100 and 50 m² under two names, both on their way. Then it is one material, and nothing of it is missing. */
+    public function test_two_questions_that_become_one_are_counted_together(): void
+    {
+        $drawing = $this->drawing();
+        $lines = [$this->volume($drawing, 'Hidroizolyasiya', '100', ['place' => '1']), $this->volume($drawing, 'Hidroizalyasiya', '50', ['place' => '2'])];
+        foreach ($lines as $line) {
+            $this->decideGap($this->gap($line), 'extra')->assertSessionHasNoErrors();
+            $this->orderFrom($this->gap($line))->assertSessionHasNoErrors();
+            $this->buyAll();
+        }
+        $this->correctVolume($lines[1], ['name' => 'Hidroizolyasiya'])->assertSessionHasNoErrors();
+        $this->decideGap($this->gap($lines[0]), 'extra')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Cizgiyə görə cəmi 150 m² lazımdır, 150 m² artıq sifariş olunub və ya alınıb.', $this->gapPage($lines[0], 'manager'));
+        $this->assertNull($this->button($this->gap($lines[0])));
+        foreach (ExtraMaterial::all() as $material) {
+            $this->assertNumbers(['0'], [$this->need($material)->toBuy()]);
+            $this->switchTo('foreman')->post(route('requests.create', $this->project->id), $this->requestForm($material, '1'))->assertSessionHasErrors('excess_reason');
+        }
+        // 30 more: that much is missing now.
+        $this->volume($drawing, 'Hidroizolyasiya', '30', ['place' => '3']);
+        $this->decideGap($this->gap($lines[0]), 'extra')->assertSessionHasNoErrors();
+        $this->orderFrom($this->gap($lines[0]))->assertSessionHasNoErrors();
+        $this->assertSame(['100', '50', '30'], $this->asked());
+    }
+
+    /** Extra work: the material is ordered at once, and then the estimate gets it. It is not bought a second time under the code of the estimate. */
+    public function test_what_was_ordered_before_the_estimate_got_it_counts(): void
+    {
+        $film = $this->volume($this->drawing(), 'Hidroizolyasiya', '150');
+        $this->decideGap($this->gap($film), 'extra')->assertSessionHasNoErrors();
+        $this->orderFrom($this->gap($film))->assertSessionHasNoErrors();
+        $this->buyAll();
+        $this->renewEstimate([$this->row('1', 'Fasad suvağı', '480'), $this->row('2', 'Hidroizolyasiya', '170')]);
+        $line = EstimateLine::where('name', 'Hidroizolyasiya')->sole();
+        $this->assertNumbers(['170', '20', '150'], [$this->need($line)->total(), $this->need($line)->toBuy(), $this->need($line)->elsewhere()]);
+        $page = $this->page('requests.create', [$this->project->id, 'movqe' => $line->ref()], 'foreman');
+        $this->assertStringContainsString('Başqa kodla sifariş olunub və ya alınıb 150 m² Alınmalıdır 20 m²', $page);
+        $this->post(route('requests.create', $this->project->id), $this->requestForm($line, '170'))->assertSessionHasErrors('excess_reason');
+        // The other way round it is the same.
+        $material = ExtraMaterial::sole();
+        $this->assertNumbers(['20'], [$this->need($material)->toBuy()]);
+        // The rest is asked for under one of the two codes, and not under both in one request.
+        $this->post(route('requests.create', $this->project->id), $this->requestForm($line, '20'))->assertSessionHasNoErrors();
+        $draft = MaterialRequest::where('status', 'draft')->sole();
+        $this->post(route('requests.line', $draft->id), $this->requestForm($material, '20'))->assertSessionHasErrors(['excess_reason' => 'Bu material artıq sifarişdə var. Yenə lazımdırsa, səbəbini yazın.']);
+        $this->post(route('requests.send', $draft->id))->assertSessionHasNoErrors();
+        $this->post(route('requests.create', $this->project->id), $this->requestForm($material, '20'))->assertSessionHasErrors(['excess_reason' => 'Bu material artıq sifarişdə var. Yenə lazımdırsa, səbəbini yazın.']);
+        // A material that somebody has added by hand under the same name is one of its own.
+        $this->assertSame(['150', '20'], $this->asked());
+    }
+
+    /** Glue is a part of the tiling and its price is there, but somebody still has to buy it. */
+    public function test_a_part_of_a_work_can_be_ordered(): void
+    {
+        $tiles = $this->line('2', '60', more: ['name' => 'Kafel döşənməsi']);
+        $glue = $this->volume($this->drawing(), 'Kafel yapışqanı', '300', ['unit' => 'kq']);
+        $this->linkGap($this->gap($glue), $tiles, 'part')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('çatmayan 300 kq üçün sifariş yaza bilərsiniz', $this->gapPage($glue, 'manager'));
+        $this->orderFrom($this->gap($glue))->assertSessionHasNoErrors();
+        $this->assertSame([['300'], 'Kafel yapışqanı', 'kq'], [$this->asked(), ExtraMaterial::sole()->name, ExtraMaterial::sole()->unit]);
+        // The tiles need no more than before.
+        $this->assertNull($this->need($tiles)->beyond);
+    }
+
+    /** The form is open while the decision becomes another one, or the estimate gets the material. */
+    public function test_an_old_form_orders_nothing_that_is_not_needed(): void
+    {
+        $drawing = $this->drawing();
+        $this->volume($drawing, $this->plaster, '520');
+        $film = $this->volume($drawing, 'Hidroizolyasiya', '150');
+        $this->decideGap($this->gap($this->plaster), 'extra')->assertSessionHasNoErrors();
+        $this->decideGap($this->gap($film), 'extra')->assertSessionHasNoErrors();
+        $more = ['ferq' => "s{$this->plaster->id}", ...$this->requestForm($this->plaster, '40')];
+        $new = ['ferq' => "c{$film->id}", 'esas' => 'yox', 'name' => 'Hidroizolyasiya', 'unit' => 'm²', 'site_id' => $film->site_id, 'extra_reason' => 'Cizgidə var', 'quantity' => '150', 'needed_on' => '2026-12-30', 'form_key' => $this->key()];
+        $this->decideGap($this->gap($this->plaster), 'customer', who: 'director')->assertSessionHasNoErrors();
+        $this->renewEstimate([$this->row('1', 'Fasad suvağı', '480'), $this->row('2', 'Hidroizolyasiya', '150')]);
+        foreach ([$more, $new] as $form) {
+            $this->switchTo('manager')->post(route('requests.create', $this->project->id), $form)->assertRedirect(route('check', $this->project->id))->assertSessionHas('warning');
+        }
+        $this->assertSame([0, 0], [MaterialRequestLine::count(), ExtraMaterial::count()]);
+        // From the estimate it is ordered as always.
+        $line = EstimateLine::where('name', 'Hidroizolyasiya')->sole();
+        $this->post(route('requests.create', $this->project->id), $this->requestForm($line, '150'))->assertSessionHasNoErrors();
+        $this->assertSame(['150'], $this->asked());
+    }
+}

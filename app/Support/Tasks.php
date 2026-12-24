@@ -15,13 +15,14 @@ class Tasks
     /**
      * Who can be given a task in this project: its team and the directors, who see every project.
      *
+     * @param  string  $right  what the person must be allowed to do, see User
      * @return Collection<int, User>
      */
-    public static function people(Project $project): Collection
+    public static function people(Project $project, string $right = 'seesTasks'): Collection
     {
         return User::with('roles')->where('is_active', true)->orderBy('full_name')
             ->where(fn (Builder $query) => $query->whereHas('memberProjects', fn (Builder $query) => $query->whereKey($project->id))->orWhereHas('roles', fn (Builder $query) => $query->where('role', Role::Director->value)))
-            ->get()->filter(fn (User $user) => $user->seesTasks())->values();
+            ->get()->filter(fn (User $user) => $user->$right())->values();
     }
 
     /** @param array{site_id: int, title: string, comment: ?string, assignee_id: int, due_on: string, form_key: string} $data */

@@ -47,5 +47,5 @@ echo To stop the system, close this window.
 echo.
 start "" http://127.0.0.1:8000
 cd public
-call "%PHP%" %OPTIONS% -d upload_max_filesize=10M -d post_max_size=64M -d max_input_vars=20000 -d memory_limit=512M -S 127.0.0.1:8000 ..\vendor\laravel\framework\src\Illuminate\Foundation\resources\server.php
+call "%PHP%" %OPTIONS% -d upload_max_filesize=50M -d post_max_size=128M -d max_input_vars=20000 -d memory_limit=512M -S 127.0.0.1:8000 ..\vendor\laravel\framework\src\Illuminate\Foundation\resources\server.php
 pause

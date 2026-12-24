@@ -7,6 +7,7 @@ use App\Models\DailyReport;
 use App\Models\LogEntry;
 use App\Models\Project;
 use App\Models\Task;
+use App\Support\DrawingCheck;
 use App\Support\Duties;
 use App\Support\Progress;
 use App\Support\ProjectMoney;
@@ -46,6 +47,7 @@ class ProjectController extends Controller
             'progress' => new Progress($project, $total),
             'money' => $request->user()->seesCash() ? new ProjectMoney($project) : null,
             'late' => $request->user()->seesTasks() ? Task::where('project_id', $id)->late()->count() : 0,
+            'check' => $request->user()->checksDrawings() ? DrawingCheck::of($project) : null,
             'waiting' => $request->user()->approvesReports() ? DailyReport::where('project_id', $id)->where('status', 'sent')->count() : 0,
             'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => Totals::sum($parts->where('estimate_id', $estimate->id))]),
             'sites' => $project->sites->map(fn ($site) => ['site' => $site, 'total' => Totals::sum($parts->where('site_id', $site->id))]),

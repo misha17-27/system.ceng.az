@@ -1,0 +1,3 @@
+@foreach ($list as $gap)@php($last = $gap->isChanged() ? null : $gap->last())<a class="row" href="{{ route('gaps.show', [$project->id, $gap->ref]) }}"><strong><span class="code">{{ $gap->code() }}</span> {{ $gap->name() }}</strong><span class="hint">{{ $gap->summary() }}<br>{{ $gap->source() }}@if ($last && $gap->isOpen())<br>{{ $last->responsible->full_name }}, son tarix {{ $last->due_on->format('d.m.Y') }}@endif</span>@include('partials.status', ['status' => $gap->state(), 'names' => $gap::STATES])</a>
+@endforeach
+@include('partials.pages', ['list' => $list, 'back' => 'Əvvəlki səhifə', 'next' => 'Növbəti səhifə'])

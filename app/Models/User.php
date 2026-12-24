@@ -109,6 +109,12 @@ class User extends Authenticatable
         return $this->hasRole(Role::Director, Role::Manager, Role::Estimator);
     }
 
+    /** Drawings, what was written down from them, and the differences with the estimate. The cost in them only with seesCosts(). */
+    public function checksDrawings(): bool
+    {
+        return $this->seesTenders();
+    }
+
     /** Prices are prepared by those who load estimates: they work with the cost. */
     public function editsOffers(): bool
     {

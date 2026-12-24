@@ -4,6 +4,7 @@ namespace App\Providers;
 
 use App\Models\Contract;
 use App\Models\DailyReport;
+use App\Models\Drawing;
 use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\MaterialRequestLine;
@@ -30,6 +31,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('see-costs', fn (User $user) => $user->seesCosts());
         Gate::define('import-estimates', fn (User $user) => $user->importsEstimates());
         Gate::define('see-tenders', fn (User $user) => $user->seesTenders());
+        Gate::define('check-drawings', fn (User $user) => $user->checksDrawings());
         Gate::define('edit-offers', fn (User $user) => $user->editsOffers());
         Gate::define('see-contracts', fn (User $user) => $user->seesContracts());
         Gate::define('see-requests', fn (User $user) => $user->seesRequests());
@@ -54,7 +56,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('edit-cabinet', fn (User $user) => $user->editsCabinet());
         Gate::define('direct', fn (User $user) => $user->isDirector());
 
-        Relation::morphMap(['receipt' => Receipt::class, 'request_line' => MaterialRequestLine::class, 'report' => DailyReport::class, 'invoice' => Invoice::class, 'expense' => Expense::class, 'project' => Project::class, 'tender' => Tender::class, 'contract' => Contract::class, 'user' => User::class]);
+        Relation::morphMap(['receipt' => Receipt::class, 'request_line' => MaterialRequestLine::class, 'report' => DailyReport::class, 'invoice' => Invoice::class, 'expense' => Expense::class, 'project' => Project::class, 'tender' => Tender::class, 'contract' => Contract::class, 'drawing' => Drawing::class, 'user' => User::class]);
         // With a page number out of all bounds the query itself fails.
         Paginator::currentPageResolver(fn (string $name = 'page') => min(max((int) $this->app['request']->query($name), 1), 100000));
         Password::defaults(fn () => Password::min(8)->letters()->numbers());

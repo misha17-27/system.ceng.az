@@ -1,0 +1,70 @@
+<?php
+
+namespace App\Models;
+
+use App\Support\Text;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/** What was decided about a difference between the drawings and the estimate, and what it looked like then. A new decision is a new record. Which difference it belongs to now, see App\Support\DrawingCheck. */
+class Difference extends Model
+{
+    public const DECISIONS = ['extra' => 'Əlavə iş', 'included' => 'Mövcud qiymətə daxildir', 'customer' => 'Sifarişçi təmin edir', 'clarify' => 'Dəqiqləşmə gözlənilir'];
+
+    /** The question stays open: somebody has to find something out. */
+    public const OPEN = 'clarify';
+
+    /** The company provides what the estimate does not have. */
+    public const PROVIDED = ['extra', 'included'];
+
+    public $timestamps = false;
+
+    protected $fillable = ['project_id', 'estimate_line_id', 'lines', 'kind', 'site_id', 'name', 'drawn', 'planned', 'unit', 'source', 'decision', 'comment', 'cost', 'responsible_id', 'due_on', 'decided_by', 'decided_at'];
+
+    protected function casts(): array
+    {
+        return ['cost' => 'decimal:2', 'due_on' => 'date', 'decided_at' => 'datetime', 'lines' => 'array', 'responsible_id' => 'integer', 'estimate_line_id' => 'integer', 'site_id' => 'integer'];
+    }
+
+    public function responsible(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'responsible_id');
+    }
+
+    public function decider(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'decided_by');
+    }
+
+    /** @return BelongsTo<EstimateLine, $this> none if it was about something that the estimate does not have, or if the line has been deleted */
+    public function estimateLine(): BelongsTo
+    {
+        return $this->belongsTo(EstimateLine::class);
+    }
+
+    /** It was about something that is no line of the estimate, see App\Support\Gap. */
+    public function isOutside(): bool
+    {
+        return in_array($this->kind, ['missing', 'part'], true);
+    }
+
+    /** What it was about, as DrawingLine::material(). */
+    public function material(): string
+    {
+        return Text::key($this->site_id, $this->name, $this->unit);
+    }
+
+    /** A volume that it was about is still what it was then. When the estimate loses its line, the volume takes the mark of that line along in its name, see App\Support\Drawings. */
+    public function isStill(DrawingLine $line): bool
+    {
+        [$now, $then] = [Text::plain($line->name), Text::plain($this->name)];
+
+        return in_array($line->root(), $this->lines, true) && $line->site_id === $this->site_id && $line->isIn($this->unit) && ($now === $then || ! $this->isOutside() && str_starts_with($now, "{$then} "));
+    }
+
+    /** What a notification about it is called, see App\Support\Notices. */
+    public function subject(): string
+    {
+        return "difference:{$this->project_id}/d{$this->id}";
+    }
+}

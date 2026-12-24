@@ -2,22 +2,22 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Attachment;
+use App\Http\Controllers\Concerns\TakesFiles;
 use App\Models\Customer;
 use App\Models\Project;
 use App\Models\Tender;
+use App\Support\DrawingCheck;
 use App\Support\Notices;
 use App\Support\Tenders;
 use App\Support\Totals;
-use Closure;
 use Illuminate\Http\Request;
-use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class TenderController extends Controller
 {
+    use TakesFiles;
+
     /** Files that can be added at once. */
     private const FILES = 10;
 
@@ -51,7 +51,7 @@ class TenderController extends Controller
         $open = $tender->outcome === null;
 
         return view('tenders.show', [
-            'project' => $project, 'tender' => $tender, 'open' => $open, 'files' => self::FILES,
+            'project' => $project, 'tender' => $tender, 'open' => $open, 'files' => self::FILES, 'check' => DrawingCheck::of($project),
             'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => Totals::sum($parts->where('estimate_id', $estimate->id))]),
             // One thing to do next, and everybody reads whose turn it is. The button for it is the only orange one on the page.
             'next' => match (true) {
@@ -165,18 +165,7 @@ class TenderController extends Controller
     public function attach(Request $request, int $id)
     {
         $project = $this->find($request, $id);
-        $known = function (string $field, UploadedFile $file, Closure $fail): void {
-            if (Attachment::kind($file->getRealPath()) === null) {
-                $fail("{$file->getClientOriginalName()}: yalnız PDF, DOCX, XLSX, DWG, JPG və PNG qəbul edilir. Köhnə .doc və .xls faylını Word və ya Excel-də açıb yeni formatda saxlayın.");
-            }
-        };
-        // Among several files the wrong one is called by its name.
-        $named = collect(Arr::wrap($request->file('files')))->whereInstanceOf(UploadedFile::class)->flatMap(fn (UploadedFile $file, int|string $at) => [
-            "files.{$at}.max" => "{$file->getClientOriginalName()}: 10 MB-dan böyükdür.", "files.{$at}.uploaded" => "{$file->getClientOriginalName()}: yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.",
-        ]);
-        $files = $this->inBag('fayllar', fn () => $request->validate(['files' => 'required|array|max:'.self::FILES, 'files.*' => ['bail', 'required', 'file', 'max:10240', $known]], [
-            'files.required' => 'Fayl seçin.', 'files.array' => 'Fayl seçin.', 'files.max' => 'Bir dəfəyə ən çox '.self::FILES.' fayl əlavə etmək olar.', ...$named,
-        ]))['files'];
+        $files = $this->inBag('fayllar', fn () => $request->validate(...$this->fileRules($request, self::FILES, 10)))['files'];
         $added = $this->tenders->attach($project, $files, $request->user());
 
         return $this->toPart(route('tenders.show', $id), 'fayllar')->with(...$added ? ['success', $added === 1 ? 'Fayl əlavə edildi.' : "{$added} fayl əlavə edildi."] : ['warning', 'Bu fayl artıq əlavə edilib.']);

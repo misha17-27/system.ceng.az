@@ -31,7 +31,7 @@ class EstimateController extends Controller
 
     private function taking(Request $request, int $id): Project
     {
-        return $this->mustTakeEstimates($this->project($request, $id, tenders: true));
+        return $this->mustBeInWork($this->project($request, $id, tenders: true));
     }
 
     /** Lines are typed in by hand only in a tender. */
@@ -144,8 +144,8 @@ class EstimateController extends Controller
         $changes = $loads && $project->isUndecided();
 
         return $this->page($request, $estimate, $estimate->lines, [
-            'types' => $changes && $estimate->isHandmade(), 'drops' => $changes, 'offered' => $changes && DB::table('offer_lines')->where('estimate_id', $id)->exists(),
-            'renews' => $loads && $estimate->lines->isNotEmpty() && ($project->isTender() ? $changes : ! $project->isClosed()),
+            'types' => $changes && $estimate->isHandmade(), 'drops' => $changes, 'offered' => $changes && DB::table('offer_lines')->where('estimate_id', $id)->exists(), 'drawn' => $changes && $project->drawings()->exists(),
+            'renews' => $loads && $estimate->lines->isNotEmpty() && $project->isInWork(),
             'removed' => $estimate->removedLines()->with('site')->simplePaginate(self::PAGE, pageName: 'cixan')->withQueryString()->fragment('cixan'),
         ]);
     }

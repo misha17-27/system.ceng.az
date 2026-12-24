@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Text;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Model;
@@ -67,6 +68,25 @@ class EstimateLine extends Model
         return $site.'-'.(ctype_digit($seq) ? str_pad($seq, 3, '0', STR_PAD_LEFT) : $seq);
     }
 
+    /** Two pipes can have one name, and then it is the mark that tells them apart: "PVC boru Ø20". */
+    public static function marked(string $name, ?string $spec): string
+    {
+        $mark = Text::plain($spec);
+
+        return $mark === '' || str_ends_with(' '.Text::plain($name), " {$mark}") ? $name : mb_substr($name.' '.Text::clean($spec), 0, 300);
+    }
+
+    /**
+     * What a line is called by in its building: its name, and its name with its mark.
+     *
+     * @param  self|object{site_id: int, name: string, spec: ?string}  $line
+     * @return list<string>
+     */
+    public static function calls(object $line): array
+    {
+        return array_values(array_unique([Text::key($line->site_id, $line->name), Text::key($line->site_id, self::marked($line->name, $line->spec))]));
+    }
+
     /** As it is in the database. A cast makes a text for the page, and on thousands of lines that takes longer than the sums. */
     private function number(string $name): ?BigDecimal
     {
@@ -98,9 +118,14 @@ class EstimateLine extends Model
 
     public function costTotal(): ?BigDecimal
     {
+        return $this->costOf($this->number('quantity'));
+    }
+
+    public function costOf(BigDecimal $quantity): ?BigDecimal
+    {
         $cost = $this->unitCost();
 
-        return $cost === null ? null : self::rounded($cost->multipliedBy($this->number('quantity')));
+        return $cost === null ? null : self::rounded($cost->multipliedBy($quantity));
     }
 
     public function profit(): ?BigDecimal

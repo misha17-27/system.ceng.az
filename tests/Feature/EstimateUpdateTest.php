@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\Contract;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\ImportDraft;
@@ -11,7 +10,6 @@ use App\Models\MaterialRequestLine;
 use App\Models\PriceChange;
 use App\Models\Project;
 use App\Support\Estimates;
-use App\Support\EstimateSheet;
 use App\Support\Totals;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -66,13 +64,6 @@ class EstimateUpdateTest extends TestCase
         $this->load($file, $estimate)->assertSessionHasNoErrors()->assertRedirect($this->url($estimate));
 
         return $this->said($this->get($this->url($estimate))->assertOk());
-    }
-
-    private function said(TestResponse|string $page): string
-    {
-        $page = is_string($page) ? $page : $page->getContent();
-
-        return str_replace("\u{00A0}", ' ', html_entity_decode(trim(preg_replace('/\s+/', ' ', preg_replace('/<(\/?(td|tr|p|h1|h2|li|dt|dd|div|section|span|option|table|a|label|select|strong))\b[^>]*>/', ' ', preg_replace('/<script.*?<\/script>/s', '', $page)))), ENT_QUOTES));
     }
 
     /** One list of the comparison: deyisen, nomre, yeni or cixan. */

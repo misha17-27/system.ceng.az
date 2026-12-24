@@ -93,7 +93,7 @@ class Notices
     }
 
     /** What it is about has changed. For whoever knows of that already it is nothing new, but the old words must not stay. */
-    private static function reword(string $type, string $subject, string $text): void
+    public static function reword(string $type, string $subject, string $text): void
     {
         Notice::where('type', $type)->where('subject', $subject)->update(['data' => self::data($text)]);
     }

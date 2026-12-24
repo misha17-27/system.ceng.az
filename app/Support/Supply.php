@@ -141,20 +141,25 @@ class Supply
 
     /**
      * @param  iterable<EstimateLine|ExtraMaterial>  $items
+     * @param  ?DrawingCheck  $check  if the drawings have been compared with the estimate already
      * @return array<string, Need>
      */
-    public static function needs(Project $project, iterable $items): array
+    public static function needs(Project $project, iterable $items, ?DrawingCheck $check = null): array
     {
-        $refs = collect($items)->map->ref()->all();
+        $items = collect($items);
+        $drawn = $check ? $check->needs($items) : DrawingCheck::needed($project, $items);
+        $refs = $items->concat(array_merge(...array_column($drawn, 'others')))->map(fn (EstimateLine|ExtraMaterial $item) => $item->ref())->unique()->values()->all();
         [$stock, $onWay, $requested] = [self::stock($project->id, $refs), self::onWay($project->id, $refs), self::requested($project->id, $refs)];
+        $need = function (EstimateLine|ExtraMaterial $item, ?BigDecimal $plan = null, ?BigDecimal $beyond = null, array $others = []) use ($stock, $onWay, $requested): Need {
+            $here = $stock[$ref = $item->ref()] ?? new ItemStock;
+
+            return new Need($plan, $here->used(), $here->onHand(), $onWay[$ref] ?? BigDecimal::zero(), $requested[$ref] ?? BigDecimal::zero(), $beyond, $others);
+        };
         $needs = [];
         foreach ($items as $item) {
-            $ref = $item->ref();
-            $here = $stock[$ref] ?? new ItemStock;
-            $needs[$ref] = new Need(
-                $item instanceof EstimateLine ? $item->plan() : null,
-                $here->used(), $here->onHand(), $onWay[$ref] ?? BigDecimal::zero(), $requested[$ref] ?? BigDecimal::zero(),
-            );
+            $said = $drawn[$item->ref()] ?? ['plan' => $item instanceof EstimateLine ? $item->plan() : null, 'beyond' => null, 'others' => []];
+            $others = collect($said['others'])->mapWithKeys(fn (EstimateLine|ExtraMaterial $other) => [$other->ref() => $need($other)])->all();
+            $needs[$item->ref()] = $need($item, $said['plan'], $said['beyond'], $others);
         }
 
         return $needs;

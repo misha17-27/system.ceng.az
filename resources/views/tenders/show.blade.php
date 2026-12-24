@@ -43,12 +43,13 @@
 <section><div class="head"><h2>Smetalar</h2>@if ($open && $next !== 'estimate' && $prices)<div class="actions"><a class="btn quiet" href="{{ route('estimates.create', $project->id) }}">Smeta yüklə</a><a class="btn quiet" href="{{ route('estimates.blank', $project->id) }}">Əl ilə yaz</a></div>@endif</div>
 @forelse ($estimates as ['estimate' => $estimate, 'total' => $sum])<a class="row" href="{{ route('estimates.show', $estimate->id) }}"><strong>Smeta {{ $estimate->number }}</strong><span class="hint">{{ collect([$estimate->dated_on?->format('d.m.Y'), "{$sum->count} mövqe", $estimate->vat])->filter()->implode(', ') }}@if ($sum->unpriced)<br>{{ $sum->unpriced }} mövqenin satış qiyməti yoxdur @endif</span><b>{{ azn($sum->sale) }} AZN</b></a>
 @empty<p class="empty">Hələ smeta yoxdur.</p>@endforelse</section>
+@include('check.section')
 
 <section id="fayllar"><h2>Fayllar</h2>
 @include('partials.said', ['at' => 'fayllar'])
 @forelse ($tender->attachments as $file)<div class="row"><strong><a href="{{ route('files.show', $file->id) }}" target="_blank" rel="noopener">{{ $file->original_name }}</a></strong><span class="hint">{{ $file->user->full_name }}, {{ $file->created_at->format('d.m.Y') }}</span>
 @if ($open)<div class="actions">@include('partials.danger', ['bag' => "sil{$file->id}", 'action' => route('tenders.detach', [$project->id, $file->id]), 'text' => 'Sil', 'question' => 'Fayl sistemdən silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])</div>@endif</div>
-@empty<p class="empty">Sifarişçinin göndərdiyi faylları burada saxlayın: tender sənədləri, smeta, cizgilər.</p>@endforelse
+@empty<p class="empty">Sifarişçinin göndərdiyi faylları burada saxlayın: tender sənədləri, smeta, yazışma. Cizgilərin yeri “Cizgi ilə yoxlama” bölməsidir.</p>@endforelse
 @if (! $project->isClosed())@php($wrong = collect($errors->getBag('fayllar')->all())->unique())
 <form class="narrow left" style="margin-top:20px" method="post" action="{{ route('tenders.attach', $project->id) }}" enctype="multipart/form-data">@csrf
 <div class="field @if ($wrong->isNotEmpty()) bad @endif"><label for="files">Fayl seçin</label><input id="files" type="file" name="files[]" multiple required accept=".pdf,.docx,.xlsx,.dwg,.jpg,.jpeg,.png"><div class="hint">PDF, DOCX, XLSX, DWG, JPG və ya PNG. Hər biri ən çox 10 MB, bir dəfəyə {{ $files }} fayla qədər.</div>

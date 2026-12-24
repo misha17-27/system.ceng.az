@@ -94,6 +94,7 @@ class Estimates
                 'seq' => $this->nextNumber($estimate, (int) $data['site_id']),
             ])->save();
             journal("Smeta {$estimate->number}: {$line->code()} əlavə edildi", $estimate->project);
+            Drawings::follow($estimate->project);
 
             return $line;
         });
@@ -126,6 +127,7 @@ class Estimates
                 $line->save();
                 $this->remember([[$line->id, $before, $line]], $user);
                 journal("Smeta {$estimate->number}: {$line->refresh()->code()} dəyişdirildi", $estimate->project);
+                Drawings::follow($estimate->project);
             }
         });
     }
@@ -136,10 +138,12 @@ class Estimates
         Tenders::change($estimate->project, function () use ($estimate) {
             // A colleague may be comparing a new file with it at this moment.
             $files = $estimate->versions()->pluck('file')->push($estimate->file)->merge(ImportDraft::where('estimate_id', $estimate->id)->pluck('file'))->filter()->unique()->values()->all();
+            Drawings::release($estimate->project, EstimateLine::where('estimate_id', $estimate->id)->pluck('id')->all());
             // The former versions hold on to the lines, so they go first.
             $estimate->versions()->reorder()->delete();
             EstimateLine::where('estimate_id', $estimate->id)->delete();
             $estimate->delete();
+            Drawings::follow($estimate->project);
             DB::afterCommit(fn () => Storage::delete($files));
             journal("Smeta silindi: {$estimate->number}", $estimate->project);
         });
@@ -149,7 +153,9 @@ class Estimates
     {
         self::byHand($line->estimate, function () use ($line) {
             journal("Smeta {$line->estimate->number}: {$line->code()} silindi", $line->estimate->project);
+            Drawings::release($line->estimate->project, [$line->id]);
             $line->delete();
+            Drawings::follow($line->estimate->project);
         });
     }
 
@@ -230,13 +236,14 @@ class Estimates
             ImportDraft::whereKey($draft->id)->delete();
             DB::afterCommit(fn () => Storage::delete($draft->file));
             journal("Smeta {$estimate->number}: versiya {$estimate->version} saxlanıldı. {$changes->summary()}".($about['note'] ? ". {$about['note']}" : ''), $estimate->project);
+            Drawings::follow($estimate->project);
 
             return $changes;
         });
     }
 
     /** What belongs to an estimate changes while the project is open, and in a tender until the customer has answered. */
-    private static function open(Project $project, callable $work): mixed
+    public static function open(Project $project, callable $work): mixed
     {
         return $project->isTender() ? Tenders::change($project, $work) : $project->exclusively($work);
     }

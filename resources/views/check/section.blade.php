@@ -1,0 +1,2 @@
+@can('check-drawings')<section><h2>Cizgi ilə yoxlama</h2>
+<a class="row" href="{{ route('check', $project->id) }}"><strong>Smeta və cizgilər</strong><span class="hint">{{ $check ? 'Cizgidəki həcmlərin smeta ilə müqayisəsi' : 'Cizgiləri yükləyin və smeta ilə müqayisə edin' }}</span>@if ($check)@php($questions = $check->open()->count())<span class="tag {{ $questions ? 'preparing' : 'active' }}">{{ $questions ? "{$questions} açıq sual" : 'açıq sual yoxdur' }}</span>@endif</a></section>@endcan

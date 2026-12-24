@@ -103,7 +103,7 @@ class Attachment extends Model
     }
 
     /** @return bool false if there is nothing to keep, or the same file is here already: the button was pressed twice */
-    public static function keep(?UploadedFile $file, Receipt|MaterialRequestLine|Invoice|Expense|Project|Tender|Contract $owner, User $user): bool
+    public static function keep(?UploadedFile $file, Receipt|MaterialRequestLine|Invoice|Expense|Project|Tender|Contract|Drawing $owner, User $user): bool
     {
         if ($file === null) {
             return false;

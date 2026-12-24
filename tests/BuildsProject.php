@@ -6,6 +6,8 @@ use App\Models\Account;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\DailyReport;
+use App\Models\Drawing;
+use App\Models\DrawingLine;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Expense;
@@ -24,6 +26,8 @@ use App\Models\Tender;
 use App\Models\User;
 use App\Support\Cash;
 use App\Support\Debts;
+use App\Support\DrawingCheck;
+use App\Support\Gap;
 use App\Support\ItemStock;
 use App\Support\Need;
 use App\Support\Progress;
@@ -42,6 +46,9 @@ use Illuminate\Testing\TestResponse;
 /** A project with an estimate, one person for every role, and the steps a material goes through. */
 trait BuildsProject
 {
+    /** The least that is taken for a PDF. */
+    protected const PDF = "%PDF-1.4\n1 0 obj<</Type/Catalog>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF";
+
     protected Project $project;
 
     protected Supplier $supplier;
@@ -456,6 +463,38 @@ trait BuildsProject
         return $tender->refresh()->contract()->sole();
     }
 
+    /** One document that the estimate is checked against. */
+    protected function drawing(string $name = 'AR-12 Dam planı', ?Project $project = null, string $who = 'manager'): Drawing
+    {
+        $project ??= $this->project;
+        $this->switchTo($who)->post(route('drawings', $project->id), ['files' => [$this->upload("{$name}.pdf", self::PDF)], 'kind' => 'drawing', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+
+        return Drawing::where('project_id', $project->id)->latest('id')->firstOrFail();
+    }
+
+    /**
+     * How much of it stands in the document.
+     *
+     * @param  EstimateLine|string  $what  a line of the estimate, or the name of something that is not in it
+     */
+    protected function volume(Drawing $drawing, EstimateLine|string $what, ?string $quantity, array $more = []): DrawingLine
+    {
+        $form = ['quantity' => $quantity, 'unit' => 'm²', 'form_key' => $this->key(), ...is_string($what) ? ['name' => $what, 'site_id' => $drawing->project->sites()->where('code', 'B01')->value('id')] : ['movqe' => $what->ref(), 'unit' => $what->unit], ...$more];
+        $this->switchTo('manager')->post(route('drawings.line', $drawing->id), $form)->assertSessionHasNoErrors();
+
+        return DrawingLine::where('form_key', $form['form_key'])->sole();
+    }
+
+    protected function gap(EstimateLine|DrawingLine $line, ?Project $project = null): ?Gap
+    {
+        return (new DrawingCheck($project ?? $this->project))->find($line instanceof EstimateLine ? "s{$line->id}" : "c{$line->root()}");
+    }
+
+    protected function decideGap(Gap $gap, string $decision, array $more = [], string $who = 'manager', ?Project $project = null): TestResponse
+    {
+        return $this->switchTo($who)->post(route('gaps.show', [($project ?? $this->project)->id, $gap->ref]), ['decision' => $decision, 'responsible_id' => $this->people['estimator']->id, 'version' => $gap->mark(), ...$more]);
+    }
+
     protected function reverse(MoneyOperation $operation, string $reason = 'Səhv yazılıb'): TestResponse
     {
         return $this->switchTo('finance')->post(route('cash.reverse', $operation->id), ['reason' => $reason]);
@@ -494,6 +533,14 @@ trait BuildsProject
     protected function assertNumbers(array $expected, array $actual): void
     {
         $this->assertSame($expected, array_map(fn (?BigDecimal $number) => $number === null ? 'unknown' : (string) $number->strippedOfTrailingZeros()->toScale(max(0, $number->strippedOfTrailingZeros()->getScale())), $actual));
+    }
+
+    /** What a person reads on the page: without tags, and with ordinary spaces. */
+    protected function said(TestResponse|string $page): string
+    {
+        $page = is_string($page) ? $page : preg_replace('/^.*<main[^>]*>/s', '', $page->getContent());
+
+        return trim(preg_replace('/[\s\x{00A0}]+/u', ' ', html_entity_decode(preg_replace(['/<script.*?<\/script>/s', '/<[^>]*>/'], ' ', $page), ENT_QUOTES)));
     }
 
     /** The browser goes straight to one part of the page, so what has been done must be said in that part, and only there. */

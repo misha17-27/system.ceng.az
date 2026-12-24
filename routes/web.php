@@ -4,13 +4,18 @@ use App\Http\Controllers\AttachmentController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CabinetController;
 use App\Http\Controllers\CashController;
+use App\Http\Controllers\CheckController;
 use App\Http\Controllers\ContractController;
 use App\Http\Controllers\ControlController;
 use App\Http\Controllers\CustomerController;
+use App\Http\Controllers\DrawingController;
+use App\Http\Controllers\DrawingLineController;
+use App\Http\Controllers\DrawingTableController;
 use App\Http\Controllers\EstimateController;
 use App\Http\Controllers\EstimateLineController;
 use App\Http\Controllers\EstimateUpdateController;
 use App\Http\Controllers\ExpenseController;
+use App\Http\Controllers\GapController;
 use App\Http\Controllers\InvoiceController;
 use App\Http\Controllers\NoticeController;
 use App\Http\Controllers\OfferController;
@@ -27,6 +32,7 @@ use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\TaskController;
 use App\Http\Controllers\TenderController;
 use App\Http\Controllers\UserController;
+use App\Support\Gap;
 use App\Support\Items;
 use App\Support\Panel;
 use Illuminate\Support\Facades\Route;
@@ -38,6 +44,7 @@ Route::pattern('report', '[0-9]{1,15}');
 Route::pattern('project', '[0-9]{1,15}');
 Route::pattern('number', '[0-9]{1,9}');
 Route::pattern('item', Items::REF);
+Route::pattern('ref', Gap::REF);
 
 Route::middleware('guest')->group(function () {
     Route::get('qurasdirma', [AuthController::class, 'setup'])->name('setup');
@@ -154,6 +161,33 @@ Route::middleware('auth')->group(function () {
         Route::post('teklif/{id}/geri', [OfferController::class, 'sendBack'])->name('offers.back');
     });
     Route::get('layihe/{id}/muqavile', [ContractController::class, 'show'])->middleware('can:see-contracts')->name('contracts.show');
+
+    Route::middleware('can:check-drawings')->group(function () {
+        Route::get('layihe/{id}/yoxlama', [CheckController::class, 'index'])->name('check');
+        Route::get('layihe/{id}/cizgiler', [DrawingController::class, 'index'])->name('drawings');
+        Route::post('layihe/{id}/cizgiler', [DrawingController::class, 'store']);
+        Route::get('cizgi/{id}', [DrawingController::class, 'show'])->name('drawings.show');
+        Route::delete('cizgi/{id}', [DrawingController::class, 'destroy'])->name('drawings.drop');
+        Route::get('cizgi/{id}/duzelis', [DrawingController::class, 'edit'])->name('drawings.edit');
+        Route::put('cizgi/{id}/duzelis', [DrawingController::class, 'update']);
+        Route::post('cizgi/{id}/yoxlanildi', [DrawingController::class, 'read'])->name('drawings.read');
+        Route::get('cizgi/{id}/yeni-versiya', [DrawingController::class, 'renew'])->name('drawings.renew');
+        Route::post('cizgi/{id}/yeni-versiya', [DrawingController::class, 'storeVersion']);
+        Route::get('cizgi/{id}/hecm', [DrawingLineController::class, 'create'])->name('drawings.line');
+        Route::post('cizgi/{id}/hecm', [DrawingLineController::class, 'store']);
+        Route::get('cizgi/{id}/hecm/{line}', [DrawingLineController::class, 'edit'])->name('drawings.line.edit');
+        Route::put('cizgi/{id}/hecm/{line}', [DrawingLineController::class, 'update']);
+        Route::delete('cizgi/{id}/hecm/{line}', [DrawingLineController::class, 'destroy']);
+        Route::post('cizgi/{id}/hecm/{line}/ayir', [DrawingLineController::class, 'part'])->name('drawings.line.part');
+        Route::get('cizgi/{id}/cedvel', [DrawingTableController::class, 'create'])->name('drawings.table');
+        Route::post('cizgi/{id}/cedvel', [DrawingTableController::class, 'store']);
+        Route::get('cizgi/{id}/cedvel/excel', [DrawingTableController::class, 'excel'])->name('drawings.table.excel');
+        Route::get('layihe/{id}/ferq/{ref}', [GapController::class, 'show'])->name('gaps.show');
+        Route::post('layihe/{id}/ferq/{ref}', [GapController::class, 'decide']);
+        Route::post('layihe/{id}/ferq/{ref}/vahid', [GapController::class, 'convert'])->name('gaps.convert');
+        Route::get('layihe/{id}/ferq/{ref}/movqe', [GapController::class, 'pick'])->name('gaps.link');
+        Route::post('layihe/{id}/ferq/{ref}/movqe', [GapController::class, 'link']);
+    });
 
     Route::middleware('can:import-estimates')->group(function () {
         Route::get('layihe/{id}/smeta', [EstimateController::class, 'create'])->name('estimates.create');

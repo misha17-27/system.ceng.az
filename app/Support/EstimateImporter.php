@@ -7,21 +7,13 @@ use App\Models\EstimateLine;
 use App\Models\ImportDraft;
 use App\Models\Project;
 use App\Models\User;
-use Brick\Math\BigDecimal;
-use Brick\Math\Exception\MathException;
-use Brick\Math\RoundingMode;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
-use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
-use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
-use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use RuntimeException;
-use Throwable;
-use ZipArchive;
 
 /** Reads our Excel estimate template and reports every problem it finds. */
 class EstimateImporter
@@ -30,8 +22,6 @@ class EstimateImporter
 
     /** How far down the list of buildings is read. */
     private const MAX_SITES = 300;
-
-    private const MAX_UNPACKED = 150 * 1024 * 1024;
 
     private const COLUMNS = [
         'sıra №' => 'seq', 'bina kodu' => 'site', 'bölmə' => 'section', 'ad' => 'name',
@@ -74,7 +64,7 @@ class EstimateImporter
      */
     private function parse(string $path, Project $project, bool $priced): array
     {
-        $book = $this->open($path);
+        $book = Workbook::open($path, ['Layihə', 'Smeta'], self::MAX_ROWS + 500, 'Fayl açılmadı. Smetanı bizim Excel şablonunda (.xlsx) yükləyin.');
         $sheet = $book->getSheetByName('Smeta') ?? throw new ImportProblem('“Smeta” vərəqi tapılmadı. Bizim şablondan istifadə edin.');
         [$info, $declared] = $this->readInfo($book->getSheetByName('Layihə'));
         $known = $project->sites()->pluck('code')->all();
@@ -87,40 +77,6 @@ class EstimateImporter
         $new = array_filter($declared, fn ($code) => in_array((string) $code, $used, true) && ! in_array((string) $code, $known, true), ARRAY_FILTER_USE_KEY);
 
         return ['info' => $info, 'rows' => $rows, 'errors' => $errors, 'new_sites' => $new];
-    }
-
-    private function open(string $path): Spreadsheet
-    {
-        $broken = new ImportProblem('Fayl açılmadı. Smetanı bizim Excel şablonunda (.xlsx) yükləyin.');
-        $zip = new ZipArchive;
-        if ($zip->open($path, ZipArchive::RDONLY) !== true) {
-            throw $broken;
-        }
-        $size = 0;
-        for ($i = 0; $i < $zip->numFiles; $i++) {
-            $size += $zip->statIndex($i)['size'];
-        }
-        $zip->close();
-        if ($size > self::MAX_UNPACKED) {
-            throw new ImportProblem('Fayl çox böyükdür.');
-        }
-        try {
-            $reader = new Xlsx;
-            $reader->setReadDataOnly(true);
-            $reader->setLoadSheetsOnly(['Layihə', 'Smeta']);
-            $reader->setReadFilter(new class implements IReadFilter
-            {
-                public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
-                {
-                    return strlen($columnAddress) === 1 && $row <= EstimateImporter::MAX_ROWS + 500;
-                }
-            });
-
-            return $reader->load($path);
-        } catch (Throwable $error) {
-            report($error);
-            throw $broken;
-        }
     }
 
     /** The project sheet: the estimate's number, date, VAT and the list of buildings. */
@@ -152,13 +108,7 @@ class EstimateImporter
 
     private function readRows(Worksheet $sheet, array $known, array $required): array
     {
-        $positions = [];
-        foreach ($sheet->rangeToArray('A1:Z1', null, false, false)[0] as $index => $title) {
-            $title = trim(str_replace('*', '', Text::lower(Text::clean($title))));
-            if (isset(self::COLUMNS[$title])) {
-                $positions[self::COLUMNS[$title]] = $index + 1;
-            }
-        }
+        $positions = Workbook::columns($sheet, self::COLUMNS);
         if ($missing = array_diff_key($required, $positions)) {
             throw new ImportProblem('Bu sütunlar tapılmadı: '.implode(', ', $missing).'. Şablonun başlıqlarını dəyişməyin.');
         }
@@ -168,9 +118,7 @@ class EstimateImporter
         for ($number = 2; $number <= $last; $number++) {
             $raw = [];
             foreach (self::COLUMNS as $field) {
-                $cell = isset($positions[$field]) && $sheet->cellExists([$positions[$field], $number]) ? $sheet->getCell([$positions[$field], $number]) : null;
-                // A formula counts with the value Excel last saved for it.
-                $raw[$field] = $cell?->isFormula() ? $cell->getOldCalculatedValue() : $cell?->getValue();
+                $raw[$field] = Workbook::value($sheet, $positions[$field] ?? null, $number);
             }
             if (implode('', array_map(Text::clean(...), $raw)) === '') {
                 continue;
@@ -210,7 +158,7 @@ class EstimateImporter
 
                 continue;
             }
-            $value = is_bool($raw[$field]) ? null : $this->number($row[$field]);
+            $value = Workbook::number($raw[$field]);
             if ($value === null) {
                 $problems[] = "{$title} rəqəm deyil: “".mb_substr($row[$field], 0, 30).'”';
             } elseif ($value->isNegative()) {
@@ -239,19 +187,6 @@ class EstimateImporter
         }
 
         return [$row, $problems];
-    }
-
-    private function number(string $text): ?BigDecimal
-    {
-        $text = str_replace([' ', ','], ['', '.'], $text);
-        if (strlen($text) > 40 || ! preg_match('/^-?\d+(\.\d+)?(E[+-]?\d{1,2})?$/i', $text)) {
-            return null;
-        }
-        try {
-            return BigDecimal::of($text)->toScale(4, RoundingMode::HalfUp);
-        } catch (MathException) {
-            return null;
-        }
     }
 
     private static function place(ImportDraft $draft): string
@@ -301,6 +236,7 @@ class EstimateImporter
                 EstimateLine::insert($chunk);
             }
             journal("Smeta yükləndi: {$estimate->number}, ".count($rows).' sətir', $project);
+            Drawings::follow($project);
 
             return $estimate;
         };
