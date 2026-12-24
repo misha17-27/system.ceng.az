@@ -59,14 +59,13 @@ class VoiceTest extends TestCase
 
     public function test_the_program_really_runs_and_gets_the_recording(): void
     {
-        $program = tempnam(sys_get_temp_dir(), 'whi');
+        $program = $this->tempFile();
         file_put_contents($program, '<?php echo filesize($argv[1]) === 32044 && substr(file_get_contents($argv[1]), 8, 4) === "WAVE" ? " qalıq sement (musiqi)\n" : "?";');
         // Without {file} the recording goes last.
         foreach (['', ' {file}'] as $file) {
             config(['services.whisper.command' => '"'.PHP_BINARY.'" "'.$program.'"'.$file]);
             $this->say()->assertOk()->assertExactJson(['text' => 'qalıq sement']);
         }
-        unlink($program);
         $this->assertNothingIsKept();
     }
 

@@ -383,7 +383,7 @@ class MoneyTest extends TestCase
 
         $period = ['bas' => $day(10)['happened_on'], 'son' => $day(3)['happened_on']];
         $this->switchTo('finance')->get(route('cash.report', $period))->assertOk()->assertSee(azn('1700.10'))->assertSee(azn('1819.10'));
-        $file = tempnam(sys_get_temp_dir(), 'xls');
+        $file = $this->tempFile();
         file_put_contents($file, $this->get(route('cash.excel', $period))->assertOk()->streamedContent());
         $sheet = IOFactory::load($file)->getActiveSheet();
         $this->assertSame(['Hesab', 'Əvvəlki qalıq', 'Son qalıq'], [$sheet->getCell('A4')->getValue(), $sheet->getCell('B4')->getValue(), $sheet->getCell('H4')->getValue()]);
@@ -391,7 +391,6 @@ class MoneyTest extends TestCase
         $this->assertEquals(['Cəmi', 1350, 700.1, 230, 100, 100, -1, 1819.1], $sheet->rangeToArray('A7:H7', null, false, false)[0]);
         // A name that looks like a formula stays a text.
         $this->assertSame(['=1+1', DataType::TYPE_STRING], [$sheet->getCell('A6')->getValue(), $sheet->getCell('A6')->getDataType()]);
-        unlink($file);
 
         $this->get(route('cash.report', ['bas' => $period['son'], 'son' => $period['bas']]))->assertOk()->assertSee('əvvəlindən tez ola bilməz');
         $this->get(route('cash.report', ['bas' => 'abc', 'son' => 'abc']))->assertOk()->assertSee('Tarix düzgün deyil');

@@ -611,7 +611,7 @@ trait BuildsProject
     /** A real file: Laravel's fake ones report the type by name, and here the content must decide. */
     protected function upload(string $name, string $content): UploadedFile
     {
-        $path = tempnam(sys_get_temp_dir(), 'upl');
+        $path = $this->tempFile();
         file_put_contents($path, $content);
 
         return new UploadedFile($path, $name, null, null, true);

@@ -255,7 +255,7 @@ class DrawingTableTest extends TestCase
         $drawing = $this->drawing();
         $line = $this->volume($drawing, $this->plaster, '520', ['place' => 'vərəq 3']);
         $film = $this->volume($drawing, 'Hidroizolyasiya', '150');
-        $path = tempnam(sys_get_temp_dir(), 'tbl');
+        $path = $this->tempFile();
         (new Xlsx($this->book($drawing)))->save($path);
         $book = fn () => IOFactory::load($path);
         $this->travel(2)->days();
@@ -282,7 +282,7 @@ class DrawingTableTest extends TestCase
     public function test_ones_own_table_can_be_loaded_again(): void
     {
         $drawing = $this->drawing();
-        $path = tempnam(sys_get_temp_dir(), 'tbl');
+        $path = $this->tempFile();
         (new Xlsx($this->book($drawing)))->save($path);
         foreach (['520' => 'Yeni: 1, dəyişən: 0', '540' => 'Yeni: 0, dəyişən: 1. Dəyişdi: Fasad suvağı, 520 m² → Fasad suvağı, 540 m²'] as $quantity => $said) {
             $this->travel(1)->hours();

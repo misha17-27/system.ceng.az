@@ -16,7 +16,7 @@ trait FillsTables
     /** The table as it is taken from the page. */
     private function book(Drawing $drawing, string $who = 'manager'): Spreadsheet
     {
-        $path = tempnam(sys_get_temp_dir(), 'tbl');
+        $path = $this->tempFile();
         file_put_contents($path, $this->switchTo($who)->get(route('drawings.table.excel', $drawing->id))->assertOk()->streamedContent());
 
         return IOFactory::load($path);
@@ -28,7 +28,7 @@ trait FillsTables
         foreach ($cells as $cell => $value) {
             $book->getActiveSheet()->setCellValue($cell, $value);
         }
-        $path = tempnam(sys_get_temp_dir(), 'tbl');
+        $path = $this->tempFile();
         (new Xlsx($book))->save($path);
 
         return new UploadedFile($path, 'cedvel.xlsx', null, null, true);

@@ -195,7 +195,7 @@ class TendersTest extends TestCase
 
     private function office(string $inside, array $more = []): string
     {
-        $path = tempnam(sys_get_temp_dir(), 'zip');
+        $path = $this->tempFile();
         $zip = new ZipArchive;
         $zip->open($path, ZipArchive::OVERWRITE);
         foreach ([$inside, ...$more] as $name) {
@@ -210,7 +210,7 @@ class TendersTest extends TestCase
     {
         $tender = $this->tender();
         $url = route('tenders.attach', $tender->id);
-        $book = tempnam(sys_get_temp_dir(), 'book');
+        $book = $this->tempFile();
         (new Xlsx(new Spreadsheet))->save($book);
         $good = [
             $this->upload('Şərtnamə.pdf', "%PDF-1.4\nşərt"), $this->upload('Tapşırıq.docx', $this->office('word/document.xml')), $this->upload('Smeta.xlsx', file_get_contents($book)),

@@ -759,7 +759,7 @@ class EstimateUpdateTest extends TestCase
 
     private function exported(Estimate $estimate): UploadedFile
     {
-        $path = tempnam(sys_get_temp_dir(), 'smeta');
+        $path = $this->tempFile();
         file_put_contents($path, $this->get(route('estimates.excel', $estimate->id))->assertOk()->streamedContent());
 
         return new UploadedFile($path, 'smeta.xlsx', null, null, true);

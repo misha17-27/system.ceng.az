@@ -463,7 +463,7 @@ class OffersTest extends TestCase
     public function test_the_customers_file_has_all_sums_and_none_of_our_prices(): void
     {
         $offer = $this->mixed();
-        $path = tempnam(sys_get_temp_dir(), 'offer');
+        $path = $this->tempFile();
         $response = $this->switchTo('manager')->get(route('offers.excel', $offer->id))->assertOk()->assertDownload('Teklif_L-002_v1.xlsx');
         file_put_contents($path, $response->streamedContent());
         $rows = array_map(fn (array $row) => array_values(array_filter($row, fn ($cell) => $cell !== null && $cell !== '')), IOFactory::load($path)->getActiveSheet()->toArray(formatData: false));

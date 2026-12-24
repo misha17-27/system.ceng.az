@@ -16,7 +16,7 @@ trait MakesWorkbook
         $info->setCellValue('B6', $number)->setCellValue('B7', 46378)->setCellValue('B8', 'ƏDV-siz');
         $info->fromArray([['B01', 'Bina 1'], ['B02', 'Bina 2']], null, 'A14');
         $book->getSheetByName('Smeta')->fromArray($rows, null, 'A2', true);
-        $path = tempnam(sys_get_temp_dir(), 'smeta');
+        $path = $this->tempFile();
         $writer = IOFactory::createWriter($book, 'Xlsx');
         $writer->setPreCalculateFormulas(false);
         $writer->save($path);
