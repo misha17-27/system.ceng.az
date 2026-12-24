@@ -99,6 +99,30 @@ class Notices
         Notice::where('type', $type)->where('subject', $subject)->update(['data' => self::data($text)]);
     }
 
+    /** Kept with a notification that nobody has read before its question went away. */
+    private const PAUSED = '"paused":true';
+
+    /** @return list<string> what somebody still has to read, or would have to read if its question came back */
+    public static function waitingFor(string $type, Project $project): array
+    {
+        return Notice::where('type', $type)->where('project_id', $project->id)->where(fn ($query) => $query->whereNull('read_at')->orWhere('data', 'like', '%'.self::PAUSED.'%'))->distinct()->pluck('subject')->all();
+    }
+
+    /** The numbers are equal now, so there is nothing to ask. A slip of the pen may have done that. */
+    public static function pause(string $type, string $subject): void
+    {
+        foreach (Notice::where('type', $type)->where('subject', $subject)->whereNull('read_at')->get() as $notice) {
+            $notice->forceFill(['read_at' => now(), 'data' => [...$notice->data, 'paused' => true]])->save();
+        }
+    }
+
+    /** It is asked, perhaps again: whoever has not read of it is told anew, and everybody else finds the present numbers. */
+    public static function resume(string $type, string $subject, string $text): void
+    {
+        Notice::where('type', $type)->where('subject', $subject)->where('data', 'like', '%'.self::PAUSED.'%')->update(['read_at' => null, 'created_at' => now()]);
+        self::reword($type, $subject, $text);
+    }
+
     /** One notification for everything that this person still has to get ready on this site, the nearest day first. */
     public static function preparations(Project $project, User $person, bool $isNew): void
     {

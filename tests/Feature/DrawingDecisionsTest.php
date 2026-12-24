@@ -254,7 +254,7 @@ class DrawingDecisionsTest extends TestCase
         $apart = function (string $place) use ($drawing): DrawingLine {
             $line = $this->volume($drawing, 'Fasad suvağı', '30', ['place' => $place]);
             if ($line->estimate_line_id) {
-                $this->post(route('drawings.line.part', [$drawing->id, $line->id]))->assertSessionHasNoErrors();
+                $this->unlinkVolume($line);
             }
 
             return $line->fresh();
@@ -266,7 +266,7 @@ class DrawingDecisionsTest extends TestCase
         $this->correctVolume($other, ['name' => 'Fasad boyası'])->assertSessionHasNoErrors();
         $this->assertSame(['extra', 'changed', 'Məktub 12.12'], [$this->gap($this->plaster)->state(), $this->gap($other)->state(), $this->gap($other)->last()->comment]);
         $this->correctVolume($other, ['name' => 'Fasad suvağı'])->assertSessionHasNoErrors();
-        $this->post(route('drawings.line.part', [$drawing->id, $other->id]))->assertSessionHasNoErrors();
+        $this->unlinkVolume($other);
         $this->assertSame('customer', $this->gap($other)->state());
         $this->eraseVolume($other);
         $this->assertSame(['extra', 1], [$this->gap($this->plaster)->state(), $this->gap($this->plaster)->history->count()]);
@@ -327,7 +327,7 @@ class DrawingDecisionsTest extends TestCase
         $door = $this->volume($drawing, 'Qapı', '5', ['unit' => 'ədəd']);
         $this->linkGap($this->gap($door), $gate)->assertSessionHasNoErrors();
         $this->assertSame(['none', 'B02-002 Darvaza'], [$this->gap($door)->kind, $this->gap($door)->title()]);
-        $this->post(route('drawings.line.part', [$drawing->id, $door->id]))->assertSessionHasNoErrors();
+        $this->unlinkVolume($door);
         $this->assertSame(['missing', 'B01 Qapı'], [$this->gap($door)->kind, $this->gap($door)->title()]);
     }
 
@@ -399,7 +399,7 @@ class DrawingDecisionsTest extends TestCase
         $this->assertNumbers(['1100'], [$this->gap($volume, $tender)->drawn]);
         // For another line of the estimate it was never confirmed.
         $other = $this->line('9', '10', more: ['name' => 'Polad boru', 'unit' => 'ədəd'], project: $tender);
-        $this->post(route('drawings.line.part', [$volume->drawing_id, $volume->id]))->assertSessionHasNoErrors();
+        $this->unlinkVolume($volume);
         $gap = $this->gap($volume, $tender);
         $this->switchTo('manager')->post(route('gaps.link', [$tender->id, $gap->ref]), ['movqe' => $other->ref(), 'way' => 'same', 'ticked' => [$volume->id], 'version' => $gap->mark()])->assertSessionHasNoErrors();
         $this->assertSame('unit', $this->gap($volume, $tender)->kind);
@@ -527,5 +527,117 @@ class DrawingDecisionsTest extends TestCase
         $this->delete(route('drawings.drop', $drawing->id), ['version' => $seen])->assertSessionHasErrors('project');
         $this->dropDrawing($drawing)->assertSessionHas('success');
         $this->assertSame([0, 0], [Drawing::count(), DrawingLine::count()]);
+    }
+
+    /** A wrong file of the estimate and then the right one: what was decided about the first floor is still known. */
+    public function test_a_decision_outlives_a_wrong_file_of_the_estimate(): void
+    {
+        $first = $this->line('2', '100', more: ['name' => 'Kafel döşənməsi', 'section' => 'Mərtəbə 1']);
+        $second = $this->line('3', '50', more: ['name' => 'Kafel döşənməsi', 'section' => 'Mərtəbə 2']);
+        $drawing = $this->drawing();
+        $volume = $this->volume($drawing, $first, '120');
+        $this->volume($drawing, $second, '50');
+        $this->decideGap($this->gap($first), 'customer', ['comment' => 'Məktub 12.12'])->assertSessionHasNoErrors();
+        $plaster = $this->row('1', 'Fasad suvağı', '480');
+        [$ground, $upper] = [$this->row('2', 'Kafel döşənməsi', '100', ['section' => 'Mərtəbə 1']), $this->row('3', 'Kafel döşənməsi', '50', ['section' => 'Mərtəbə 2'])];
+        $this->renewEstimate([$plaster, $upper]);
+        $this->assertSame(['missing', 'Məktub 12.12'], [$this->gap($volume)->kind, $this->gap($volume)->last()?->comment]);
+        $this->renewEstimate([$plaster, $ground, $upper]);
+        $this->assertSame(['quantity', 'Məktub 12.12', 'customer'], [$this->gap($volume)->kind, $this->gap($volume)->last()?->comment, $this->gap($volume)->state()]);
+        $this->assertSame('none', $this->gap($second)->kind);
+    }
+
+    /** The name was changed, somebody decided anew, and the name is changed back: the older decision does not overrule the newer one without a word. */
+    public function test_an_older_decision_does_not_overrule_a_newer_one(): void
+    {
+        $door = $this->volume($this->drawing(), 'Qapı', '4', ['unit' => 'ədəd']);
+        $this->decideGap($this->gap($door), 'customer')->assertSessionHasNoErrors();
+        $this->correctVolume($door, ['name' => 'Dəmir qapı'])->assertSessionHasNoErrors();
+        $this->decideGap($this->gap($door), 'extra')->assertSessionHasNoErrors();
+        $this->correctVolume($door, ['name' => 'Qapı'])->assertSessionHasNoErrors();
+        $this->assertSame(['changed', 'extra', 'customer'], [$this->gap($door)->state(), ...$this->gap($door)->history->pluck('decision')->all()]);
+    }
+
+    /** The document is replaced and its pipe written down anew. In the meantime the estimate has got that pipe, with its mark in the column of its own. */
+    public function test_a_decision_about_a_marked_pipe_outlives_its_document(): void
+    {
+        $drawing = $this->drawing('AR-1');
+        $pipe = $this->volume($drawing, 'PVC boru Ø20', '100', ['unit' => 'm']);
+        $this->decideGap($this->gap($pipe), 'customer', ['comment' => 'Məktub 12.12'])->assertSessionHasNoErrors();
+        $this->renewEstimate([$this->row('1', 'Fasad suvağı', '480'), $this->row('2', 'PVC boru', '90', ['spec' => 'Ø20', 'unit' => 'm'])]);
+        $this->assertSame('Məktub 12.12', $this->gap($pipe)->last()?->comment);
+        $this->dropDrawing($drawing)->assertSessionHasNoErrors();
+        $again = $this->volume($this->drawing('AR-2'), 'PVC boru Ø20', '100', ['unit' => 'm']);
+        $this->assertNotNull($again->estimate_line_id);
+        $this->assertSame('Məktub 12.12', $this->gap($again)->last()?->comment);
+    }
+
+    /** The line has been one pipe and is another one now: what the customer has promised was the first one. */
+    public function test_a_decision_is_asked_for_again_when_the_line_is_another_pipe(): void
+    {
+        $line = $this->line('2', '100', more: ['name' => 'PVC boru', 'spec' => 'Ø20', 'unit' => 'm']);
+        $this->volume($this->drawing(), $line, '120');
+        $this->decideGap($this->gap($line), 'customer')->assertSessionHasNoErrors();
+        $this->assertSame('customer', $this->gap($line)->state());
+        $this->renewEstimate([$this->row('1', 'Fasad suvağı', '480'), $this->row('2', 'PVC boru', '100', ['spec' => 'Ø110', 'unit' => 'm'])]);
+        $this->assertSame(['Ø110', 'changed'], [$line->fresh()->spec, $this->gap($line)->state()]);
+    }
+
+    /** It was decided that the estimate does not have it, and then it gets two lines with that name. Somebody has to say which of them it is. */
+    public function test_a_decision_is_asked_for_again_when_the_estimate_gets_two_of_it(): void
+    {
+        $plaster = $this->row('1', 'Fasad suvağı', '480');
+        $film = $this->volume($this->drawing(), 'Hidroizolyasiya', '150');
+        $this->decideGap($this->gap($film), 'customer')->assertSessionHasNoErrors();
+        $this->renewEstimate([$plaster, $this->row('2', 'Lent', '5')]);
+        $this->assertSame('customer', $this->gap($film)->state());
+        $two = [$this->row('2', 'Lent', '5'), $this->row('3', 'Hidroizolyasiya', '80', ['section' => 'Mərtəbə 1']), $this->row('4', 'Hidroizolyasiya', '70', ['section' => 'Mərtəbə 2'])];
+        $old = $this->versionOf(route('gaps.show', [$this->project->id, $this->gap($film)->ref]));
+        $this->renewEstimate([$plaster, ...$two]);
+        $this->assertSame(['missing', 'changed'], [$this->gap($film)->kind, $this->gap($film)->state()]);
+        $this->assertStringContainsString('Smetada eyni adlı mövqe var: B01-003', $this->gapPage($film));
+        // Whoever has opened the page before that does not decide without having seen them.
+        $form = ['decision' => 'extra', 'responsible_id' => $this->people['estimator']->id, 'version' => $old];
+        $this->post(route('gaps.show', [$this->project->id, $this->gap($film)->ref]), $form)->assertSessionHasErrors('project');
+        // It is neither of them.
+        $this->decideGap($this->gap($film), 'customer')->assertSessionHasNoErrors();
+        $this->assertSame('customer', $this->gap($film)->state());
+        $this->renewEstimate([$plaster, ...$two, $this->row('5', 'Kabel', '10', ['unit' => 'm'])]);
+        $this->assertSame('customer', $this->gap($film)->state());
+    }
+
+    /** Somebody has said that it is not the line with this name. It is not asked again because the line has got another number. */
+    public function test_a_line_that_was_refused_opens_no_question(): void
+    {
+        $plaster = $this->row('1', 'Fasad suvağı', '480');
+        $this->renewEstimate([$plaster, $this->row('2', 'Hidroizolyasiya', '80')]);
+        $film = $this->volume($this->drawing(), 'Hidroizolyasiya', '150');
+        $this->assertNotNull($film->estimate_line_id);
+        $this->unlinkVolume($film);
+        $this->decideGap($this->gap($film), 'customer')->assertSessionHasNoErrors();
+        $this->renewEstimate([$plaster, $this->row('9', 'Hidroizolyasiya', '80', ['section' => 'Dam'])]);
+        $this->assertSame(['missing', 'customer'], [$this->gap($film)->kind, $this->gap($film)->state()]);
+    }
+
+    /** The volume is corrected by mistake, so there is no question for a minute. Whoever has not read the notification yet is told again, and whoever has read it is not. */
+    public function test_a_question_that_opens_again_is_told_again(): void
+    {
+        $volume = $this->volume($this->drawing(), $this->plaster, '520');
+        $director = $this->people['director'];
+        $this->decideGap($this->gap($volume), 'clarify', ['responsible_id' => $director->id, 'due_on' => '2026-12-30'])->assertSessionHasNoErrors();
+        $told = fn () => Notice::where('type', 'difference')->where('notifiable_id', $director->id)->whereNull('read_at')->get()->map(fn (Notice $notice) => str_replace("\u{00A0}", ' ', $notice->data['text']))->all();
+        $text = fn (string $drawn) => "B01-001 Fasad suvağı. Smetada 480 m², cizgidə {$drawn} m². Son tarix: 30.12.2026";
+        $this->assertSame([$text('520')], $told());
+        $this->correctVolume($volume, ['quantity' => '480'])->assertSessionHasNoErrors();
+        $this->assertSame(['none', []], [$this->gap($volume)->state(), $told()]);
+        // Something else happens in the meantime.
+        $this->correctVolume($volume, ['place' => 'vərəq 2'])->assertSessionHasNoErrors();
+        $this->correctVolume($volume, ['quantity' => '520'])->assertSessionHasNoErrors();
+        $this->assertSame(['clarify', [$text('520')], 1], [$this->gap($volume)->state(), $told(), Notice::where('type', 'difference')->count()]);
+        // Now it has been read.
+        $this->gapPage($volume, 'director');
+        $this->correctVolume($volume, ['quantity' => '480'])->assertSessionHasNoErrors();
+        $this->correctVolume($volume, ['quantity' => '520'])->assertSessionHasNoErrors();
+        $this->assertSame([], $told());
     }
 }

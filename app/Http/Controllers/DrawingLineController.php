@@ -150,8 +150,17 @@ class DrawingLineController extends Controller
     public function part(Request $request, int $id, int $line)
     {
         $drawing = $this->drawing($request, $id);
-        $line = $this->line($drawing, $line);
-        $this->drawings->unlink($line);
+        $what = $drawing->isVisit() ? 'iş' : 'həcm';
+        try {
+            $line = $this->line($drawing, $line);
+            $this->drawings->unlink($line, function () use ($request, $drawing, $line, $what) {
+                if ($request->input('version') !== $line->mark()) {
+                    throw new HttpResponseException(redirect()->route('drawings.line.edit', [$drawing->id, $line->id])->with('warning', "Siz baxarkən bu {$what} dəyişib. Heç nə ayrılmadı: baxın və lazımdırsa, yenidən ayırın."));
+                }
+            });
+        } catch (ModelNotFoundException) {
+            return $this->back($drawing)->with('warning', "Bu {$what} artıq silinib.");
+        }
 
         return redirect()->route('gaps.show', [$drawing->project_id, "c{$line->root()}"])->with('success', 'Ayrıldı. İndi bu, smetada olmayan '.($drawing->isVisit() ? 'iş' : 'material').' kimi sayılır.');
     }

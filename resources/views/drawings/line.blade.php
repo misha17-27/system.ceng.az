@@ -21,6 +21,6 @@
 @include('partials.input', ['name' => 'place', 'label' => $found ? 'Harada?' : 'Vərəq və ya kod', 'optional' => true, 'value' => $line->place ?? ($found ? null : $last?->place), 'extra' => ['maxlength' => 60, 'placeholder' => $found ? 'Məsələn: şimal tərəf, girişin yanında' : 'Məsələn: AR-12, vərəq 3']])
 <button class="btn wide">{{ $new ? 'Əlavə et' : 'Yadda saxla' }}</button></form>
 @unless ($new)<hr>@if ($to = $line->planned())<p>{{ $line->is_part ? 'Bu, işin tərkibindədir' : 'Bu, smetanın mövqeyidir' }}: <span class="code">{{ $to->code() }}</span> {{ $to->name }}. Səhvdirsə, ayırın.</p>
-<form method="post" action="{{ route('drawings.line.part', [$drawing->id, $line->id]) }}">@csrf<button class="btn quiet">Bu mövqedən ayır</button></form><br>@endif
+<form method="post" action="{{ route('drawings.line.part', [$drawing->id, $line->id]) }}">@csrf<input type="hidden" name="version" value="{{ $mark }}"><button class="btn quiet">Bu mövqedən ayır</button></form><br>@endif
 @include('partials.danger', ['bag' => 'sil', 'action' => route('drawings.line.edit', [$drawing->id, $line->id]), 'text' => "{$what[0]}i sil", 'question' => $found ? 'Bu iş baxışdan silinəcək. Onun üzrə qərar da silinəcək.' : 'Bu həcm sənəddən silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true, 'mark' => $mark])@endunless</div>
 @endsection

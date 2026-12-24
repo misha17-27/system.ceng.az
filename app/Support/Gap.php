@@ -29,6 +29,9 @@ class Gap
     /** What a decision is about. When any of this changes, somebody has to look at it again. */
     private const FACTS = ['kind', 'site_id', 'name', 'drawn', 'planned', 'unit'];
 
+    /** Since it was decided that the estimate does not have it, the estimate has got something that is called the same, and nobody has said yet whether that is it. Filled in by DrawingCheck. */
+    public bool $hasCome = false;
+
     /**
      * @param  Collection<int, DrawingLine>  $sources
      * @param  ?EstimateLine  $line  what it is compared with, or the work it is a part of
@@ -44,6 +47,11 @@ class Gap
         public readonly Collection $history = new Collection,
     ) {}
 
+    public function ref(): string
+    {
+        return $this->ref;
+    }
+
     /** It is about something that is no line of the estimate. */
     public function isOutside(): bool
     {
@@ -53,7 +61,7 @@ class Gap
     /** It was not read from a drawing: somebody has seen it on the site. */
     public function isFromVisit(): bool
     {
-        return $this->sources->first()->drawing->isVisit();
+        return $this->sources->first()?->drawing->isVisit() ?? false;
     }
 
     public function name(): string
@@ -87,10 +95,14 @@ class Gap
         return "{$this->code()} {$this->name()}";
     }
 
-    /** What it is about, as DrawingLine::material(). */
-    public function material(): string
+    /**
+     * Everything that it may be called in a drawing, as DrawingLine::material(): a line of the estimate by its name alone, or with its mark.
+     *
+     * @return list<string>
+     */
+    public function names(): array
     {
-        return Text::key($this->site()->id, $this->name(), $this->unit());
+        return $this->isOutside() ? [$this->sources->first()->material()] : array_map(fn (string $name) => "{$name}\n".Text::plain($this->line->unit), EstimateLine::calls($this->line));
     }
 
     /** @return list<int> its lines in the drawings, by the version where they were written first */
@@ -151,7 +163,10 @@ class Gap
 
     public function facts(): array
     {
-        return array_combine(self::FACTS, [$this->kind, $this->site()->id, $this->name(), $this->drawn?->__toString(), $this->planned()?->toScale(4)->__toString(), $this->unit()]);
+        // A line of the estimate with another mark is another pipe.
+        $name = $this->isOutside() ? $this->name() : EstimateLine::marked($this->line->name, $this->line->spec);
+
+        return array_combine(self::FACTS, [$this->kind, $this->site()->id, $name, $this->drawn?->__toString(), $this->planned()?->toScale(4)->__toString(), $this->unit()]);
     }
 
     /** Another way of writing the same name or unit is no change. */
@@ -159,7 +174,7 @@ class Gap
     {
         $plain = fn (array $facts) => [...$facts, 'name' => Text::plain($facts['name']), 'unit' => Text::plain($facts['unit'])];
 
-        return $this->last() !== null && $plain($this->last()->only(self::FACTS)) !== $plain($this->facts());
+        return $this->last() !== null && ($this->hasCome || $plain($this->last()->only(self::FACTS)) !== $plain($this->facts()));
     }
 
     public function isOpen(): bool
@@ -242,27 +257,37 @@ class Gap
         })->values()->all();
     }
 
-    /** What the drawings need more than the estimate has, once it is decided that the company provides it. Work is not bought, and on the site it is work that is found. */
+    /** What the drawings need more than the estimate has, once it is decided that the company provides it. */
     public function isShortage(): bool
     {
-        return ! $this->isFromVisit() && ! $this->isOpen() && in_array($this->last()?->decision, Difference::PROVIDED, true) && ($this->lacking()?->isPositive() ?? false) && ($this->isOutside() || $this->line->kind !== 'work');
+        return $this->isProvided(...Difference::PROVIDED);
+    }
+
+    /** The same, but the customer provides it. */
+    public function isCustomers(): bool
+    {
+        return $this->isProvided(Difference::CUSTOMER);
+    }
+
+    /** Work is not bought, and on the site it is work that is found. */
+    private function isProvided(string ...$decisions): bool
+    {
+        return ! $this->isFromVisit() && ! $this->isOpen() && in_array($this->last()?->decision, $decisions, true) && ($this->lacking()?->isPositive() ?? false) && ($this->isOutside() || $this->line->kind !== 'work');
     }
 
     /**
      * How much of it is still to be asked for.
      *
-     * @param  ?Need  $need  what is there, on its way or asked for already; null as long as nobody has asked for it
+     * @param  Need  $need  what is there, on its way or asked for already
      */
-    public function toOrder(?Need $need): BigDecimal
+    public function toOrder(Need $need): BigDecimal
     {
-        $left = $need === null ? $this->lacking() : ($need->total() ?? $this->lacking())->minus($need->covered());
-
-        return BigDecimal::max(BigDecimal::min($left, $this->lacking()), 0);
+        return BigDecimal::max(BigDecimal::min(($need->total() ?? $this->lacking())->minus($need->covered()), $this->lacking()), 0);
     }
 
     /** A mark of what the person has looked at: the numbers, where each of them comes from, and what was decided so far. */
     public function mark(): string
     {
-        return seen([$this->ref, $this->facts(), $this->last()?->id, $this->sources->map(fn (DrawingLine $line) => $line->only(['id', 'name', 'unit', 'quantity', 'place', 'per', 'factor', 'factor_unit']))->all()]);
+        return seen([$this->ref, $this->facts(), $this->last()?->id, $this->hasCome, $this->sources->map(fn (DrawingLine $line) => $line->only(['id', 'name', 'unit', 'quantity', 'place', 'per', 'factor', 'factor_unit']))->all()]);
     }
 }

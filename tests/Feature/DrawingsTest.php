@@ -112,7 +112,7 @@ class DrawingsTest extends TestCase
         // The tiles themselves are not compared with the glue.
         $this->assertNull($this->gap($tiles));
         // It was a mistake after all.
-        $this->post(route('drawings.line.part', [$glue->drawing_id, $glue->id]))->assertRedirect(route('gaps.show', [$this->project->id, $gap->ref]));
+        $this->unlinkVolume($glue)->assertRedirect(route('gaps.show', [$this->project->id, $gap->ref]));
         $this->assertSame(['missing', true], [$this->gap($glue)->kind, $this->gap($glue)->isOpen()]);
     }
 
@@ -168,7 +168,7 @@ class DrawingsTest extends TestCase
         // An old address of the question still leads to it.
         $this->get(route('gaps.show', [$this->project->id, $gap->ref]))->assertRedirect(route('gaps.show', [$this->project->id, "s{$first->id}"]));
         // It is taken apart again, and is not put back by itself the next time the line is saved.
-        $this->post(route('drawings.line.part', [$drawing->id, $same->id]))->assertSessionHasNoErrors();
+        $this->unlinkVolume($same);
         $url = route('drawings.line.edit', [$drawing->id, $same->id]);
         $this->put($url, ['name' => 'fasad SUVAĞI', 'site_id' => $same->site_id, 'quantity' => '470', 'unit' => 'm²', 'version' => $this->versionOf($url)])->assertSessionHasNoErrors();
         $this->assertSame('missing', $this->gap($same)->kind);
@@ -312,7 +312,7 @@ class DrawingsTest extends TestCase
         $this->post(route('drawings.line', $drawing->id), ['movqe' => $foreign->ref(), 'quantity' => '1', 'unit' => 'm²', 'form_key' => $this->key()])->assertNotFound();
         $this->post(route('drawings.line', $drawing->id), ['name' => 'Beton', 'site_id' => $foreign->site_id, 'quantity' => '1', 'unit' => 'm²', 'form_key' => $this->key()])->assertSessionHasErrors('site_id');
         $this->get(route('drawings.line.edit', [$theirs->id, $line->id]))->assertNotFound();
-        $this->post(route('drawings.line.part', [$theirs->id, $line->id]))->assertNotFound();
+        $this->post(route('drawings.line.part', [$theirs->id, $line->id]))->assertSessionHas('warning', 'Bu həcm artıq silinib.');
         $this->post(route('gaps.link', [$this->project->id, $gap->ref]), ['movqe' => $foreign->ref(), 'way' => 'same', 'version' => $gap->mark()])->assertNotFound();
         // The same number of a difference in another project is no difference there.
         $this->get(route('gaps.show', [$other->id, $gap->ref]))->assertRedirect(route('check', $other->id))->assertSessionHas('warning');

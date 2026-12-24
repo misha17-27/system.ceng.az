@@ -87,6 +87,26 @@ class EstimateLine extends Model
         return array_values(array_unique([Text::key($line->site_id, $line->name), Text::key($line->site_id, self::marked($line->name, $line->spec))]));
     }
 
+    /**
+     * A line by its building, its name and its mark, however they are written.
+     *
+     * @param  self|object{site_id: int, name: string, spec: ?string}  $line
+     */
+    public static function full(object $line): string
+    {
+        return Text::key($line->site_id, self::marked($line->name, $line->spec));
+    }
+
+    /**
+     * The same in its unit: paint by weight and paint by area are two things.
+     *
+     * @param  self|object{site_id: int, name: string, spec: ?string, unit: string}  $line
+     */
+    public static function thing(object $line): string
+    {
+        return self::full($line)."\n".Text::plain($line->unit);
+    }
+
     /** As it is in the database. A cast makes a text for the page, and on thousands of lines that takes longer than the sums. */
     private function number(string $name): ?BigDecimal
     {

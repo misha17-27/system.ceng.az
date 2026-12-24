@@ -72,9 +72,9 @@ class GapController extends Controller
         }
         // Square metres have been asked for, and now it is rolls: how much of them is there already, only a person can say.
         $isOther = $item !== null && ! $gap->isIn($item->unit);
-        $need = $item === null || $isOther ? null : Supply::needs($check->project, [$item], $check)[$item->ref()];
+        [$need, $left, $isTogether] = $isOther ? [null, BigDecimal::zero(), false] : Supply::lacking($gap, $item, $check);
 
-        return ['asks' => true, 'item' => $item, 'isAsked' => $isAsked, 'isOther' => $isOther, 'need' => $need, 'left' => $isOther ? BigDecimal::zero() : $gap->toOrder($need)];
+        return ['asks' => true, 'item' => $item, 'isAsked' => $isAsked, 'isOther' => $isOther, 'need' => $need, 'left' => $left, 'isTogether' => $isTogether];
     }
 
     private function inWork(Request $request, int $id): Project

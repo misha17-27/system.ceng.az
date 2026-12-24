@@ -22,28 +22,34 @@ class Purchasing
      * Adds a line to a draft request, starting the draft when there is none.
      *
      * @param  EstimateLine|ExtraMaterial|array  $item  an array describes a new material outside the estimate
+     * @param  list<int>  $drawn  the volumes of the drawings that it is ordered for and that the estimate does not have, see Gap::roots()
      */
-    public function addLine(Project $project, ?MaterialRequest $request, User $user, EstimateLine|ExtraMaterial|array $item, array $data, ?UploadedFile $photo): MaterialRequestLine
+    public function addLine(Project $project, ?MaterialRequest $request, User $user, EstimateLine|ExtraMaterial|array $item, array $data, ?UploadedFile $photo, array $drawn = []): MaterialRequestLine
     {
-        return $project->exclusively(function () use ($project, $request, $user, $item, $data, $photo) {
+        return $project->exclusively(function () use ($project, $request, $user, $item, $data, $photo, $drawn) {
             if ($known = MaterialRequestLine::firstWhere('form_key', $data['form_key'])) {
                 return $known;
             }
             if ($request && $request->fresh()->status !== 'draft') {
                 throw ValidationException::withMessages(['quantity' => 'Bu sifariş artıq göndərilib. Yeni sifariş yaradın.']);
             }
-            $isNew = is_array($item);
-            if ($isNew && isset($item['drawing_lines'])) {
-                $this->mustBeMissing($project, $item['drawing_lines'][0]);
-            }
-            $item = $isNew ? ExtraMaterial::create([...$item, 'project_id' => $project->id, 'user_id' => $user->id]) : $item;
-            if (! $isNew && blank($data['excess_reason'] ?? null)) {
-                $need = Supply::needs($project, [$item])[$item->ref()];
-                $same = [$item->ref(), ...array_map(strval(...), array_keys($need->others))];
+            $need = match (true) {
+                ! is_array($item) => Supply::needs($project, [$item])[$item->ref()],
+                $drawn !== [] => $this->missing($project, $drawn[0], $item['unit']),
+                default => null,
+            };
+            if ($need && blank($data['excess_reason'] ?? null)) {
+                $same = [...is_array($item) ? [] : [$item->ref()], ...array_map(strval(...), array_keys($need->others))];
                 $twice = $request?->lines()->get()->contains(fn (MaterialRequestLine $line) => in_array($line->ref(), $same, true)) ?? false;
-                if ($problem = $this->excess($need, $item->unit, $data['quantity'], $twice)) {
+                if ($problem = $this->excess($need, is_array($item) ? $item['unit'] : $item->unit, $data['quantity'], $twice)) {
                     throw ValidationException::withMessages(['excess_reason' => $problem]);
                 }
+            }
+            if (is_array($item)) {
+                $item = ExtraMaterial::create([...$item, 'project_id' => $project->id, 'user_id' => $user->id, 'drawing_lines' => $drawn ?: null]);
+            } elseif ($drawn && $item instanceof ExtraMaterial) {
+                // Somebody has asked for it by hand. From now on it is known what it is for, whatever it will be called.
+                $item->update(['drawing_lines' => array_values(array_unique([...$item->drawing_lines ?? [], ...$drawn]))]);
             }
             $request ??= MaterialRequest::create([
                 'project_id' => $project->id, 'number' => 1 + (int) MaterialRequest::where('project_id', $project->id)->max('number'),
@@ -59,11 +65,12 @@ class Purchasing
     }
 
     /**
-     * What the drawings have and the estimate does not is asked for once. Since the page was opened the decision may have changed, or a colleague was quicker.
+     * What the drawings have and the estimate does not gets a code of its own once. Since the page was opened the decision may have changed, or a colleague was quicker.
      *
      * @param  int  $line  of the drawings, see Gap::roots()
+     * @return ?Need how much of it is still to be bought: a part may lie on the site under the code that it had while the estimate had it. Null in another unit
      */
-    private function mustBeMissing(Project $project, int $line): void
+    private function missing(Project $project, int $line, string $unit): ?Need
     {
         $check = new DrawingCheck($project);
         $gap = $check->find("c{$line}");
@@ -74,6 +81,8 @@ class Purchasing
         if ($same = ExtraMaterial::with('user')->wanted(withDrafts: true)->whereKey($known)->first()) {
             throw ValidationException::withMessages(['project' => "Cizgidəki bu materialı {$same->user->full_name} artıq sifarişə yazıb. Təkrar sifariş olunmasın deyə, əvvəlcə onunla danışın."]);
         }
+
+        return $gap->isIn($unit) ? Supply::needs($project, [$gap], $check)[$gap->ref] : null;
     }
 
     /** More than is needed, or asked for again: allowed, but only with a reason. */

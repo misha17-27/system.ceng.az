@@ -119,6 +119,15 @@ trait BuildsProject
         return $last ? array_pop($found[1]) : $found[1][0] ?? null;
     }
 
+    /** Somebody opens the page of a volume and says that it is not that line of the estimate. */
+    protected function unlinkVolume(DrawingLine $line, string $who = 'manager'): TestResponse
+    {
+        $page = [$line->drawing_id, $line->id];
+        $this->switchTo($who);
+
+        return $this->post(route('drawings.line.part', $page), ['version' => $this->versionOf(route('drawings.line.edit', $page), last: true)])->assertSessionHasNoErrors()->assertSessionHas('success');
+    }
+
     /** What another person saves while the next request waits for its turn in the project, or right after it has asked the database for something else. */
     protected function meanwhile(callable $other, string $after = 'update "projects" set "status" = status'): void
     {

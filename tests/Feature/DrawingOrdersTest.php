@@ -7,50 +7,16 @@ use App\Models\ExtraMaterial;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
 use App\Models\PurchaseOrderLine;
-use App\Support\Gap;
 use Brick\Math\BigDecimal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Testing\TestResponse;
 use Tests\ChecksDrawings;
+use Tests\OrdersFromDrawings;
 use Tests\TestCase;
 
 /** What the drawings need more than the estimate has can be ordered from the question itself: all of it, and only once. */
 class DrawingOrdersTest extends TestCase
 {
-    use ChecksDrawings, RefreshDatabase;
-
-    /** Where the button on the page of the question leads to, if there is one. */
-    private function button(Gap $gap, string $who = 'manager'): ?string
-    {
-        $page = $this->switchTo($who)->get(route('gaps.show', [$this->project->id, $gap->ref]))->assertOk()->getContent();
-
-        return preg_match('/href="([^"]*ferq=[^"]*)"[^>]*>[^<]*sifariş et</', $page, $found) ? html_entity_decode($found[1]) : null;
-    }
-
-    /** Opens the form from the question and sends it as it stands. */
-    private function orderFrom(Gap $gap, string $who = 'manager', array $more = []): TestResponse
-    {
-        $url = $this->button($gap, $who) ?? route('requests.create', [$this->project->id, 'ferq' => $gap->ref, ...$gap->isOutside() ? ['elave' => 1] : ['movqe' => $gap->line->ref()]]);
-        $page = $this->get($url.(str_contains($url, 'elave=1') ? '&esas=yox' : ''))->assertOk()->getContent();
-        preg_match_all('/<input[^>]*\bname="([a-z_]+)"[^>]*?\bvalue="([^"]*)"/', $page, $boxes);
-        $form = array_map(html_entity_decode(...), array_combine($boxes[1], $boxes[2]));
-
-        return $this->post(route('requests.create', $this->project->id), [...array_diff_key($form, ['q' => 0, '_token' => 0]), 'site_id' => $gap->site()->id, 'needed_on' => '2026-12-30', ...$more]);
-    }
-
-    /** Sends the only draft of this person. */
-    private function send(string $who = 'manager', array $more = []): TestResponse
-    {
-        $draft = MaterialRequest::where('status', 'draft')->where('user_id', $this->people[$who]->id)->sole();
-
-        return $this->switchTo($who)->post(route('requests.send', $draft->id), $more);
-    }
-
-    /** @return list<string> */
-    private function asked(): array
-    {
-        return MaterialRequestLine::orderBy('id')->pluck('quantity')->map(fn (string $quantity) => str_replace("\u{00A0}", ' ', qty($quantity)))->all();
-    }
+    use ChecksDrawings, OrdersFromDrawings, RefreshDatabase;
 
     /** A confirmed shortage becomes a request, and with it goes where it came from. */
     public function test_a_shortage_becomes_a_request(): void
@@ -205,16 +171,6 @@ class DrawingOrdersTest extends TestCase
         $this->assertMatchesRegularExpression('/name="quantity"[^>]*value="150"/', $form);
         $this->post(route('requests.create', $this->project->id), $this->requestForm($material, '150', ['ferq' => "c{$film->id}"]))->assertSessionHasNoErrors();
         $this->assertSame([1, 2], [ExtraMaterial::count(), MaterialRequestLine::count()]);
-    }
-
-    /** Everything that waits is sent and goes to a supplier. */
-    private function buyAll(): void
-    {
-        $this->send()->assertSessionHasNoErrors();
-        foreach (MaterialRequestLine::whereNull('stock_quantity')->where('status', '!=', 'cancelled')->get() as $line) {
-            $this->decide($line, '0')->assertSessionHasNoErrors();
-            $this->buy([[$line->refresh(), box($line->quantity), '10']]);
-        }
     }
 
     /** 150 m² are missing in the estimate and 100 of them are on their way: what goes beyond the rest is asked about, as with every position. */

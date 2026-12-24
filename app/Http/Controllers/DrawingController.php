@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\TakesFiles;
 use App\Models\Drawing;
-use App\Models\Project;
 use App\Support\DrawingCheck;
 use App\Support\Drawings;
 use Illuminate\Http\Request;

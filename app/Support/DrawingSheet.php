@@ -4,8 +4,10 @@ namespace App\Support;
 
 use App\Models\Drawing;
 use App\Models\DrawingLine;
+use App\Models\DrawingTable;
 use App\Models\EstimateLine;
 use App\Models\Site;
+use App\Models\User;
 use App\Rules\Amount;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -25,7 +27,7 @@ class DrawingSheet
     public const MAX_LINES = 5000;
 
     /** What stands in place of a number that cannot be read from the drawing. */
-    private const UNREAD = '?';
+    public const UNREAD = '?';
 
     private const COLUMNS = [
         'estimate' => ['Smeta №', 14], 'code' => ['Kod', 14], 'site' => ['Bina kodu', 12], 'name' => ['Ad', 60], 'spec' => ['Marka, xüsusiyyət', 26],
@@ -35,17 +37,11 @@ class DrawingSheet
     /** A table without these can be read as well. */
     private const OPTIONAL = ['estimate' => '', 'spec' => '', 'planned' => '', 'memory' => ''];
 
-    /** What a row is made of. The rest is there for the person who fills the table in. */
-    private const SAID = ['code', 'site', 'name', 'unit', 'drawn', 'place'];
-
-    /**
-     * What the system remembers about a row in a hidden column: the document, when the table was taken, the volume, the line of the estimate,
-     * a mark of what the row said then, and its code. A row that a person has typed in has nothing there.
-     */
-    private const MEMORY = '/^(?<document>\d{1,15})\|(?<taken>\d{1,15})\|(?<root>\d{1,15})\|(?<line>\d{1,15})\|(?<mark>[0-9a-f]{12})\|(?<code>.*)$/u';
-
     /** @var Collection<int, EstimateLine> everything that the estimates of the project have now, by id */
     private readonly Collection $lines;
+
+    /** @var array<string, true> how these lines are called in their buildings, see calls() */
+    private array $names = [];
 
     public function __construct(private readonly Drawing $drawing)
     {
@@ -57,7 +53,8 @@ class DrawingSheet
         return implode('_', array_filter([$this->drawing->project->code, Str::slug($this->drawing->name) ?: 'cizgi', 'hecmler'])).'.xlsx';
     }
 
-    public function book(): Spreadsheet
+    /** @param User $user whoever takes it */
+    public function book(User $user): Spreadsheet
     {
         $book = new Spreadsheet;
         $sheet = $book->getActiveSheet()->setTitle(self::SHEET);
@@ -66,18 +63,18 @@ class DrawingSheet
             $sheet->getColumnDimensionByColumn($index + 1)->setWidth($width);
         }
         // Whatever is written from this moment on is newer than the table.
-        $now = now()->getTimestamp();
+        $origin = [$this->drawing->document(), now()->getTimestamp(), $user->id, Str::random(20)];
         $here = $this->drawing->lines()->with(['site', 'estimateLine.site', 'estimateLine.estimate'])->get()->toBase();
         [$known, $outside] = $here->partition(fn (DrawingLine $line) => $line->planned() !== null && ! $line->is_part);
         $known = $known->groupBy('estimate_line_id');
         $row = 1;
         foreach ($this->lines as $line) {
             foreach ($known[$line->id] ?? [null] as $drawn) {
-                $this->write($sheet, ++$row, $now, $drawn, $line);
+                $this->write($sheet, ++$row, $origin, $drawn, $line);
             }
         }
         foreach ($outside as $drawn) {
-            $this->write($sheet, ++$row, $now, $drawn, null);
+            $this->write($sheet, ++$row, $origin, $drawn, null);
         }
         $sheet->getStyle('A1:J1')->applyFromArray(['font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']], 'fill' => ['fillType' => 'solid', 'startColor' => ['rgb' => '011640']]]);
         $sheet->getStyle("H2:H{$row}")->applyFromArray(['fill' => ['fillType' => 'solid', 'startColor' => ['rgb' => 'FFF7F1']]]);
@@ -89,13 +86,14 @@ class DrawingSheet
         return $book;
     }
 
-    private function write(Worksheet $sheet, int $row, int $now, ?DrawingLine $drawn, ?EstimateLine $line): void
+    /** @param array{int, int, int, string} $origin the document, when the table was taken, by whom, and a mark of its own */
+    private function write(Worksheet $sheet, int $row, array $origin, ?DrawingLine $drawn, ?EstimateLine $line): void
     {
         $cells = [
             'estimate' => $line?->estimate->number, 'code' => $line?->code(), 'site' => ($line ?? $drawn)->site->code, 'name' => ($drawn ?? $line)->name, 'spec' => $line?->spec, 'unit' => ($drawn ?? $line)->unit,
             'planned' => $line?->quantity, 'drawn' => $drawn ? $drawn->quantity ?? self::UNREAD : null, 'place' => $drawn?->place,
         ];
-        $cells['memory'] = implode('|', [$this->drawing->document(), $now, $drawn?->root() ?? 0, $line->id ?? 0, self::mark($cells), $cells['code']]);
+        $cells['memory'] = json_encode([...$origin, $drawn?->root() ?? 0, $line->id ?? 0, array_values(self::said($cells))], JSON_UNESCAPED_UNICODE);
         foreach (array_keys(self::COLUMNS) as $index => $field) {
             if (($cells[$field] ?? '') !== '') {
                 // Whatever a person has typed stays a text, even if it starts like a formula.
@@ -105,20 +103,28 @@ class DrawingSheet
         }
     }
 
-    /** From it the system knows later whether somebody has changed the row. */
-    private static function mark(array $cells): string
+    /**
+     * What stands in a row, in whatever way Excel keeps it.
+     *
+     * @return array<string, string> by DrawnRow::SAID
+     */
+    private static function said(array $cells): array
     {
-        $said = [...$cells, 'drawn' => Workbook::number($cells['drawn'])?->__toString() ?? $cells['drawn']];
+        $said = [];
+        foreach (DrawnRow::SAID as $field) {
+            $said[$field] = Text::clean($cells[$field] ?? null);
+        }
 
-        return substr(seen(array_map(fn (string $field) => Text::clean($said[$field]), self::SAID)), 0, 12);
+        return [...$said, 'code' => mb_strtoupper($said['code']), 'site' => mb_strtoupper($said['site']), 'drawn' => Workbook::number($cells['drawn'] ?? null)?->__toString() ?? $said['drawn']];
     }
 
     /**
-     * What has been filled in, and everything that is wrong with it.
+     * What has been filled in, and everything that is wrong with other rows. When the table was taken and by whom is said by its hidden column.
      *
-     * @return array{rows: list<array{row: int, line: DrawingLine, coded: bool, root: int, isTouched: bool, leaves: int, bare: ?string, isElsewhere: bool}>, problems: list<array{row: int, name: string, text: string}>, taken: ?int}
+     * @param  User  $user  whoever loads it now
+     * @return array{rows: list<DrawnRow>, problems: list<array{row: int, name: string, text: string}>, taken: ?int, by: ?int, tokens: list<string>, made: list<int>}
      */
-    public function read(string $path): array
+    public function read(string $path, User $user): array
     {
         $book = Workbook::open($path, [self::SHEET], self::MAX_ROWS, 'Fayl açılmadı. Bu səhifədən götürdüyünüz Excel cədvəlini (.xlsx) yükləyin.');
         $sheet = $book->getSheetByName(self::SHEET) ?? throw new ImportProblem('“'.self::SHEET.'” vərəqi tapılmadı. Bu səhifədən götürdüyünüz cədvəldən istifadə edin.');
@@ -127,123 +133,171 @@ class DrawingSheet
         if ($missing = array_diff_key($titles, $positions, self::OPTIONAL)) {
             throw new ImportProblem('Bu sütunlar tapılmadı: '.implode(', ', $missing).'. Cədvəlin başlıqlarını dəyişməyin.');
         }
-        $codes = $this->lines->groupBy(fn (EstimateLine $line) => mb_strtoupper($line->code()));
-        $sites = $this->drawing->project->sites->keyBy('code');
-        $rows = $problems = [];
-        $taken = null;
-        $filled = 0;
+        $all = [];
         $last = $sheet->getHighestDataRow();
         for ($number = 2; $number <= $last; $number++) {
             $raw = array_map(fn (int $column) => Workbook::value($sheet, $column, $number), $positions);
-            $text = array_map(Text::clean(...), $raw) + self::OPTIONAL;
-            $memory = $this->remembered($text['memory']);
-            $taken = $memory ? min($taken ?? $memory['taken'], $memory['taken']) : $taken;
-            // A line of the estimate that this document says nothing about, or a volume that somebody has cleared.
-            if ($text['drawn'] === '' && ($text['code'] !== '' || $memory || implode('', array_intersect_key($text, array_flip(self::SAID))) === '')) {
-                continue;
-            }
-            if (++$filled > self::MAX_LINES) {
-                throw new ImportProblem('Bir sənəddə '.self::MAX_LINES.' həcmdən çox ola bilməz.');
-            }
-            [$line, $wrong] = $this->readRow($raw['drawn'], $text, $memory, $codes, $sites);
-            foreach ($wrong as $problem) {
-                $problems[] = ['row' => $number, 'name' => $line->name, 'text' => $problem];
-            }
-            if (! $wrong) {
-                $rows[] = [
-                    'row' => $number, 'line' => $line, 'coded' => $line->estimate_line_id !== null, 'root' => $memory['root'] ?? 0,
-                    // A mark next to something that the estimate does not have was typed in by a person.
-                    'isTouched' => $memory === null || $memory['mark'] !== self::mark([...$text, 'drawn' => $raw['drawn']]) || $memory['line'] === 0 && $text['spec'] !== '',
-                    // Somebody has taken the code away: it is not that line of the estimate.
-                    'leaves' => $text['code'] === '' && $memory ? $memory['line'] : 0,
-                    // The mark and the building in the row may be those of its line in the estimate: nobody has said them about the volume.
-                    'bare' => $memory && $memory['line'] ? $text['name'] : null,
-                    'isElsewhere' => $memory && $memory['line'] && str_starts_with(mb_strtoupper($memory['code']), mb_strtoupper($text['site']).'-'),
-                ];
+            $row = new DrawnRow($number, self::said($raw), $this->remembered($raw['memory'] ?? null));
+            if ($row->memory || implode('', $row->said) !== '') {
+                $all[] = $row;
             }
         }
         $book->disconnectWorksheets();
-        if ($filled === 0) {
+        $memories = collect($all)->pluck('memory')->filter();
+        $tokens = $memories->pluck('token')->unique()->values()->all();
+        DrawnRow::recall($all, $loaded = DrawingTable::loaded($this->drawing, $tokens, $user));
+        $rows = array_values(array_filter($all, fn (DrawnRow $row) => ! $row->isBlank()));
+        if (count($rows) > self::MAX_LINES) {
+            throw new ImportProblem('Bir sənəddə '.self::MAX_LINES.' həcmdən çox ola bilməz.');
+        }
+        if (! $rows) {
             throw new ImportProblem('Cədvəldə həcm yoxdur. “'.self::COLUMNS['drawn'][0].'” sütununu doldurun.');
         }
 
-        return compact('rows', 'problems', 'taken');
-    }
+        $problems = $this->understand($rows, $memories);
+        $wrong = array_flip(array_column($problems, 'row'));
 
-    /** @return ?array{taken: int, root: int, line: int, mark: string, code: string} */
-    private function remembered(string $text): ?array
-    {
-        if (! preg_match(self::MEMORY, $text, $found)) {
-            return null;
-        }
-        if ((int) $found['document'] !== $this->drawing->document()) {
-            $other = Drawing::where('project_id', $this->drawing->project_id)->find((int) $found['document'])?->name;
-            throw new ImportProblem('Bu cədvəl başqa sənəddən götürülüb'.($other === null ? '' : ": “{$other}”").'. Bu sənədin öz cədvəlini götürün və həcmləri oraya yazın.');
-        }
-
-        return ['taken' => (int) $found['taken'], 'root' => (int) $found['root'], 'line' => (int) $found['line'], 'mark' => $found['mark'], 'code' => $found['code']];
+        return [
+            'rows' => array_values(array_filter($rows, fn (DrawnRow $row) => ! isset($wrong[$row->number]))), 'problems' => $problems, 'taken' => $memories->min('taken'),
+            'by' => $memories->pluck('by')->unique()->containsOneItem() ? $memories->value('by') : null, 'tokens' => $tokens,
+            // The volumes that this person has written with this table before.
+            'made' => array_column(array_filter($loaded, fn (array $then) => $then['isOwn']), 'root'),
+        ];
     }
 
     /**
-     * @param  array<string, string>  $text
-     * @param  Collection<string, Collection<int, EstimateLine>>  $codes
-     * @param  Collection<string, Site>  $sites
-     * @return array{DrawingLine, list<string>} the volume, and everything that is wrong with it
+     * What the system has written about a row into the hidden column. A row that somebody has typed in has nothing there.
+     *
+     * @return ?array{taken: int, by: int, token: string, root: int, line: int, said: array<string, string>}
      */
-    private function readRow(mixed $drawn, array $text, ?array $memory, Collection $codes, Collection $sites): array
+    private function remembered(mixed $text): ?array
     {
-        $problems = [];
-        $line = null;
-        $code = $text['code'];
-        $site = $sites[mb_strtoupper($text['site'])] ?? null;
-        $isFrom = fn (EstimateLine $line) => $text['estimate'] === '' || $line->estimate->number === $text['estimate'] || Text::plain($line->estimate->number) === Text::plain($text['estimate']);
-        $found = ($codes[mb_strtoupper($code)] ?? collect())->filter($isFrom);
-        if ($code !== '' && $code === ($memory['code'] ?? null)) {
-            // A newer version of the estimate may have given this code to another line. If it does not have this one any more, only the name is left.
-            $line = $this->lines[$memory['line']] ?? null;
-            // Two estimates may have the same codes, and the hidden column does not always move with a row when the table is sorted.
-            $line = $line && ! $isFrom($line) && $found->count() === 1 ? $found->first() : $line;
-            $code = $line ? $code : '';
-        } elseif ($code !== '') {
-            $line = $found->count() === 1 ? $found->first() : null;
-            $problems[] = match ($found->count()) {
-                0 => 'Bu kod smetada yoxdur: “'.mb_substr($code, 0, 30).'”. Smetada olmayan materialda “Kod” sütununu boş saxlayın',
-                1 => null,
-                default => 'Bu kod bir neçə smetada var. “Smeta №” sütununu doldurun',
-            };
+        $memory = is_string($text) ? json_decode($text, true) : null;
+        if (! is_array($memory) || array_map(get_debug_type(...), $memory) !== ['int', 'int', 'int', 'string', 'int', 'int', 'array'] || array_map(get_debug_type(...), $memory[6]) !== array_fill(0, count(DrawnRow::SAID), 'string')) {
+            return null;
         }
-        if ($line && $text['site'] !== '' && $site?->id !== $line->site_id && ! str_starts_with(mb_strtoupper($code), mb_strtoupper($text['site']).'-')) {
+        [$document, $taken, $by, $token, $root, $line, $said] = $memory;
+        if ($document !== $this->drawing->document()) {
+            $other = Drawing::where('project_id', $this->drawing->project_id)->find($document)?->name;
+            throw new ImportProblem('Bu cədvəl başqa sənəddən götürülüb'.($other === null ? '' : ": “{$other}”").'. Bu sənədin öz cədvəlini götürün və həcmləri oraya yazın.');
+        }
+
+        return ['taken' => $taken, 'by' => $by, 'token' => mb_substr($token, 0, 20), 'root' => $root, 'line' => $line, 'said' => array_combine(DrawnRow::SAID, $said)];
+    }
+
+    /**
+     * Makes a volume of every row.
+     *
+     * @param  list<DrawnRow>  $rows
+     * @param  Collection<int, array>  $memories  of the whole table
+     * @return list<array{row: int, name: string, text: string}> everything that is wrong with them
+     */
+    private function understand(array $rows, Collection $memories): array
+    {
+        $codes = $this->lines->groupBy(fn (EstimateLine $line) => mb_strtoupper($line->code()));
+        $sites = $this->drawing->project->sites->keyBy(fn (Site $site) => mb_strtoupper($site->code));
+        // Which lines had these codes when the table was taken.
+        $then = $memories->where('line', '!=', 0)->groupBy(fn (array $memory) => $memory['said']['code']);
+        $problems = [];
+        foreach ($rows as $row) {
+            [$row->work, $wrong] = $this->workOf($row, $then[$row->said['code']] ?? collect(), $codes[$row->said['code']] ?? collect());
+            foreach (array_filter([$wrong, ...$this->describe($row, $sites[$row->said['site']] ?? null, $wrong !== null)]) as $text) {
+                $problems[] = ['row' => $row->number, 'name' => $row->line->name, 'text' => $text];
+            }
+        }
+
+        return $problems;
+    }
+
+    /**
+     * The line of the estimate that a row names by its code. The table has the codes of the time when it was taken, and a newer version of the estimate may have given them to other lines.
+     *
+     * @param  Collection<int, array>  $then  what had this code in the table
+     * @param  Collection<int, EstimateLine>  $now  what has it in the estimate
+     * @return array{?EstimateLine, ?string} and what is wrong with the code. Neither of them if the estimate does not have that line any more: only the name is left then
+     */
+    private function workOf(DrawnRow $row, Collection $then, Collection $now): array
+    {
+        $said = $row->said;
+        if ($said['code'] === '') {
+            return [null, null];
+        }
+        if (($meant = $row->meant()) !== null) {
+            return [$this->lines[$meant] ?? null, null];
+        }
+        $isFrom = fn (string $number) => $said['estimate'] === '' || Text::plain($number) === Text::plain($said['estimate']);
+        $then = $then->filter(fn (array $memory) => $isFrom($memory['said']['estimate']))->pluck('line')->unique();
+        $now = $now->filter(fn (EstimateLine $line) => $isFrom($line->estimate->number));
+        $line = match (true) {
+            $then->containsOneItem() => $this->lines[$then->first()] ?? null,
+            $then->isEmpty() && $now->containsOneItem() => $now->first(),
+            default => null,
+        };
+
+        return [$line, match (true) {
+            // Whoever types a code in takes it from somewhere, perhaps from an older estimate.
+            $line && ! $row->memory && $said['name'] !== '' && $this->isAnother($line, $said['name']) => 'Bu kod başqa mövqeyindir: “'.mb_substr($line->name, 0, 60).'”. Kodu və ya adı düzəldin',
+            $line !== null || $then->containsOneItem() => null,
+            $then->isEmpty() && $now->isEmpty() => 'Bu kod smetada yoxdur: “'.mb_substr($said['code'], 0, 30).'”. Smetada olmayan materialda “Kod” sütununu boş saxlayın',
+            default => 'Bu kod bir neçə smetada var. “Smeta №” sütununu doldurun',
+        }];
+    }
+
+    /** Whether the estimate has something else that is called exactly so in the same building. */
+    private function isAnother(EstimateLine $line, string $name): bool
+    {
+        $this->names = $this->names ?: array_fill_keys($this->lines->flatMap(EstimateLine::calls(...))->all(), true);
+        $key = Text::key($line->site_id, $name);
+
+        return isset($this->names[$key]) && ! in_array($key, EstimateLine::calls($line), true);
+    }
+
+    /**
+     * The volume that a row speaks of.
+     *
+     * @param  bool  $isWrong  its code is not known, and that has been said already
+     * @return list<?string> everything else that is wrong with it
+     */
+    private function describe(DrawnRow $row, ?Site $site, bool $isWrong): array
+    {
+        [$said, $line, $problems] = [$row->said, $row->work, []];
+        if ($line && $said['site'] !== '' && $site?->id !== $line->site_id && ! str_starts_with($said['code'], "{$said['site']}-")) {
             $problems[] = 'Bina kodu mövqenin koduna uyğun deyil';
         }
-        if ($code === '') {
-            $empty = array_filter(['Bina kodu' => $text['site'], 'Ad' => $text['name'], 'Vahid' => $text['unit']], fn (string $value) => $value === '');
+        if (! $line && ! $isWrong) {
+            $empty = array_filter(['Bina kodu' => $said['site'], 'Ad' => $said['name'], 'Vahid' => $said['unit']], fn (string $value) => $value === '');
             $problems[] = $empty ? 'Boşdur: '.implode(', ', array_keys($empty)) : null;
-            $problems[] = $text['site'] !== '' && $site === null ? 'Belə bina yoxdur: “'.mb_substr($text['site'], 0, 20).'”' : null;
+            $problems[] = $said['site'] !== '' && $site === null ? 'Belə bina yoxdur: “'.mb_substr($said['site'], 0, 20).'”' : null;
         }
-        $quantity = $text['drawn'] === self::UNREAD ? null : Workbook::number($drawn);
+        $quantity = Workbook::number($said['drawn']);
         $problems[] = match (true) {
-            $text['drawn'] === self::UNREAD => null,
-            $text['drawn'] === '' => 'Cizgidəki həcm yazılmayıb. Oxunmursa, “'.self::UNREAD.'” yazın',
-            $quantity === null => 'Həcm rəqəm deyil: “'.mb_substr($text['drawn'], 0, 30).'”',
+            $said['drawn'] === self::UNREAD => null,
+            $said['drawn'] === '' => 'Cizgidəki həcm yazılmayıb. Oxunmursa, “'.self::UNREAD.'” yazın',
+            $quantity === null => 'Həcm rəqəm deyil: “'.mb_substr($said['drawn'], 0, 30).'”',
             $quantity->isNegative() => 'Həcm mənfi ola bilməz',
             // A volume that is there already may be zero: the estimate had that line, and the drawing does not.
-            $quantity->isZero() && $code === '' && empty($memory['root']) => 'Smetada olmayan materialın həcmi sıfırdan böyük olmalıdır',
+            $quantity->isZero() && ! $line && ! $isWrong && $row->root === 0 => 'Smetada olmayan materialın həcmi sıfırdan böyük olmalıdır',
             $quantity->isGreaterThanOrEqualTo(Amount::LIMIT) => 'Həcm çox böyükdür',
             default => null,
         };
-        $row = ['name' => $text['name'] !== '' ? $text['name'] : (string) $line?->name, 'unit' => $text['unit'] !== '' ? $text['unit'] : (string) $line?->unit, 'place' => $text['place']];
+        $text = ['name' => $said['name'] !== '' ? $said['name'] : (string) $line?->name, 'unit' => $said['unit'] !== '' ? $said['unit'] : (string) $line?->unit, 'place' => $said['place']];
         foreach (['name' => 300, 'unit' => 20, 'place' => 60] as $field => $limit) {
-            if (mb_strlen($row[$field]) > $limit) {
-                $problems[] = "Mətn çox uzundur ({$limit} simvoldan artıq): “".mb_substr($row[$field], 0, 30).'…”';
-                $row[$field] = mb_substr($row[$field], 0, $limit);
+            if (mb_strlen($text[$field]) > $limit) {
+                $problems[] = "Mətn çox uzundur ({$limit} simvoldan artıq): “".mb_substr($text[$field], 0, 30).'…”';
+                $text[$field] = mb_substr($text[$field], 0, $limit);
             }
         }
-        // Without its line a pipe is known by its name alone, and there may be others with that name.
-        $row = [...$row, 'name' => $line ? $row['name'] : EstimateLine::marked($row['name'], $text['spec']), 'place' => $row['place'] === '' ? null : $row['place']];
-        $volume = new DrawingLine([...$row, 'site_id' => $line->site_id ?? $site?->id, 'quantity' => $quantity?->__toString(), 'estimate_line_id' => $line?->id]);
+        $row->line = new DrawingLine([
+            // Without its line a pipe is known by its name alone, and there may be others with that name.
+            'name' => $line ? $text['name'] : EstimateLine::marked($text['name'], $said['spec']), 'unit' => $text['unit'], 'place' => $text['place'] === '' ? null : $text['place'],
+            'site_id' => $line->site_id ?? $site?->id, 'quantity' => $quantity?->__toString(), 'estimate_line_id' => $line?->id,
+        ]);
         // Whoever has taken the code away does not want it to be found again by the name.
-        $volume->is_apart = $text['code'] === '' && isset($this->lines[$memory['line'] ?? 0]) && $volume->isCalledLike($this->lines[$memory['line']]);
+        if ($said['code'] === '' && $was = $this->lines[$row->last['line'] ?? 0] ?? null) {
+            $row->line->refuse(EstimateLine::thing($was));
+            $row->line->is_apart = $row->line->isCalledLike($was);
+        }
 
-        return [$volume, array_values(array_filter($problems))];
+        return $problems;
     }
 }

@@ -16,14 +16,14 @@ class DrawingLine extends Model
 
     public $timestamps = false;
 
-    protected $fillable = ['drawing_id', 'first_id', 'position', 'site_id', 'place', 'name', 'unit', 'quantity', 'estimate_line_id', 'is_part', 'is_apart', 'is_found', 'per', 'factor', 'factor_unit', 'user_id', 'written_at', 'form_key'];
+    protected $fillable = ['drawing_id', 'first_id', 'position', 'site_id', 'place', 'name', 'unit', 'quantity', 'estimate_line_id', 'is_part', 'is_apart', 'is_found', 'refused', 'per', 'factor', 'factor_unit', 'user_id', 'written_at', 'form_key'];
 
     protected $attributes = ['is_part' => false, 'is_apart' => false, 'is_found' => false];
 
     protected function casts(): array
     {
         return [
-            'quantity' => 'decimal:4', 'per' => 'decimal:6', 'factor' => 'decimal:6', 'is_part' => 'boolean', 'is_apart' => 'boolean', 'is_found' => 'boolean',
+            'quantity' => 'decimal:4', 'per' => 'decimal:6', 'factor' => 'decimal:6', 'is_part' => 'boolean', 'is_apart' => 'boolean', 'is_found' => 'boolean', 'refused' => 'array',
             'first_id' => 'integer', 'site_id' => 'integer', 'estimate_line_id' => 'integer', 'user_id' => 'integer', 'position' => 'integer', 'written_at' => 'datetime',
         ];
     }
@@ -68,14 +68,42 @@ class DrawingLine extends Model
     }
 
     /**
-     * It is not that line of the estimate after all. One that is called the same would be found again by itself, so this is kept as well. Not saved yet.
+     * Somebody has said which line of the estimate it is, or which work it is a part of. Not saved yet.
      * Work that was found on the site is never looked for in the estimate: it is more than the estimate has, whatever it is called.
      */
+    public function attach(EstimateLine $to, bool $isPart = false): void
+    {
+        $this->fill([...self::FREE, 'estimate_line_id' => $to->id, 'is_part' => $isPart, 'is_apart' => $this->drawing->isVisit()])->setRelation('estimateLine', $to);
+        if (! $isPart) {
+            $this->refused = array_values(array_diff($this->refused ?? [], [EstimateLine::thing($to)])) ?: null;
+        }
+    }
+
+    /** It is not that line of the estimate after all. One that is called the same would be found again by itself, so this is kept as well. Not saved yet. */
     public function detach(): void
     {
         if ($was = $this->estimateLine) {
-            $this->fill([...self::FREE, 'is_apart' => $this->drawing->isVisit() || $this->isCalledLike($was)]);
+            if (! $this->is_part) {
+                $this->refuse(EstimateLine::thing($was));
+            }
+            $this->fill([...self::FREE, 'is_apart' => $this->drawing->isVisit() || $this->isCalledLike($was)])->setRelation('estimateLine', null);
         }
+    }
+
+    /**
+     * It is never taken for these lines of the estimate by itself, whatever it will be called. Not saved yet.
+     *
+     * @param  string  ...$things  see EstimateLine::thing()
+     */
+    public function refuse(string ...$things): void
+    {
+        $this->refused = array_values(array_unique([...$this->refused ?? [], ...$things])) ?: null;
+    }
+
+    /** @param object $plan a line of the estimate */
+    public function isRefused(object $plan): bool
+    {
+        return $this->refused && in_array(EstimateLine::thing($plan), $this->refused, true);
     }
 
     /** By its name alone it would be taken for this line of the estimate. */

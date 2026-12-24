@@ -6,8 +6,8 @@ use App\Models\Attachment;
 use App\Models\Difference;
 use App\Models\Drawing;
 use App\Models\DrawingLine;
+use App\Models\DrawingTable;
 use App\Models\EstimateLine;
-use App\Models\Notice;
 use App\Models\Project;
 use App\Models\User;
 use App\Rules\Amount;
@@ -23,7 +23,7 @@ use Ramsey\Uuid\Uuid;
 class Drawings
 {
     /** What goes over to the next version of a document. */
-    private const COPIED = ['position', 'site_id', 'place', 'name', 'unit', 'quantity', 'estimate_line_id', 'is_part', 'is_apart', 'is_found', 'per', 'factor', 'factor_unit', 'user_id', 'written_at'];
+    private const COPIED = ['position', 'site_id', 'place', 'name', 'unit', 'quantity', 'estimate_line_id', 'is_part', 'is_apart', 'is_found', 'refused', 'per', 'factor', 'factor_unit', 'user_id', 'written_at'];
 
     /** How many volumes of a table the journal names. */
     private const NAMED = 20;
@@ -250,7 +250,7 @@ class Drawings
         }
     }
 
-    private const PLAN = ['id', 'site_id', 'name', 'unit', 'spec', 'removed_in'];
+    private const PLAN = ['id', 'site_id', 'name', 'unit', 'spec', 'removed_in', 'removed_after'];
 
     /**
      * What the estimate has now in these buildings.
@@ -270,12 +270,6 @@ class Drawings
         return $names;
     }
 
-    /** A line of the estimate by its building, its name and its mark, however they are written. */
-    private static function full(object $plan): string
-    {
-        return Text::key($plan->site_id, EstimateLine::marked($plan->name, $plan->spec));
-    }
-
     /**
      * The only one of these lines that a volume can speak of. If they have one name and one mark, it is the one in the same unit; otherwise the engineer has to say which it is.
      *
@@ -283,7 +277,7 @@ class Drawings
      */
     private static function only(array $plans, DrawingLine $line): ?object
     {
-        if (count($plans) > 1 && count(array_unique(array_map(self::full(...), $plans))) === 1) {
+        if (count($plans) > 1 && count(array_unique(array_map(EstimateLine::full(...), $plans))) === 1) {
             $plans = array_filter($plans, fn (object $plan) => $line->isIn($plan->unit));
         }
 
@@ -305,20 +299,28 @@ class Drawings
         if ($open = array_filter($lines, fn (DrawingLine $line) => ! $line->is_apart && ($line->is_found || ! $isPlanned($line)))) {
             $names = self::named($project, [...array_map(fn (DrawingLine $line) => $line->site_id, $open), ...$plans->pluck('site_id')->all()]);
             // Somebody has said of a volume with this name that it is not that line. A new one is not taken for it either.
-            $apart = DrawingLine::whereIntegerInRaw('drawing_id', $here)->where(fn (Builder $query) => $query->where('is_apart', true)->orWhere('is_part', true))->get(['site_id', 'name'])
-                ->keyBy(fn (DrawingLine $line) => Text::key($line->site_id, $line->name));
+            $said = DrawingLine::whereIntegerInRaw('drawing_id', $here)->where(fn (Builder $query) => $query->where('is_apart', true)->orWhere('is_part', true)->orWhereNotNull('refused'))
+                ->get(['site_id', 'name', 'is_part', 'is_apart', 'refused'])->groupBy(fn (DrawingLine $line) => Text::key($line->site_id, $line->name));
             foreach ($open as $line) {
                 $name = Text::key($line->site_id, $line->name);
                 $was = $plans[$line->estimate_line_id ?? 0] ?? null;
-                // The estimate has lost the line that it was, and may have it again under another number. Another one with the same name is not it.
-                $isLost = $was?->removed_in !== null;
-                $found = self::only($isLost ? array_filter($names[self::full($was)] ?? [], fn (object $plan) => self::full($plan) === self::full($was)) : $names[$name] ?? [], $line);
+                // The estimate has lost the line that somebody has found for it, and may have it again under another number. What stood there next to it all the time is not it, whatever it is called.
+                $isLost = $was?->removed_in !== null && ! $line->is_found;
+                $found = self::only($isLost
+                    ? array_filter($names[EstimateLine::full($was)] ?? [], fn (object $plan) => $plan->id > ($was->removed_after ?? PHP_INT_MAX) && EstimateLine::full($plan) === EstimateLine::full($was))
+                    : $names[$name] ?? [], $line);
+                if ($was === null && ! $line->exists && $same = $said[$name] ?? null) {
+                    $line->refuse(...$same->pluck('refused')->flatten()->filter());
+                    $line->is_apart = $same->contains(fn (DrawingLine $other) => $other->is_part || $other->is_apart && ! $other->refused);
+                }
+                if ($found && ($line->is_apart || $line->isRefused($found))) {
+                    $found = null;
+                }
                 if ($found) {
                     $plans[$found->id] = $found;
                 }
                 $line->fill(match (true) {
                     $isLost => $found ? ['estimate_line_id' => $found->id] : ['name' => self::nameAlone($line, $was)],
-                    $was === null && ! $line->exists && isset($apart[$name]) => [...DrawingLine::FREE, 'is_apart' => true],
                     // What was confirmed for one line says nothing about another.
                     $found !== null => [...$was && $was->id !== $found->id ? DrawingLine::FREE : [], 'estimate_line_id' => $found->id, 'is_part' => false, 'is_found' => true],
                     $was === null => ['estimate_line_id' => null, 'is_part' => false, 'is_found' => false],
@@ -390,7 +392,7 @@ class Drawings
         foreach ($lines as $line) {
             $line->name = self::nameAlone($line, $line->estimateLine);
             $left = array_filter($names[Text::key($line->site_id, $line->name)] ?? [], fn (object $plan) => ! in_array($plan->id, $ids, true));
-            $line->is_apart = $left !== [] && ! in_array(self::full($line->estimateLine), array_map(self::full(...), $left), true);
+            $line->refuse(...array_values(array_map(EstimateLine::thing(...), $left)));
             $line->save();
         }
     }
@@ -398,20 +400,20 @@ class Drawings
     /** A question that has found its answer waits for nobody any more, and one that is still open is told with the present numbers. */
     private static function settle(Project $project): void
     {
-        $told = Notice::where('type', 'difference')->where('project_id', $project->id)->whereNull('read_at')->distinct()->pluck('subject');
-        if ($told->isEmpty()) {
+        $told = Notices::waitingFor('difference', $project);
+        if (! $told) {
             return;
         }
         $open = (new DrawingCheck($project))->open()->filter(fn (Gap $gap) => $gap->last()?->decision === Difference::OPEN)->keyBy(fn (Gap $gap) => $gap->last()->subject());
         foreach ($told as $subject) {
-            isset($open[$subject]) ? Notices::reword('difference', $subject, $open[$subject]->notice()) : Notices::settle($subject);
+            isset($open[$subject]) ? Notices::resume('difference', $subject, $open[$subject]->notice()) : Notices::pause('difference', $subject);
         }
     }
 
     /**
      * What was filled in a table: see DrawingSheet for how it is read, and DrawingMerge for what it makes of the document.
      *
-     * @param  array{rows: list<array>, problems: list<array>, taken: ?int}  $table
+     * @param  array{rows: list<DrawnRow>, problems: list<array>, taken: ?int, by: ?int, tokens: list<string>, made: list<int>}  $table
      * @param  bool  $only  what the table does not have is deleted
      * @param  callable  $unchanged  refuses if the document has changed since the person has opened the page
      * @return DrawingMerge if it has problems, nothing was saved
@@ -419,8 +421,8 @@ class Drawings
     public function load(Drawing $drawing, array $table, bool $only, User $user, callable $unchanged): DrawingMerge
     {
         return $this->change($drawing, function () use ($drawing, $table, $only, $user, $unchanged) {
-            self::recognize($drawing->project, array_column($table['rows'], 'line'));
-            $merge = new DrawingMerge($drawing, $table['rows'], $table['problems'], $table['taken'], $user);
+            self::recognize($drawing->project, array_map(fn (DrawnRow $row) => $row->line, $table['rows']));
+            $merge = new DrawingMerge($drawing, $table, $only, $user);
             if ($merge->problems) {
                 return $merge;
             }
@@ -434,7 +436,7 @@ class Drawings
             foreach ($merge->changed as $line) {
                 $line->fill($by)->save();
             }
-            $position = (int) $drawing->lines()->reorder()->max('position');
+            $position = $last = (int) $drawing->lines()->reorder()->max('position');
             foreach (array_chunk($merge->new, 200) as $chunk) {
                 $rows = [];
                 foreach ($chunk as $line) {
@@ -442,10 +444,15 @@ class Drawings
                 }
                 DrawingLine::insert($rows);
             }
+            $numbers = $drawing->lines()->where('position', '>', $last)->pluck('id');
+            foreach ($merge->new as $index => $line) {
+                $line->id = $numbers[$index];
+            }
             DrawingLine::whereKey($merge->gone->map(fn (DrawingLine $line) => $line->id)->all())->delete();
+            DrawingTable::keep($drawing, $table['tokens'][0] ?? '', $user, $merge->memories());
             if (! $merge->isEmpty()) {
-                $list = fn (string $title, array $texts) => $texts ? " {$title}: ".implode('; ', array_slice($texts, 0, self::NAMED)).(count($texts) > self::NAMED ? ' və daha '.(count($texts) - self::NAMED) : '').'.' : '';
-                journal("{$drawing->title()}: Excel cədvəli yükləndi. {$merge->said()}".$list('Dəyişdi', $merge->corrections).$list('Silindi', $merge->gone->map(fn (DrawingLine $line) => $line->about())->values()->all()), $drawing->project);
+                $list = fn (string $title, array $texts) => $texts ? " {$title}: ".Text::some($texts, self::NAMED).'.' : '';
+                journal("{$drawing->title()}: Excel cədvəli yükləndi. {$merge->said()}".$list('Dəyişdi', $merge->corrections()).$list('Silindi', $merge->gone->map(fn (DrawingLine $line) => $line->about())->values()->all()), $drawing->project);
             }
 
             return $merge;
@@ -495,7 +502,7 @@ class Drawings
     {
         $row = Difference::create([
             ...$data, ...$gap->facts(), 'project_id' => $project->id, 'estimate_line_id' => $gap->isOutside() ? null : $gap->line->id, 'lines' => $gap->roots(),
-            'source' => mb_substr($gap->source(), 0, 500), 'decided_by' => $user->id, 'decided_at' => now(),
+            'source' => mb_substr($gap->source(), 0, 500), 'newest_line' => (int) EstimateLine::max('id'), 'decided_by' => $user->id, 'decided_at' => now(),
         ]);
         $gap->history->prepend($row);
         journal(($gap->isFromVisit() ? 'Baxışda aşkar edilən iş' : 'Cizgi ilə fərq').": {$gap->title()}. {$gap->summary()}. Qərar: ".Difference::DECISIONS[$row->decision], $project);
@@ -552,7 +559,7 @@ class Drawings
             }
             $lines = $gap->sources->filter(fn (DrawingLine $line) => in_array($line->id, $only, true))->values()->all() ?: throw ValidationException::withMessages(['ticked' => 'Ən azı bir həcmi seçin.']);
             foreach ($lines as $line) {
-                $line->fill([...DrawingLine::FREE, 'estimate_line_id' => $to->id, 'is_part' => $isPart, 'is_apart' => $gap->isFromVisit()]);
+                $line->attach($to, $isPart);
             }
             self::recognize($project, $lines);
             array_walk($lines, fn (DrawingLine $line) => $line->save());
@@ -568,14 +575,16 @@ class Drawings
     }
 
     /**
-     * It is not that line of the estimate after all.
+     * It is not that line of the estimate after all. A second press finds nothing to take apart.
      *
      * @param  DrawingLine  $line  of the last version of its document
+     * @param  callable  $unchanged  refuses if it has become another line of the estimate since the person has seen it
      */
-    public function unlink(DrawingLine $line): void
+    public function unlink(DrawingLine $line, callable $unchanged): void
     {
-        $this->change($line->drawing, function () use ($line) {
+        $this->change($line->drawing, function () use ($line, $unchanged) {
             if ($to = $line->refresh()->estimateLine) {
+                $unchanged();
                 $line->detach();
                 $line->save();
                 journal(($line->drawing->isVisit() ? 'Baxışda aşkar edilən' : 'Cizgidəki')." “{$line->name}” artıq smetanın {$to->code()} {$to->name} mövqeyinə aid deyil", $line->drawing->project);

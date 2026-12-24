@@ -6,12 +6,10 @@ use App\Models\Attachment;
 use App\Models\Difference;
 use App\Models\Drawing;
 use App\Models\DrawingLine;
-use App\Models\EstimateLine;
 use App\Models\LogEntry;
 use App\Models\Notice;
 use App\Models\Preparation;
 use App\Models\PreparationTemplate;
-use App\Models\Project;
 use App\Models\SiteVisit;
 use App\Support\DrawingCheck;
 use App\Support\Drawings;
@@ -538,7 +536,7 @@ class MobilizationTest extends TestCase
         $this->assertSame(['part', 'included'], [$this->gap($found)->kind, $this->gap($found)->state()]);
         $this->assertSame('equal', (new DrawingCheck($this->project))->equal->has("s{$plaster->id}") ? 'equal' : 'different');
         // Taken apart again it is a question once more, and still no line of the estimate.
-        $this->post(route('drawings.line.part', [$first->id, $found->id]))->assertSessionHas('success', 'Ayrıldı. İndi bu, smetada olmayan iş kimi sayılır.');
+        $this->unlinkVolume($found)->assertSessionHas('success', 'Ayrıldı. İndi bu, smetada olmayan iş kimi sayılır.');
         $this->assertSame(['missing', null, true], [$this->gap($found)->kind, $found->fresh()->estimate_line_id, $found->fresh()->is_apart]);
     }
 

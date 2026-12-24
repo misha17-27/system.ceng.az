@@ -4,49 +4,18 @@ namespace Tests\Feature;
 
 use App\Models\Drawing;
 use App\Models\DrawingLine;
-use App\Models\EstimateLine;
 use App\Models\LogEntry;
 use Illuminate\Foundation\Testing\RefreshDatabase;
-use Illuminate\Http\UploadedFile;
-use Illuminate\Testing\TestResponse;
 use PhpOffice\PhpSpreadsheet\IOFactory;
-use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\ChecksDrawings;
+use Tests\FillsTables;
 use Tests\TestCase;
 
 /** The volumes of a drawing as an Excel table: it is taken from the page, filled in by an engineer, perhaps days later, and loaded back. */
 class DrawingTableTest extends TestCase
 {
-    use ChecksDrawings, RefreshDatabase;
-
-    /** The table as it is taken from the page. */
-    private function book(Drawing $drawing, string $who = 'manager'): Spreadsheet
-    {
-        $path = tempnam(sys_get_temp_dir(), 'tbl');
-        file_put_contents($path, $this->switchTo($who)->get(route('drawings.table.excel', $drawing->id))->assertOk()->streamedContent());
-
-        return IOFactory::load($path);
-    }
-
-    /** @param array<string, mixed> $cells what the engineer has typed into the table */
-    private function filled(Spreadsheet $book, array $cells): UploadedFile
-    {
-        foreach ($cells as $cell => $value) {
-            $book->getActiveSheet()->setCellValue($cell, $value);
-        }
-        $path = tempnam(sys_get_temp_dir(), 'tbl');
-        (new Xlsx($book))->save($path);
-
-        return new UploadedFile($path, 'cedvel.xlsx', null, null, true);
-    }
-
-    private function sendTable(Drawing $drawing, array $cells, array $more = [], ?Spreadsheet $book = null): TestResponse
-    {
-        $file = $this->filled($book ?? $this->book($drawing), $cells);
-
-        return $this->post(route('drawings.table', $drawing->id), ['file' => $file, 'version' => $this->versionOf(route('drawings.table', $drawing->id)), ...$more]);
-    }
+    use ChecksDrawings, FillsTables, RefreshDatabase;
 
     /** @return array<string, ?string> name => quantity */
     private function written(Drawing $drawing): array
@@ -93,7 +62,7 @@ class DrawingTableTest extends TestCase
         // The same table once more changes nothing.
         $this->sendTable($drawing, [])->assertSessionHas('warning', 'Cədvəldə yeni heç nə yoxdur: bu həcmlər artıq yazılıb.');
         // A row that is empty now does not delete anything by itself.
-        $this->sendTable($drawing, ['H2' => null, 'H3' => 25])->assertSessionHasNoErrors()->assertSessionHas('success', 'Cədvəl yükləndi. Yeni: 0, dəyişən: 1. Cədvəldə olmayan 1 həcm olduğu kimi qaldı.');
+        $this->sendTable($drawing, ['H2' => null, 'H3' => 25])->assertSessionHasNoErrors()->assertSessionHas('success', 'Cədvəl yükləndi. Yeni: 0, dəyişən: 1. Cədvəldə olmayan 1 həcm olduğu kimi qaldı. Dəyişdi: PVC boru, 20 ədəd → PVC boru, 25 ədəd.');
         $this->assertSame(['Fasad suvağı' => '520.0000', 'Hidroizolyasiya' => '150.0000', 'PVC boru' => '25.0000'], $this->written($drawing));
         // What one piece makes was confirmed and is not asked again.
         $this->assertNumbers(['150'], [$this->gap($pipe)->drawn]);
@@ -160,12 +129,6 @@ class DrawingTableTest extends TestCase
         $this->assertSame('520.0000', $this->written($drawing)['Fasad suvağı']);
     }
 
-    /** What is wrong with the table, as its page says it. */
-    private function mistakes(Drawing $drawing): string
-    {
-        return $this->said($this->get(route('drawings.table', $drawing->id))->assertOk());
-    }
-
     /** Two engineers take the same empty table, and each fills in the sheet of their own. */
     public function test_every_sheet_keeps_its_own_volume(): void
     {
@@ -176,7 +139,7 @@ class DrawingTableTest extends TestCase
         $this->assertNumbers(['520'], [$this->gap($this->plaster)->drawn]);
         // Both are in the next table, and one of them moves to another sheet.
         $first = $drawing->lines()->where('place', 'vərəq 1')->sole();
-        $this->sendTable($drawing, ['I2' => 'vərəq 7'])->assertSessionHas('success', 'Cədvəl yükləndi. Yeni: 0, dəyişən: 1.');
+        $this->sendTable($drawing, ['I2' => 'vərəq 7'])->assertSessionHas('success', 'Cədvəl yükləndi. Yeni: 0, dəyişən: 1. Dəyişdi: Fasad suvağı, 300 m², vərəq 1 → Fasad suvağı, 300 m², vərəq 7.');
         $this->assertSame(['vərəq 7', '300.0000'], [$first->fresh()->place, $first->fresh()->quantity]);
         $this->assertSame(1, LogEntry::where('text', 'like', '%Dəyişdi: Fasad suvağı, 300 m², vərəq 1 → Fasad suvağı, 300 m², vərəq 7.')->count());
     }
@@ -300,13 +263,13 @@ class DrawingTableTest extends TestCase
         $this->eraseVolume($film);
         // The engineer has only filled in the tiles.
         $this->sendTable($drawing, ['H3' => 60], book: $book())->assertSessionHasNoErrors()
-            ->assertSessionHas('success', 'Cədvəl yükləndi. Yeni: 1, dəyişən: 0. 2 həcm siz cədvəli götürəndən sonra dəyişib və ya silinib, ona toxunulmadı.');
+            ->assertSessionHas('success', 'Cədvəl yükləndi. Yeni: 1, dəyişən: 0. 2 həcm bu cədvəl götürüləndən sonra dəyişib və ya silinib, ona toxunulmadı.');
         $this->assertSame(['Fasad suvağı' => '480.0000', 'Kafel döşənməsi' => '60.0000'], $this->written($drawing));
         // Both have corrected the same volume: somebody has to look at it.
         $this->sendTable($drawing, ['H2' => 530, 'H4' => 160], book: $book())->assertRedirect(route('drawings.table', $drawing->id));
         $page = $this->mistakes($drawing);
-        $this->assertStringContainsString('2 Fasad suvağı Siz cədvəli götürəndən sonra Estimator bunu yazıb: Fasad suvağı, 480 m², vərəq 3. Cədvəli yenidən götürün', $page);
-        $this->assertStringContainsString('4 Hidroizolyasiya Siz cədvəli götürəndən sonra bu həcm sənəddən silinib. Cədvəli yenidən götürün', $page);
+        $this->assertStringContainsString('2 Fasad suvağı Bu cədvəl götürüləndən sonra Estimator bunu yazıb: Fasad suvağı, 480 m², vərəq 3. Cədvəli yenidən götürün', $page);
+        $this->assertStringContainsString('4 Hidroizolyasiya Bu cədvəl götürüləndən sonra bu həcm sənəddən silinib. Cədvəli yenidən götürün', $page);
         $this->assertSame('480.0000', $line->fresh()->quantity);
         // Deleting the rest would take a volume away that the engineer has never seen.
         $this->volume($drawing, 'Lent', '30', ['unit' => 'm']);
@@ -321,7 +284,7 @@ class DrawingTableTest extends TestCase
         $drawing = $this->drawing();
         $path = tempnam(sys_get_temp_dir(), 'tbl');
         (new Xlsx($this->book($drawing)))->save($path);
-        foreach (['520' => 'Yeni: 1, dəyişən: 0', '540' => 'Yeni: 0, dəyişən: 1'] as $quantity => $said) {
+        foreach (['520' => 'Yeni: 1, dəyişən: 0', '540' => 'Yeni: 0, dəyişən: 1. Dəyişdi: Fasad suvağı, 520 m² → Fasad suvağı, 540 m²'] as $quantity => $said) {
             $this->travel(1)->hours();
             $this->sendTable($drawing, ['H2' => $quantity], book: IOFactory::load($path))->assertSessionHas('success', "Cədvəl yükləndi. {$said}.");
         }
@@ -351,7 +314,7 @@ class DrawingTableTest extends TestCase
         $line = $this->volume($drawing, $this->plaster, '520');
         $film = $this->volume($drawing, 'Hidroizalyasiya', '150');
         $this->decideGap($this->gap($film), 'customer', ['comment' => 'Məktub 12.12'])->assertSessionHasNoErrors();
-        $this->sendTable($drawing, ['D3' => 'Hidroizolyasiya'], ['only' => '1'])->assertSessionHas('success', 'Cədvəl yükləndi. Yeni: 0, dəyişən: 1, silinən: 0.');
+        $this->sendTable($drawing, ['D3' => 'Hidroizolyasiya'], ['only' => '1'])->assertSessionHas('success', 'Cədvəl yükləndi. Yeni: 0, dəyişən: 1, silinən: 0. Dəyişdi: Hidroizalyasiya, 150 m² → Hidroizolyasiya, 150 m².');
         $this->assertSame(['Hidroizolyasiya', 'Məktub 12.12'], [$film->fresh()->name, $this->gap($film)->last()->comment]);
         // The code is taken away, and the name is another one.
         $this->sendTable($drawing, ['B2' => null, 'D2' => 'Daş üzlük'])->assertSessionHasNoErrors();
@@ -366,7 +329,7 @@ class DrawingTableTest extends TestCase
         $this->volume($drawing, $pipe, '60', ['place' => '1']);
         $this->volume($drawing, $pipe, '10', ['unit' => 'ədəd', 'place' => '2']);
         $this->convertGap($this->gap($pipe), '1', '6')->assertSessionHasNoErrors();
-        $this->sendTable($drawing, ['F3' => 'ədəd', 'H3' => 5, 'H4' => 12])->assertSessionHas('success', 'Cədvəl yükləndi. Yeni: 0, dəyişən: 2.');
+        $this->sendTable($drawing, ['F3' => 'ədəd', 'H3' => 5, 'H4' => 12])->assertSessionHas('success', 'Cədvəl yükləndi. Yeni: 0, dəyişən: 2. Dəyişdi: PVC boru, 60 m, 1 → PVC boru, 5 ədəd, 1; PVC boru, 10 ədəd, 2 → PVC boru, 12 ədəd, 2.');
         $this->assertNumbers(['102'], [$this->gap($pipe)->drawn]);
         // Boxes are something else again.
         $this->sendTable($drawing, ['F3' => 'qutu', 'F4' => 'qutu'])->assertSessionHas('success');
@@ -381,7 +344,7 @@ class DrawingTableTest extends TestCase
         $volume = $this->volume($drawing, 'Darvaza', '5', ['unit' => 'ədəd']);
         $this->linkGap($this->gap($volume), $gate)->assertSessionHasNoErrors();
         // The row shows the building of the estimate, and the volume stands in its own one.
-        $this->sendTable($drawing, ['B3' => null])->assertSessionHasNoErrors()->assertSessionHas('success', 'Cədvəl yükləndi. Yeni: 0, dəyişən: 1.');
+        $this->sendTable($drawing, ['B3' => null])->assertSessionHasNoErrors()->assertSessionHas('success', 'Cədvəl yükləndi. Yeni: 0, dəyişən: 1. Dəyişdi: Darvaza, 5 ədəd (B02-002) → Darvaza, 5 ədəd (smetada yoxdur).');
         $this->assertSame(['Darvaza', $volume->site_id, null], array_values($volume->fresh()->only(['name', 'site_id', 'estimate_line_id'])));
         $this->assertSame('B01 Darvaza', $this->gap($volume)->title());
         // Here the building is corrected as well.

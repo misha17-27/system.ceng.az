@@ -10,7 +10,7 @@ readonly class Need
     /**
      * @param  ?BigDecimal  $plan  null for a material outside the estimate
      * @param  ?BigDecimal  $beyond  what the drawings need more than the estimate has, once it is decided that the company provides it
-     * @param  array<string, self>  $others  the same material under other codes: it was ordered before the estimate had it, or under two names
+     * @param  array<string, self>  $others  the same material under other codes, as much of it as is there for this one, see Shares
      */
     public function __construct(
         public ?BigDecimal $plan,
@@ -35,7 +35,7 @@ readonly class Need
     }
 
     /** What has been bought or ordered. */
-    private function provided(): BigDecimal
+    public function provided(): BigDecimal
     {
         return $this->used->plus($this->onHand)->plus($this->onWay);
     }

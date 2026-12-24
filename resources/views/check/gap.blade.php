@@ -40,7 +40,7 @@
 
 @if ($asks)<section><h2>Material sifarişi</h2>
 @if ($isAsked)<p>Bu material artıq sifarişə yazılıb: <span class="code">{{ $item->code() }}</span> {{ $item->name }}, {{ $item->unit }}.{{ $isOther ? ' Orada ölçü vahidi başqadır: yeni sifariş yazmazdan əvvəl onu dəqiqləşdirin.' : '' }}</p>@endif
-@if ($need?->covered()->isPositive())<p>Cizgiyə görə cəmi {{ qty($need->total() ?? $gap->lacking()) }} {{ $gap->unit() }} lazımdır, {{ qty($need->covered()) }} {{ $gap->unit() }} artıq sifariş olunub və ya alınıb.</p>
+@if ($need?->covered()->isPositive())<p>{{ $isTogether ? 'Smeta ilə birlikdə' : 'Cizgiyə görə' }} cəmi {{ qty($need->total() ?? $gap->lacking()) }} {{ $gap->unit() }} lazımdır, {{ qty($need->covered()) }} {{ $gap->unit() }} artıq sifariş olunub və ya alınıb.</p>
 @elseif (! $isAsked)<p>Cizgiyə görə çatmayan {{ qty($left) }} {{ $gap->unit() }} üçün sifariş yaza bilərsiniz.</p>@endif
 @if ($left->isPositive())<p><a class="btn {{ $isAsked ? 'quiet' : '' }}" href="{{ route('requests.create', [$project->id, 'ferq' => $gap->ref, ...$item ? ['movqe' => $item->ref()] : ['elave' => 1]]) }}">{{ $isAsked ? 'Yenə sifariş et' : 'Material sifariş et' }}</a></p>@endif</section>@endif
 

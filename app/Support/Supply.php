@@ -140,28 +140,39 @@ class Supply
     }
 
     /**
-     * @param  iterable<EstimateLine|ExtraMaterial>  $items
+     * @param  iterable<EstimateLine|ExtraMaterial|Gap>  $items  a question of the drawings as well, as long as nobody has given it a code
      * @param  ?DrawingCheck  $check  if the drawings have been compared with the estimate already
      * @return array<string, Need>
      */
     public static function needs(Project $project, iterable $items, ?DrawingCheck $check = null): array
     {
         $items = collect($items);
-        $drawn = $check ? $check->needs($items) : DrawingCheck::needed($project, $items);
-        $refs = $items->concat(array_merge(...array_column($drawn, 'others')))->map(fn (EstimateLine|ExtraMaterial $item) => $item->ref())->unique()->values()->all();
+        $check ??= DrawingCheck::needed($project, $items);
+        $goods = $check?->wanting($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => ['item' => $item]])->all();
+        $refs = array_keys($goods);
         [$stock, $onWay, $requested] = [self::stock($project->id, $refs), self::onWay($project->id, $refs), self::requested($project->id, $refs)];
-        $need = function (EstimateLine|ExtraMaterial $item, ?BigDecimal $plan = null, ?BigDecimal $beyond = null, array $others = []) use ($stock, $onWay, $requested): Need {
-            $here = $stock[$ref = $item->ref()] ?? new ItemStock;
-
-            return new Need($plan, $here->used(), $here->onHand(), $onWay[$ref] ?? BigDecimal::zero(), $requested[$ref] ?? BigDecimal::zero(), $beyond, $others);
-        };
-        $needs = [];
-        foreach ($items as $item) {
-            $said = $drawn[$item->ref()] ?? ['plan' => $item instanceof EstimateLine ? $item->plan() : null, 'beyond' => null, 'others' => []];
-            $others = collect($said['others'])->mapWithKeys(fn (EstimateLine|ExtraMaterial $other) => [$other->ref() => $need($other)])->all();
-            $needs[$item->ref()] = $need($item, $said['plan'], $said['beyond'], $others);
+        $alone = [];
+        foreach ($goods as $ref => ['item' => $item]) {
+            $here = $stock[$ref] ??= new ItemStock;
+            $alone[$ref] = new Need($item instanceof EstimateLine ? $item->plan() : null, $here->used(), $here->onHand(), $onWay[$ref] ?? BigDecimal::zero(), $requested[$ref] ?? BigDecimal::zero());
         }
+        $shares = $check ? new Shares($goods, $alone, $stock) : null;
 
-        return $needs;
+        return $items->mapWithKeys(fn (EstimateLine|ExtraMaterial|Gap $item) => [$ref = $item->ref() => $shares?->need($item) ?? $alone[$ref]])->all();
+    }
+
+    /**
+     * What is still to be ordered because of a question about the drawings: never more than the question needs, and never more than everything together that the material is there for.
+     *
+     * @param  EstimateLine|ExtraMaterial|null  $item  under what it is ordered, if it has a code already
+     * @return array{Need, BigDecimal, bool} the figures that decide it, how much it is, and whether they are about more than this question
+     */
+    public static function lacking(Gap $gap, EstimateLine|ExtraMaterial|null $item, DrawingCheck $check): array
+    {
+        $needs = self::needs($check->project, array_filter([$gap->isOutside() ? $gap : null, $item]), $check);
+        $own = array_shift($needs);
+        $all = reset($needs) ?: $own;
+
+        return $gap->toOrder($all)->isLessThan($gap->toOrder($own)) ? [$all, $gap->toOrder($all), true] : [$own, $gap->toOrder($own), false];
     }
 }

@@ -45,6 +45,12 @@ class Text
         return '%'.preg_replace('/[^abdfhjklmnpqrtvwxyz0-9]/u', '_', $word).'%';
     }
 
+    /** @param list<string> $texts the first of them, and how many more there are */
+    public static function some(array $texts, int $most): string
+    {
+        return implode('; ', array_slice($texts, 0, $most)).(count($texts) > $most ? ' və daha '.(count($texts) - $most) : '');
+    }
+
     public static function clean(mixed $value): string
     {
         return trim(preg_replace('/[\s\x{00A0}]+/u', ' ', (string) $value));

@@ -11,10 +11,10 @@ use App\Rules\Amount;
 use App\Support\DrawingCheck;
 use App\Support\Gap;
 use App\Support\Items;
-use App\Support\Need;
 use App\Support\Notices;
 use App\Support\Purchasing;
 use App\Support\Supply;
+use Brick\Math\BigDecimal;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 
@@ -114,17 +114,18 @@ class RequestController extends Controller
     private function pickFor(Request $request, Project $project, string $title, string $back, string $backText, ?Gap $gap = null, ?DrawingCheck $check = null)
     {
         $ref = $this->word($request, 'movqe');
-        $need = $ref === '' ? null : collect(Supply::needs($project, [Items::find($project, $ref, $request->user())], $check))->first();
+        // What the estimate does not have may have no code yet.
+        $item = $ref === '' ? $gap : Items::find($project, $ref, $request->user());
+        $need = $item ? Supply::needs($project, [$item], $check)[$item->ref()] : null;
 
         return $this->pick($request, $project, ['title' => $title, 'back' => $back, 'backText' => $backText, 'fields' => 'requests.fields', 'need' => $need, ...$gap ? [
-            'keep' => ['ferq' => $gap->ref], 'preset' => $this->preset($gap, $need, isNew: $ref === ''),
+            'keep' => ['ferq' => $gap->ref], 'preset' => $this->preset($gap, Supply::lacking($gap, $ref === '' ? null : $item, $check)[1], isNew: $ref === ''),
         ] : []]);
     }
 
     /** What stands in the boxes already. Why more is asked for than is needed, or once more, the person says in their own words: otherwise nobody would notice it. */
-    private function preset(Gap $gap, ?Need $need, bool $isNew): array
+    private function preset(Gap $gap, BigDecimal $left, bool $isNew): array
     {
-        $left = $gap->toOrder($need);
         $why = mb_substr("Cizgi ilə yoxlama: {$gap->summary()} ({$gap->source()})", 0, 300);
 
         return ['quantity' => $left->isZero() ? '' : box($left), 'name' => $gap->name(), 'unit' => $gap->unit(), 'site_id' => $gap->site()->id, $isNew ? 'extra_reason' : 'note' => $why];
@@ -142,10 +143,7 @@ class RequestController extends Controller
         ], ['needed_on.after_or_equal' => 'Bu tarix keçib. Bugünkü və ya sonrakı tarixi seçin.', 'photo.mimes' => 'Yalnız JPG və ya PNG fotosu qəbul edilir.', 'photo.max' => 'Foto 10 MB-dan böyükdür.', 'photo.uploaded' => 'Foto yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.']);
         $data['quantity'] = (string) Amount::parse($data['quantity']);
         unset($data['photo']);
-        if (is_array($item) && $gap) {
-            $item['drawing_lines'] = $gap->roots();
-        }
-        $line = $this->purchasing->addLine($project, $found, $request->user(), $item, $data, $request->file('photo'));
+        $line = $this->purchasing->addLine($project, $found, $request->user(), $item, $data, $request->file('photo'), $gap?->isOutside() ? $gap->roots() : []);
 
         return redirect()->route('requests.show', $line->request_id)->with('success', $line->wasRecentlyCreated ? 'Material əlavə edildi.' : 'Bu material artıq əlavə edilib, təkrar yazılmadı.');
     }

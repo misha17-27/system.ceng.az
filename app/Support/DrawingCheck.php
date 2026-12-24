@@ -30,14 +30,17 @@ class DrawingCheck
     /** @var Collection<string, Gap> what the drawings and the estimate agree about */
     public readonly Collection $equal;
 
-    /** @var Collection<string, Collection<int, Gap>> all of them by what they are about, see Gap::material(). What was found on the site is a question of its own, whatever it is called */
-    private readonly Collection $named;
+    /** @var array<string, list<Gap>> all of them by what they may be called, see Gap::names(). What was found on the site is a question of its own, whatever it is called */
+    private array $named = [];
 
     /** @var Collection<int, Gap> by line of the drawings, see Gap::roots() */
     private readonly Collection $holding;
 
-    /** @var ?Collection<string, Collection<int, ExtraMaterial>> see materials() */
-    private ?Collection $materials = null;
+    /** @var ?array<string, list<Gap>> what each position is there for: materials outside the estimate, and lines that have left it. See sortGoods() */
+    private ?array $purposes = null;
+
+    /** @var array<string, array<string, EstimateLine|ExtraMaterial>> the same the other way round, the last material first */
+    private array $goods = [];
 
     public function __construct(public readonly Project $project)
     {
@@ -53,9 +56,14 @@ class DrawingCheck
             ->concat($outside->groupBy(fn (DrawingLine $line) => $line->drawing->isVisit() ? "found\n{$line->id}" : $line->material()."\n".$line->planned()?->id)->map($this->outside(...))->values())
             ->keyBy('ref')->partition(fn (Gap $gap) => $gap->kind === 'none');
         $all = $this->gaps->concat($this->equal);
-        $this->named = $all->reject(fn (Gap $gap) => $gap->isFromVisit())->groupBy(fn (Gap $gap) => $gap->material());
+        foreach ($all->reject(fn (Gap $gap) => $gap->isFromVisit()) as $gap) {
+            foreach ($gap->names() as $name) {
+                $this->named[$name][] = $gap;
+            }
+        }
         $this->holding = $all->flatMap(fn (Gap $gap) => array_map(fn (int $root) => [$root, $gap], $gap->roots()))->mapWithKeys(fn (array $pair) => [$pair[0] => $pair[1]]);
         $this->remember();
+        $this->lookForNamesakes();
     }
 
     /** Null when the project has no drawings and nothing was found on the site: then there is nothing to say. */
@@ -65,76 +73,159 @@ class DrawingCheck
     }
 
     /**
-     * The same as needs(), but only if the drawings can say anything about these positions: mostly nothing has to be compared.
+     * Null if the drawings cannot say anything about the need for these positions: mostly nothing has to be compared.
      *
      * @param  Collection<int, EstimateLine|ExtraMaterial>  $items
      */
-    public static function needed(Project $project, Collection $items): array
+    public static function needed(Project $project, Collection $items): ?self
     {
-        $provided = Difference::where('project_id', $project->id)->whereIn('decision', Difference::PROVIDED);
-        // Nothing is ordered because of the drawings before this is decided.
-        if ($items->isEmpty() || $provided->doesntExist()) {
-            return [];
+        if ($items->isNotEmpty() && ExtraMaterial::where('project_id', $project->id)->whereNotNull('drawing_lines')->exists()) {
+            return new self($project);
         }
-        [$extras, $lines] = $items->partition(fn (EstimateLine|ExtraMaterial $item) => $item instanceof ExtraMaterial);
-        // One that was about a line that is gone may be theirs now, see heirs().
-        $about = $provided->where('kind', 'quantity')->where(fn (Builder $query) => $query->whereIntegerInRaw('estimate_line_id', $lines->map(fn (EstimateLine $line) => $line->id)->all())
-            ->orWhereNull('estimate_line_id')->orWhereHas('estimateLine', fn (Builder $line) => $line->whereNotNull('removed_in')));
-        $isOrdered = ExtraMaterial::where('project_id', $project->id)->whereNotNull('drawing_lines');
+        [$lines, $others] = $items->partition(fn (EstimateLine|ExtraMaterial $item) => $item instanceof EstimateLine && ! $item->isRemoved());
+        // The numbers of the drawings count once somebody has decided who provides it. A decision about a line that is gone may be theirs now, see heirs().
+        $decided = Difference::where('project_id', $project->id)->whereIn('decision', [...Difference::PROVIDED, Difference::CUSTOMER])
+            ->when($others->isEmpty(), fn (Builder $query) => $query->where('kind', 'quantity')->where(fn (Builder $query) => $query->whereIntegerInRaw('estimate_line_id', $lines->map(fn (EstimateLine $line) => $line->id)->all())
+                ->orWhereNull('estimate_line_id')->orWhereHas('estimateLine', fn (Builder $line) => $line->whereNotNull('removed_in'))));
 
-        return $extras->isEmpty() && $about->doesntExist() && $isOrdered->doesntExist() ? [] : (new self($project))->needs($items);
+        return $items->isNotEmpty() && $decided->exists() ? new self($project) : null;
     }
 
     /**
-     * What the drawings say about the need for these positions: how much more than the estimate has, where it is decided that the company provides it, and which other
-     * positions are the same material. A position that they say nothing about is left out.
+     * These positions and all that are counted together with them, each with everything that it is there for, the closest first. See Shares.
      *
-     * @param  Collection<int, EstimateLine|ExtraMaterial>  $items
-     * @return array<string, array{plan: ?BigDecimal, beyond: ?BigDecimal, others: list<EstimateLine|ExtraMaterial>}> by position
+     * @param  Collection<int, EstimateLine|ExtraMaterial|Gap>  $items
+     * @return array<string, array{item: EstimateLine|ExtraMaterial, gaps: list<Gap>, isOther: bool}> by position. The last one: it is there for something that has another unit now
      */
-    public function needs(Collection $items): array
+    public function wanting(Collection $items): array
     {
-        $needs = [];
-        foreach ($items as $item) {
-            $gap = $item instanceof ExtraMaterial ? $this->questionOf($item) : $this->at("s{$item->id}");
-            $isDrawn = $item instanceof ExtraMaterial && $item->drawing_lines;
-            // Rolls cannot be set off against square metres.
-            if ($gap ? ! $gap->isIn($item->unit) : ! $isDrawn) {
-                continue;
+        $this->sortGoods();
+        [$found, $asked, $left] = [[], [], $items->all()];
+        while ($left) {
+            $item = array_pop($left);
+            if ($item instanceof Gap) {
+                if (! isset($asked[$item->ref])) {
+                    $asked[$item->ref] = true;
+                    $goods = [...$item->isOutside() ? [] : [$item->line], ...array_values($this->goods[$item->ref] ?? [])];
+                    array_push($left, ...array_filter($goods, fn (EstimateLine|ExtraMaterial $good) => $item->isIn($good->unit)));
+                }
+            } elseif (! isset($found[$item->ref()])) {
+                $all = $this->purposes[$item->ref()] ?? ($item instanceof EstimateLine && ! $item->isRemoved() ? [$this->plan($item)] : []);
+                // Rolls cannot be set off against square metres.
+                $gaps = array_values(array_filter($all, fn (Gap $gap) => $gap->isIn($item->unit)));
+                $found[$item->ref()] = ['item' => $item, 'gaps' => $gaps, 'isOther' => $all && ! $gaps];
+                array_push($left, ...$gaps);
             }
-            $line = $gap && ! $gap->isOutside() ? $gap->line : null;
-            $needs[$item->ref()] = [
-                'plan' => $line?->plan(),
-                // It was ordered because of the drawings. If they do not have it any more, or somebody else provides it, nothing is needed.
-                'beyond' => $gap?->isShortage() ? $gap->lacking() : ($isDrawn && ! $line ? BigDecimal::zero() : null),
-                'others' => collect([$line])->filter()->concat($gap ? $this->materials($gap) : [])
-                    ->filter(fn (EstimateLine|ExtraMaterial $other) => $other->ref() !== $item->ref() && $gap->isIn($other->unit))->values()->all(),
-            ];
         }
 
-        return $needs;
+        return $found;
     }
 
     /**
-     * Materials outside the estimate that were ordered because of this question or under its name, the last one first.
+     * Materials outside the estimate that are there because of this question or under its name, the last one first. Some of them may be in another unit.
      *
      * @return Collection<int, ExtraMaterial>
      */
     public function materials(Gap $gap): Collection
     {
-        $this->materials ??= ExtraMaterial::with('site')->where('project_id', $this->project->id)->orderByDesc('id')->get()->toBase()->groupBy(fn (ExtraMaterial $material) => $this->questionOf($material)?->ref ?? '');
+        $this->sortGoods();
 
-        return $this->materials[$gap->ref] ?? collect();
+        return collect($this->goods[$gap->ref] ?? [])->filter(fn (EstimateLine|ExtraMaterial $good) => $good instanceof ExtraMaterial)->values();
     }
 
-    /** The question that has its name. If there is none, the one that has its volumes: its name was corrected in the drawings, or the estimate has it under another one. */
-    private function questionOf(ExtraMaterial $material): ?Gap
+    /** A line of the estimate. If no drawing speaks of it, there is nothing to ask about it. */
+    private function plan(EstimateLine $line): Gap
     {
-        $named = $this->named[$material->material()] ?? collect();
-        $called = $named->filter(fn (Gap $gap) => $gap->isOutside() || $material->drawing_lines && $named->count() === 1);
-        $holding = collect($material->drawing_lines)->map(fn (int $root) => $this->holding[$root] ?? null)->filter();
+        return $this->at("s{$line->id}") ?? new Gap("s{$line->id}", 'none', new Collection, $line, null);
+    }
 
-        return $called->first(fn (Gap $gap) => $holding->contains('ref', $gap->ref)) ?? $called->first() ?? $holding->first();
+    /** Finds out what everything that stands under a code of its own is there for. */
+    private function sortGoods(): void
+    {
+        if ($this->purposes !== null) {
+            return;
+        }
+        $this->purposes = [];
+        $materials = ExtraMaterial::with('site')->where('project_id', $this->project->id)->orderByDesc('id')->get();
+        $lines = $this->linesOf($materials->filter(fn (ExtraMaterial $material) => $material->drawing_lines !== null));
+        foreach ($materials as $material) {
+            $this->join($material, $this->purposesOf($material, $lines[$material->material()] ?? []));
+        }
+        // The estimate had it once, and the volume still holds on to that line: what was bought for it lies under its code.
+        foreach ($this->gaps->concat($this->equal)->filter(fn (Gap $gap) => $gap->isOutside()) as $gap) {
+            foreach ($gap->sources->filter(fn (DrawingLine $line) => ! $line->is_part && $line->estimateLine?->isRemoved()) as $line) {
+                $this->join($line->estimateLine, [$gap]);
+            }
+        }
+    }
+
+    /** @param list<Gap> $gaps */
+    private function join(EstimateLine|ExtraMaterial $item, array $gaps): void
+    {
+        foreach ($gaps as $gap) {
+            if (! isset($this->goods[$gap->ref][$item->ref()])) {
+                $this->goods[$gap->ref][$item->ref()] = $item;
+                $this->purposes[$item->ref()][] = $gap;
+            }
+        }
+    }
+
+    /**
+     * The estimate may have got it since, whether a drawing speaks of that line or not.
+     *
+     * @param  Records<int, ExtraMaterial>  $materials  that were ordered because of the drawings. One that somebody has added by hand under the same name is one of its own
+     * @return array<string, list<Gap>> by the name of the material
+     */
+    private function linesOf(Records $materials): array
+    {
+        $wanted = $materials->keyBy(fn (ExtraMaterial $material) => $material->material());
+        $called = [];
+        $rows = $wanted->isEmpty() ? [] : EstimateLine::toBase()->whereNull('removed_in')->whereIn('estimate_id', $this->project->estimates()->reorder()->select('id'))->where('kind', '!=', 'work')
+            ->whereIn('site_id', $materials->pluck('site_id')->unique())->orderBy('estimate_id')->orderBy('position')->get(['id', 'site_id', 'name', 'spec', 'unit']);
+        foreach ($rows as $row) {
+            foreach (EstimateLine::calls($row) as $name) {
+                if ($wanted->has($name = "{$name}\n".Text::plain($row->unit))) {
+                    $called[$name][] = $row;
+                }
+            }
+        }
+        foreach ($called as $name => $lines) {
+            // Of two pipes with one name nobody can tell which it is, unless it has the mark.
+            $isOne = count(array_unique(array_map(EstimateLine::full(...), $lines))) === 1;
+            $full = Text::key($wanted[$name]->site_id, $wanted[$name]->name);
+            $called[$name] = array_column($isOne ? $lines : array_filter($lines, fn (object $line) => EstimateLine::full($line) === $full), 'id');
+        }
+        $lines = EstimateLine::with(['site', 'estimate'])->findMany(array_unique(array_merge(...array_values($called))));
+
+        return array_map(fn (array $ids) => array_map(fn (int $id) => $this->plan($lines->find($id)), $ids), $called);
+    }
+
+    /**
+     * What a material outside the estimate is there for: first what is called so and still has its volumes, then whatever is called so.
+     *
+     * @param  list<Gap>  $lines  see linesOf()
+     * @return list<Gap>
+     */
+    private function purposesOf(ExtraMaterial $material, array $lines): array
+    {
+        $name = $material->material();
+        $holding = collect($material->drawing_lines)->map(fn (int $root) => $this->holding[$root] ?? null)->filter()->unique('ref');
+        $isFor = fn (DrawingLine $line) => in_array($line->root(), $material->drawing_lines, true);
+        $sources = $holding->flatMap(fn (Gap $gap) => $gap->sources->filter($isFor));
+        $found = collect([
+            ...$holding->filter(fn (Gap $gap) => in_array($name, $gap->names(), true)),
+            ...array_filter($this->named[$name] ?? [], fn (Gap $gap) => $gap->isOutside()),
+            // Unless somebody has said that what it was ordered for is not that line.
+            ...array_filter($lines, fn (Gap $gap) => $sources->isEmpty() || $sources->contains(fn (DrawingLine $line) => ! $line->isRefused($gap->line))),
+            // The drawings call it so, and the estimate has it under another name.
+            ...$holding->filter(fn (Gap $gap) => $gap->sources->contains(fn (DrawingLine $line) => $isFor($line) && $line->material() === $name)),
+        ])->unique('ref');
+        // If nothing is called so any more, its name was corrected in the drawings.
+        $found = $found->isEmpty() ? $holding : $found;
+        // Work is not bought. The estimate may have the material for it in a line of its own.
+        $bought = $found->filter(fn (Gap $gap) => $gap->isOutside() || $gap->line->kind !== 'work');
+
+        return ($bought->isEmpty() ? $found : $bought)->values()->all();
     }
 
     /** @param Collection<int, DrawingLine> $sources all that speak of one line of the estimate */
@@ -199,10 +290,10 @@ class DrawingCheck
         }
         $come = [];
         foreach ($strays as [$row, $near]) {
-            $named = $this->named[$row->material()] ?? collect();
+            $named = $this->named[$row->material()] ?? [];
             // Its volumes were deleted and written down anew, perhaps as a line of the estimate this time. A question that had an answer of its own before this one is another question.
-            $called = $named->filter(fn (Gap $gap) => ($gap->isOutside() || $row->isOutside() && $near->isEmpty() && $named->count() === 1) && ($gap->last() === null || $gap->last()->id > $row->id));
-            foreach ($called->isEmpty() ? $near : $called as $gap) {
+            $called = array_filter($named, fn (Gap $gap) => ($gap->isOutside() || $row->isOutside() && $near->isEmpty() && count($named) === 1) && ($gap->last() === null || $gap->last()->id > $row->id));
+            foreach ($called ?: $near as $gap) {
                 $come[$gap->ref][] = $row;
             }
         }
@@ -222,8 +313,28 @@ class DrawingCheck
         // The estimate still has the line that it was about. Of two pipes with one name the other one is not it.
         $near = $this->holding->only($row->lines)->unique('ref')->filter(fn (Gap $gap) => $gap->isOutside() || ($row->estimateLine?->isRemoved() ?? true));
 
-        // Of two volumes that it was about, one may have turned out to be something else.
-        return [$near->filter(fn (Gap $gap) => $gap->isFromVisit() || $gap->material() === $row->material() || $gap->sources->contains($row->isStill(...))), $near];
+        // Of two volumes that it was about, one may have turned out to be something else. All of them together are the same question, whatever they were called.
+        return [$near->filter(fn (Gap $gap) => $gap->isFromVisit() || $row->isAbout($gap->roots()) || in_array($row->material(), $gap->names(), true) || $gap->sources->contains($row->isStill(...))), $near];
+    }
+
+    /** It was decided that the estimate does not have it. A line that has come since and is called the same is found by itself, but not one of two: work and its material, or two floors. */
+    private function lookForNamesakes(): void
+    {
+        $missing = $this->gaps->filter(fn (Gap $gap) => $gap->kind === 'missing' && ! $gap->isFromVisit() && $gap->last()?->newest_line !== null);
+        if ($missing->isEmpty()) {
+            return;
+        }
+        $called = $missing->groupBy(fn (Gap $gap) => Text::key($gap->site()->id, $gap->name()));
+        $lines = EstimateLine::toBase()->whereNull('removed_in')->whereIn('estimate_id', $this->project->estimates()->reorder()->select('id'))
+            ->where('id', '>', $missing->min(fn (Gap $gap) => $gap->last()->newest_line))->get(['id', 'site_id', 'name', 'spec', 'unit']);
+        foreach ($lines as $line) {
+            foreach (EstimateLine::calls($line) as $name) {
+                foreach ($called[$name] ?? [] as $gap) {
+                    // Somebody may have said already that it is not that one.
+                    $gap->hasCome = $gap->hasCome || $line->id > $gap->last()->newest_line && $gap->sources->contains(fn (DrawingLine $source) => ! $source->isRefused($line));
+                }
+            }
+        }
     }
 
     private function at(string $ref): ?Gap
