@@ -9,7 +9,6 @@ use App\Models\Supplier;
 use App\Support\Debts;
 use App\Support\InvoiceRows;
 use App\Support\SupplierDebt;
-use App\Support\Text;
 use Illuminate\Http\Request;
 
 class SupplierController extends Controller
@@ -17,12 +16,8 @@ class SupplierController extends Controller
     public function index(Request $request)
     {
         $query = $this->word($request, 'q');
-        $suppliers = Supplier::orderBy('name')->get();
-        foreach (array_filter(explode(' ', Text::fold($query))) as $word) {
-            $suppliers = $suppliers->filter(fn (Supplier $supplier) => str_contains(Text::fold("{$supplier->name} {$supplier->voen} {$supplier->categories}"), $word));
-        }
 
-        return view('suppliers.index', compact('suppliers', 'query'));
+        return view('suppliers.index', ['suppliers' => Supplier::matching($query), 'query' => $query]);
     }
 
     public function show(Request $request, int $id)

@@ -14,7 +14,7 @@
 @foreach ($operations as $operation)@php($first = $operation->reverses ?? $operation)@php($open = $first->isWithin($mine))<tr>
 <td>{{ $operation->happened_on->format('d.m.Y') }}</td>
 <td class="what"><strong>@if ($operation->reverses_id)Geri alındı: @endif {{ $operation::KINDS[$operation->kind] }}</strong>
-<span class="hint">{{ $open ? collect([$first->supplier?->name, $first->allocations->first()?->expense?->payee, $first->project?->title() ?? $first->allocations->map(fn ($part) => $part->project->title())->unique()->implode(', '), $first->document])->filter()->implode(', ') : 'Başqa layihə' }}</span>
+<span class="hint">{{ $open ? $first->about() : 'Başqa layihə' }}</span>
 @if ($operation->reason && $open)<span class="hint">Səbəb: {{ $operation->reason }}</span>@endif<span class="hint">Yazdı: {{ $operation->user->full_name }}</span></td>
 <td>{{ collect([$operation->fromAccount?->name, $operation->toAccount?->name])->filter()->implode(' → ') }}</td>
 <td class="n" data-l="Məbləğ, AZN">{{ match (true) { $operation->from_account_id === null || $chosen?->id === $operation->to_account_id => '+', $operation->to_account_id === null || $chosen !== null => '−', default => '' } }}{{ azn($operation->amount) }}</td>

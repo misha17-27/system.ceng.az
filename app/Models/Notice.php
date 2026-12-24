@@ -12,7 +12,7 @@ class Notice extends Model
     public const TYPES = [
         'request' => 'Yeni material sifarişi', 'report' => 'Hesabat təsdiq gözləyir', 'returned' => 'Hesabat geri qaytarılıb',
         'due' => 'Ödəniş vaxtı yaxınlaşır', 'late' => 'Ödəniş vaxtı keçib', 'extra' => 'Material yoxlama gözləyir', 'task' => 'Yeni tapşırıq',
-        'tender' => 'Tenderin son tarixi yaxınlaşır', 'offer' => 'Qiymət təklifi təsdiq gözləyir', 'offer_back' => 'Qiymət təklifi geri qaytarılıb', 'offer_ok' => 'Qiymət təklifi təsdiqlənib', 'contract' => 'Yeni müqavilə',
+        'tender' => 'Tender üzrə xatırlatma', 'offer' => 'Qiymət təklifi təsdiq gözləyir', 'offer_back' => 'Qiymət təklifi geri qaytarılıb', 'offer_ok' => 'Qiymət təklifi təsdiqlənib', 'contract' => 'Yeni müqavilə',
         'difference' => 'Smeta yoxlaması üzrə sual', 'preparation' => 'Hazırlıq işi',
     ];
 

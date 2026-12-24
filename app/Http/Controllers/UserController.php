@@ -60,6 +60,7 @@ class UserController extends Controller
         $person->fill(['full_name' => $data['full_name'], 'username' => $data['username'], 'phone' => $data['phone'] ?? null]);
         if ($request->user()->isDirector()) {
             $person->can_view_costs = $request->boolean('can_view_costs');
+            $person->can_use_assistant = $request->boolean('can_use_assistant');
         }
         $person->save();
         $person->setRoles($data['roles']);
@@ -96,6 +97,9 @@ class UserController extends Controller
             }
             $user->is_active = $active;
             $this->fill($user, $data, $request);
+            if (! $active || ! $user->usesAssistant()) {
+                $user->dropAssistantKeys();
+            }
             journal("Əməkdaş dəyişdirildi: {$user->username}");
         });
 
@@ -106,6 +110,7 @@ class UserController extends Controller
     {
         $code = $user->giveTemporaryPassword();
         $user->save();
+        $user->dropAssistantKeys();
         journal("Parol yeniləndi: {$user->username}");
 
         return $this->issued($user, $code);

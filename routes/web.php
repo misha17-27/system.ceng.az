@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AssistantController;
 use App\Http\Controllers\AttachmentController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CabinetController;
@@ -71,6 +72,12 @@ Route::middleware('auth')->group(function () {
     Route::middleware('can:search')->group(function () {
         Route::get('axtaris', [SearchController::class, 'index'])->name('search');
         Route::post('axtaris/ses', [SearchController::class, 'voice'])->middleware('throttle:20,1')->name('search.voice');
+    });
+    Route::middleware('can:use-assistant')->group(function () {
+        Route::get('komekci', [AssistantController::class, 'index'])->name('assistant');
+        Route::post('komekci', [AssistantController::class, 'store'])->name('assistant.store');
+        Route::get('komekci/fayl', [AssistantController::class, 'program'])->name('assistant.program');
+        Route::delete('komekci/{id}', [AssistantController::class, 'drop'])->name('assistant.drop');
     });
     Route::middleware('can:see-tasks')->group(function () {
         Route::get('tapsiriqlar', [TaskController::class, 'index'])->name('tasks');

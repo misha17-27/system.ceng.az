@@ -101,8 +101,9 @@ class AuthController extends Controller
         $user->password = $data['password'];
         $user->must_change_password = false;
         $user->save();
+        $dropped = $user->dropAssistantKeys();
         $request->session()->regenerate();
 
-        return redirect()->route('home')->with('success', 'Parol dəyişdirildi.');
+        return redirect()->route('home')->with('success', 'Parol dəyişdirildi.'.($dropped ? ' Səsli köməkçinin açarları söndürüldü: onun üçün yeni açar yaradın.' : ''));
     }
 }

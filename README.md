@@ -38,6 +38,15 @@
 
 Микрофон работает на этом компьютере и на сайте с HTTPS. Chrome и Edge распознают азербайджанский сами. Для остальных браузеров на сервере нужен Whisper: его команда пишется в `.env` в строке `WHISPER_COMMAND`, пример есть в `.env.example`. Без неё кнопка предлагает искать текстом.
 
+## Голосовой помощник
+
+Сотрудник спрашивает программу Claude, а она берёт ответ из системы. Помощник только читает и говорит лишь то, что человеку и так открыто. Вопросы и ответы уходят на серверы Claude за границу.
+
+- Кому можно: руководителю сразу, остальным после отметки в карточке сотрудника.
+- На компьютере: страница «Səsli köməkçi», создать ключ, скачать файл и перетащить его в программу Claude. Система на этом компьютере должна быть запущена.
+- На телефоне: нужен сайт в интернете с HTTPS и правильный `APP_URL` в `.env`. Адрес для Claude: `https://…/mcp`, вход по ключу (API key).
+- Nginx должен передавать заголовок `Authorization` (по умолчанию передаёт). Очередь, расписание и открытые соединения не нужны.
+
 ## Для разработчика
 
 - Права: `app/Models/User.php` и `app/Providers/AppServiceProvider.php`
@@ -50,4 +59,5 @@
 - Инвойсы: `app/Support/Billing.php`, оплаты, расходы и касса: `app/Support/Money.php`, долги: `app/Support/Debts.php`
 - Задачи: `app/Support/Tasks.php`, контроль: `app/Support/Control.php`, панель: `app/Support/Panel.php`, кабинет заказчика: `app/Support/Cabinet.php`, уведомления: `app/Support/Notices.php`
 - Поиск: `app/Support/Search.php`, речь в текст: `app/Support/Voice.php`, микрофон: `public/js/ses.js`
+- Голосовой помощник: вопросы и права `app/Support/Assistant.php`, ответы `app/Support/Answers.php`, протокол `app/Support/Mcp.php`, файл для Claude `app/Support/AssistantProgram.php`
 - Тесты: `composer install`, затем `vendor/bin/phpunit`

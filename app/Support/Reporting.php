@@ -9,6 +9,7 @@ use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\ReportMaterial;
 use App\Models\ReportWork;
+use App\Models\StockMovement;
 use App\Models\User;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Str;
@@ -179,6 +180,27 @@ class Reporting
             journal("{$report->title()} təsdiqləndi", $report->project);
             Notices::settle("report:{$report->id}");
         });
+    }
+
+    /**
+     * What there is to use. For a correction, what the old report took is back on the site already.
+     *
+     * @return array<string, BigDecimal> by "position.owner"
+     */
+    public static function onSite(DailyReport $report): array
+    {
+        $here = [];
+        foreach (Supply::stock($report->project_id) as $ref => $stock) {
+            foreach (array_keys(StockMovement::OWNERS) as $owner) {
+                $here["{$ref}.{$owner}"] = $stock->at('site', $owner);
+            }
+        }
+        foreach ($report->corrects?->materials()->get() ?? [] as $line) {
+            $key = "{$line->ref()}.{$line->owner}";
+            $here[$key] = ($here[$key] ?? BigDecimal::zero())->plus($line->quantity);
+        }
+
+        return $here;
     }
 
     /** Someone else's correction may have replaced the same report meanwhile. */

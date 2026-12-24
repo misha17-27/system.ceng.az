@@ -56,7 +56,7 @@ class Search
         $this->projects = $user->visibleProjects()->with('customer')->orderByRaw("case when projects.status = 'closed' then 1 else 0 end")->orderByDesc('projects.id')->get()->keyBy('id');
     }
 
-    /** @return Collection<int, array{url: string, title: string, hint: string, value: ?string}> what the words name: one page to open, or several to choose from */
+    /** @return Collection<int, array{url: string, title: string, hint: string, value: ?string, here?: ItemStock}> what the words name: one page to open, or several to choose from */
     public function pages(): Collection
     {
         return $this->page && $this->rest ? $this->{$this->page}() : collect();
@@ -129,7 +129,7 @@ class Search
     }
 
     /** First among what has been in the store. Only if there is no such material, among all of them. */
-    private function balances(): Collection
+    public function balances(): Collection
     {
         $found = $this->positions($this->rest, moved: true);
         $found = $found->isNotEmpty() ? $found : $this->positions($this->rest, materials: true);
@@ -138,7 +138,7 @@ class Search
         return $found->map(function (EstimateLine|ExtraMaterial $item) use ($stock) {
             $here = $stock[$item->project_id][$item->ref()] ?? new ItemStock;
 
-            return [...$this->positionRow($item), 'url' => route('stock.item', [$item->project_id, $item->ref()]), 'value' => qty($here->onHand())." {$item->unit}", 'stock' => null];
+            return [...$this->positionRow($item), 'url' => route('stock.item', [$item->project_id, $item->ref()]), 'value' => qty($here->onHand())." {$item->unit}", 'isPlan' => false, 'stock' => null, 'here' => $here];
         });
     }
 
@@ -204,7 +204,7 @@ class Search
         return [
             'url' => $item instanceof EstimateLine ? route('estimates.show', [$item->estimate_id, 'q' => $item->code()]) : $stock, 'stock' => $item instanceof EstimateLine ? $stock : null,
             'title' => "{$item->code()} {$item->name}", 'hint' => "{$this->projects[$item->project_id]->title()}, {$item->hint()}",
-            'value' => $item instanceof EstimateLine ? qty($item->quantity)." {$item->unit}" : $item->unit,
+            'value' => $item instanceof EstimateLine ? qty($item->quantity)." {$item->unit}" : $item->unit, 'isPlan' => $item instanceof EstimateLine,
         ];
     }
 

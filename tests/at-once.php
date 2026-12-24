@@ -5,9 +5,10 @@
  * Usage: php at-once.php <folder for signals> <own number> <project> <user> issue <quantity>:<position>[:<form key>] ...
  *        php at-once.php <folder for signals> <own number> <project> <user> approve <report> ...
  *        ... pay <amount>:<account>[:<form key>], settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
- *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>
+ *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>
  */
 
+use App\Models\AssistantKey;
 use App\Models\DailyReport;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
@@ -118,12 +119,13 @@ $prepare = [
             }
         });
     },
+    'key' => fn (string $what) => fn () => AssistantKey::issue($user, ['form_key' => $what, 'name' => 'x', 'months' => 1]),
 ][$action];
 // Every second round has a pause between reading the balance and writing the movement:
 // without a lock both people then read the same 40. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts)"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys)"/', $query->sql)) {
         usleep($pause);
     }
 });

@@ -15,7 +15,8 @@
 <div class="field"><fieldset><legend>Layihələr</legend><input type="hidden" name="had" value="{{ $had }}">
 @forelse ($projects as $project)<label class="check"><input type="checkbox" name="projects[]" value="{{ $project->id }}" @checked(in_array($project->id, $chosenProjects, true))> <span>{{ $project->title() }}{{ $project->isTender() ? ' (tender)' : '' }}</span></label>@empty<p class="hint">Hələ layihə yoxdur.</p>@endforelse
 </fieldset><div class="hint">Şirkət rəhbəri bütün layihələri görür.</div></div>
-@can('direct')<div class="field"><label class="check"><input type="checkbox" name="can_view_costs" value="1" @checked(old('_token') ? old('can_view_costs') : $person->can_view_costs)> <span>Alış qiymətlərini və mənfəəti görür</span></label></div>@endcan
+@can('direct')<div class="field"><label class="check"><input type="checkbox" name="can_view_costs" value="1" @checked(old('_token') ? old('can_view_costs') : $person->can_view_costs)> <span>Alış qiymətlərini və mənfəəti görür</span></label></div>
+<div class="field"><label class="check"><input type="checkbox" name="can_use_assistant" value="1" @checked(old('_token') ? old('can_use_assistant') : $person->can_use_assistant)> <span>Səsli köməkçidən istifadə edir</span></label><div class="hint">Soruşduğu məlumat süni intellekt xidmətinə, xaricə göndərilir. Söndürsəniz, onun açarları dərhal dayanır.</div></div>@endcan
 @if ($person->exists)<div class="field"><label class="check"><input type="checkbox" name="is_active" value="1" @checked(old('_token') ? old('is_active') : $person->is_active)> <span>Hesab aktivdir</span></label><div class="hint">Söndürsəniz, əməkdaş dərhal sistemdən çıxarılır.</div></div>@endif
 <button class="btn">{{ $person->exists ? 'Yadda saxla' : 'Hesabı yarat' }}</button></form>
 @if ($person->exists)<hr><h2>Parol</h2><p>Əməkdaş parolu unudubsa, ona yeni müvəqqəti parol verin.</p>

@@ -14,11 +14,11 @@ class User extends Authenticatable
 
     protected $hidden = ['password', 'remember_token'];
 
-    protected $attributes = ['can_view_costs' => false, 'must_change_password' => false, 'is_active' => true];
+    protected $attributes = ['can_view_costs' => false, 'can_use_assistant' => false, 'must_change_password' => false, 'is_active' => true];
 
     protected function casts(): array
     {
-        return ['password' => 'hashed', 'can_view_costs' => 'boolean', 'must_change_password' => 'boolean', 'is_active' => 'boolean'];
+        return ['password' => 'hashed', 'can_view_costs' => 'boolean', 'can_use_assistant' => 'boolean', 'must_change_password' => 'boolean', 'is_active' => 'boolean'];
     }
 
     public function roles(): HasMany
@@ -29,6 +29,17 @@ class User extends Authenticatable
     public function memberProjects(): BelongsToMany
     {
         return $this->belongsToMany(Project::class);
+    }
+
+    public function assistantKeys(): HasMany
+    {
+        return $this->hasMany(AssistantKey::class);
+    }
+
+    /** Whoever has to sign in anew, or may not any more, has the assistant switched off as well. */
+    public function dropAssistantKeys(): int
+    {
+        return $this->assistantKeys()->working()->update(['revoked_at' => now()]);
     }
 
     public function hasRole(Role ...$roles): bool
@@ -236,6 +247,12 @@ class User extends Authenticatable
     public function searches(): bool
     {
         return $this->seesEstimates();
+    }
+
+    /** What the assistant is asked goes to a service abroad: the director allows it to each person by hand. It sees what the person sees and changes nothing. */
+    public function usesAssistant(): bool
+    {
+        return $this->searches() && ($this->isDirector() || $this->can_use_assistant);
     }
 
     /** What the customer sees of a project. */

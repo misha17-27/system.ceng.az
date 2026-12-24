@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AssistantKey;
 use App\Models\Contract;
 use App\Models\Estimate;
 use App\Models\ImportDraft;
@@ -258,6 +259,17 @@ class TwoPeopleTest extends TestCase
             $this->assertNotSame($answer, $second[$round]);
         }
         $this->assertSame([self::ROUNDS, self::ROUNDS, 2], [Contract::count(), DB::table('estimate_versions')->count(), (int) DB::table('estimates')->max('version')]);
+    }
+
+    public function test_a_key_of_the_assistant_made_twice_at_once_is_one_key_and_nobody_gets_a_sixth(): void
+    {
+        $forms = array_map(fn () => $this->key(), range(1, 4));
+        $this->assertSame([1 => array_fill(0, 4, 'passed'), 2 => array_fill(0, 4, 'passed')], $this->together('director', 'key', $forms));
+        $this->assertSame([4, 4], [AssistantKey::count(), LogEntry::where('text', 'like', '%açar yaradıldı%')->count()]);
+        // One place is left, and both want it.
+        $answers = array_column($this->together('director', 'key', [$forms[0], $this->key()], [$forms[0], $this->key()]), 1);
+        $this->assertEqualsCanonicalizing(['passed', 'refused'], $answers);
+        $this->assertSame(5, AssistantKey::count());
     }
 
     public function test_of_two_new_versions_saved_at_once_the_second_has_to_be_looked_at_again(): void

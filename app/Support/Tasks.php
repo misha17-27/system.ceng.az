@@ -13,15 +13,15 @@ use Illuminate\Validation\ValidationException;
 class Tasks
 {
     /**
-     * Who can be given a task in this project: its team and the directors, who see every project.
+     * Who can be given a task in this project, or in one of these: its team and the directors, who see every project.
      *
      * @param  string  $right  what the person must be allowed to do, see User
      * @return Collection<int, User>
      */
-    public static function people(Project $project, string $right = 'seesTasks'): Collection
+    public static function people(Project|iterable $projects, string $right = 'seesTasks'): Collection
     {
         return User::with('roles')->where('is_active', true)->orderBy('full_name')
-            ->where(fn (Builder $query) => $query->whereHas('memberProjects', fn (Builder $query) => $query->whereKey($project->id))->orWhereHas('roles', fn (Builder $query) => $query->where('role', Role::Director->value)))
+            ->where(fn (Builder $query) => $query->whereHas('memberProjects', fn (Builder $query) => $query->whereKey(collect($projects instanceof Project ? [$projects] : $projects)->pluck('id')))->orWhereHas('roles', fn (Builder $query) => $query->where('role', Role::Director->value)))
             ->get()->filter(fn (User $user) => $user->$right())->values();
     }
 

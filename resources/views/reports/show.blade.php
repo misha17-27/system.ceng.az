@@ -22,7 +22,7 @@
 <table class="grid"><thead><tr><th>Kod</th><th>İş</th><th class="n">Görülüb</th>@if ($before !== null)<th class="n">Smetada</th><th class="n">Əvvəl görülüb</th><th class="n">Qalır</th>@endif @if ($edits)<th></th>@endif</tr></thead><tbody>
 @foreach ($report->works as $work)@php($line = $work->line)
 @php($left = $before === null ? null : $line->plan()->minus($before[$line->id] ?? 0)->minus($work->whole()))
-@php($over = $before === null ? Brick\Math\BigDecimal::of($work->extra_quantity) : Brick\Math\BigDecimal::min(Brick\Math\BigDecimal::max($left->negated(), 0), $work->whole()))<tr>
+@php($over = $work->over($before === null ? null : $before[$line->id] ?? 0))<tr>
 <td class="code">{{ $line->code() }}</td>
 <td class="what"><strong>{{ $line->name }}</strong><span class="hint">{{ $line->hint() }}</span>@if ($over->isPositive())<span class="tag preparing">Smetadan artıq: {{ qty($over) }} {{ $line->unit }}</span><span class="hint">Artıq hissə ayrıca saxlanır, icra faizinə daxil olmur.</span>@endif</td>
 <td class="n" data-l="Görülüb"><strong>{{ qty($work->whole()) }} {{ $line->unit }}</strong></td>

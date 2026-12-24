@@ -92,7 +92,7 @@ class ReportController extends Controller
             'corrects' => $open && ! $report->isReplaced() && $report->canBeCorrectedBy($user),
             // An approved report is history: it does not compare itself with what came later.
             'before' => $report->status === 'approved' ? null : Progress::volumes($report->project_id, $lines, except: $report->corrects_id),
-            'onSite' => $report->status === 'approved' ? null : $this->onSite($report),
+            'onSite' => $report->status === 'approved' ? null : Reporting::onSite($report),
         ]);
     }
 
@@ -226,27 +226,6 @@ class ReportController extends Controller
         return $this->toPart(route('reports.show', $id), 'isler')->with('success', "{$line->code()} yazıldı: ".qty($quantity)." {$line->unit}.");
     }
 
-    /**
-     * What there is to use. For a correction, what the old report took is back on the site already.
-     *
-     * @return array<string, BigDecimal> by "position.owner"
-     */
-    private function onSite(DailyReport $report): array
-    {
-        $here = [];
-        foreach (Supply::stock($report->project_id) as $ref => $stock) {
-            foreach (array_keys(StockMovement::OWNERS) as $owner) {
-                $here["{$ref}.{$owner}"] = $stock->at('site', $owner);
-            }
-        }
-        foreach ($report->corrects?->materials()->get() ?? [] as $line) {
-            $key = "{$line->ref()}.{$line->owner}";
-            $here[$key] = ($here[$key] ?? BigDecimal::zero())->plus($line->quantity);
-        }
-
-        return $here;
-    }
-
     private function material(Request $request, DailyReport $report, mixed $ref): EstimateLine|ExtraMaterial
     {
         abort_unless(is_string($ref), 404);
@@ -259,7 +238,7 @@ class ReportController extends Controller
     public function pickMaterial(Request $request, int $id)
     {
         $report = $this->editable($request, $id);
-        $onSite = $this->onSite($report);
+        $onSite = Reporting::onSite($report);
         $page = $this->picking($request, $report);
         $at = fn (EstimateLine|ExtraMaterial $item, string $owner) => $onSite["{$item->ref()}.{$owner}"] ?? BigDecimal::zero();
         if ($ref = $this->word($request, 'movqe')) {

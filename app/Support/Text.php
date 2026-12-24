@@ -51,6 +51,12 @@ class Text
         return implode('; ', array_slice($texts, 0, $most)).(count($texts) > $most ? ' və daha '.(count($texts) - $most) : '');
     }
 
+    /** On one line and without letters that a person does not see: they could tell a program what nobody has read. */
+    public static function visible(string $text): string
+    {
+        return self::clean(preg_replace(['/\p{Cc}+/u', '/[\p{C}\x{FE00}-\x{FE0F}\x{E0100}-\x{E01EF}]+/u'], [' ', ''], mb_scrub($text)));
+    }
+
     public static function clean(mixed $value): string
     {
         return trim(preg_replace('/[\s\x{00A0}]+/u', ' ', (string) $value));

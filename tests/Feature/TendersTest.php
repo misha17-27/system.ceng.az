@@ -329,7 +329,7 @@ class TendersTest extends TestCase
         $this->switchTo('manager')->post(route('offers.submit', $offer->id), ['submitted_on' => '2027-01-10'])->assertSessionHasNoErrors();
         $this->assertSame(0, Notice::where('type', 'tender')->count());
         $this->post(route('offers.takeback', $offer->id), ['reason' => 'Hələ verilməyib'])->assertSessionHasNoErrors();
-        $this->assertSame(['estimator' => [$text]], $this->reminded());
+        $this->assertSame(['estimator' => ['L-002 Anbar binası. Təklifin son tarixi keçib: 10.01.2027']], $this->reminded());
         $this->post(route('tenders.outcome', $tender->id), ['outcome' => 'declined', 'decided_on' => '2027-01-11', 'reason' => 'x'])->assertSessionHasNoErrors();
         $this->assertSame(0, Notice::where('type', 'tender')->count());
     }

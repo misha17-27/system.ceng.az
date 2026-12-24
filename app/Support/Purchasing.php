@@ -12,12 +12,30 @@ use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\User;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 /** Requests from the site, the buyer's decisions and orders to suppliers. */
 class Purchasing
 {
+    /** Lines of sent requests in the open projects that this person sees. */
+    public function asked(User $user): Builder
+    {
+        return MaterialRequestLine::with(['request.project', 'request.user', 'attachments', ...MaterialRequestLine::ITEM])->where('status', '!=', 'cancelled')
+            ->whereHas('request', fn (Builder $query) => $query->whereIn('status', MaterialRequest::OPEN)
+                ->whereIn('project_id', $user->visibleProjects()->where('status', '!=', 'closed')->select('projects.id')));
+    }
+
+    /** Adds "left": what is decided to be bought and is not in any order yet. */
+    public function toOrder(Collection $lines, ?int $exceptOrder = null): Collection
+    {
+        $ordered = Supply::ordered($lines->pluck('id')->all(), withDrafts: true, exceptOrder: $exceptOrder);
+
+        return $lines->each(fn (MaterialRequestLine $line) => $line->left = BigDecimal::max($line->toBuy()->minus($ordered[$line->id] ?? 0), 0));
+    }
+
     /**
      * Adds a line to a draft request, starting the draft when there is none.
      *

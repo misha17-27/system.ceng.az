@@ -98,6 +98,14 @@ class MoneyOperation extends Model
         return array_diff([...$this->allocations->pluck('project_id'), ...array_filter([$this->project_id])], $projectIds) === [];
     }
 
+    /** What it was for. This is told only about one's own projects, see isWithin(). */
+    public function about(): string
+    {
+        return collect([
+            $this->supplier?->name, $this->allocations->first()?->expense?->payee, $this->project?->title() ?? $this->allocations->map(fn (PaymentAllocation $part) => $part->project->title())->unique()->implode(', '), $this->document,
+        ])->filter()->implode(', ');
+    }
+
     public function title(): string
     {
         return $this->isPayment() ? "Ödəniş № {$this->id}" : self::KINDS[$this->kind]." № {$this->id}";

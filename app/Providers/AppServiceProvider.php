@@ -56,6 +56,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('see-preparations', fn (User $user) => $user->seesPreparations());
         Gate::define('edit-preparations', fn (User $user) => $user->editsPreparations());
         Gate::define('search', fn (User $user) => $user->searches());
+        Gate::define('use-assistant', fn (User $user) => $user->usesAssistant());
         Gate::define('see-cabinet', fn (User $user) => $user->seesCabinet());
         Gate::define('edit-cabinet', fn (User $user) => $user->editsCabinet());
         Gate::define('direct', fn (User $user) => $user->isDirector());

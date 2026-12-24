@@ -85,7 +85,7 @@ class Panel
     }
 
     /** @return Collection<int, MoneyOperation> what the customer has paid and was not turned back */
-    private static function incomes(Project $project): Collection
+    public static function incomes(Project $project): Collection
     {
         return MoneyOperation::with('toAccount')->where('kind', 'customer_income')->where('project_id', $project->id)->whereNull('reverses_id')->whereDoesntHave('reversal')->orderByDesc('happened_on')->orderByDesc('id')->get()->toBase();
     }

@@ -139,8 +139,9 @@ class SupplyRightsTest extends TestCase
     {
         $this->flushSession();
         auth()->logout();
+        // The address for programs asks for a key instead, see McpTest.
         foreach (Route::getRoutes() as $route) {
-            if ($route->getName() && ! in_array($route->getName(), ['login', 'setup', 'storage.local', 'storage.local.upload'], true)) {
+            if ($route->getName() && ! in_array($route->getName(), ['login', 'setup', 'storage.local', 'storage.local.upload', 'mcp'], true)) {
                 $this->assertContains('auth', $route->gatherMiddleware(), $route->getName());
             }
         }

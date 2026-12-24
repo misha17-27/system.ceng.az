@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
@@ -12,7 +11,6 @@ use App\Rules\Amount;
 use App\Support\ItemStock;
 use App\Support\Purchasing;
 use App\Support\Supply;
-use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -25,32 +23,16 @@ class PurchaseController extends Controller
 
     public function __construct(private Purchasing $purchasing) {}
 
-    /** Lines of sent requests in the projects this person sees. */
-    private function lines(Request $request): Builder
-    {
-        return MaterialRequestLine::with(['request.project', 'request.user', 'attachments', ...MaterialRequestLine::ITEM])->where('status', '!=', 'cancelled')
-            ->whereHas('request', fn (Builder $query) => $query->whereIn('status', MaterialRequest::OPEN)
-                ->whereIn('project_id', $request->user()->visibleProjects()->where('status', '!=', 'closed')->select('projects.id')));
-    }
-
-    /** Adds "left": what is decided to be bought and is not in any order yet. */
-    private function toOrder(Collection $lines, ?int $exceptOrder = null): Collection
-    {
-        $ordered = Supply::ordered($lines->pluck('id')->all(), withDrafts: true, exceptOrder: $exceptOrder);
-
-        return $lines->each(fn (MaterialRequestLine $line) => $line->left = BigDecimal::max($line->toBuy()->minus($ordered[$line->id] ?? 0), 0));
-    }
-
     public function index(Request $request)
     {
         $decides = $request->user()->editsPurchases();
-        $waiting = $decides ? $this->lines($request)->whereNull('stock_quantity')->orderBy('needed_on')->orderBy('id')->limit(self::UNDECIDED)->get() : collect();
-        $toBuy = $decides ? $this->toOrder($this->lines($request)->whereNotNull('stock_quantity')->where('status', '!=', 'done')->orderBy('needed_on')->orderBy('id')->get())->filter(fn ($line) => $line->left->isPositive()) : collect();
+        $waiting = $decides ? $this->purchasing->asked($request->user())->whereNull('stock_quantity')->orderBy('needed_on')->orderBy('id')->limit(self::UNDECIDED)->get() : collect();
+        $toBuy = $decides ? $this->purchasing->toOrder($this->purchasing->asked($request->user())->whereNotNull('stock_quantity')->where('status', '!=', 'done')->orderBy('needed_on')->orderBy('id')->get())->filter(fn ($line) => $line->left->isPositive()) : collect();
         $stock = $waiting->groupBy('request.project_id')->map(fn (Collection $lines, int $id) => Supply::stock($id, $lines->map->ref()->unique()->all()));
 
         return view('purchases.index', [
             'waiting' => $waiting->each(fn ($line) => $line->here = ($stock[$line->request->project_id][$line->ref()] ?? new ItemStock)->at('stock')),
-            'undecided' => $waiting->count() < self::UNDECIDED ? $waiting->count() : $this->lines($request)->whereNull('stock_quantity')->count(),
+            'undecided' => $waiting->count() < self::UNDECIDED ? $waiting->count() : $this->purchasing->asked($request->user())->whereNull('stock_quantity')->count(),
             'toBuy' => $toBuy->groupBy('request.project_id'),
             'orders' => PurchaseOrder::with(['project', 'supplier', 'lines'])->whereIn('project_id', $request->user()->visibleProjects()->select('projects.id'))
                 ->when(! $decides, fn (Builder $query) => $query->whereNotNull('ordered_at'))->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()->fragment('sifarisler'),
@@ -109,7 +91,7 @@ class PurchaseController extends Controller
     private function form(Request $request, Project $project, ?PurchaseOrder $order)
     {
         $inOrder = $order?->lines->keyBy('request_line_id') ?? collect();
-        $lines = $this->toOrder($this->lines($request)->whereNotNull('stock_quantity')->whereRelation('request', 'project_id', $project->id)->orderBy('needed_on')->orderBy('id')->get(), $order?->id)
+        $lines = $this->purchasing->toOrder($this->purchasing->asked($request->user())->whereNotNull('stock_quantity')->whereRelation('request', 'project_id', $project->id)->orderBy('needed_on')->orderBy('id')->get(), $order?->id)
             ->filter(fn ($line) => $line->left->isPositive() || $inOrder->has($line->id))->values();
 
         return view('purchases.form', [

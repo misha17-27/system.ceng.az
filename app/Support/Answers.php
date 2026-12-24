@@ -1,0 +1,657 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\Account;
+use App\Models\DailyReport;
+use App\Models\Estimate;
+use App\Models\EstimateLine;
+use App\Models\Expense;
+use App\Models\ExtraMaterial;
+use App\Models\Invoice;
+use App\Models\MaterialRequest;
+use App\Models\MaterialRequestLine;
+use App\Models\MoneyOperation;
+use App\Models\Notice;
+use App\Models\Preparation;
+use App\Models\Project;
+use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderLine;
+use App\Models\ReportMaterial;
+use App\Models\ReportWork;
+use App\Models\Site;
+use App\Models\Supplier;
+use App\Models\Task;
+use App\Models\Tender;
+use App\Models\User;
+use Brick\Math\BigDecimal;
+use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Collection as Eloquent;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+
+/**
+ * The answers of the assistant, one method for each question, see Assistant. They say what the pages show to the same person, in the same words,
+ * and nothing that a page would hide. Somebody listens to them, so they are short: the page has the rest.
+ */
+class Answers
+{
+    /** How many lines of one kind an answer has, and how many things are named within a line. */
+    private const LINES = 25;
+
+    private const THINGS = 6;
+
+    /** How many of the last operations with money are told. */
+    private const LAST = 10;
+
+    /** With so few suppliers everything is told about each. */
+    private const CLOSE = 3;
+
+    private const UNKNOWN = 'məlum deyil';
+
+    /** @var ?Collection<int, Project> */
+    private ?Collection $mine = null;
+
+    public function __construct(private User $user) {}
+
+    public function projects(): string
+    {
+        $parts = Totals::parts($this->mine()->take(self::LINES)->pluck('id')->all())->groupBy('project_id');
+
+        return self::answer(route('home'), self::part('Layihələr', $this->mine(), function (Project $project) use ($parts) {
+            $total = Totals::sum($parts->get($project->id, []));
+
+            return self::row($project->title(), [
+                Project::STATUSES[$project->status], "sifarişçi {$project->customer->name}", self::term($project), self::isOver($project) ? 'bitmə tarixi keçib' : null, self::percent($project, $total),
+                $this->user->seesSale() ? 'satış dəyəri '.self::money($total->sale) : null,
+            ]);
+        }, 'Sizə hələ layihə təyin edilməyib.'));
+    }
+
+    public function project(string $project = ''): string
+    {
+        $found = $this->one($project)->load(['members.roles', 'sites', 'estimates', 'contract']);
+        [$user, $total, $open] = [$this->user, Totals::of($found), ! $found->isClosed()];
+        $works = $user->seesPreparations() && $open ? Preparation::where('project_id', $found->id)->open()->get() : collect();
+        $questions = $user->checksDrawings() ? DrawingCheck::of($found)?->open()->count() : null;
+        $waiting = $user->approvesReports() ? DailyReport::where('project_id', $found->id)->where('status', 'sent')->count() : 0;
+        $late = $user->seesTasks() ? Task::where('project_id', $found->id)->late()->count() : 0;
+        $unpaid = $user->seesCash() ? $this->unpaid(collect(Debts::load([$found->id])))->filter(fn (array $row) => $row['invoice']->due_on?->isBefore(today()))->count() : 0;
+        $awaited = $user->seesPurchases() && $open ? $this->awaited(collect([$found->id]))->filter(self::isLate(...))->count() : 0;
+
+        return self::answer(route('projects.show', $found->id), [
+            self::row($found->title(), [Project::STATUSES[$found->status], self::percent($found, $total)]),
+            self::row('Sifarişçi', [$found->customer->name, $found->address]),
+            self::term($found) ? self::row('Müddət', [self::term($found), self::isOver($found) ? 'bitmə tarixi keçib' : null]) : null,
+            self::row('Smetalar', [$found->estimates->count().' smeta', "{$total->count} mövqe", $user->seesSale() ? 'satış dəyəri '.self::money($total->sale) : null, $user->seesSale() && $total->unpriced ? "{$total->unpriced} mövqenin satış qiyməti hələ yoxdur və cəmə daxil deyil" : null]),
+            $user->seesCosts() ? self::row('Plan', ['maya dəyəri '.self::money($total->cost), 'mənfəət '.self::money($total->profit), $total->incomplete ? "natamam: {$total->incomplete} mövqenin alış və ya işçilik qiyməti məlum deyil, onlar cəmə daxil deyil" : null]) : null,
+            $user->seesContracts() && $found->contract ? self::row($found->contract->title(), [self::day($found->contract->dated_on), self::money($found->contract->amount)]) : null,
+            ...$user->seesCash() ? $this->spent($found, new ProjectMoney($found)) : [],
+            $late ? "Vaxtı keçmiş tapşırıqlar: {$late}" : null,
+            $unpaid ? "Ödəniş vaxtı keçmiş invoyslar: {$unpaid}" : null,
+            $awaited ? "Təchizatçıdan vaxtında gəlməyən sifarişlər: {$awaited}" : null,
+            $works->isNotEmpty() ? self::row('Hazırlıq işləri', [$works->count().' açıq', ($behind = $works->filter(fn (Preparation $work) => $work->state() === 'late')->count()) ? "{$behind} vaxtı keçib" : null]) : null,
+            $waiting ? "Təsdiq gözləyən gündəlik hesabatlar: {$waiting}" : null,
+            $questions ? "Smeta və cizgilər üzrə açıq suallar: {$questions}" : null,
+            self::row('Binalar və sahələr', [Text::some($found->sites->map(fn (Site $site) => "{$site->code} {$site->name}")->all(), self::LINES)]),
+            $found->members->isNotEmpty() ? self::row('Komanda', [Text::some($found->members->map(fn (User $person) => "{$person->full_name} ({$person->roleNames()})")->all(), self::LINES)]) : null,
+        ]);
+    }
+
+    /** @return list<?string> */
+    private function spent(Project $project, ProjectMoney $money): array
+    {
+        $wages = $money->debt->minus($money->owed);
+        $sum = fn (?BigDecimal $sum, int|bool $isPartial) => $sum === null ? self::UNKNOWN : self::money($sum).($isPartial ? ' (natamam)' : '');
+
+        return [
+            self::row('Maliyyə', ['invoyslar üzrə mal alınıb '.self::money($money->invoiced), 'biz ödəmişik '.self::money($money->paid), 'təchizatçılara borc '.self::money($money->owed), $wages->isPositive() ? 'ödənilməmiş əlavə xərclər '.self::money($wages) : null, $money->advance->isPositive() ? 'təchizatçılarda avans '.self::money($money->advance) : null]),
+            'Sifarişçidən gəlib: '.self::money(Debts::sum(Panel::incomes($project)->pluck('amount'))),
+            $this->user->seesCosts() ? self::row('Faktiki', ['maya dəyəri '.$sum($money->cost(), $money->usedUnknown), 'qalan materialın dəyəri '.$sum($money->stockValue(), $money->stockUnknown)]) : null,
+        ];
+    }
+
+    public function stock(string $project = '', string $material = ''): string
+    {
+        $words = implode(' ', Text::words($material));
+        if ($project === '' && $words !== '' && $this->mine()->count() > 1) {
+            return $this->everywhere($words, $material);
+        }
+        $found = $this->one($project);
+        $stock = Supply::stock($found->id);
+        $items = Items::matching(Items::many($found, array_keys($stock)), $words);
+        if ($words !== '') {
+            $items = $items->toBase()->concat(Items::search($found, '', $words, $this->user))->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref())->values();
+            if ($items->isEmpty()) {
+                throw new UnclearQuestion("“{$material}” {$found->title()} layihəsində tapılmadı. Daha qısa söz və ya materialın kodunu yazın.");
+            }
+        }
+        // For one material people want to know the need too. For the whole store that would be too much to listen to.
+        $needs = $words === '' ? [] : Supply::needs($found, $items->take(self::LINES));
+
+        return self::answer(route('stock', $found->id), self::part("Anbar, {$found->title()}", $items, fn (EstimateLine|ExtraMaterial $item) => $this->left($item, $stock[$item->ref()] ?? new ItemStock, $needs[$item->ref()] ?? null), "{$found->title()}: anbar boşdur."));
+    }
+
+    private function left(EstimateLine|ExtraMaterial $item, ItemStock $here, ?Need $need): string
+    {
+        $all = fn (string $what, ?BigDecimal $quantity) => $quantity === null ? null : "{$what} ".qty($quantity)." {$item->unit}";
+        $some = fn (string $what, ?BigDecimal $quantity) => $quantity?->isPositive() ? $all($what, $quantity) : null;
+        $buy = $need?->toBuy();
+
+        return self::row("{$item->code()} {$item->name}, {$item->hint()}", [
+            $all('qalıq', $here->onHand()), $all('anbarda', $here->at('stock')), $all('sahədə', $here->at('site')), $some('o cümlədən sifarişçinin materialı', $here->onHand('customer')),
+            $all('smeta üzrə', $need?->plan), $some('cizgi üzrə əlavə', $need?->beyond), $all('istifadə olunub', $need?->used), $some('yoldadır', $need?->onWay), $some('artıq sifarişlərdə', $need?->asked()), $some('başqa kodla sifariş olunub və ya alınıb', $need?->elsewhere()),
+            $buy ? $all($buy->isNegative() ? 'artıqdır' : 'alınmalıdır', $buy->abs()) : null,
+            $this->user->seesCosts() ? self::worth($here) : null,
+            $item->isApproved() ? null : 'yoxlama gözləyir',
+        ]);
+    }
+
+    /** As on the page of the material: what belongs to the customer costs the company nothing, and a receipt without a price is said to be there. */
+    private static function worth(ItemStock $here): ?string
+    {
+        if (! $here->onHand('company')->isPositive()) {
+            return null;
+        }
+        $but = array_filter([
+            $here->hasUnpriced() ? 'bəzi qəbulların qiyməti məlum deyil, dəyər qiyməti məlum olanların orta qiyməti ilə hesablanıb' : null,
+            $here->onHand('customer')->isPositive() ? 'sifarişçinin materialı daxil deyil' : null,
+        ]);
+
+        return 'qalığın dəyəri '.($here->value() === null ? self::UNKNOWN : self::money($here->value()).($but ? ' ('.implode('; ', $but).')' : ''));
+    }
+
+    /** Nobody has said which project, so the balance is looked for in all of them, as in the search field. */
+    private function everywhere(string $words, string $material): string
+    {
+        $found = (new Search($this->user, $words))->balances();
+        if ($found->isEmpty()) {
+            throw new UnclearQuestion("“{$material}” heç bir layihədə tapılmadı. Daha qısa söz və ya materialın kodunu yazın.");
+        }
+
+        return self::answer(route('home'), self::looked('Bütün layihələr üzrə qalıq', $found, fn (array $row) => self::row("{$row['title']}, {$row['hint']}", ["qalıq {$row['value']}", 'anbarda '.qty($row['here']->at('stock')), 'sahədə '.qty($row['here']->at('site'))]), Search::SHOWN), ['Yolda olan və alınmalı miqdarı bilmək üçün layihəni də göstərin.']);
+    }
+
+    public function estimate(string $project = '', string $text = ''): string
+    {
+        $found = $this->one($project)->load(['estimates', 'sites']);
+        $words = implode(' ', Text::words($text));
+        if ($words === '') {
+            return $this->estimates($found);
+        }
+        $lines = Items::matching(Items::works($found, $found->sites->modelKeys())->get(), $words);
+        if ($lines->isEmpty()) {
+            throw new UnclearQuestion("“{$text}” {$found->title()} layihəsinin smetalarında tapılmadı. Daha qısa söz və ya mövqenin kodunu yazın.");
+        }
+        $done = $this->user->seesReports() ? Progress::volumes($found->id, $lines->take(self::LINES)->pluck('id')->all()) : null;
+        $price = fn (string $what, mixed $price) => "{$what} ".($price === null ? self::UNKNOWN : price($price).' AZN');
+        $sum = fn (?BigDecimal $sum) => $sum === null ? self::UNKNOWN : self::money($sum);
+
+        return self::answer(route('projects.show', $found->id), self::part("Smeta mövqeləri, {$found->title()}", $lines, fn (EstimateLine $line) => self::row("{$line->code()} {$line->name}, {$line->hint()}", [
+            'smetada '.qty($line->plan())." {$line->unit}",
+            ...$done === null ? [] : ['görülüb '.qty($done[$line->id] ?? 0)." {$line->unit}", 'qalır '.qty(BigDecimal::max($line->plan()->minus($done[$line->id] ?? 0), 0))." {$line->unit}"],
+            ...$this->user->seesSale() ? ($line->sale_price === null ? ['satış qiyməti yazılmayıb'] : [$price('satış qiyməti', $line->sale_price), 'satış cəmi '.$sum($line->saleTotal())]) : [],
+            ...$this->user->seesCosts() ? [$line->kind === 'work' && $line->purchase_price === null ? null : $price('alış qiyməti', $line->purchase_price), $price('işçilik', $line->labor_price), $price("1 {$line->unit} üçün maya dəyəri", $line->unitCost()), 'maya dəyəri cəmi '.$sum($line->costTotal())] : [],
+        ])), [
+            $done === null ? null : 'Görülən həcm təsdiqlənmiş gündəlik hesabatlara görədir.',
+            $this->user->seesCosts() ? null : ($this->user->seesSale() ? 'Alış qiymətləri sizə açıq deyil.' : 'Qiymətlər sizə açıq deyil.'),
+        ]);
+    }
+
+    private function estimates(Project $project): string
+    {
+        $parts = Totals::parts([$project->id]);
+        $told = function (string $column, int $id, array $more = []) use ($parts) {
+            $total = Totals::sum($parts->where($column, $id));
+
+            return ["{$total->count} mövqe", ...$more, $this->user->seesSale() ? 'satış dəyəri '.self::money($total->sale) : null];
+        };
+
+        return self::answer(route('projects.show', $project->id),
+            self::part("Smetalar, {$project->title()}", $project->estimates, fn (Estimate $estimate) => self::row("Smeta {$estimate->number}", $told('estimate_id', $estimate->id, [self::day($estimate->dated_on), $estimate->vat])), "{$project->title()}: hələ smeta yoxdur."),
+            self::part('Binalar və sahələr', $project->sites, fn (Site $site) => self::row("{$site->code} {$site->name}", $told('site_id', $site->id))));
+    }
+
+    public function requests(string $project = ''): string
+    {
+        $all = MaterialRequest::visibleTo($this->user)->whereIn('project_id', $this->among($project)->pluck('id'));
+        $found = $all->clone()->with(['project', 'user', ...self::within('lines', MaterialRequestLine::ITEM)])->orderByRaw("case when status in ('sent', 'partial') then 0 when status = 'draft' then 1 else 2 end")->orderByDesc('id')->limit(self::LINES)->get();
+
+        $ids = $found->flatMap(fn (MaterialRequest $request) => $request->lines->modelKeys())->all();
+        [$ordered, $arrived] = [Supply::ordered($ids, withDrafts: false, withSurplus: false), (new Purchasing)->provided($ids)];
+        $given = fn (MaterialRequestLine $line) => $line->stock_quantity === null || $line->status === 'cancelled' ? '' : ' (anbardan '.qty($line->stock_quantity).', təchizatçıya sifariş '.qty($ordered[$line->id] ?? 0).', gəlib '.qty($arrived[$line->id] ?? 0).')';
+
+        return self::answer($project === '' ? route('home') : route('requests', $this->one($project)->id), self::part('Material sifarişləri', $found, fn (MaterialRequest $request) => self::row("{$request->title()}, {$request->project->title()}", [
+            MaterialRequest::STATUSES[$request->status], $request->user->full_name, self::day($request->sent_at ?? $request->created_at),
+            Text::some($request->lines->map(fn (MaterialRequestLine $line) => self::asked($line, $line->quantity).', '.self::day($line->needed_on).' tarixinə'.($request->status === 'draft' ? '' : ', '.Text::lower(MaterialRequestLine::STATUSES[$line->status]).$given($line)))->all(), self::THINGS),
+        ]), 'Material sifarişi yoxdur.', $all->count()));
+    }
+
+    private static function asked(MaterialRequestLine $line, BigDecimal|string $quantity): string
+    {
+        return "{$line->item()->name} ".qty($quantity)." {$line->item()->unit}";
+    }
+
+    public function purchases(string $project = ''): string
+    {
+        $ids = $this->among($project)->reject(fn (Project $project) => $project->isClosed())->pluck('id');
+        $about = fn (MaterialRequestLine $line, BigDecimal|string $quantity, ?BigDecimal $here = null) => self::row(self::asked($line, $quantity), [
+            self::day($line->needed_on).' tarixinə', $line->needed_on->isBefore(today()) ? 'gecikir' : null, $here?->isPositive() ? 'anbarda '.qty($here)." {$line->item()->unit} var" : null, $line->item()->isApproved() ? null : 'material yoxlama gözləyir',
+            $line->note ? "qeyd: {$line->note}" : null, $line->excess_reason ? "artıq sifarişin səbəbi: {$line->excess_reason}" : null, $line->request->project->title(), "sifariş № {$line->request->number}", $line->request->user->full_name,
+        ]);
+        $parts = [];
+        if ($this->user->editsPurchases()) {
+            $purchasing = new Purchasing;
+            $lines = $purchasing->asked($this->user)->whereRelation('request', fn ($query) => $query->whereIn('project_id', $ids))->orderBy('needed_on')->orderBy('id')->get();
+            $toBuy = $purchasing->toOrder($lines->filter(fn (MaterialRequestLine $line) => $line->stock_quantity !== null && $line->status !== 'done')->values())->filter(fn (MaterialRequestLine $line) => $line->left->isPositive());
+            $waiting = $lines->whereNull('stock_quantity');
+            $stock = $waiting->take(self::LINES)->groupBy('request.project_id')->map(fn (Collection $some, int $id) => Supply::stock($id, $some->map->ref()->unique()->all()));
+            $parts = [
+                self::part('Qərar gözləyən materiallar', $waiting, fn (MaterialRequestLine $line) => $about($line, $line->quantity, ($stock[$line->request->project_id][$line->ref()] ?? null)?->at('stock')), 'Qərar gözləyən material yoxdur.'),
+                self::part('Satın alınmalıdır', $toBuy, fn (MaterialRequestLine $line) => $about($line, $line->left), 'Sifariş verilməli material yoxdur.'),
+            ];
+        }
+
+        return self::answer(route('purchases'), ...[...$parts, $this->orders('Təchizatçılardan gözlənilən sifarişlər', $this->awaited($ids), 'Təchizatçılardan gözlənilən sifariş yoxdur.')]);
+    }
+
+    /**
+     * @param  Collection<int, int>  $projectIds
+     * @return Collection<int, PurchaseOrder> what has not come in full yet, the nearest day first
+     */
+    private function awaited(Collection $projectIds): Collection
+    {
+        return PurchaseOrder::whereIn('project_id', $projectIds)->whereIn('status', PurchaseOrder::OPEN)->orderBy('id')->get()->toBase()->sortBy(fn (PurchaseOrder $order) => $order->expected_on?->format('Y-m-d') ?? '9999')->values();
+    }
+
+    private static function isLate(PurchaseOrder $order): bool
+    {
+        return (bool) $order->expected_on?->isBefore(today());
+    }
+
+    /**
+     * @param  Collection<int, PurchaseOrder>  $orders
+     * @return list<?string>
+     */
+    private function orders(string $heading, Collection $orders, ?string $none = null): array
+    {
+        $told = Eloquent::make($orders->take(self::LINES))->load(['project', 'supplier', ...self::within('lines.requestLine', MaterialRequestLine::ITEM)]);
+        $come = Supply::received($told->flatMap(fn (PurchaseOrder $order) => $order->lines->modelKeys())->all());
+
+        return self::part($heading, $told->toBase(), fn (PurchaseOrder $order) => self::row("Sifariş № {$order->number}, {$order->supplier->name}, {$order->project->title()}", [
+            PurchaseOrder::STATUSES[$order->status], $order->expected_on ? 'gözlənilir '.self::day($order->expected_on).(self::isLate($order) ? ', gecikir' : '') : null, $this->user->seesOrderPrices() ? $order->totalText() : null,
+            Text::some($order->lines->map(fn (PurchaseOrderLine $line) => self::asked($line->requestLine, $line->quantity).(($come[$line->id] ?? null)?->isPositive() ? ', gəlib '.qty($come[$line->id]) : ''))->all(), self::THINGS),
+        ]), $none, $orders->count());
+    }
+
+    public function suppliers(string $supplier = ''): string
+    {
+        $found = $this->sellers($supplier);
+        $isClose = $found->count() <= self::CLOSE;
+
+        return self::answer($found->count() === 1 ? route('suppliers.show', $found->first()->id) : route('suppliers'), self::part('Təchizatçılar', $found, fn (Supplier $one) => self::row($one->name, [
+            $one->categories, $one->contact ? "əlaqə şəxsi {$one->contact}" : null, $one->phone ? "telefon {$one->phone}" : ($isClose ? 'telefon yazılmayıb' : null),
+            ...$isClose ? [$one->email ? "e-poçt {$one->email}" : null, $one->address ? "ünvan {$one->address}" : null, $one->voen ? "VÖEN {$one->voen}" : null, $one->payment_days === null ? null : "ödəniş müddəti {$one->payment_days} gün", $one->note ? "qeyd: {$one->note}" : null] : [],
+        ]), 'Hələ təchizatçı yoxdur.'));
+    }
+
+    /** @return Collection<int, Supplier> */
+    private function sellers(string $said): Collection
+    {
+        $found = Supplier::matching(implode(' ', Text::words($said)));
+        if ($said !== '' && $found->isEmpty()) {
+            throw new UnclearQuestion("“{$said}” adlı təchizatçı tapılmadı. Daha qısa söz yazın.");
+        }
+
+        return $found;
+    }
+
+    public function debts(string $project = '', string $supplier = ''): string
+    {
+        [$mine, $names] = [$this->among($project), $this->sellers($supplier)->keyBy('id')];
+        $debts = collect(Debts::load($mine->pluck('id')->all()))->filter(fn (SupplierDebt $debt) => $names->has($debt->supplierId));
+        $sum = fn (Collection $of, string $what) => Debts::sum($of->map(fn (SupplierDebt $debt) => $what === 'debt' ? $debt->debt() : $debt->advance));
+        $rows = $debts->groupBy('supplierId')->map(fn (Collection $own, int $id) => ['name' => $names[$id]->name, 'debt' => $sum($own, 'debt'), 'advance' => $sum($own, 'advance'), 'own' => $own])
+            ->filter(fn (array $row) => $row['debt']->isPositive() || $row['advance']->isPositive())->sort(fn (array $one, array $other) => $other['debt']->compareTo($one['debt']))->values();
+        [$owed, $given] = [$sum($debts, 'debt'), $sum($debts, 'advance')];
+
+        return self::answer(route('invoices'),
+            [self::row($supplier === '' ? 'Təchizatçılara borc' : 'Borc, '.Text::some($names->pluck('name')->all(), self::THINGS), [$project === '' ? 'bütün layihələr' : $mine->first()->title(), 'cəmi '.self::money($owed), $given->isPositive() ? ($supplier === '' ? 'təchizatçılarda avans ' : 'avans ').self::money($given) : null])],
+            self::part('Təchizatçılar üzrə', $rows, fn (array $row) => self::row($row['name'], [
+                $row['debt']->isPositive() ? 'borc '.self::money($row['debt']) : null, $row['advance']->isPositive() ? 'avans '.self::money($row['advance']) : null,
+                $project === '' ? Text::some($row['own']->filter(fn (SupplierDebt $debt) => $debt->debt()->isPositive())->map(fn (SupplierDebt $debt) => "{$mine[$debt->projectId]->title()} ".self::money($debt->debt()))->values()->all(), self::THINGS) : null,
+            ])),
+            ...$this->toPay($debts), ...$supplier === '' ? [$this->expenses($mine->pluck('id'))] : []);
+    }
+
+    /**
+     * @param  Collection<string, SupplierDebt>  $debts
+     * @return Collection<int, array{invoice: Invoice, left: BigDecimal}> those with a day to pay by come first
+     */
+    private function unpaid(Collection $debts): Collection
+    {
+        $left = [];
+        foreach ($debts as $debt) {
+            foreach ($debt->left as $invoice => $rest) {
+                $left[$invoice] = ($left[$invoice] ?? BigDecimal::zero())->plus($rest);
+            }
+        }
+
+        return Invoice::visibleTo($this->user)->with('supplier')->orderByRaw('case when due_on is null then 1 else 0 end')->orderBy('due_on')->orderBy('id')->findMany(array_keys(array_filter($left, fn (BigDecimal $rest) => $rest->isPositive())))->toBase()
+            ->map(fn (Invoice $invoice) => ['invoice' => $invoice, 'left' => $left[$invoice->id]]);
+    }
+
+    /**
+     * @param  Collection<string, SupplierDebt>  $debts
+     * @return list<list<?string>> first what cannot wait, then the rest
+     */
+    private function toPay(Collection $debts): array
+    {
+        [$soon, $others] = $this->unpaid($debts)->partition(fn (array $row) => $row['invoice']->due_on && $row['invoice']->due_on->lessThanOrEqualTo(today()->addWeek()));
+        $about = fn (array $row) => self::row("{$row['invoice']->title()}, {$row['invoice']->supplier->name}", ['qalıb '.self::money($row['left']), ...$row['invoice']->due_on ? ['son ödəniş '.self::day($row['invoice']->due_on), self::behind($row['invoice']->due_on)] : ['ödəniş tarixi yazılmayıb']]);
+
+        return [self::part('Vaxtı keçmiş və bir həftə ərzində ödənilməli invoyslar', $soon, $about), self::part('Digər ödənilməmiş invoyslar', $others, $about, most: self::THINGS)];
+    }
+
+    /** @return list<?string> wages, rent and the like: nobody has sent an invoice for them, but they are to be paid as well */
+    private function expenses(Collection $projectIds): array
+    {
+        $paid = Debts::paidExpenses($projectIds->all());
+        $rows = Expense::visibleTo($this->user)->with(['project', 'category'])->whereIn('project_id', $projectIds)->whereNull('cancelled_at')->orderBy('spent_on')->orderBy('id')->get()->toBase()
+            ->map(fn (Expense $expense) => ['expense' => $expense, 'left' => BigDecimal::of($expense->amount)->minus($paid[$expense->id] ?? 0)])->filter(fn (array $row) => $row['left']->isPositive());
+
+        return self::part('Ödənilməmiş əlavə xərclər', $rows, fn (array $row) => self::row("{$row['expense']->title()}, {$row['expense']->category->name}", ['qalıb '.self::money($row['left']), $row['expense']->payee, self::day($row['expense']->spent_on), $row['expense']->project->title()]), most: self::THINGS);
+    }
+
+    public function cash(): string
+    {
+        $balances = Cash::balances();
+        $about = ['project', 'supplier', 'allocations.expense', 'allocations.project'];
+        $last = MoneyOperation::with([...$about, 'fromAccount', 'toAccount', 'reversal', ...array_map(fn (string $name) => "reverses.{$name}", $about)])->orderByDesc('happened_on')->orderByDesc('id')->limit(self::LAST)->get();
+
+        return self::answer(route('cash'), self::part('Kassa və bank', $accounts = Account::orderBy('id')->get(), fn (Account $account) => "{$account->name} (".Account::KINDS[$account->kind].'): '.self::money($balances[$account->id]), 'Hələ hesab yoxdur.'),
+            [$accounts->count() > 1 ? 'Cəmi: '.self::money(Debts::sum($balances)) : null], self::part('Son əməliyyatlar', $last, $this->moved(...)));
+    }
+
+    private function moved(MoneyOperation $operation): string
+    {
+        $first = $operation->reverses ?? $operation;
+        $isMine = $first->isWithin($this->mine()->keys()->all());
+
+        return self::row(self::day($operation->happened_on).', '.($operation->reverses_id ? 'geri alındı: ' : '').MoneyOperation::KINDS[$operation->kind], [
+            self::money($operation->amount), $isMine ? $first->about() : 'başqa layihə', implode(' → ', array_filter([$operation->fromAccount?->name, $operation->toAccount?->name])), $operation->reversal ? 'sonra geri alınıb' : null,
+        ]);
+    }
+
+    public function tasks(string $project = '', string $person = '', bool $late = false): string
+    {
+        [$mine, $words] = [$this->among($project), Text::words($person)];
+        $ids = $mine->pluck('id');
+        $of = fn (string $model, string $who, string $day) => $model::visibleTo($this->user)->{$late ? 'late' : 'open'}()->with(['project', $who, ...$model === Task::class ? ['site'] : []])->whereIn('project_id', $ids)->orderBy($day)->orderBy('id')->get()->toBase()
+            ->filter(fn (Task|Preparation $work) => self::has($words, $work->$who->full_name));
+        $task = fn (Task $task) => self::row($task->title, [$task->assignee->full_name, 'son tarix '.self::day($task->due_on), self::behind($task->due_on), $task->status === 'new' ? null : Text::lower(Task::STATUSES[$task->status]), $task->project->title(), $task->site->code]);
+        $work = fn (Preparation $work) => self::row($work->title, [$work->responsible->full_name, 'hazır olmalıdır '.self::day($work->planned_on), self::behind($work->planned_on), $work->status === 'new' ? null : Text::lower(Preparation::STATUSES[$work->status]), $work->project->title()]);
+        [$tasks, $works, $kind] = [$of(Task::class, 'assignee', 'due_on'), $of(Preparation::class, 'responsible', 'planned_on'), $late ? 'vaxtı keçmiş' : 'açıq'];
+        if ($words) {
+            if ($tasks->isEmpty() && $works->isEmpty()) {
+                $this->mustBeKnown($words, $person, $mine);
+            }
+
+            return self::answer(route('tasks'), self::part("Tapşırıqlar, {$kind}", $tasks, $task, "“{$person}” üzrə {$kind} tapşırıq yoxdur."), self::part("Hazırlıq işləri, {$kind}", $works, $work));
+        }
+        [$own, $others] = $tasks->partition(fn (Task $task) => $task->assignee_id === $this->user->id);
+        [$ownWorks, $otherWorks] = $works->partition(fn (Preparation $work) => $work->responsible_id === $this->user->id);
+
+        return self::answer(route('tasks'), self::part("Sizə verilən tapşırıqlar, {$kind}", $own, $task, "Sizə verilən {$kind} tapşırıq yoxdur."),
+            self::part("Sizin hazırlıq işləriniz, {$kind}", $ownWorks, $work), $late ? [] : self::part('Sizin bitirmədiyiniz sənədlər', $this->unfinished($ids), fn (string $paper) => $paper),
+            self::part("Başqa əməkdaşlara verilən tapşırıqlar, {$kind}", $others, $task, "Başqa əməkdaşlara verilən {$kind} tapşırıq yoxdur."),
+            self::part("Başqa əməkdaşların hazırlıq işləri, {$kind}", $otherWorks, $work));
+    }
+
+    /** A name can be heard or written in another way. That is not the same as having nothing to do. */
+    private function mustBeKnown(array $words, string $person, Collection $projects): void
+    {
+        $team = Tasks::people($projects);
+        if (! $team->contains(fn (User $one) => self::has($words, $one->full_name))) {
+            throw new UnclearQuestion("“{$person}” adlı əməkdaş tapılmadı. Əməkdaşlar: ".Text::some($team->pluck('full_name')->all(), self::LINES));
+        }
+    }
+
+    /**
+     * What the person has begun to write and nobody else has seen yet, or has got back.
+     *
+     * @param  Collection<int, int>  $projectIds
+     * @return Collection<int, string>
+     */
+    private function unfinished(Collection $projectIds): Collection
+    {
+        $own = fn (string $model) => $model::visibleTo($this->user)->with('project')->where('user_id', $this->user->id)->whereIn('project_id', $projectIds)->whereRelation('project', 'status', '!=', 'closed')->orderBy('id');
+        $reports = $this->user->seesReports() ? $own(DailyReport::class)->with('site')->whereIn('status', DailyReport::OPEN)->get() : collect();
+        $requests = $this->user->seesRequests() ? $own(MaterialRequest::class)->where('status', 'draft')->get() : collect();
+
+        return $reports->toBase()->map(fn (DailyReport $report) => self::row($report->title(), [$report->status === 'returned' ? "geri qaytarılıb, səbəb: {$report->return_reason}" : 'göndərilməyib', $report->project->title()]))
+            ->concat($requests->map(fn (MaterialRequest $request) => self::row($request->title(), ['göndərilməyib', $request->project->title()])));
+    }
+
+    public function reports(string $project = '', string $day = ''): string
+    {
+        $all = DailyReport::visibleTo($this->user)->current()->whereIn('project_id', $this->among($project)->pluck('id'));
+        $last = $day === '' ? $all->clone()->where('status', '!=', 'draft')->max('work_date') : $day;
+        if ($last === null) {
+            return self::answer(route('home'), ['Hələ göndərilmiş gündəlik hesabat yoxdur.']);
+        }
+        $found = $all->clone()->whereDate('work_date', $date = Carbon::parse($last))->with(['project', 'site', 'user', 'corrects', 'works.line.site', ...self::within('materials', ReportMaterial::ITEM)])->orderByDesc('project_id')->orderBy('site_id')->orderBy('id')->get();
+
+        return self::answer($project === '' ? route('home') : route('reports', $this->one($project)->id), self::part('Gündəlik hesabatlar, '.self::day($date), $found, fn (DailyReport $report) => self::row("{$report->site->code} {$report->site->name}, {$report->project->title()}", [
+            $report->user->full_name, Text::lower(DailyReport::STATUSES[$report->status]).match ($report->status) {
+                'sent' => ', hələ təsdiqlənməyib', 'returned' => ", səbəb: {$report->return_reason}", default => ''
+            }, $report->corrects_id ? 'düzəliş'.($report->status === 'approved' ? '' : ', təsdiqlənsə, əvvəlki hesabatı əvəz edəcək') : null, Text::lower(DailyReport::WEATHER[$report->weather]), "{$report->workers} işçi",
+            $report->works->isEmpty() ? null : 'görülən işlər: '.Text::some($this->done($report), self::THINGS),
+            $report->materials->isEmpty() ? null : 'istifadə olunan material: '.Text::some($this->used($report), self::THINGS),
+            $report->idle_reason ? "iş dayanıb: {$report->idle_reason}" : null, $report->lost_hours ? 'itirilən saat '.qty($report->lost_hours) : null, $report->plan_tomorrow ? "sabah üçün plan: {$report->plan_tomorrow}" : null,
+        ]), self::day($date).' üçün gündəlik hesabat yoxdur.'));
+    }
+
+    /** @return list<string> */
+    private function done(DailyReport $report): array
+    {
+        $before = $report->status === 'approved' ? null : Progress::volumes($report->project_id, $report->works->pluck('estimate_line_id')->all(), except: $report->corrects_id);
+
+        return $report->works->map(function (ReportWork $work) use ($before) {
+            $over = $work->over($before === null ? null : $before[$work->estimate_line_id] ?? 0);
+
+            return "{$work->line->name} ".qty($work->whole())." {$work->line->unit}".($over->isPositive() ? ' (smetadan artıq '.qty($over)." {$work->line->unit}, icra faizinə daxil deyil)" : '');
+        })->all();
+    }
+
+    /** @return list<string> */
+    private function used(DailyReport $report): array
+    {
+        $here = $report->status === 'approved' ? null : Reporting::onSite($report);
+
+        return $report->materials->map(fn (ReportMaterial $line) => "{$line->item()->name} ".qty($line->quantity)." {$line->item()->unit}"
+            .($here !== null && ($here["{$line->ref()}.{$line->owner}"] ?? BigDecimal::zero())->isLessThan($line->quantity) ? ' (sahədə bu qədər yoxdur)' : ''))->all();
+    }
+
+    public function control(): string
+    {
+        [$expected, $missing] = Control::reportsOn($this->user, $last = Duties::lastWorkday());
+        $day = self::day(Carbon::parse($last));
+        $awaited = $this->user->seesPurchases() ? $this->awaited($this->mine()->reject(fn (Project $project) => $project->isClosed())->pluck('id'))->filter(self::isLate(...))->values() : collect();
+
+        return self::answer(route('control'),
+            self::part("Hesabat verməyənlər, {$day}, bu gün hələ sayılmır", $missing, fn (User $person) => self::row($person->full_name, [$person->memberProjects->map->title()->implode(', '), $person->phone]), ($expected ? "{$day} üçün hamı hesabat verib." : "{$day} üçün hesabat gözlənilmirdi.").' Bu gün hələ sayılmır.'),
+            self::part('Vaxtı keçmiş tapşırıqlar', Control::lateTasks($this->user), fn (Task $task) => self::row($task->title, [$task->assignee->full_name, 'son tarix '.self::day($task->due_on), self::behind($task->due_on), $task->project->title()]), 'Vaxtı keçmiş tapşırıq yoxdur.'),
+            self::part('Vaxtı keçmiş hazırlıq işləri', Control::latePreparations($this->user), fn (Preparation $work) => self::row($work->title, [$work->responsible->full_name, 'hazır olmalı idi '.self::day($work->planned_on), self::behind($work->planned_on), $work->project->title()])),
+            self::part(Control::WAITING.' gündən çox gözləyən material sifarişləri', Control::waitingRequests($this->user), fn (MaterialRequest $request) => self::row($request->title(), [$request->user->full_name, 'göndərib '.self::day($request->sent_at), $request->project->title()]), 'Çox gözləyən material sifarişi yoxdur.'),
+            self::part('Geri qaytarılmış hesabatlar', Control::returnedReports($this->user), fn (DailyReport $report) => self::row($report->title(), [$report->user->full_name, $report->project->title(), "səbəb: {$report->return_reason}"])),
+            $this->orders('Təchizatçıdan vaxtında gəlməyən sifarişlər', $awaited), $this->user->seesCash() ? $this->toPay(collect(Debts::load($this->mine()->keys()->all())))[0] : []);
+    }
+
+    public function tenders(): string
+    {
+        $found = Tender::whereIn('project_id', $this->user->visibleProjects(tenders: true)->where('projects.status', 'tender')->select('projects.id'))
+            ->with(['project.customer', 'project.offers', 'project.estimates', 'responsible'])->orderByDesc('project_id')->get()->toBase()->sortBy(fn (Tender $tender) => [$tender->daysLeft() === null, $tender->due_on?->format('Y-m-d') ?? '9999'])->values();
+
+        return self::answer(route('tenders'), self::part('Davam edən tenderlər', $found, fn (Tender $tender) => self::row($tender->project->title(), [
+            Tender::STATUSES[$tender->state()], $tender->project->customer->name, $tender->number ? "№ {$tender->number}" : null, "cavabdeh {$tender->responsible->full_name}",
+            $tender->daysLeft() === null ? null : 'son tarix '.self::day($tender->due_on).", {$tender->leftName()}",
+        ]), 'Davam edən tender yoxdur.'));
+    }
+
+    public function notifications(): string
+    {
+        // On the site the first page of a day does this, and nobody may have opened one yet.
+        foreach (Notices::daily($this->user) as $remind) {
+            rescue($remind);
+        }
+        $new = Notice::for($this->user)->with('project')->whereNull('read_at')->orderByDesc('created_at')->get()->toBase();
+
+        return self::answer(route('notices'), self::part('Yeni bildirişlər', $new, fn (Notice $notice) => self::row(Notice::TYPES[$notice->type], [$notice->data['text'], $notice->project->title(), $notice->created_at->format('d.m.Y H:i')]), 'Yeni bildiriş yoxdur.'));
+    }
+
+    public function search(string $text): string
+    {
+        $search = new Search($this->user, $text);
+        $pages = $search->pages();
+        $groups = $pages->isNotEmpty() ? [$search->heading() => $pages] : $search->everything();
+        if ($groups === []) {
+            throw new UnclearQuestion("“{$text}” üzrə heç nə tapılmadı. Daha qısa söz yazın.");
+        }
+        $row = fn (array $row) => self::row($row['title'], [$row['hint'], ($row['isPlan'] ?? false ? 'smetada ' : '').$row['value'], $row['url']]);
+
+        return self::answer(route('search', ['q' => $text]), ...array_map(fn (string $name, Collection $rows) => self::looked($name, $rows, $row, self::THINGS), array_keys($groups), $groups));
+    }
+
+    /** @return Collection<int, Project> by id: open ones first, then the newest */
+    private function mine(): Collection
+    {
+        return $this->mine ??= $this->user->visibleProjects()->with('customer')->orderByRaw("case when projects.status = 'closed' then 1 else 0 end")->orderByDesc('projects.id')->get()->keyBy('id')->toBase();
+    }
+
+    /** @return Collection<int, Project> the one that is named, or all of them */
+    private function among(string $said): Collection
+    {
+        return $said === '' ? $this->mine() : collect([$this->one($said)])->keyBy('id');
+    }
+
+    /** The project that is meant. If nobody has named it, that is clear only when there is no other one. */
+    private function one(string $said): Project
+    {
+        $open = $this->mine()->reject(fn (Project $project) => $project->isClosed());
+        $found = $said === '' ? ($open->isEmpty() ? $this->mine() : $open) : self::named($said, $this->mine());
+        $titles = fn (Collection $projects) => Text::some($projects->map(fn (Project $project) => $project->title())->values()->all(), self::LINES);
+
+        return $found->count() === 1 ? $found->first() : throw new UnclearQuestion(match (true) {
+            $this->mine()->isEmpty() => 'Sizə hələ layihə təyin edilməyib.',
+            $said === '' => "Hansı layihə? {$titles($found)}",
+            $found->isEmpty() => $this->tender($said) ?? "“{$said}” adlı layihə tapılmadı. Layihələr: {$titles($this->mine())}",
+            default => "“{$said}” bir neçə layihəyə uyğundur: {$titles($found)}",
+        });
+    }
+
+    /** Whoever sees tenders is not told that there is no such thing. It just has not become a project yet. */
+    private function tender(string $said): ?string
+    {
+        $found = $this->user->seesTenders() ? self::named($said, $this->user->visibleProjects(tenders: true)->whereIn('projects.status', array_keys(Project::TENDERS))->with(['tender', 'offers', 'estimates'])->orderByDesc('projects.id')->get()->toBase()) : collect();
+
+        return $found->isEmpty() ? null : 'Bu hələ layihə deyil, tenderdir: '.Text::some($found->map(fn (Project $project) => $project->title().', '.Text::lower(Tender::STATUSES[$project->tender->state()]))->values()->all(), self::THINGS).'.';
+    }
+
+    /**
+     * By the code, however it is said: "L-001", "L001" or "l 001". Otherwise by the words of the title.
+     *
+     * @param  Collection<int, Project>  $among
+     */
+    private static function named(string $said, Collection $among): Collection
+    {
+        $bare = fn (string $text) => preg_replace('/[^\p{L}\p{N}]+/u', '', Text::fold($text));
+        $exact = $among->filter(fn (Project $project) => $bare($project->code) === $bare($said));
+        $words = Text::words($said);
+
+        return $exact->isNotEmpty() ? $exact : $among->filter(fn (Project $project) => $words && self::has($words, $project->title()));
+    }
+
+    private static function has(array $words, string $text): bool
+    {
+        $text = Text::fold($text);
+
+        return collect($words)->every(fn (string $word) => str_contains($text, $word));
+    }
+
+    /** @return list<string> */
+    private static function within(string $relation, array $names): array
+    {
+        return array_map(fn (string $name) => "{$relation}.{$name}", $names);
+    }
+
+    private static function percent(Project $project, Totals $total): string
+    {
+        $percent = (new Progress($project, $total))->percent();
+
+        return $percent === null ? 'icra faizi hesablanmır' : 'icra faizi '.qty($percent).'%';
+    }
+
+    private static function term(Project $project): ?string
+    {
+        return $project->starts_on ? self::day($project->starts_on).($project->ends_on ? ' – '.self::day($project->ends_on) : '') : null;
+    }
+
+    /** The last day of the works has passed, and nobody has said that they are over. */
+    private static function isOver(Project $project): bool
+    {
+        return ! $project->isClosed() && $project->status !== 'handed' && $project->ends_on?->isBefore(today());
+    }
+
+    private static function money(BigDecimal|string $sum): string
+    {
+        return azn($sum).' AZN';
+    }
+
+    private static function day(?CarbonInterface $day): ?string
+    {
+        return $day?->format('d.m.Y');
+    }
+
+    private static function behind(CarbonInterface $day): ?string
+    {
+        return $day->isBefore(today()) ? (int) $day->copy()->startOfDay()->diffInDays(today()).' gün gecikir' : null;
+    }
+
+    /** @param array<?string> $facts */
+    private static function row(string $name, array $facts): string
+    {
+        return "{$name}: ".implode(', ', array_filter($facts, filled(...)));
+    }
+
+    /**
+     * A heading and a line for each thing that was found.
+     *
+     * @param  ?string  $none  what to say if there is nothing
+     * @param  ?int  $all  how many there are, if not all of them have been read
+     * @return list<?string>
+     */
+    private static function part(string $heading, Collection $found, callable $text, ?string $none = null, ?int $all = null, int $most = self::LINES): array
+    {
+        if ($found->isEmpty()) {
+            return [$none];
+        }
+        $left = ($all ?? $found->count()) - min($most, $found->count());
+
+        return ["{$heading}:", ...$found->take($most)->map(fn (mixed $one) => '- '.$text($one))->values()->all(), $left > 0 ? "və daha {$left}" : null];
+    }
+
+    /** @return list<?string> what the search has found: it stops after so many, and then nobody has counted the rest */
+    private static function looked(string $heading, Collection $found, callable $text, int $most): array
+    {
+        return $found->count() > Search::SHOWN ? [...self::part($heading, $found->take($most), $text), 'Hamısı göstərilmir. Daha dəqiq söz yazın.'] : self::part($heading, $found, $text, most: $most);
+    }
+
+    /** @param list<?string> ...$parts by lines. What people have typed never starts a line of its own, and has nothing in it that a person would not see. */
+    private static function answer(string $page, array ...$parts): string
+    {
+        $parts = array_map(fn (array $lines) => implode("\n", array_map(Text::visible(...), array_filter($lines, filled(...)))), [...$parts, ["Səhifə: {$page}"]]);
+
+        return implode("\n\n", array_filter($parts, filled(...)));
+    }
+}

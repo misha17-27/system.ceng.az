@@ -136,6 +136,15 @@ class Notices
         };
     }
 
+    /** @return array<string, callable> what a new day has to bring up to date for this person: nothing runs here at night */
+    public static function daily(User $user): array
+    {
+        return array_filter([
+            'reminded_on' => $user->editsMoney() ? fn () => Money::exclusively(fn () => self::payments()) : null,
+            'tenders_on' => $user->seesTenders() ? fn () => DB::transaction(fn () => self::tenders()) : null,
+        ]);
+    }
+
     /**
      * Invoices that are to be paid within three days and those that should have been paid already. A reminder lives
      * as long as something is left to pay, and leads to a project where it is. Nothing runs here at night, so this is
@@ -183,7 +192,7 @@ class Notices
                 continue;
             }
             $day = collect(self::TENDER_DAYS)->first(fn (int $day) => $left <= $day);
-            $text = "{$tender->project->title()}. Təklifin son tarixi: {$tender->due_on->format('d.m.Y')}";
+            $text = "{$tender->project->title()}. Təklifin son tarixi".($left < 0 ? ' keçib' : '').": {$tender->due_on->format('d.m.Y')}";
             foreach ($tender->isHeldBy($tender->responsible) ? [$tender->responsible] : $tender->project->inCharge(Role::Manager) as $user) {
                 $wanted["{$user->id} tender:{$tender->project_id}"] = self::row('tender', "tender:{$tender->project_id}", $tender->project_id, $user, $text, ['day' => $day]);
             }

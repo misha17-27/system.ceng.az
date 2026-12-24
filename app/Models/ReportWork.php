@@ -33,4 +33,14 @@ class ReportWork extends Model
     {
         return BigDecimal::of($this->quantity)->plus($this->extra_quantity ?? 0);
     }
+
+    /**
+     * How much of it the estimate does not have. That part is kept, but does not count for the percent of completion.
+     *
+     * @param  BigDecimal|int|null  $before  what other reports have done of this line; null if the report is approved: then it is history and compares itself with nothing
+     */
+    public function over(BigDecimal|int|null $before): BigDecimal
+    {
+        return $before === null ? BigDecimal::of($this->extra_quantity) : BigDecimal::min(BigDecimal::max($this->whole()->plus($before)->minus($this->line->plan()), 0), $this->whole());
+    }
 }
