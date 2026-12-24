@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Project;
+use App\Support\Notices;
 use App\Support\Panel;
 use App\Support\Progress;
 use App\Support\Totals;
@@ -96,6 +97,8 @@ class LargeEstimateTest extends TestCase
         foreach (['Bağça', 'Klinika'] as $n => $name) {
             $this->fillEstimates($this->makeProject($name), $n);
         }
+        // The first page of a day looks once at every project that is new to it, and only then at the list.
+        Notices::ofToday();
         $read = [];
         $this->switchTo('director')->get(route('home'))->assertOk()->assertSee('Klinika');
         $this->assertSame($before, $count());

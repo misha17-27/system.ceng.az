@@ -30,7 +30,7 @@
 @if ($edits)<form id="qiymetler" method="post" action="{{ route('offers.save', $offer->id) }}">@csrf
 <button class="first" name="action" value="keep" tabindex="-1" aria-hidden="true">Yadda saxla</button>
 <input type="hidden" name="version" value="{{ $shown }}"><input type="hidden" name="sehife" value="{{ $lines->currentPage() }}">
-@foreach ($filter as $key => $value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
+@foreach ($filter as $key => $chosen)<input type="hidden" name="{{ $key }}" value="{{ $chosen }}">@endforeach
 @if ($errors->has('rows.*'))<p class="note error" role="alert">Qırmızı xanaları düzəldin.</p>@endif @endif
 @if ($lines->hasPages() || $found < $total->count || $total->count > 10) @include('partials.filter', ['saves' => $edits, 'only' => $total->unpriced || isset($filter['natamam']) ? 'Yalnız satış qiyməti olmayanlar' : null])@endif
 <p class="hint">{{ $found }} mövqe @if ($lines->hasPages() && $lines->isNotEmpty())(burada {{ $lines->firstItem() }}–{{ $lines->lastItem() }})@endif</p>

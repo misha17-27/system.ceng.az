@@ -9,6 +9,7 @@
 @forelse ($waiting as $line)@php($item = $line->item())@php($bag = $errors->getBag("line{$line->id}"))
 <div class="task" id="line{{ $line->id }}"><div><h3><span class="code">{{ $item->code() }}</span> {{ $item->name }}</h3>
 <p><strong>{{ qty($line->quantity) }} {{ $item->unit }}</strong>, {{ $line->needed_on->format('d.m.Y') }} tarixinə @if ($line->needed_on->isPast() && ! $line->needed_on->isToday())<span class="tag loss plain">gecikir</span>@endif</p>
+@include('purchases.need')
 <p class="hint">{{ $line->request->project->title() }}, <a href="{{ route('requests.show', $line->request_id) }}">sifariş № {{ $line->request->number }}</a>, {{ $line->request->user->full_name }}</p>
 @if ($line->note)<p class="hint">Qeyd: {{ $line->note }}</p>@endif @if ($line->excess_reason)<p class="hint">Artıq sifarişin səbəbi: {{ $line->excess_reason }}</p>@endif
 @unless ($item->isApproved())<span class="tag preparing plain">yoxlama gözləyir</span>@endunless @include('partials.files', ['files' => $line->attachments])</div>
@@ -27,7 +28,7 @@
 @empty<p class="empty">Qərar gözləyən material yoxdur. Sahədən yeni sifariş gələndə burada görünəcək.</p>@endforelse</section>
 @if ($toBuy->isNotEmpty())<section><h2>Satın alınmalıdır</h2>
 @foreach ($toBuy as $projectId => $lines)<div class="head" style="margin-top:18px"><strong>{{ $lines->first()->request->project->title() }}</strong><a class="btn" href="{{ route('orders.create', $projectId) }}">Təchizatçıya sifariş yarat</a></div>
-@foreach ($lines as $line)<a class="row" href="{{ route('requests.show', $line->request_id) }}"><strong><span class="code">{{ $line->item()->code() }}</span> {{ $line->item()->name }}</strong><span class="hint">{{ $line->needed_on->format('d.m.Y') }} tarixinə, sifariş № {{ $line->request->number }}</span><b>{{ qty($line->left) }} {{ $line->item()->unit }}</b></a>@endforeach
+@foreach ($lines as $line)<a class="row" href="{{ route('requests.show', $line->request_id) }}"><strong><span class="code">{{ $line->item()->code() }}</span> {{ $line->item()->name }}</strong><span class="hint">{{ $line->needed_on->format('d.m.Y') }} tarixinə, sifariş № {{ $line->request->number }}@if ($line->need)<br>{{ $line->need->work->task->title }}, son alış günü: <span class="{{ $line->need->state() === 'missed' ? 'loss' : '' }}">{{ $line->need->buyBy()->format('d.m.Y') }}</span>@if ($line->need->lacksTerm()) (çatdırılma müddəti yazılmayıb)@endif @endif</span><b>{{ qty($line->left) }} {{ $line->item()->unit }}</b></a>@endforeach
 @endforeach</section>@endif
 @endcan
 <section id="sifarisler"><h2>Təchizatçıya sifarişlər</h2>

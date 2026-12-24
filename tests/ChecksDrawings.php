@@ -96,24 +96,6 @@ trait ChecksDrawings
         return Drawing::latest('id')->firstOrFail();
     }
 
-    /** One row of an estimate in Excel, in the order of its template. */
-    protected function row(string $seq, string $name, string $quantity, array $more = []): array
-    {
-        return array_values([
-            'seq' => $seq, 'site' => 'B01', 'section' => 'Dam işləri', 'name' => $name, 'spec' => null, 'kind' => 'İş və material', 'unit' => 'm²', 'quantity' => $quantity,
-            'sale_price' => '22', 'purchase_price' => '12', 'labor_price' => '5', 'sum' => null, 'note' => null, ...$more,
-        ]);
-    }
-
-    /** A corrected file for the estimate of the project. @param list<array> $rows */
-    protected function renewEstimate(array $rows): void
-    {
-        $estimate = $this->project->estimates()->first();
-        $this->switchTo('estimator')->post(route('estimates.renew', $estimate->id), ['file' => $this->workbook($rows, $estimate->number)])->assertSessionHasNoErrors();
-        $url = route('estimates.compare', $estimate->id);
-        $this->post($url, ['action' => 'save', 'version' => $this->versionOf($url)])->assertSessionHasNoErrors()->assertRedirect(route('estimates.show', $estimate->id));
-    }
-
     /** Another estimate from a file. @param list<array> $rows */
     protected function loadEstimate(Project $project, array $rows, string $number): Estimate
     {

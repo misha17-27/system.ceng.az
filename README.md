@@ -54,6 +54,7 @@
 - Тендеры: `app/Support/Tenders.php`, предложения: `app/Support/Offers.php`, договоры: `app/Support/Contracts.php`, цены и версии сметы: `app/Support/Estimates.php`, чем новая версия отличается: `app/Support/EstimateChanges.php`
 - Чертежи: `app/Support/Drawings.php`, их сверка со сметой: `app/Support/DrawingCheck.php`
 - Осмотры объекта: `app/Support/Visits.php`, подготовка к работам: `app/Support/Preparations.php`
+- График работ: `app/Support/Schedule.php`, его изменение и утверждение: `app/Support/Planning.php`, предупреждения: `app/Support/Warnings.php`, таблица Excel: `app/Support/ScheduleSheet.php`
 - Заявки и заказы: `app/Support/Purchasing.php`, приёмка и движения: `app/Support/Warehouse.php`, остатки: `app/Support/Supply.php`
 - Ежедневный отчёт: `app/Support/Reporting.php`, процент выполнения: `app/Support/Progress.php`
 - Инвойсы: `app/Support/Billing.php`, оплаты, расходы и касса: `app/Support/Money.php`, долги: `app/Support/Debts.php`

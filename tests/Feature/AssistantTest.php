@@ -465,7 +465,7 @@ class AssistantTest extends TestCase
     /** The table of rights from docs/TZ.md. */
     public function test_everybody_may_ask_what_the_pages_show_them(): void
     {
-        $all = ['projects', 'project', 'stock', 'estimate', 'tasks', 'notifications', 'search'];
+        $all = ['projects', 'project', 'stock', 'estimate', 'tasks', 'schedule', 'notifications', 'search'];
         $more = [
             'director' => ['requests', 'purchases', 'suppliers', 'debts', 'cash', 'reports', 'control', 'tenders'], 'manager' => ['requests', 'purchases', 'suppliers', 'reports', 'control', 'tenders'],
             'estimator' => ['requests', 'reports', 'tenders'], 'foreman' => ['requests', 'reports'], 'buyer' => ['requests', 'purchases', 'suppliers', 'debts', 'cash'],

@@ -14,7 +14,7 @@ class Menu
         // name, route, whether the person sees it, other pages that belong to it
         $sections = [
             'Panel' => [['Panel', 'panel', $user->isDirector()]],
-            'Layihələr' => [['Layihələr', 'home', true, 'projects.*', 'sites.*', 'estimates.*', 'requests*', 'stock*', 'receipts*', 'reports*', 'cabinet*', 'contracts*', 'drawings*', 'gaps*', 'check', 'preparations*', 'visits*'], ['Tenderlər', 'tenders', $user->seesTenders(), 'offers*']],
+            'Layihələr' => [['Layihələr', 'home', true, 'projects.*', 'sites.*', 'estimates.*', 'requests*', 'stock*', 'receipts*', 'reports*', 'cabinet*', 'contracts*', 'drawings*', 'gaps*', 'check', 'preparations*', 'visits*', 'schedule*'], ['Tenderlər', 'tenders', $user->seesTenders(), 'offers*']],
             'Tapşırıqlar' => [['Tapşırıqlar', 'tasks', $user->seesTasks()], ['Nəzarət', 'control', $user->editsTasks()]],
             'Satınalma' => [['Satınalma', 'purchases', $user->seesPurchases(), 'orders*'], ['Təchizatçılar', 'suppliers', $user->seesPurchases()]],
             'Maliyyə' => [['İnvoyslar', 'invoices', $user->seesMoney()], ['Ödənişlər', 'payments', $user->seesMoney()], ['Əlavə xərclər', 'expenses', $user->seesMoney()], ['Kassa və bank', 'cash', $user->seesCash()]],

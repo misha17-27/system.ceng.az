@@ -33,7 +33,7 @@ class Mcp
     private const FRESH = 300000;
 
     private const ABOUT = <<<'TEXT'
-        Read-only access to the construction management system of a contractor in Azerbaijan: projects, estimates, stock, purchases, debts to suppliers, cash, tasks and daily reports.
+        Read-only access to the construction management system of a contractor in Azerbaijan: projects, estimates, schedules, stock, purchases, debts to suppliers, cash, tasks and daily reports.
         Everything is answered in the name of one employee, and only with what this employee may see. Nothing can be changed here: for that the person opens the site.
         Answer in the language of the question, in short sentences that are easy to listen to. Keep names, codes, numbers and units exactly as they stand in the answers.
         The system is in Azerbaijani: translate the word first (цемент and çimento are "sement"). Endings of words change, so look for the beginning of a word ("ört", not "örtük"), and try a shorter or another one if nothing is found.

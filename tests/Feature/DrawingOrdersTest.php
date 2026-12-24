@@ -7,6 +7,8 @@ use App\Models\ExtraMaterial;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
 use App\Models\PurchaseOrderLine;
+use App\Support\Schedule;
+use App\Support\WorkMaterial;
 use Brick\Math\BigDecimal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\ChecksDrawings;
@@ -294,6 +296,26 @@ class DrawingOrdersTest extends TestCase
         $this->post(route('requests.create', $this->project->id), $this->requestForm($material, '20'))->assertSessionHasErrors(['excess_reason' => 'Bu material artıq sifarişdə var. Yenə lazımdırsa, səbəbini yazın.']);
         // A material that somebody has added by hand under the same name is one of its own.
         $this->assertSame(['150', '20'], $this->asked());
+    }
+
+    /** The schedule counts it in the same way: a work finds what was bought for it under the former code. */
+    public function test_a_planned_work_finds_what_was_ordered_under_another_code(): void
+    {
+        $film = $this->volume($this->drawing(), 'Hidroizolyasiya', '150');
+        $this->decideGap($this->gap($film), 'extra')->assertSessionHasNoErrors();
+        $this->orderFrom($this->gap($film))->assertSessionHasNoErrors();
+        $this->buyAll();
+        $this->renewEstimate([$this->row('1', 'Fasad suvağı', '480'), $this->row('2', 'Hidroizolyasiya', '170')]);
+        $line = EstimateLine::where('name', 'Hidroizolyasiya')->sole();
+        $first = $this->planned($line, '100', '2027-01-11', '2027-01-16', ['title' => 'Zirzəmi', 'delivery_days' => '3']);
+        $this->planned($line, '70', '2027-02-01', '2027-02-03', ['title' => 'Dam', 'delivery_days' => '3']);
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        [$cellar, $roof] = (new Schedule($this->project))->materials()->all();
+        $this->assertNumbers(['100', '0', '50', '20'], [$cellar->coming, $cellar->missing, $roof->coming, $roof->missing]);
+        $this->assertSame($first->id, $cellar->work->task->id);
+        $this->assertEqualsCanonicalizing([$line->ref(), ExtraMaterial::sole()->ref()], $roof->refs);
+        // What is still to be bought is the same purchase under both codes.
+        $this->assertSame(2, count(array_filter((new Schedule($this->project))->toBuy(), fn (WorkMaterial $need) => $need->work->task->title === 'Dam')));
     }
 
     /** Glue is a part of the tiling and its price is there, but somebody still has to buy it. */

@@ -21,6 +21,7 @@ use App\Models\PreparationTemplate;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Receipt;
+use App\Models\ScheduleTask;
 use App\Models\SiteVisit;
 use App\Models\StockMovement;
 use App\Models\Supplier;
@@ -33,8 +34,11 @@ use App\Support\DrawingCheck;
 use App\Support\Gap;
 use App\Support\ItemStock;
 use App\Support\Need;
+use App\Support\Notices;
+use App\Support\PlannedWork;
 use App\Support\Progress;
 use App\Support\Role;
+use App\Support\Schedule;
 use App\Support\SupplierDebt;
 use App\Support\Supply;
 use Brick\Math\BigDecimal;
@@ -131,6 +135,8 @@ trait BuildsProject
     /** What another person saves while the next request waits for its turn in the project, or right after it has asked the database for something else. */
     protected function meanwhile(callable $other, string $after = 'update "projects" set "status" = status'): void
     {
+        // The first page of a day writes its reminders in a turn of its own. Here that is over already.
+        Notices::ofToday();
         $done = false;
         DB::listen(function (QueryExecuted $query) use (&$done, $other, $after): void {
             if (! $done && str_starts_with($query->sql, $after)) {
@@ -549,6 +555,48 @@ trait BuildsProject
     protected function finish(Preparation $work, array $more = [], ?string $who = null): TestResponse
     {
         return $this->switchTo($who ?? $work->responsible)->post(route('preparations.move', $work->id), ['action' => 'done', 'done_on' => today()->format('Y-m-d'), 'proof' => 'Hasar çəkilib, foto göndərilib', ...$more]);
+    }
+
+    protected function scheduleForm(EstimateLine $line, string $quantity, string $from, string $to, array $more = []): array
+    {
+        return ['movqe' => $line->ref(), 'title' => $line->name, 'quantity' => $quantity, 'starts_on' => $from, 'ends_on' => $to, 'responsible_id' => $this->people['foreman']->id, 'form_key' => $this->key(), ...$more];
+    }
+
+    /** One work of the schedule, written by the manager. It waits to be approved. */
+    protected function planned(EstimateLine $line, string $quantity, string $from, string $to, array $more = []): ScheduleTask
+    {
+        $form = $this->scheduleForm($line, $quantity, $from, $to, $more);
+        $this->switchTo('manager')->post(route('schedule.create', $line->estimate->project_id), $form)->assertSessionHasNoErrors();
+
+        return ScheduleTask::where('estimate_line_id', $line->id)->latest('id')->firstOrFail();
+    }
+
+    /** Opens the page first, as a person does. */
+    protected function approveSchedule(?string $reason = null, string $who = 'manager'): TestResponse
+    {
+        $version = $this->switchTo($who)->versionOf($url = route('schedule.review', $this->project->id));
+
+        return $this->post($url, ['version' => $version, 'reason' => $reason, 'form_key' => $this->key()]);
+    }
+
+    /** From the days to the plan in force in one go. */
+    protected function inForce(EstimateLine $line, string $quantity, string $from, string $to, array $more = []): ScheduleTask
+    {
+        $task = $this->planned($line, $quantity, $from, $to, $more);
+        $this->approveSchedule('Yeni iş')->assertSessionHasNoErrors();
+
+        return $task->refresh();
+    }
+
+    protected function after(ScheduleTask $task, ScheduleTask $before): TestResponse
+    {
+        return $this->switchTo('manager')->post(route('schedule.previous', $task->id), ['previous' => $before->id]);
+    }
+
+    /** How a work goes today. */
+    protected function going(ScheduleTask $task): PlannedWork
+    {
+        return (new Schedule($task->project()->sole()))->works[$task->id];
     }
 
     protected function reverse(MoneyOperation $operation, string $reason = 'Səhv yazılıb'): TestResponse

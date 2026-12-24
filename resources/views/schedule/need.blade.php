@@ -1,0 +1,2 @@
+<td class="n" data-l="Lazımdır">{{ qty($need->needed) }} {{ $item->unit }}</td><td class="n" data-l="Yerindədir">{{ qty($need->here) }} {{ $item->unit }}</td>
+<td class="n" data-l="Yoldadır"><span>{{ qty($need->coming->plus($need->delayed)) }} {{ $item->unit }}@if ($need->delayed->isPositive()) <span class="loss">({{ $need->isOverdue() ? 'gecikir' : 'gec gələcək' }})</span>@endif</span></td><td class="n" data-l="Alınmalıdır">{{ qty($need->missing) }} {{ $item->unit }}</td>

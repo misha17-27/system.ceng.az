@@ -6,6 +6,7 @@
 <p class="crumb"><a href="{{ route('purchases') }}">Satınalma</a></p>
 <div class="head"><div><h1>{{ $order->title() }}</h1><p class="hint"><a href="{{ route('suppliers.show', $order->supplier_id) }}">{{ $order->supplier->name }}</a>, {{ $order->project->title() }}. Sifariş verdi: {{ $order->user->full_name }}@if ($order->ordered_at), {{ $order->ordered_at->format('d.m.Y') }}@endif</p></div>@include('partials.status', ['status' => $order->status, 'names' => $order::STATUSES])</div>
 @if ($order->cancel_reason)<p class="note warning">Ləğv edilib. Səbəb: {{ $order->cancel_reason }}</p>@endif
+@if ($warning)<p class="note warning">{{ Str::ucfirst($warning->risk) }}.</p>@endif
 <dl class="sums">@if ($order->expected_on)<div><dt>Nə vaxt gələcək</dt><dd>{{ $order->expected_on->format('d.m.Y') }}</dd></div>@endif
 @if ($priced)<div><dt>Çatdırılma</dt><dd>@if ($order->delivery_cost === null)<span class="unknown">yazılmayıb</span>@else{{ azn($order->delivery_cost) }} AZN @endif</dd></div><div><dt>Cəmi</dt><dd>@if ($order->total() === null)<span class="unknown">məlum deyil</span>@else{{ azn($order->total()) }} AZN @if ($order->hasUnknownPrice())<span class="partial">natamam: bəzi qiymətlər məlum deyil</span>@endif @endif</dd></div>@endif</dl>
 @if ($priced && $order->terms)<p>Ödəniş şərtləri: {{ $order->terms }}</p>@endif

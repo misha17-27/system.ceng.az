@@ -50,14 +50,44 @@ class Progress
      */
     public static function volumes(int $projectId, ?array $lineIds = null, ?int $except = null): array
     {
-        return self::sum(self::works($projectId, 'approved', $lineIds, $except)
-            ->whereNotExists(fn (Builder $query) => $query->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved')));
+        return self::sum(self::approved($projectId, $lineIds, $except));
     }
 
-    /** Sent and not approved yet. A correction adds nothing: it only replaces. */
+    private static function approved(int $projectId, ?array $lineIds, ?int $except = null): Builder
+    {
+        return self::works($projectId, 'approved', $lineIds, $except)
+            ->whereNotExists(fn (Builder $query) => $query->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'));
+    }
+
+    /**
+     * The same volumes day by day.
+     *
+     * @param  string  $status  "sent" for those that wait for the manager
+     * @return array<int, array<string, BigDecimal>> by line of the estimate and day, the first day first
+     */
+    public static function days(int $projectId, array $lineIds, string $status = 'approved'): array
+    {
+        $days = [];
+        $works = $status === 'sent' ? self::sent($projectId, $lineIds) : self::approved($projectId, $lineIds);
+        foreach ($works->orderBy('work_date')->get(['estimate_line_id', 'quantity', 'extra_quantity', 'work_date'])->groupBy(fn (object $row) => substr($row->work_date, 0, 10)) as $day => $rows) {
+            foreach (self::added($rows) as $line => $volume) {
+                $days[$line][$day] = $volume;
+            }
+        }
+
+        return $days;
+    }
+
+    /** Sent and not approved yet. */
     public static function waiting(int $projectId, array $lineIds, ?int $except = null): array
     {
-        return self::sum(self::works($projectId, 'sent', $lineIds, $except)->whereNull('daily_reports.corrects_id'));
+        return self::sum(self::sent($projectId, $lineIds, $except));
+    }
+
+    /** A correction adds nothing: it only replaces. */
+    private static function sent(int $projectId, array $lineIds, ?int $except = null): Builder
+    {
+        return self::works($projectId, 'sent', $lineIds, $except)->whereNull('daily_reports.corrects_id');
     }
 
     private static function works(int $projectId, string $status, ?array $lineIds, ?int $except): Builder
@@ -70,8 +100,13 @@ class Progress
 
     private static function sum(Builder $works): array
     {
+        return self::added($works->get(['estimate_line_id', 'quantity', 'extra_quantity']));
+    }
+
+    private static function added(iterable $rows): array
+    {
         $sums = [];
-        foreach ($works->get(['estimate_line_id', 'quantity', 'extra_quantity']) as $row) {
+        foreach ($rows as $row) {
             $sums[$row->estimate_line_id] = ($sums[$row->estimate_line_id] ?? BigDecimal::zero())->plus(decimal($row->quantity))->plus(decimal($row->extra_quantity));
         }
 

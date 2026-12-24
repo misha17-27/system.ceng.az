@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Notices;
 use App\Support\Role;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection;
@@ -27,6 +28,9 @@ class Project extends Model
     protected $fillable = ['name', 'customer_id', 'address', 'status', 'starts_on', 'ends_on'];
 
     protected $attributes = ['status' => 'preparing'];
+
+    /** One operation may be made of several, see exclusively(). */
+    private static int $depth = 0;
 
     protected function casts(): array
     {
@@ -108,6 +112,12 @@ class Project extends Model
         return $this->status === 'closed';
     }
 
+    /** Its works still matter: it is not handed over and not closed. */
+    public function isGoingOn(): bool
+    {
+        return ! in_array($this->status, ['handed', 'closed'], true);
+    }
+
     public function isTender(): bool
     {
         return isset(self::TENDERS[$this->status]);
@@ -135,6 +145,7 @@ class Project extends Model
      * Posts a document: all of it or nothing. Two people working on one project wait for each other,
      * so a balance cannot be spent twice. The first step is a write that changes nothing: it takes
      * the lock in PostgreSQL and also in SQLite, which has no "select for update".
+     * Whatever has been done, the warnings of the project are true at the end of it.
      */
     public function exclusively(callable $work): mixed
     {
@@ -144,8 +155,18 @@ class Project extends Model
             if ($row->value('status') === 'closed') {
                 throw ValidationException::withMessages(['project' => self::CLOSED]);
             }
+            self::$depth++;
+            try {
+                $result = $work();
+            } finally {
+                self::$depth--;
+            }
+            if (self::$depth === 0) {
+                // A warning that could not be written must not undo what the person has done.
+                rescue(fn () => DB::transaction(fn () => Notices::warnings($this->fresh())));
+            }
 
-            return $work();
+            return $result;
         }, 3);
     }
 

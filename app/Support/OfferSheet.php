@@ -14,7 +14,7 @@ use PhpOffice\PhpSpreadsheet\Spreadsheet;
 /** An approved version as the customer gets it: what will be built and for how much. The company's own prices are not even read here. */
 class OfferSheet
 {
-    private const COLUMNS = ['Kod' => 12, 'Ad' => 50, 'Marka, xüsusiyyət' => 30, 'Vahid' => 10, 'Miqdar' => 14, 'Qiymət, AZN' => 16, 'Məbləğ, AZN' => 18];
+    private const COLUMNS = ['Kod' => 16, 'Ad' => 50, 'Marka, xüsusiyyət' => 30, 'Vahid' => 10, 'Miqdar' => 14, 'Qiymət, AZN' => 16, 'Məbləğ, AZN' => 18];
 
     public function __construct(public readonly Offer $offer) {}
 
@@ -77,6 +77,7 @@ class OfferSheet
         }
         $bold($row);
         $sheet->getStyle("E{$row}:G{$row}")->getAlignment()->setHorizontal('right');
+        Workbook::forPaper($sheet, $row);
         [$first, $fractions] = [++$row, []];
         foreach ($this->estimates() as $part) {
             $text("A{$row}", "Smeta {$part->number}, {$part->vat}");
@@ -118,7 +119,8 @@ class OfferSheet
         }
         $sheet->getStyle("F{$first}:F{$row}")->getNumberFormat()->setFormatCode('#,##0.00##');
         $sheet->getStyle("G{$first}:G{$row}")->getNumberFormat()->setFormatCode('#,##0.00');
-        $sheet->getStyle("B1:C{$row}")->getAlignment()->setWrapText(true)->setVertical('top');
+        $sheet->getStyle("A1:G{$row}")->getAlignment()->setVertical('top');
+        $sheet->getStyle("B1:C{$row}")->getAlignment()->setWrapText(true);
         foreach (array_values(self::COLUMNS) as $index => $width) {
             $sheet->getColumnDimension(chr(65 + $index))->setWidth($width);
         }

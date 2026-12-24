@@ -13,7 +13,9 @@ use App\Support\Gap;
 use App\Support\Items;
 use App\Support\Notices;
 use App\Support\Purchasing;
+use App\Support\Schedule;
 use App\Support\Supply;
+use App\Support\WorkMaterial;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
@@ -61,7 +63,23 @@ class RequestController extends Controller
     {
         $project = $this->openProject($request, $id);
 
-        return $this->pickFor($request, $project, 'Yeni material sifarişi', route('requests', $project->id), 'Material sifarişləri', ...$this->shortage($request, $project));
+        return $this->pickFor($request, $project, 'Yeni material sifarişi', route('requests', $project->id), 'Material sifarişləri', $this->planned($request, $project), ...$this->shortage($request, $project));
+    }
+
+    /** What stands in the boxes already if somebody comes from the schedule: how much a work still lacks, and until when. By now it may lack nothing. */
+    private function planned(Request $request, Project $project): array
+    {
+        $id = $this->word($request, 'qrafik');
+        $need = preg_match('/^[0-9]{1,15}$/', $id) ? (new Schedule($project))->materials()->first(fn (WorkMaterial $need) => $need->row->id === (int) $id && $need->row->ref() === $this->word($request, 'movqe')) : null;
+        if (! $need) {
+            return [];
+        }
+        $left = $need->toAsk();
+
+        return [
+            'quantity' => $left->isPositive() ? box($left) : '', 'needed_on' => max(today()->format('Y-m-d'), $need->arriveBy()->format('Y-m-d')),
+            'note' => mb_substr("İş qrafiki: {$need->work->task->title}, {$need->work->task->starts_on->format('d.m.Y')}", 0, 300),
+        ];
     }
 
     /**
@@ -111,7 +129,7 @@ class RequestController extends Controller
         return $this->saveLine($request, $this->mustBeOpen($found->project), $found);
     }
 
-    private function pickFor(Request $request, Project $project, string $title, string $back, string $backText, ?Gap $gap = null, ?DrawingCheck $check = null)
+    private function pickFor(Request $request, Project $project, string $title, string $back, string $backText, array $planned = [], ?Gap $gap = null, ?DrawingCheck $check = null)
     {
         $ref = $this->word($request, 'movqe');
         // What the estimate does not have may have no code yet.
@@ -120,7 +138,7 @@ class RequestController extends Controller
 
         return $this->pick($request, $project, ['title' => $title, 'back' => $back, 'backText' => $backText, 'fields' => 'requests.fields', 'need' => $need, ...$gap ? [
             'keep' => ['ferq' => $gap->ref], 'preset' => $this->preset($gap, Supply::lacking($gap, $ref === '' ? null : $item, $check)[1], isNew: $ref === ''),
-        ] : []]);
+        ] : ['preset' => $planned]]);
     }
 
     /** What stands in the boxes already. Why more is asked for than is needed, or once more, the person says in their own words: otherwise nobody would notice it. */

@@ -5,6 +5,8 @@ namespace App\Support;
 use App\Models\DailyReport;
 use App\Models\MaterialRequest;
 use App\Models\Preparation;
+use App\Models\Project;
+use App\Models\ScheduleTask;
 use App\Models\Task;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
@@ -47,6 +49,13 @@ class Control
     public static function latePreparations(User $viewer): Collection
     {
         return Preparation::visibleTo($viewer)->late()->with(['project', 'responsible'])->orderBy('planned_on')->orderBy('id')->get()->toBase();
+    }
+
+    /** @return Collection<int, Schedule> of the projects where some work does not go by its plan */
+    public static function lateSchedules(User $viewer): Collection
+    {
+        return $viewer->visibleProjects()->whereIn('status', ['preparing', 'active'])->whereIn('projects.id', ScheduleTask::present()->select('project_id'))->orderBy('code')->get()->toBase()
+            ->map(fn (Project $project) => new Schedule($project))->filter(fn (Schedule $schedule) => $schedule->late()->isNotEmpty())->values();
     }
 
     /** @return Collection<int, MaterialRequest> sent more than two days ago, and the buyer has not decided about all of it */

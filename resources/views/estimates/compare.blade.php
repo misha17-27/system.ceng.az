@@ -19,7 +19,7 @@
 @if ($empty)<p class="note">Bu fayl smetada heç nəyi dəyişmir, yeni versiya lazım deyil.</p>@endif
 <dl class="sums small">@foreach (['deyisen' => 'Dəyişən', ...$counts['qiymet'] ? ['qiymet' => 'Qiyməti qalır'] : [], 'nomre' => 'Yeni nömrə', 'yeni' => 'Yeni', ...$counts['qayidan'] ? ['qayidan' => 'Qayıdan'] : [], 'cixan' => 'Çıxarılan'] as $list => $name)<div><dt>{{ $name }}</dt><dd>@if ($counts[$list])<a href="#{{ $list }}">{{ $counts[$list] }}</a>@else 0 @endif</dd></div>@endforeach
 <div><dt>Dəyişmir</dt><dd>{{ count($changes->same()) }}</dd></div></dl>
-<dl class="sums">@foreach (['Satış dəyəri, indi' => $old, 'Yeni versiyada' => $new, 'Fərq' => $old === null || $new === null ? null : ($more->isPositive() ? '+' : '').azn($more)] as $name => $value)<div><dt>{{ $name }}</dt><dd>@if ($value === null)<span class="unknown">məlum deyil</span>@else{{ $value }} AZN @endif</dd></div>@endforeach</dl>
+<dl class="sums">@foreach (['Satış dəyəri, indi' => $old, 'Yeni versiyada' => $new, 'Fərq' => $old === null || $new === null ? null : ($more->isPositive() ? '+' : '').azn($more)] as $what => $sum)<div><dt>{{ $what }}</dt><dd>@if ($sum === null)<span class="unknown">məlum deyil</span>@else{{ $sum }} AZN @endif</dd></div>@endforeach</dl>
 <p class="hint">Plan maya dəyəri, AZN: {{ $known($before->cost, $before->incomplete, $before->count) ?? 'məlum deyil' }} → {{ $known($after->cost, $after->incomplete, $after->count) ?? 'məlum deyil' }}.</p>
 @foreach (['Hazırkı smetada' => $before, 'Yeni versiyada' => $after] as $where => $total)
 @if ($total->unpriced)<p class="hint">{{ $where }} {{ $total->unpriced }} mövqenin satış qiyməti hələ yoxdur, onlar satış dəyərinə daxil deyil.</p>@endif

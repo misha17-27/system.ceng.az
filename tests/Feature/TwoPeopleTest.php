@@ -10,6 +10,8 @@ use App\Models\LogEntry;
 use App\Models\MoneyOperation;
 use App\Models\Notice;
 use App\Models\Offer;
+use App\Models\ScheduleTask;
+use App\Models\ScheduleVersion;
 use App\Models\StockMovement;
 use App\Support\Estimates;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
@@ -292,5 +294,32 @@ class TwoPeopleTest extends TestCase
         }
         // What was refused waits for its person with the new comparison.
         $this->assertSame(self::ROUNDS, ImportDraft::count());
+    }
+
+    /** Of 100 m² two managers want to give 60 to a work each. */
+    public function test_a_line_divided_by_two_at_once_is_not_given_out_twice(): void
+    {
+        $lines = array_map(fn (int $round) => $this->line((string) $round, '100'), range(1, self::ROUNDS));
+        [1 => $first, 2 => $second] = $this->together(['manager', 'director'], 'plan', array_map(fn ($line) => "60:{$line->id}", $lines));
+        foreach ($lines as $round => $line) {
+            $this->assertNotSame($first[$round], $second[$round]);
+            $this->assertSame(1, ScheduleTask::where('estimate_line_id', $line->id)->count());
+        }
+    }
+
+    public function test_a_schedule_approved_by_two_at_once_has_one_new_version(): void
+    {
+        $projects = array_map(function (int $round) {
+            $project = $this->makeProject("Obyekt {$round}");
+            $project->members()->attach([$this->people['manager']->id, $this->people['foreman']->id]);
+            $this->planned($this->line('1', '100', project: $project), '100', '2027-03-01', '2027-03-06');
+
+            return (string) $project->id;
+        }, range(1, self::ROUNDS));
+        [1 => $first, 2 => $second] = $this->together(['manager', 'director'], 'enforce', $projects);
+        foreach ($projects as $round => $id) {
+            $this->assertNotSame($first[$round], $second[$round]);
+            $this->assertSame([1, 1], [ScheduleVersion::where('project_id', $id)->count(), ScheduleTask::where('project_id', $id)->whereNotNull('quantity')->count()]);
+        }
     }
 }

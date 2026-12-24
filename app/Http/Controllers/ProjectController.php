@@ -7,12 +7,15 @@ use App\Models\DailyReport;
 use App\Models\LogEntry;
 use App\Models\Preparation;
 use App\Models\Project;
+use App\Models\ScheduleTask;
 use App\Models\SiteVisit;
 use App\Models\Task;
 use App\Support\DrawingCheck;
 use App\Support\Duties;
+use App\Support\Notices;
 use App\Support\Progress;
 use App\Support\ProjectMoney;
+use App\Support\Schedule;
 use App\Support\Totals;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -52,6 +55,7 @@ class ProjectController extends Controller
             // In a closed project nothing is waited for any more.
             'preparations' => $request->user()->seesPreparations() && ! $project->isClosed() ? Preparation::where('project_id', $id)->get()->countBy(fn (Preparation $work) => $work->state()) : collect(),
             'visited' => $request->user()->seesPreparations() ? SiteVisit::where('project_id', $id)->orderByDesc('dated_on')->first() : null,
+            'schedule' => $request->user()->seesSchedule() && ScheduleTask::present()->where('project_id', $id)->exists() ? new Schedule($project) : null,
             'check' => $request->user()->checksDrawings() ? DrawingCheck::of($project) : null,
             'waiting' => $request->user()->approvesReports() ? DailyReport::where('project_id', $id)->where('status', 'sent')->count() : 0,
             'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => Totals::sum($parts->where('estimate_id', $estimate->id))]),
@@ -112,6 +116,7 @@ class ProjectController extends Controller
         DB::transaction(function () use ($project, $data) {
             $project->update($data);
             Duties::sync();
+            Notices::warnings($project);
             journal('Layihə dəyişdirildi', $project);
         });
 

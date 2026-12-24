@@ -243,6 +243,18 @@ class User extends Authenticatable
         return $this->hasRole(Role::Director, Role::Manager);
     }
 
+    /** The works with their days, how they go, and what they need. There are no prices in it. */
+    public function seesSchedule(): bool
+    {
+        return $this->seesTasks();
+    }
+
+    /** Plans the works and approves the schedule. */
+    public function editsSchedule(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager);
+    }
+
     /** Everyone who works on projects. A customer has a few pages and no use for it. */
     public function searches(): bool
     {

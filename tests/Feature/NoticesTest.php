@@ -250,27 +250,29 @@ class NoticesTest extends TestCase
         $offer = $this->offer($tender)->id;
         $this->contract($tender);
         $this->volume($this->drawing(), $line, '120');
+        [$order, $works, $materials] = [$this->ordered($line, '10', more: ['excess_reason' => 'Ehtiyat'])->id, "schedule:{$this->project->id}", "materials:{$this->project->id}"];
         // One of every kind for one person, who gets a new role again and again.
         $subjects = ['request' => "request:{$request}", 'report' => "report:{$report}", 'returned' => "report:{$report}", 'due' => "invoice:{$invoice}", 'late' => "invoice:{$invoice}", 'extra' => "extras:{$this->project->id}", 'task' => "task:{$task}",
-            'tender' => "tender:{$tender->id}", 'offer' => "offer:{$offer}", 'offer_back' => "offer:{$offer}", 'offer_ok' => "offer:{$offer}", 'contract' => "contract:{$tender->id}", 'difference' => "difference:{$this->project->id}/s{$line->id}", 'preparation' => "preparations:{$this->project->id}/{$this->people['estimator']->id}"];
+            'tender' => "tender:{$tender->id}", 'offer' => "offer:{$offer}", 'offer_back' => "offer:{$offer}", 'offer_ok' => "offer:{$offer}", 'contract' => "contract:{$tender->id}", 'difference' => "difference:{$this->project->id}/s{$line->id}", 'preparation' => "preparations:{$this->project->id}/{$this->people['estimator']->id}",
+            'work_start' => $works, 'work_late' => $works, 'work_material' => $materials, 'purchase' => $materials, 'delivery' => "order:{$order}"];
         $this->assertSame(array_keys(Notice::TYPES), array_keys($subjects));
         Notice::query()->delete();
         $person = $this->people['estimator'];
         foreach ($subjects as $type => $subject) {
             Notices::tell($type, $subject, $this->project, [$person], "Söz: {$type}.");
         }
-        $this->assertSame(14, Notice::where('notifiable_id', $person->id)->count());
-        [$offers, $early] = [['tender', 'offer', 'offer_back', 'offer_ok', 'contract', 'difference'], ['request', 'report', 'returned', 'extra', 'task', 'preparation']];
+        $this->assertSame(19, Notice::where('notifiable_id', $person->id)->count());
+        [$offers, $early, $plan] = [['tender', 'offer', 'offer_back', 'offer_ok', 'contract', 'difference'], ['request', 'report', 'returned', 'extra', 'task', 'preparation'], ['work_start', 'work_late', 'work_material', 'purchase']];
         foreach ([
             [Role::Director, array_keys($subjects)], [Role::Manager, array_keys($subjects)],
-            [Role::Estimator, [...$early, ...$offers]], [Role::Foreman, $early],
-            [Role::Buyer, ['request', 'due', 'late', 'extra', 'task', 'preparation']], [Role::Storekeeper, ['request', 'extra', 'task', 'preparation']], [Role::Finance, ['due', 'late', 'extra', 'task', 'contract', 'preparation']],
+            [Role::Estimator, [...$early, ...$offers, ...$plan]], [Role::Foreman, [...$early, ...$plan]],
+            [Role::Buyer, ['request', 'due', 'late', 'extra', 'task', 'preparation', 'delivery', ...$plan]], [Role::Storekeeper, ['request', 'extra', 'task', 'preparation', 'delivery', ...$plan]], [Role::Finance, ['due', 'late', 'extra', 'task', 'contract', 'preparation', 'delivery', ...$plan]],
         ] as [$role, $types]) {
             $person->setRoles([$role->value]);
             Notice::where('notifiable_id', $person->id)->update(['read_at' => null]);
             $this->assertSame(count($types), Notices::unread($person), $role->value);
             // The reminders are left as they are today.
-            $page = $this->switchTo($person)->withSession(['reminded_on' => today()->format('Y-m-d'), 'tenders_on' => today()->format('Y-m-d')])->get(route('notices'))->assertOk();
+            $page = $this->switchTo($person)->withSession(array_fill_keys(['reminded_on', 'tenders_on', 'warned_on'], today()->format('Y-m-d')))->get(route('notices'))->assertOk();
             foreach (Notice::where('notifiable_id', $person->id)->get() as $notice) {
                 $listed = in_array($notice->type, $types, true);
                 $listed ? $page->assertSee("Söz: {$notice->type}.") : $page->assertDontSee("Söz: {$notice->type}.");

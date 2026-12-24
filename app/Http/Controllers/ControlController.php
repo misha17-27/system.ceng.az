@@ -17,7 +17,7 @@ class ControlController extends Controller
         [$expected, $missing] = Control::reportsOn($user, $day);
 
         return view('control.index', [
-            'day' => Carbon::parse($day), 'expected' => $expected, 'missing' => $missing, 'late' => Control::lateTasks($user), 'unready' => Control::latePreparations($user), 'waiting' => Control::waitingRequests($user), 'returned' => Control::returnedReports($user),
+            'day' => Carbon::parse($day), 'expected' => $expected, 'missing' => $missing, 'late' => Control::lateTasks($user), 'unready' => Control::latePreparations($user), 'schedules' => Control::lateSchedules($user), 'waiting' => Control::waitingRequests($user), 'returned' => Control::returnedReports($user),
             'period' => $period, 'rows' => $check->fails() ? null : Control::work($user, $period['bas'], $period['son']),
         ])->withErrors($check);
     }

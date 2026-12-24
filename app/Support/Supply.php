@@ -9,6 +9,7 @@ use App\Models\Project;
 use App\Models\PurchaseOrder;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -103,19 +104,33 @@ class Supply
     /** @return array<string, BigDecimal> ordered and not yet received, by position */
     private static function onWay(int $projectId, array $refs): array
     {
+        return self::leftover(self::arriving($projectId, $refs), fn (object $row) => $row->left);
+    }
+
+    /**
+     * What the suppliers still have to bring, line by line.
+     *
+     * @param  ?array<string>  $refs  null for the whole project
+     * @return Collection<int, object{order_id: int, expected_on: ?string, estimate_line_id: ?int, extra_material_id: ?int, left: BigDecimal}>
+     */
+    public static function arriving(int $projectId, ?array $refs): Collection
+    {
         $query = DB::table('purchase_order_lines')
             ->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_lines.order_id')
             ->join('material_request_lines', 'material_request_lines.id', '=', 'purchase_order_lines.request_line_id')
             ->where('purchase_orders.project_id', $projectId)->whereIn('purchase_orders.status', PurchaseOrder::OPEN)
-            ->select('purchase_order_lines.id', 'purchase_order_lines.quantity', 'estimate_line_id', 'extra_material_id');
+            ->select('purchase_order_lines.id', 'purchase_order_lines.quantity', 'estimate_line_id', 'extra_material_id', 'order_id', 'expected_on');
         $rows = self::only($query, 'material_request_lines', $refs)->get();
         $received = self::received($rows->pluck('id')->all());
 
-        return self::leftover($rows, fn (object $row) => decimal($row->quantity)->minus($received[$row->id] ?? 0));
+        return $rows->each(function (object $row) use ($received) {
+            $row->left = decimal($row->quantity)->minus($received[$row->id] ?? 0);
+            $row->expected_on = $row->expected_on === null ? null : substr($row->expected_on, 0, 10);
+        });
     }
 
     /** @return array<string, BigDecimal> asked for and not yet ordered, by position */
-    private static function requested(int $projectId, array $refs): array
+    public static function requested(int $projectId, array $refs): array
     {
         $query = DB::table('material_request_lines')
             ->join('material_requests', 'material_requests.id', '=', 'material_request_lines.request_id')

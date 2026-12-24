@@ -14,6 +14,7 @@ class Notice extends Model
         'due' => 'Ödəniş vaxtı yaxınlaşır', 'late' => 'Ödəniş vaxtı keçib', 'extra' => 'Material yoxlama gözləyir', 'task' => 'Yeni tapşırıq',
         'tender' => 'Tender üzrə xatırlatma', 'offer' => 'Qiymət təklifi təsdiq gözləyir', 'offer_back' => 'Qiymət təklifi geri qaytarılıb', 'offer_ok' => 'Qiymət təklifi təsdiqlənib', 'contract' => 'Yeni müqavilə',
         'difference' => 'Smeta yoxlaması üzrə sual', 'preparation' => 'Hazırlıq işi',
+        'work_start' => 'İşin başlanması yaxınlaşır', 'work_late' => 'İş plandan geri qalır', 'work_material' => 'İşin materialı gecikir', 'purchase' => 'Materialın son alış günü', 'delivery' => 'Materialın çatdırılması',
     ];
 
     /** The right that opens the page it leads to, see User. */
@@ -22,6 +23,7 @@ class Notice extends Model
         'due' => 'seesMoney', 'late' => 'seesMoney', 'extra' => 'seesStock', 'task' => 'seesTasks',
         'tender' => 'seesTenders', 'offer' => 'seesTenders', 'offer_back' => 'seesTenders', 'offer_ok' => 'seesTenders', 'contract' => 'seesContracts',
         'difference' => 'checksDrawings', 'preparation' => 'seesPreparations',
+        'work_start' => 'seesSchedule', 'work_late' => 'seesSchedule', 'work_material' => 'seesSchedule', 'purchase' => 'seesSchedule', 'delivery' => 'seesPurchases',
     ];
 
     protected $table = 'notifications';
@@ -64,6 +66,9 @@ class Notice extends Model
             'contract' => route('contracts.show', $id),
             'difference' => route('gaps.show', explode('/', $id)),
             'preparations' => route('preparations', explode('/', $id)[0]),
+            'schedule' => route('schedule', $id),
+            'materials' => route('schedule', [$id, 'gorunus' => 'materiallar']),
+            'order' => route('orders.show', $id),
         };
     }
 }

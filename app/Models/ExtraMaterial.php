@@ -64,7 +64,8 @@ class ExtraMaterial extends Model
         $query->where(fn (Builder $query) => $query->where('user_id', $user->id)
             ->orWhereIn('id', MaterialRequestLine::select('extra_material_id')->whereNotNull('extra_material_id')->whereHas('request', fn (Builder $request) => $request->where('status', '!=', 'draft')))
             ->orWhereIn('id', InvoiceLine::select('extra_material_id')->whereNotNull('extra_material_id')->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', '!=', 'draft')))
-            ->orWhereIn('id', StockMovement::select('extra_material_id')->whereNotNull('extra_material_id')));
+            ->orWhereIn('id', StockMovement::select('extra_material_id')->whereNotNull('extra_material_id'))
+            ->orWhereIn('id', ScheduleMaterial::select('extra_material_id')->whereNotNull('extra_material_id')));
     }
 
     /** Waiting for the estimator. Unsent drafts are nobody else's business yet, and what was cancelled needs no check. */
@@ -86,7 +87,7 @@ class ExtraMaterial extends Model
     /** Called when a draft line goes away: the material it introduced must not stay behind. */
     public function dropIfUnused(): void
     {
-        foreach ([MaterialRequestLine::class, ReceiptLine::class, StockMovement::class, ReportMaterial::class, InvoiceLine::class] as $model) {
+        foreach ([MaterialRequestLine::class, ReceiptLine::class, StockMovement::class, ReportMaterial::class, InvoiceLine::class, ScheduleMaterial::class] as $model) {
             if ($model::where('extra_material_id', $this->id)->exists()) {
                 return;
             }

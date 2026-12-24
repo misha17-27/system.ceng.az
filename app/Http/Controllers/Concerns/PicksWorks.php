@@ -19,8 +19,11 @@ trait PicksWorks
         return Items::works($project, $project->sites->modelKeys())->findOrFail((int) $ref);
     }
 
-    /** @param array{title: string, intro: string, back: string, backText: string, absent?: string} $page */
-    private function pickWork(Request $request, Project $project, array $page)
+    /**
+     * @param  array{title: string, intro: string, back: string, backText: string, absent?: string}  $page
+     * @param  ?callable(EstimateLine): string  $beside  what stands beside a line; how much the estimate has, unless something else is said
+     */
+    private function pickWork(Request $request, Project $project, array $page, ?callable $beside = null)
     {
         [$site, $text] = [$this->word($request, 'bina'), $this->word($request, 'q')];
         $sites = $project->sites;
@@ -29,7 +32,7 @@ trait PicksWorks
 
         return view('items.lines', [
             ...$page, 'sites' => $sites, 'chosen' => $chosen?->code ?? '', 'query' => $text, 'items' => $found->take(self::OFFERED), 'total' => $found->count(), 'empty' => 'Bu layihənin smetasında hələ mövqe yoxdur.',
-            'to' => fn (EstimateLine $line) => "{$request->url()}?movqe={$line->ref()}", 'beside' => $found->take(self::OFFERED)->mapWithKeys(fn (EstimateLine $line) => [$line->ref() => qty($line->plan())." {$line->unit}"]),
+            'to' => fn (EstimateLine $line) => "{$request->url()}?movqe={$line->ref()}", 'beside' => $found->take(self::OFFERED)->mapWithKeys(fn (EstimateLine $line) => [$line->ref() => $beside ? $beside($line) : qty($line->plan())." {$line->unit}"]),
         ]);
     }
 }

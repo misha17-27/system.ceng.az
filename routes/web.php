@@ -29,6 +29,9 @@ use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RequestController;
+use App\Http\Controllers\ScheduleController;
+use App\Http\Controllers\ScheduleTableController;
+use App\Http\Controllers\ScheduleTaskController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\StockController;
 use App\Http\Controllers\SupplierController;
@@ -208,6 +211,34 @@ Route::middleware('auth')->group(function () {
         Route::delete('hazirliq/{id}/fayl/{line}', [PreparationController::class, 'detach'])->name('preparations.detach');
         Route::get('baxis/{id}', [VisitController::class, 'show'])->name('visits.show');
     });
+    Route::middleware('can:see-schedule')->group(function () {
+        Route::get('layihe/{id}/qrafik', [ScheduleController::class, 'index'])->name('schedule');
+        Route::get('layihe/{id}/qrafik/versiyalar', [ScheduleController::class, 'versions'])->name('schedule.versions');
+        Route::get('qrafik/{id}', [ScheduleTaskController::class, 'show'])->name('schedule.show');
+    });
+    Route::middleware('can:edit-schedule')->group(function () {
+        Route::get('layihe/{id}/qrafik/yeni', [ScheduleTaskController::class, 'create'])->name('schedule.create');
+        Route::post('layihe/{id}/qrafik/yeni', [ScheduleTaskController::class, 'store']);
+        Route::post('layihe/{id}/qrafik/tarixler', [ScheduleController::class, 'prepare'])->name('schedule.prepare');
+        Route::get('layihe/{id}/qrafik/tesdiq', [ScheduleController::class, 'review'])->name('schedule.review');
+        Route::post('layihe/{id}/qrafik/tesdiq', [ScheduleController::class, 'approve']);
+        Route::delete('layihe/{id}/qrafik/tesdiq', [ScheduleController::class, 'discard']);
+        Route::get('layihe/{id}/qrafik/yukle', [ScheduleTableController::class, 'create'])->name('schedule.load');
+        Route::post('layihe/{id}/qrafik/yukle', [ScheduleTableController::class, 'store']);
+        Route::get('layihe/{id}/qrafik/excel', [ScheduleTableController::class, 'excel'])->name('schedule.excel');
+        Route::get('qrafik/{id}/duzelis', [ScheduleTaskController::class, 'edit'])->name('schedule.edit');
+        Route::put('qrafik/{id}/duzelis', [ScheduleTaskController::class, 'update']);
+        Route::get('qrafik/{id}/evvelki', [ScheduleTaskController::class, 'previous'])->name('schedule.previous');
+        Route::post('qrafik/{id}/evvelki', [ScheduleTaskController::class, 'link']);
+        Route::delete('qrafik/{id}/evvelki/{line}', [ScheduleTaskController::class, 'unlink'])->name('schedule.unlink');
+        Route::get('qrafik/{id}/material', [ScheduleTaskController::class, 'material'])->name('schedule.material');
+        Route::post('qrafik/{id}/material', [ScheduleTaskController::class, 'saveMaterial']);
+        Route::delete('qrafik/{id}/material/{line}', [ScheduleTaskController::class, 'dropMaterial'])->name('schedule.material.drop');
+        Route::post('qrafik/{id}/bitib', [ScheduleTaskController::class, 'finish'])->name('schedule.finish');
+        Route::post('qrafik/{id}/cixar', [ScheduleTaskController::class, 'leave'])->name('schedule.leave');
+        Route::post('qrafik/{id}/qalsin', [ScheduleTaskController::class, 'stay'])->name('schedule.stay');
+    });
+
     Route::middleware('can:edit-preparations')->group(function () {
         Route::get('layihe/{id}/hazirliq/yeni', [PreparationController::class, 'create'])->name('preparations.create');
         Route::post('layihe/{id}/hazirliq/yeni', [PreparationController::class, 'store']);

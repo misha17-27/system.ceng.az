@@ -8,6 +8,7 @@ use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\Tender;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -21,6 +22,8 @@ class Notices
     public const AHEAD = 3;
 
     private const PAYMENTS = ['due', 'late'];
+
+    private const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery'];
 
     /** An offer is reminded of this many days before it has to be handed in. Each of these days makes the reminder new again. */
     private const TENDER_DAYS = [0, 1, 3, 7];
@@ -39,7 +42,9 @@ class Notices
     /** What was there before becomes new again. */
     private static function renew(array $rows): void
     {
-        DB::table('notifications')->upsert($rows, self::UNIQUE, ['project_id', 'data', 'read_at', 'created_at', 'updated_at']);
+        foreach (array_chunk($rows, 500) as $some) {
+            DB::table('notifications')->upsert($some, self::UNIQUE, ['project_id', 'data', 'read_at', 'created_at', 'updated_at']);
+        }
     }
 
     private static function row(string $type, string $subject, int $projectId, User $user, string $text, array $more = []): array
@@ -142,6 +147,7 @@ class Notices
         return array_filter([
             'reminded_on' => $user->editsMoney() ? fn () => Money::exclusively(fn () => self::payments()) : null,
             'tenders_on' => $user->seesTenders() ? fn () => DB::transaction(fn () => self::tenders()) : null,
+            'warned_on' => $user->seesSchedule() ? fn () => self::ofToday() : null,
         ]);
     }
 
@@ -172,7 +178,9 @@ class Notices
             }
         }
         $known = Notice::whereIn('type', self::PAYMENTS)->get(['id', 'type', 'notifiable_id', 'subject', 'project_id'])->keyBy(fn (Notice $notice) => "{$notice->notifiable_id} {$notice->type} {$notice->subject}");
-        Notice::whereKey($known->diffKeys($wanted)->pluck('id'))->delete();
+        if (($gone = $known->diffKeys($wanted))->isNotEmpty()) {
+            Notice::whereKey($gone->pluck('id'))->delete();
+        }
         DB::table('notifications')->insertOrIgnore(array_values(array_diff_key($wanted, $known->all())));
         // One invoice may be for several projects: paid in the first one, it is still owed in the second.
         $known->intersectByKeys($wanted)->each(fn (Notice $notice, string $key) => $notice->forceFill(['project_id' => $wanted[$key]['project_id']])->save());
@@ -194,13 +202,92 @@ class Notices
             $day = collect(self::TENDER_DAYS)->first(fn (int $day) => $left <= $day);
             $text = "{$tender->project->title()}. Təklifin son tarixi".($left < 0 ? ' keçib' : '').": {$tender->due_on->format('d.m.Y')}";
             foreach ($tender->isHeldBy($tender->responsible) ? [$tender->responsible] : $tender->project->inCharge(Role::Manager) as $user) {
-                $wanted["{$user->id} tender:{$tender->project_id}"] = self::row('tender', "tender:{$tender->project_id}", $tender->project_id, $user, $text, ['day' => $day]);
+                $wanted["{$user->id} tender tender:{$tender->project_id}"] = self::row('tender', "tender:{$tender->project_id}", $tender->project_id, $user, $text, ['day' => $day]);
             }
         }
-        $known = Notice::where('type', 'tender')->when($project, fn ($query) => $query->where('subject', "tender:{$project->id}"))->get()->keyBy(fn (Notice $notice) => "{$notice->notifiable_id} {$notice->subject}");
-        Notice::whereKey($known->diffKeys($wanted)->pluck('id'))->delete();
-        [$same, $new] = collect($wanted)->partition(fn (array $row, string $key) => $known->get($key)?->data['day'] === json_decode($row['data'])->day);
-        // The card may have been given another name or day. Whoever has read of it knows that already.
+        self::remind(Notice::where('type', 'tender')->when($project, fn ($query) => $query->where('subject', "tender:{$project->id}")), $wanted);
+    }
+
+    /**
+     * What has to be seen to in one project, see Warnings. Called after everything that happens in the project, and with the first page that somebody opens in a day.
+     * For the works and for their materials a person has one notification in a project, the most urgent first: there may be many of them at a time.
+     */
+    public static function warnings(Project $project): void
+    {
+        if ($project->isTender()) {
+            return;
+        }
+        $told = $wanted = [];
+        foreach ($project->isClosed() ? [] : self::warned($project) as [$type, $subject, $warning, $people]) {
+            foreach ($people as $user) {
+                $told["{$user->id} {$type} {$subject}"] ??= [$user, $type, $subject, []];
+                $told["{$user->id} {$type} {$subject}"][3][$warning->key] = $warning;
+            }
+        }
+        foreach ($told as $key => [$user, $type, $subject, $warnings]) {
+            $texts = array_map(fn (Warning $warning) => $warning->text(), $warnings);
+            $wanted[$key] = self::row($type, $subject, $project->id, $user, (count($texts) > 1 ? 'Cəmi '.count($texts).'. ' : '').implode('; ', $texts), [
+                'day' => array_values(array_map(fn (Warning $warning) => "{$warning->key} {$warning->mark}", $warnings)),
+            ]);
+        }
+        self::remind(Notice::where('project_id', $project->id)->whereIn('type', self::WARNINGS), $wanted);
+        DB::table('projects')->where('id', $project->id)->update(['reminded_on' => today()->format('Y-m-d')]);
+    }
+
+    /**
+     * Who is told of what. The one who answers for a work knows it first. The manager hears of it only when something is wrong.
+     *
+     * @return iterable<array{string, string, Warning, list<User>}> type, subject, warning and people
+     */
+    private static function warned(Project $project): iterable
+    {
+        $warnings = Warnings::of($project);
+        $known = [];
+        $inCharge = function (Role $role) use ($project, &$known): array {
+            return $known[$role->value] ??= $project->inCharge($role)->all();
+        };
+        // Whoever has left the project cannot see to anything in it any more.
+        $people = Tasks::people($project, 'seesSchedule')->keyBy('id');
+        $responsible = fn (Warning $warning): array => ($person = $people->get($warning->work->task->responsible_id)) ? [$person] : $inCharge(Role::Manager);
+        foreach ($warnings->works() as $warning) {
+            yield [$warning->work->isLate() ? 'work_late' : 'work_start', "schedule:{$project->id}", $warning, [...$responsible($warning), ...$warning->isProblem ? $inCharge(Role::Manager) : []]];
+        }
+        foreach ($warnings->purchases() as $warning) {
+            yield ['purchase', "materials:{$project->id}", $warning, [...$inCharge(Role::Buyer), ...$inCharge(Role::Manager)]];
+            if ($warning->isProblem) {
+                yield ['work_material', "materials:{$project->id}", $warning, $responsible($warning)];
+            }
+        }
+        foreach ($warnings->delays() as $warning) {
+            yield ['work_material', "materials:{$project->id}", $warning, $responsible($warning)];
+        }
+        foreach ($warnings->deliveries() as $warning) {
+            yield ['delivery', "order:{$warning->order->id}", $warning, [...$inCharge(Role::Buyer), ...$inCharge(Role::Storekeeper), ...$warning->isProblem ? $inCharge(Role::Manager) : []]];
+        }
+    }
+
+    /** What happens in a project brings its warnings up to date, a new day does not. So this is done with the first page that somebody opens. */
+    public static function ofToday(): void
+    {
+        Project::whereNotIn('status', ['closed', ...array_keys(Project::TENDERS)])
+            ->where(fn (Builder $query) => $query->whereNull('reminded_on')->orWhereDate('reminded_on', '<', today()))->orderBy('id')->get()
+            ->each(fn (Project $project) => $project->exclusively(fn () => null));
+    }
+
+    /**
+     * Brings the reminders among these up to date. What is settled goes away. What was read is new again when another of its days has come, and otherwise only its words change.
+     *
+     * @param  Builder<Notice>  $known
+     * @param  array<string, array>  $wanted  by person, type and subject; "day" in the data says which of its days have come
+     */
+    private static function remind(Builder $known, array $wanted): void
+    {
+        $known = $known->get()->keyBy(fn (Notice $notice) => "{$notice->notifiable_id} {$notice->type} {$notice->subject}");
+        foreach ($known->diffKeys($wanted)->pluck('id')->chunk(500) as $ids) {
+            Notice::whereKey($ids)->delete();
+        }
+        [$new, $same] = collect($wanted)->partition(fn (array $row, string $key) => ! $known->has($key) || array_diff((array) json_decode($row['data'])->day, (array) $known[$key]->data['day']));
+        // Whoever has read of it knows that already.
         $same->each(fn (array $row, string $key) => $known[$key]->forceFill(['data' => json_decode($row['data'], true)])->save());
         self::renew($new->values()->all());
     }

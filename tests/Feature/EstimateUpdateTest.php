@@ -135,6 +135,8 @@ class EstimateUpdateTest extends TestCase
 
         $page = $this->compared([$this->row('1', '120'), $this->row('3', '8', ['name' => 'Qapı', 'unit' => 'dəst', 'sale_price' => '450', 'purchase_price' => null])]);
         $this->assertStringContainsString('Dəyişən 1 Yeni nömrə 0 Yeni 1 Çıxarılan 1 Dəyişmir 0', $page);
+        // Nobody has written yet what has changed and why.
+        $this->get($this->url())->assertSee('id="note" name="note" type="text"  value=""', false);
         $this->assertStringContainsString('B01-001 Dam örtüyü Dam işləri Miqdar: 100 → 120 m² (+20)', $this->listed('deyisen'));
         $this->assertStringContainsString('B01-003 Qapı Dam işləri 8 dəst 450,00', $this->listed('yeni'));
         $this->assertStringContainsString('B01-002 Kərpic Dam işləri 4 000 ədəd sifariş', $this->listed('cixan'));

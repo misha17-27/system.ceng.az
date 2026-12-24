@@ -622,9 +622,9 @@ class ReportsTest extends TestCase
         $this->approve($report);
         $draft = $this->report(more: ['work_date' => today()->subDay()->format('Y-m-d')]);
         foreach ([route('reports', $this->project->id), route('reports.show', $report->id), route('reports.work', $draft->id), route('reports.work', [$draft->id, 'movqe' => $line->ref()]), route('reports.material', $draft->id), route('reports.material', [$draft->id, 'movqe' => $line->ref()]), route('projects.show', $this->project->id)] as $url) {
-            $page = $this->get($url)->assertOk();
+            $page = self::withoutMarks($this->get($url)->assertOk()->getContent());
             foreach (['7777', '7 777', '5555', '5 555', '3333', '3 333', '4444', '4 444', 'AZN'] as $price) {
-                $page->assertDontSee(str_replace(' ', "\u{00A0}", $price));
+                $this->assertStringNotContainsString(str_replace(' ', "\u{00A0}", $price), $page, $url);
             }
         }
     }

@@ -3,7 +3,7 @@
 @section('content')
 <p class="crumb"><a href="{{ route('drawings.show', $drawing->id) }}">{{ $drawing->title() }}</a></p><h1>Həcmlər Excel cədvəlində</h1>
 @if ($problems)<p class="note error" role="alert"><strong>{{ $wrong }} səhv tapıldı.</strong> Heç nə saxlanılmadı. Səhvləri Excel faylında düzəldin və faylı yenidən yükləyin.</p>
-<table class="grid" style="margin-bottom:28px"><thead><tr><th>Sətir</th><th>Ad</th><th>Səhv</th></tr></thead><tbody>@foreach ($problems as $problem)<tr><td class="code">{{ $problem['row'] }}</td><td class="what"><strong>{{ $problem['name'] ?: 'Adsız' }}</strong></td><td class="wrong">{{ $problem['text'] }}</td></tr>@endforeach</tbody></table>
+<table class="grid" style="margin-bottom:28px"><thead><tr><th>Sətir</th><th>Ad</th><th>Səhv</th></tr></thead><tbody>@foreach ($problems as $problem)<tr><td class="code" data-l="Sətir">{{ $problem['row'] }}</td><td class="what"><strong>{{ $problem['name'] ?: 'Adsız' }}</strong></td><td class="wrong">{{ $problem['text'] }}</td></tr>@endforeach</tbody></table>
 @if ($wrong > count($problems))<p class="hint">İlk {{ count($problems) }} səhv göstərilir.</p>@endif @endif
 <ol><li>Cədvəli götürün. Smetanın bütün mövqeləri orada artıq yazılıb.</li>
 <li>“Cizgidə” sütununa bu sənəddəki həcmi yazın. Sənəddə olmayan mövqeni boş saxlayın, oxunmayan həcm üçün ? yazın.</li>

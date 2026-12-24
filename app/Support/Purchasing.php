@@ -37,6 +37,22 @@ class Purchasing
     }
 
     /**
+     * What has to be bought first stands first. The schedule knows that best: when it changes, so does this order, whatever day was written in the request.
+     * What no schedule asks for goes by that day. Adds "need": what the schedule says about it, or null.
+     *
+     * @param  Collection<int, MaterialRequestLine>  $lines
+     */
+    public function inOrder(Collection $lines): Collection
+    {
+        foreach ($lines->groupBy('request.project_id') as $some) {
+            $needs = (new Schedule($some->first()->request->project))->toBuy();
+            $some->each(fn (MaterialRequestLine $line) => $line->need = $needs[$line->ref()] ?? null);
+        }
+
+        return $lines->sortBy(fn (MaterialRequestLine $line) => [($line->need?->buyBy() ?? $line->needed_on)->format('Y-m-d'), $line->needed_on->format('Y-m-d'), $line->id])->values();
+    }
+
+    /**
      * Adds a line to a draft request, starting the draft when there is none.
      *
      * @param  EstimateLine|ExtraMaterial|array  $item  an array describes a new material outside the estimate

@@ -19,6 +19,7 @@ use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\ReportMaterial;
 use App\Models\ReportWork;
+use App\Models\ScheduleTask;
 use App\Models\Site;
 use App\Models\Supplier;
 use App\Models\Task;
@@ -78,6 +79,7 @@ class Answers
         $late = $user->seesTasks() ? Task::where('project_id', $found->id)->late()->count() : 0;
         $unpaid = $user->seesCash() ? $this->unpaid(collect(Debts::load([$found->id])))->filter(fn (array $row) => $row['invoice']->due_on?->isBefore(today()))->count() : 0;
         $awaited = $user->seesPurchases() && $open ? $this->awaited(collect([$found->id]))->filter(self::isLate(...))->count() : 0;
+        $schedule = $user->seesSchedule() && $open ? new Schedule($found) : null;
 
         return self::answer(route('projects.show', $found->id), [
             self::row($found->title(), [Project::STATUSES[$found->status], self::percent($found, $total)]),
@@ -87,6 +89,7 @@ class Answers
             $user->seesCosts() ? self::row('Plan', ['maya dəyəri '.self::money($total->cost), 'mənfəət '.self::money($total->profit), $total->incomplete ? "natamam: {$total->incomplete} mövqenin alış və ya işçilik qiyməti məlum deyil, onlar cəmə daxil deyil" : null]) : null,
             $user->seesContracts() && $found->contract ? self::row($found->contract->title(), [self::day($found->contract->dated_on), self::money($found->contract->amount)]) : null,
             ...$user->seesCash() ? $this->spent($found, new ProjectMoney($found)) : [],
+            $schedule?->endsOn() ? self::row('İş qrafiki', self::pace($schedule)) : null,
             $late ? "Vaxtı keçmiş tapşırıqlar: {$late}" : null,
             $unpaid ? "Ödəniş vaxtı keçmiş invoyslar: {$unpaid}" : null,
             $awaited ? "Təchizatçıdan vaxtında gəlməyən sifarişlər: {$awaited}" : null,
@@ -433,6 +436,71 @@ class Answers
             ->concat($requests->map(fn (MaterialRequest $request) => self::row($request->title(), ['göndərilməyib', $request->project->title()])));
     }
 
+    /** How the works go by the plan. Without a text it says what is behind, what goes on and what comes next, with one it says all about the works and materials that it fits. */
+    public function schedule(string $project = '', string $text = '', bool $late = false): string
+    {
+        $schedule = new Schedule($found = $this->one($project));
+        if ($schedule->tasks->isEmpty()) {
+            return self::answer(route('schedule', $found->id), ["{$found->title()}: hələ iş qrafiki yoxdur."]);
+        }
+        $words = Text::words($text);
+        $tasks = $schedule->tasks->filter(fn (ScheduleTask $task) => self::has($words, "{$task->title} {$task->line->code()} {$task->line->name} {$task->line->site->name} {$task->executor} {$task->responsible->full_name}"));
+        $needs = $schedule->materials()->filter(fn (WorkMaterial $need) => self::has($words, "{$need->item()->name} {$need->item()->spec} {$need->item()->code()}") || $tasks->count() <= self::CLOSE && $tasks->has($need->work->task->id));
+        if ($words && $tasks->isEmpty() && $needs->isEmpty()) {
+            throw new UnclearQuestion("“{$text}” {$found->title()} qrafikində tapılmadı. Daha qısa söz və ya işin kodunu yazın.");
+        }
+        $warnings = Warnings::of($found, $schedule)->works()->keyBy(fn (Warning $warning) => $warning->work->task->id);
+        $row = fn (ScheduleTask $task) => self::planned($task, $schedule->works->get($task->id), $warnings->get($task->id));
+        // In the order of the plan, and what is not approved yet after it.
+        $of = fn (string ...$states) => $schedule->works->filter(fn (PlannedWork $work) => $tasks->has($work->task->id) && in_array($work->state(), $states, true))->map(fn (PlannedWork $work) => $work->task);
+        $behind = $of('unbegun', 'behind', 'late');
+        $toBuy = $needs->filter(fn (WorkMaterial $need) => in_array($need->state(), $late ? ['missed', 'delayed'] : ['missed', 'short', 'delayed'], true));
+
+        $drafts = $tasks->diffKeys($schedule->works);
+
+        return self::answer(route('schedule', $late ? [$found->id, 'natamam' => 1] : $found->id), [
+            self::row("İş qrafiki, {$found->title()}", $schedule->works->isEmpty() ? ['hələ təsdiqlənməyib'] : self::pace($schedule)), ($changed = $schedule->changed()->count()) ? "{$changed} işin yeni həcmi və ya tarixi təsdiq gözləyir." : null,
+        ], ...match (true) {
+            $late => [self::part('Plandan geri qalan işlər', $behind, $row, 'Plandan geri qalan iş yoxdur.'), self::part('Alınmalı və ya gecikən materiallar', $toBuy, self::needed(...))],
+            $words !== [] => [self::part('İşlər', $of(...array_keys(ScheduleTask::STATES))->concat($drafts), $row), self::part('Materiallar', $needs, self::needed(...))],
+            default => [
+                self::part('Plandan geri qalan işlər', $behind, $row, $schedule->works->isEmpty() ? null : 'Plandan geri qalan iş yoxdur.'), self::part('İcrada olan işlər', $of('working'), $row), self::part('Tamamlanmayan işlər', $of('left'), $row),
+                self::part('Növbəti işlər', $of('new'), $row, most: self::LAST), self::part('Hələ təsdiqlənməmiş işlər', $drafts, $row, most: self::LAST),
+                self::part('Alınmalı və ya gecikən materiallar', $toBuy, self::needed(...)),
+            ],
+        });
+    }
+
+    /** @return list<?string> when everything will end, by the plan and really */
+    private static function pace(Schedule $schedule): array
+    {
+        return ['plan üzrə son gün '.self::day($schedule->endsOn()), ($delay = $schedule->delay()) ? 'gözlənilən son gün '.self::day($schedule->expectedOn()).", {$delay} iş günü gec" : null,
+            'bitmiş iş '.$schedule->works->filter->isDone()->count()." / {$schedule->works->count()}", ($late = $schedule->late()->count()) ? "{$late} iş plandan geri qalır" : null];
+    }
+
+    /** @param ?PlannedWork $work null while it waits to be approved */
+    private static function planned(ScheduleTask $task, ?PlannedWork $work, ?Warning $warning): string
+    {
+        $unit = $task->line->unit;
+
+        return self::row("{$task->title} ({$task->line->code()})", [
+            Text::lower(ScheduleTask::STATES[$work?->state() ?? 'draft']), $work ? $task::days($task->starts_on, $task->ends_on) : $task::days($task->wanted('starts_on'), $task->wanted('ends_on')),
+            qty($work ? $task->quantity : $task->wanted('quantity'))." {$unit}", $work?->done->isPositive() && ! $work->isDone() ? 'görülüb '.qty($work->done)." {$unit} (".qty($work->progress()).'%)' : null,
+            "məsul {$task->responsible->full_name}", $task->executor ? "icraçı {$task->executor}" : null, $work?->delay() && ! $work->isLate() ? 'gözlənilən bitmə '.self::day($work->endsOn()) : null, $warning?->risk,
+        ]);
+    }
+
+    private static function needed(WorkMaterial $need): string
+    {
+        $volume = fn (BigDecimal $volume, string $about) => $volume->isPositive() ? qty($volume)." {$need->item()->unit} {$about}" : null;
+
+        return self::row("{$need->item()->name} ({$need->item()->code()})", [
+            $volume($need->missing, 'alınmalıdır, son alış günü '.self::day($need->buyBy()).($need->state() === 'missed' ? ' keçib' : '').($need->lacksTerm() ? ', çatdırılma müddəti yazılmayıb' : '')), $need->asked->isPositive() ? 'sifariş yazılıb, hələ təchizatçıya verilməyib' : null,
+            $volume($need->delayed, $need->isOverdue() ? 'gecikir' : 'gec gələcək'), $volume($need->coming, 'yoldadır'), $volume($need->here, 'yerindədir'),
+            "iş: {$need->work->task->title}", self::day($need->neededOn()).' tarixinə sahədə olmalıdır',
+        ]);
+    }
+
     public function reports(string $project = '', string $day = ''): string
     {
         $all = DailyReport::visibleTo($this->user)->current()->whereIn('project_id', $this->among($project)->pluck('id'));
@@ -481,6 +549,7 @@ class Answers
 
         return self::answer(route('control'),
             self::part("Hesabat verməyənlər, {$day}, bu gün hələ sayılmır", $missing, fn (User $person) => self::row($person->full_name, [$person->memberProjects->map->title()->implode(', '), $person->phone]), ($expected ? "{$day} üçün hamı hesabat verib." : "{$day} üçün hesabat gözlənilmirdi.").' Bu gün hələ sayılmır.'),
+            self::part('Plandan geri qalan işlər', Control::lateSchedules($this->user), fn (Schedule $schedule) => self::row($schedule->project->title(), [...self::pace($schedule), 'məsul '.Text::some($schedule->late()->map(fn (PlannedWork $work) => $work->task->responsible->full_name)->unique()->sort()->values()->all(), self::THINGS)])),
             self::part('Vaxtı keçmiş tapşırıqlar', Control::lateTasks($this->user), fn (Task $task) => self::row($task->title, [$task->assignee->full_name, 'son tarix '.self::day($task->due_on), self::behind($task->due_on), $task->project->title()]), 'Vaxtı keçmiş tapşırıq yoxdur.'),
             self::part('Vaxtı keçmiş hazırlıq işləri', Control::latePreparations($this->user), fn (Preparation $work) => self::row($work->title, [$work->responsible->full_name, 'hazır olmalı idi '.self::day($work->planned_on), self::behind($work->planned_on), $work->project->title()])),
             self::part(Control::WAITING.' gündən çox gözləyən material sifarişləri', Control::waitingRequests($this->user), fn (MaterialRequest $request) => self::row($request->title(), [$request->user->full_name, 'göndərib '.self::day($request->sent_at), $request->project->title()]), 'Çox gözləyən material sifarişi yoxdur.'),

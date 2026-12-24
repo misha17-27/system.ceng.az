@@ -21,7 +21,10 @@ class Estimates
     private const LINE = ['site_id', 'position', 'seq', 'section', 'name', 'spec', 'kind', 'unit', 'quantity', 'sale_price', 'purchase_price', 'labor_price'];
 
     /** Where a line of the estimate can be met, and how that is called. */
-    private const OPERATIONS = ['material_request_lines' => 'sifariş', 'receipt_lines' => 'qəbul', 'invoice_lines' => 'invoys', 'report_materials' => 'istifadə', 'report_works' => 'görülən iş', 'expenses' => 'xərc'];
+    private const OPERATIONS = [
+        'material_request_lines' => 'sifariş', 'receipt_lines' => 'qəbul', 'invoice_lines' => 'invoys', 'report_materials' => 'istifadə', 'report_works' => 'görülən iş', 'expenses' => 'xərc',
+        'schedule_tasks' => 'qrafik', 'schedule_materials' => 'qrafik',
+    ];
 
     /** Those that a line without material cannot have. */
     public const WITH_MATERIAL = ['sifariş', 'qəbul', 'invoys', 'istifadə'];
@@ -286,13 +289,19 @@ class Estimates
     {
         $found = [];
         foreach (self::OPERATIONS as $table => $name) {
-            $papers = DB::table($table)->whereIntegerInRaw('estimate_line_id', $lineIds)->when($table === 'material_request_lines', fn (Builder $query) => $query->where('status', '!=', 'cancelled'));
+            $papers = DB::table($table)->whereIntegerInRaw('estimate_line_id', $lineIds);
+            match ($table) {
+                'material_request_lines' => $papers->where('status', '!=', 'cancelled'),
+                'schedule_tasks' => $papers->whereNull('removed_in'),
+                'schedule_materials' => $papers->whereIn('task_id', DB::table('schedule_tasks')->whereNull('removed_in')->select('id')),
+                default => null,
+            };
             foreach ($papers->distinct()->pluck('estimate_line_id') as $id) {
-                $found[$id][] = $name;
+                $found[$id][$name] = $name;
             }
         }
 
-        return $found;
+        return array_map(array_values(...), $found);
     }
 
     /** Puts the estimate away as it is now. The lines themselves stay: requests, receipts and reports hold on to them. */

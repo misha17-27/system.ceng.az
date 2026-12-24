@@ -53,7 +53,7 @@ class McpTest extends TestCase
     {
         $answer = $this->question('tools/list', key: $this->key)->assertOk();
         $tools = $answer->json('result.tools');
-        $this->assertCount(15, $tools);
+        $this->assertCount(16, $tools);
         foreach ($tools as $tool) {
             $this->assertMatchesRegularExpression('/^[a-z]{1,64}$/', $tool['name']);
             $this->assertSame([true, 'object', false], [$tool['annotations']['readOnlyHint'], $tool['inputSchema']['type'], $tool['inputSchema']['additionalProperties']], $tool['name']);
@@ -111,7 +111,7 @@ class McpTest extends TestCase
         $with = ['MCP-Protocol-Version' => '2025-06-18'];
         $this->send(['jsonrpc' => '2.0', 'method' => 'notifications/initialized'], $this->key, $with)->assertStatus(202)->assertContent('');
         $this->assertSame('{"jsonrpc":"2.0","id":1,"result":{}}', $this->send($this->message('ping'), $this->key, $with)->assertOk()->getContent());
-        $this->assertCount(15, $this->send($this->message('tools/list'), $this->key, $with)->assertOk()->json('result.tools'));
+        $this->assertCount(16, $this->send($this->message('tools/list'), $this->key, $with)->assertOk()->json('result.tools'));
         $answer = $this->send($this->message('tools/call', ['name' => 'projects', 'arguments' => (object) []]), $this->key, $with)->assertOk();
         $this->assertSame([false, null], [$answer->json('result.isError'), $answer->json('result.resultType')]);
         $this->assertStringContainsString('L-001 Məktəb', $answer->json('result.content.0.text'));
@@ -216,8 +216,10 @@ class McpTest extends TestCase
 
     public function test_a_question_leaves_the_key_as_the_only_trace(): void
     {
+        // The reminders of the day are brought up to date by the first question, as they are by the first page.
+        $this->question('tools/call', ['name' => 'notifications', 'arguments' => (object) []], $this->key)->assertOk();
         $before = $this->rows();
-        foreach (['projects', 'control', 'notifications', 'tasks', 'cash'] as $name) {
+        foreach (['projects', 'control', 'notifications', 'tasks', 'cash', 'schedule'] as $name) {
             $this->question('tools/call', ['name' => $name, 'arguments' => (object) []], $this->key)->assertOk();
         }
         $this->assertSame($before, $this->rows());

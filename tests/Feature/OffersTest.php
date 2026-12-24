@@ -85,6 +85,8 @@ class OffersTest extends TestCase
         $this->assertCount(3, $form['rows']);
         $this->post(route('offers.save', $offer->id), [...$form, 'action' => 'count', 'way' => 'sum', 'more' => '0'])->assertRedirect(route('offers.show', [$offer->id, 'bina' => 'B02']));
         $this->assertSame(['1' => '25.6100', '2' => '104.1250', '3' => '430.0000', '4' => '3.0000'], $this->prices($offer));
+        // The word that was searched for is no sum to add.
+        $this->page($offer, '?q=taxta')->assertSee('id="more" name="more" type="text"  value=""', false);
         $this->countPrices($offer, 'sum', '1', '?q=taxta')->assertSessionHas('success', '1 mövqenin qiyməti hesablandı.');
         $this->assertSame(['1' => '25.6100', '2' => '104.1250', '3' => '431.0000', '4' => '3.0000'], $this->prices($offer));
         foreach ([['sum', ''], ['sum', '-1'], ['sum', 'beş'], ['x', '5'], ['percent', '9999999999'], ['', '5']] as [$way, $more]) {
@@ -481,7 +483,7 @@ class OffersTest extends TestCase
         $print = $this->get(route('offers.print', $offer->id))->assertOk()->assertSee('Çap et')->assertSee('=1+1')->assertSee('104,125')->assertSee('364,44')->assertSee('Yekun: '.azn('3295.44').' AZN')->getContent();
         $inside = file_get_contents('zip://'.$path.'#xl/sharedStrings.xml').file_get_contents('zip://'.$path.'#xl/worksheets/sheet1.xml');
         foreach (['17.35', '17,35', '6.47', '6,47', '81.77', '81,77', '433.19', '433,19', '23.82', '23,82', '549', 'maya', 'mənfəət', 'Marja', 'Alış', 'İşçilik', 'Estimator', 'natamam'] as $secret) {
-            $this->assertStringNotContainsString($secret, $print, "{$secret} in print");
+            $this->assertStringNotContainsString($secret, self::withoutMarks($print), "{$secret} in print");
             $this->assertStringNotContainsString($secret, $inside, "{$secret} in Excel");
         }
         // The cost columns are not even read.

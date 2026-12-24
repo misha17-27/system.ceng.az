@@ -6,6 +6,7 @@
  *        php at-once.php <folder for signals> <own number> <project> <user> approve <report> ...
  *        ... pay <amount>:<account>[:<form key>], settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
  *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>
+ *        ... plan <quantity>:<line>, enforce <project>
  */
 
 use App\Models\AssistantKey;
@@ -27,7 +28,9 @@ use App\Support\EstimateChanges;
 use App\Support\Estimates;
 use App\Support\Money;
 use App\Support\Offers;
+use App\Support\Planning;
 use App\Support\Reporting;
+use App\Support\Schedule;
 use App\Support\Tenders;
 use App\Support\Warehouse;
 use Illuminate\Contracts\Console\Kernel;
@@ -120,12 +123,30 @@ $prepare = [
         });
     },
     'key' => fn (string $what) => fn () => AssistantKey::issue($user, ['form_key' => $what, 'name' => 'x', 'months' => 1]),
+    'plan' => function (string $what) use ($project, $user): Closure {
+        [$quantity, $id] = explode(':', $what);
+        $line = EstimateLine::findOrFail($id);
+
+        return fn () => app(Planning::class)->add($project, $user, $line, [
+            'title' => 'x', 'quantity' => $quantity, 'starts_on' => '2027-03-01', 'ends_on' => '2027-03-06', 'responsible_id' => $user->id, 'executor' => null, 'resource' => null, 'form_key' => (string) Str::uuid(),
+        ]);
+    },
+    'enforce' => function (string $what) use ($user): Closure {
+        $planned = Project::findOrFail($what);
+        $mark = (new Schedule($planned))->mark();
+
+        return fn () => app(Planning::class)->approve($planned, $user, 'x', (string) Str::uuid(), function (Schedule $now) use ($mark): void {
+            if ($now->mark() !== $mark) {
+                throw ValidationException::withMessages(['project' => 'x']);
+            }
+        });
+    },
 ][$action];
 // Every second round has a pause between reading the balance and writing the movement:
 // without a lock both people then read the same 40. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys)"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions)"/', $query->sql)) {
         usleep($pause);
     }
 });

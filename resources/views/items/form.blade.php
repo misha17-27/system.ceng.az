@@ -20,5 +20,5 @@
 @include('partials.input', ['name' => 'extra_reason', 'label' => 'Niyə lazımdır?', 'value' => $preset['extra_reason'] ?? '', 'extra' => ['maxlength' => 300]])
 @endif
 @include($fields)
-<button class="btn wide">Əlavə et</button></form></div>
+<button class="btn wide">{{ $button ?? 'Əlavə et' }}</button></form></div>
 @endsection

@@ -17,5 +17,5 @@
 @endforeach
 @if ($items->isEmpty())<p class="empty">{{ $query === '' && $chosen === '' ? 'Bu layihənin smetasında hələ material yoxdur.' : 'Uyğun material tapılmadı. Başqa söz yazın.' }}</p>
 @elseif ($total > $items->count())<p class="hint">{{ $total }} materialdan ilk {{ $items->count() }}-si göstərilir. Tapmaq üçün adını yazın.</p>@endif
-@unless ($forParent)<section><h2>Material siyahıda yoxdur?</h2><p>Smetada olmayan materialı ayrıca yazın. Smeta mühəndisi onu yoxlayacaq.</p><a class="btn quiet" href="{{ $url }}?elave=1">Smetada yoxdur, yeni material</a></section>@endunless
+@unless ($forParent || ($fixed ?? false))<section><h2>Material siyahıda yoxdur?</h2><p>Smetada olmayan materialı ayrıca yazın. Smeta mühəndisi onu yoxlayacaq.</p><a class="btn quiet" href="{{ $url }}?elave=1">Smetada yoxdur, yeni material</a></section>@endunless
 @endsection

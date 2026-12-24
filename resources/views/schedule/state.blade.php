@@ -1,0 +1,1 @@
+<span class="tag {{ ['draft' => 'preparing', 'unbegun' => 'loss', 'working' => 'preparing', 'behind' => 'loss', 'late' => 'loss', 'done' => 'active'][$state] ?? '' }}">{{ App\Models\ScheduleTask::STATES[$state] }}</span>

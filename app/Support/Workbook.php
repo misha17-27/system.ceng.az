@@ -8,11 +8,12 @@ use Brick\Math\RoundingMode;
 use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
 use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Worksheet\PageSetup;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 use Throwable;
 use ZipArchive;
 
-/** Reads an Excel file that somebody has sent: only the sheets and rows that are asked for, and nothing that unpacks into something enormous. */
+/** Reads an Excel file that somebody has sent: only the sheets and rows that are asked for, and nothing that unpacks into something enormous. Our own files get their paper here. */
 class Workbook
 {
     private const MAX_UNPACKED = 150 * 1024 * 1024;
@@ -78,6 +79,13 @@ class Workbook
         }
 
         return $positions;
+    }
+
+    /** On paper all columns stand side by side, and every page begins with the row of the titles. */
+    public static function forPaper(Worksheet $sheet, int $titles = 1): void
+    {
+        $sheet->getPageSetup()->setPaperSize(PageSetup::PAPERSIZE_A4)->setOrientation(PageSetup::ORIENTATION_LANDSCAPE)->setFitToWidth(1)->setFitToHeight(0)->setRowsToRepeatAtTopByStartAndEnd($titles, $titles);
+        $sheet->getPageMargins()->setLeft(0.4)->setRight(0.4)->setTop(0.5)->setBottom(0.5);
     }
 
     /** What stands in a cell. A formula counts with the value Excel last saved for it. */

@@ -127,6 +127,7 @@ class Cash
         foreach (range('B', 'H') as $column) {
             $sheet->getColumnDimension($column)->setWidth(20);
         }
+        Workbook::forPaper($sheet, 4);
 
         return $book;
     }

@@ -9,8 +9,11 @@ use App\Models\PurchaseOrderLine;
 use App\Models\Supplier;
 use App\Rules\Amount;
 use App\Support\ItemStock;
+use App\Support\Notices;
 use App\Support\Purchasing;
 use App\Support\Supply;
+use App\Support\Warning;
+use App\Support\Warnings;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -26,13 +29,14 @@ class PurchaseController extends Controller
     public function index(Request $request)
     {
         $decides = $request->user()->editsPurchases();
-        $waiting = $decides ? $this->purchasing->asked($request->user())->whereNull('stock_quantity')->orderBy('needed_on')->orderBy('id')->limit(self::UNDECIDED)->get() : collect();
-        $toBuy = $decides ? $this->purchasing->toOrder($this->purchasing->asked($request->user())->whereNotNull('stock_quantity')->where('status', '!=', 'done')->orderBy('needed_on')->orderBy('id')->get())->filter(fn ($line) => $line->left->isPositive()) : collect();
+        $undecided = $decides ? $this->purchasing->inOrder($this->purchasing->asked($request->user())->whereNull('stock_quantity')->get()) : collect();
+        $waiting = $undecided->take(self::UNDECIDED);
+        $toBuy = $decides ? $this->purchasing->inOrder($this->purchasing->toOrder($this->purchasing->asked($request->user())->whereNotNull('stock_quantity')->where('status', '!=', 'done')->get())->filter(fn ($line) => $line->left->isPositive())) : collect();
         $stock = $waiting->groupBy('request.project_id')->map(fn (Collection $lines, int $id) => Supply::stock($id, $lines->map->ref()->unique()->all()));
 
         return view('purchases.index', [
             'waiting' => $waiting->each(fn ($line) => $line->here = ($stock[$line->request->project_id][$line->ref()] ?? new ItemStock)->at('stock')),
-            'undecided' => $waiting->count() < self::UNDECIDED ? $waiting->count() : $this->purchasing->asked($request->user())->whereNull('stock_quantity')->count(),
+            'undecided' => $undecided->count(),
             'toBuy' => $toBuy->groupBy('request.project_id'),
             'orders' => PurchaseOrder::with(['project', 'supplier', 'lines'])->whereIn('project_id', $request->user()->visibleProjects()->select('projects.id'))
                 ->when(! $decides, fn (Builder $query) => $query->whereNotNull('ordered_at'))->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()->fragment('sifarisler'),
@@ -74,8 +78,12 @@ class PurchaseController extends Controller
             return $this->form($request, $order->project, $order);
         }
         $order->load(['receipts', 'lines.requestLine.request', ...array_map(fn ($name) => "lines.requestLine.{$name}", MaterialRequestLine::ITEM)]);
+        Notices::seen($request->user(), "order:{$id}");
 
-        return view('purchases.show', ['order' => $order, 'received' => Supply::received($order->lines->pluck('id')->all())]);
+        return view('purchases.show', [
+            'order' => $order, 'received' => Supply::received($order->lines->pluck('id')->all()),
+            'warning' => $order->isOpen() && ! $order->project->isClosed() ? Warnings::of($order->project)->deliveries()->first(fn (Warning $warning) => $warning->isProblem && $warning->order->id === $order->id) : null,
+        ]);
     }
 
     public function create(Request $request, int $id)

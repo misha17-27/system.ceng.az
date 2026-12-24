@@ -80,8 +80,10 @@ class DrawingSheet
         $sheet->getStyle("H2:H{$row}")->applyFromArray(['fill' => ['fillType' => 'solid', 'startColor' => ['rgb' => 'FFF7F1']]]);
         $sheet->getStyle("G2:H{$row}")->getNumberFormat()->setFormatCode('#,##0.00##');
         $sheet->getStyle("D2:E{$row}")->getAlignment()->setWrapText(true);
+        $sheet->getStyle("A2:J{$row}")->getAlignment()->setVertical('top');
         $sheet->getColumnDimension('J')->setVisible(false);
         $sheet->freezePane('A2');
+        Workbook::forPaper($sheet);
 
         return $book;
     }
