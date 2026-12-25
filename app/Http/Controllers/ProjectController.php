@@ -28,11 +28,11 @@ class ProjectController extends Controller
         if ($request->user()->isOutsider()) {
             return app(CabinetController::class)->index($request);
         }
-        $projects = $request->user()->visibleProjects()->with(['customer', 'estimates' => fn ($query) => $query->withCount('lines')])->orderByDesc('id')->get();
+        $projects = $request->user()->visibleProjects()->with(['customer', 'estimates' => fn ($query) => $query->withCount('lines')])->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife');
         // Adding up every line of every project takes time, so it is done only for those who see the sums.
         $parts = $request->user()->seesSale() ? Totals::parts($projects->modelKeys())->groupBy('project_id') : collect();
 
-        return view('projects.index', ['cards' => $projects->map(fn (Project $project) => [
+        return view('projects.index', ['projects' => $projects, 'cards' => $projects->map(fn (Project $project) => [
             'project' => $project, 'count' => $project->estimates->sum('lines_count'), 'total' => Totals::sum($parts->get($project->id, [])),
         ])]);
     }
@@ -116,7 +116,9 @@ class ProjectController extends Controller
         DB::transaction(function () use ($project, $data) {
             $project->update($data);
             Duties::sync();
-            Notices::warnings($project);
+            if ($project->wasChanged('status')) {
+                Notices::warnings($project);
+            }
             journal('Layihə dəyişdirildi', $project);
         });
 
@@ -143,6 +145,6 @@ class ProjectController extends Controller
 
     public function journal()
     {
-        return view('journal', ['entries' => LogEntry::with(['user', 'project'])->orderByDesc('id')->limit(200)->get()]);
+        return view('journal', ['entries' => LogEntry::with(['user', 'project'])->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')]);
     }
 }

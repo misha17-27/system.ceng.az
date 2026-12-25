@@ -43,7 +43,7 @@ class LineProgressTest extends TestCase
         // The last 100 are not planned yet.
         $rest = $this->inForce($line, '100', '2027-03-10', '2027-03-13', ['title' => 'Qalan hissə']);
         $this->assertSame(['150/150 done', '50/50 done', '0/100 new'], $this->have($left, $right, $rest));
-        $this->assertSame(['2027-03-02', '2027-03-02', '2027-03-08', null], [$this->going($left)->begunOn, $this->going($right)->finishedOn, $this->going($left)->finishedOn, $this->going($rest)->begunOn]);
+        $this->assertSame(['2027-03-02', '2027-03-02', '2027-03-08', null], [$this->going($left)->begunOn(), $this->going($right)->finishedOn(), $this->going($left)->finishedOn(), $this->going($rest)->begunOn()]);
     }
 
     /** Nobody can say on which floor it was done. As long as the line as a whole goes by the plan none of them is late, and time alone moves nothing from one to the other. */
@@ -159,7 +159,7 @@ class LineProgressTest extends TestCase
         $this->approve($this->reported([[$line, '80']], daysAgo: 2));
         // By the 3rd it was three days of the left wing and one of the right one.
         $this->assertSame(['75/150 working', '25/150 working'], $this->have($left, $right));
-        $this->assertSame(['2027-03-01', '2027-03-02'], [$this->going($left)->begunOn, $this->going($right)->begunOn]);
+        $this->assertSame(['2027-03-01', '2027-03-02'], [$this->going($left)->begunOn(), $this->going($right)->begunOn()]);
     }
 
     /** What was reported by mistake has neither a first nor a last day. */
@@ -171,7 +171,7 @@ class LineProgressTest extends TestCase
         $this->travelTo('2027-03-06 08:00');
         $this->approve($this->reported([[$line, '40']], daysAgo: 5));
         $this->approve($this->reported([[$line, '41']], daysAgo: 1));
-        $days = fn () => array_map(fn (ScheduleTask $task) => [box(($work = $this->going($task))->done), $work->begunOn, $work->finishedOn], [$long, $short]);
+        $days = fn () => array_map(fn (ScheduleTask $task) => [box(($work = $this->going($task))->done), $work->begunOn(), $work->finishedOn()], [$long, $short]);
         $this->assertSame([['62', '2027-03-01', null], ['19', '2027-03-01', '2027-03-01']], $days());
         $this->change($long, ['ends_on' => '2027-03-12'])->assertSessionHasNoErrors();
         $this->approveSchedule('Bir gün artıq')->assertSessionHasNoErrors();
@@ -294,7 +294,7 @@ class LineProgressTest extends TestCase
         foreach ([3 => '60', 2 => '30', 1 => '10'] as $daysAgo => $volume) {
             $this->approve($this->reported([[$line, $volume]], daysAgo: $daysAgo));
         }
-        $days = fn () => [$this->going($first)->begunOn, $this->going($first)->finishedOn, $this->going($second)->begunOn];
+        $days = fn () => [$this->going($first)->begunOn(), $this->going($first)->finishedOn(), $this->going($second)->begunOn()];
         $this->assertSame(['2027-03-01', '2027-03-03', null], $days());
         $this->change($second, ['ends_on' => '2027-03-08'])->assertSessionHasNoErrors();
         $this->approveSchedule('2-ci mərtəbə gec bitəcək')->assertSessionHasNoErrors();

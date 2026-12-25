@@ -18,14 +18,20 @@ class Gantt
 
     public function __construct(Schedule $schedule)
     {
-        $days = [today()->format('Y-m-d')];
+        [$days, $ends] = [[today()->format('Y-m-d')], Workdays::number(today())];
         foreach ($schedule->works as $work) {
-            $task = $work->task;
-            array_push($days, $work->begunOn, $work->finishedOn, ...array_map(fn (CarbonInterface $day) => $day->format('Y-m-d'), [$task->starts_on, $task->ends_on, $task->first_starts_on, $task->first_ends_on, $work->endsOn()]));
+            array_push($days, ...array_map($work->task->day(...), ['starts_on', 'ends_on', 'first_starts_on', 'first_ends_on']));
+            $ends = max($ends, $work->ends);
         }
-        $days = array_filter($days);
-        $this->from = Carbon::parse(min($days))->startOfMonth();
-        $this->days = (int) $this->from->diffInDays(Carbon::parse(max($days))->endOfMonth()->startOfDay()) + 1;
+        [$first, $last] = [min($days), max(max($days), Workdays::day($ends)->format('Y-m-d'))];
+        // A work may have begun before the first day of any plan. No report is about a day that has not come.
+        foreach ($schedule->works as $work) {
+            if ($work->progress->isReportedBefore($first)) {
+                $first = min($first, $work->begunOn() ?? $first);
+            }
+        }
+        $this->from = Carbon::parse($first)->startOfMonth();
+        $this->days = Workdays::daysBetween($this->from, Carbon::parse($last)->endOfMonth()) + 1;
     }
 
     /** From the beginning of one day to the end of the other. */
@@ -55,7 +61,7 @@ class Gantt
 
     private function since(CarbonInterface|string $day): int
     {
-        return (int) $this->from->diffInDays(Carbon::parse($day instanceof CarbonInterface ? $day->format('Y-m-d') : $day));
+        return Workdays::daysBetween($this->from, $day);
     }
 
     private function part(int $days): string

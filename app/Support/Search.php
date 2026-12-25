@@ -5,13 +5,14 @@ namespace App\Support;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
+use App\Models\Invoice;
 use App\Models\MaterialRequest;
 use App\Models\Project;
 use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\Tender;
 use App\Models\User;
-use Illuminate\Database\Query\Builder;
+use Illuminate\Contracts\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -43,6 +44,9 @@ class Search
     /** @var Collection<int, Project> the person's own, by id: open ones first, then the newest */
     private Collection $projects;
 
+    /** @var array<int, string> */
+    private array $titles;
+
     public function __construct(private User $user, string $text)
     {
         $this->rest = $this->words = Text::words($text);
@@ -54,6 +58,7 @@ class Search
             }
         }
         $this->projects = $user->visibleProjects()->with('customer')->orderByRaw("case when projects.status = 'closed' then 1 else 0 end")->orderByDesc('projects.id')->get()->keyBy('id');
+        $this->titles = $this->projects->map(fn (Project $project) => $project->title())->all();
     }
 
     /** @return Collection<int, array{url: string, title: string, hint: string, value: ?string, here?: ItemStock}> what the words name: one page to open, or several to choose from */
@@ -85,18 +90,12 @@ class Search
         ], fn (Collection $rows) => $rows->isNotEmpty());
     }
 
-    /** Every word is there, and at least one of them is about the thing itself, not only about its project. */
-    private static function fits(array $words, string $own, string $project = ''): bool
+    /** For what there is little of. */
+    private static function fits(array $words, string $text): bool
     {
-        [$own, $all, $about] = [Text::fold($own), Text::fold("{$own} {$project}"), false];
-        foreach ($words as $word) {
-            if (! str_contains($all, $word)) {
-                return false;
-            }
-            $about = $about || str_contains($own, $word);
-        }
+        $text = Text::fold($text);
 
-        return $about;
+        return collect($words)->every(fn (string $word) => str_contains($text, $word));
     }
 
     private function debts(): Collection
@@ -131,6 +130,9 @@ class Search
     /** First among what has been in the store. Only if there is no such material, among all of them. */
     public function balances(): Collection
     {
+        if (! $this->rest) {
+            return collect();
+        }
         $found = $this->positions($this->rest, moved: true);
         $found = $found->isNotEmpty() ? $found : $this->positions($this->rest, materials: true);
         $stock = $found->groupBy('project_id')->map(fn (Collection $items, int $project) => Supply::stock($project, $items->map->ref()->all()));
@@ -143,7 +145,7 @@ class Search
     }
 
     /**
-     * Lines of the estimates and materials outside them. The database leaves out most of the lines, the rest are checked one by one.
+     * Lines of the estimates and materials outside them.
      *
      * @param  bool  $materials  without work, which is never stored
      * @param  bool  $moved  only what has been in the store, even if it is not in the estimate any more
@@ -151,37 +153,57 @@ class Search
      */
     private function positions(array $words, bool $materials = false, bool $moved = false): Collection
     {
-        $inStore = fn (string $column) => StockMovement::whereNotNull($column)->select($column);
-        // A code is shown as B01-014 and kept as B01 and 14, so the pattern is tried with zeros and without them.
-        $own = "(sites.code || '-00' || seq || ' ' || sites.code || '-0' || seq || ' ' || sites.code || '-' || seq || ' ' || estimate_lines.name || ' ' || coalesce(spec, '') || ' ' || section)";
-        $query = DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->join('sites', 'sites.id', '=', 'estimate_lines.site_id')->join('projects', 'projects.id', '=', 'estimates.project_id')
-            ->whereIn('estimates.project_id', $this->projects->keys())
-            ->when(! $moved, fn (Builder $query) => $query->whereNull('removed_in'))
-            ->when($materials, fn (Builder $query) => $query->where('kind', '!=', 'work'))
-            ->when($moved, fn (Builder $query) => $query->whereIn('estimate_lines.id', $inStore('estimate_line_id')))
-            ->orderByRaw("case when projects.status = 'closed' then 1 else 0 end")->orderByDesc('projects.id')->orderBy('estimate_lines.estimate_id')->orderBy('estimate_lines.position');
-        foreach ($words as $word) {
-            $query->whereLike(DB::raw("({$own} || ' ' || projects.code || ' ' || projects.name)"), Text::pattern($word));
-        }
-        $query->where(function (Builder $query) use ($own, $words) {
-            foreach ($words as $word) {
-                $query->orWhereLike(DB::raw($own), Text::pattern($word));
-            }
-        });
-        $ids = [];
-        foreach ($query->select('estimate_lines.id', 'seq', 'section', 'estimate_lines.name', 'spec', 'sites.code', 'estimates.project_id')->cursor() as $row) {
-            if (self::fits($words, EstimateLine::codeOf($row->code, $row->seq)." {$row->name} {$row->spec} {$row->section}", $this->projects[$row->project_id]->title())) {
-                $ids[$row->id] = $row->project_id;
-            }
-            if (count($ids) > self::SHOWN) {
+        $inStore = fn (string $column, string $id) => StockMovement::selectRaw('1')->whereColumn($column, $id);
+        $name = "(estimate_lines.name || ' ' || coalesce(spec, '') || ' ' || section)";
+        // As EstimateLine::codeOf() shows it: 14 in the building B01 is B01-014. The zeros matter only if a number is looked for.
+        $shown = "case when length(seq) < 3 and ltrim(seq, '0123456789') = '' then substr('00' || seq, length(seq)) else seq end";
+        $code = fn (string $word) => "(sites.code || '-' || ".(preg_match('/\d/', $word) ? $shown : 'seq').')';
+        $found = collect();
+        // The open projects stand first, so the closed ones are looked through only if those have too little.
+        foreach ($this->projects->groupBy(fn (Project $project) => $project->isClosed(), preserveKeys: true) as $projects) {
+            $query = DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->join('sites', 'sites.id', '=', 'estimate_lines.site_id')
+                ->whereIn('estimates.project_id', $projects->keys())
+                ->when(! $moved, fn (Builder $query) => $query->whereNull('removed_in'))
+                ->when($materials, fn (Builder $query) => $query->where('kind', '!=', 'work'))
+                ->when($moved, fn (Builder $query) => $query->whereExists($inStore('estimate_line_id', 'estimate_lines.id')))
+                ->orderByDesc('estimates.project_id')->orderBy('estimate_lines.estimate_id')->orderBy('estimate_lines.position')->orderBy('estimate_lines.id')->limit(self::SHOWN + 1 - $found->count());
+            $this->narrow($query, $words, fn (Builder $query, string $word) => $query->orWhereRaw(...Words::in($name, $word))->orWhereRaw(...Words::in($code($word), $word)), $this->orOfProject('estimates.project_id'));
+            $found = $found->union($query->pluck('estimates.project_id', 'estimate_lines.id'));
+            if ($found->count() > self::SHOWN) {
                 break;
             }
         }
-        $lines = EstimateLine::with(['site', 'estimate'])->findMany(array_keys($ids))->keyBy('id');
-        $extras = ExtraMaterial::visibleTo($this->user)->with('site')->whereIn('project_id', $this->projects->keys())->when($moved, fn ($query) => $query->whereIn('id', $inStore('extra_material_id')))->orderByDesc('id')->get()->toBase()
-            ->filter(fn (ExtraMaterial $extra) => self::fits($words, "{$extra->code()} {$extra->name}", $this->projects[$extra->project_id]->title()));
+        $lines = EstimateLine::with(['site', 'estimate'])->findMany($found->keys())->keyBy('id');
+        $extra = "((select code from sites where sites.id = extra_materials.site_id) || '-ƏM' || extra_materials.id || ' ' || name)";
+        $extras = $this->narrow(ExtraMaterial::visibleTo($this->user)->with('site'), $words, fn (Builder $query, string $word) => $query->orWhereRaw(...Words::in($extra, $word)), $this->orOfProject('project_id'))
+            ->whereIn('project_id', $this->projects->keys())->when($moved, fn (Builder $query) => $query->whereExists($inStore('extra_material_id', 'extra_materials.id')))->orderByDesc('id')->limit(self::SHOWN + 1 - $found->count())->get();
 
-        return collect($ids)->map(fn (int $project, int $id) => $lines[$id]->setAttribute('project_id', $project))->values()->concat($extras)->take(self::SHOWN + 1);
+        return $found->map(fn (int $project, int $id) => $lines[$id]->setAttribute('project_id', $project))->values()->concat($extras);
+    }
+
+    /**
+     * Every word is there, and at least one of them is about the thing itself, not only about its project.
+     *
+     * @param  callable(Builder, string): Builder  $orHas  adds, with "or", where the thing itself may have the word
+     * @param  callable(Builder, string): Builder  $orOfProject  adds the name of its project
+     */
+    private function narrow(Builder $query, array $words, callable $orHas, callable $orOfProject): Builder
+    {
+        if (count($words) === 1) {
+            return $query->where(fn (Builder $query) => $orHas($query, $words[0]));
+        }
+        foreach ($words as $word) {
+            $query->where(fn (Builder $query) => $orOfProject($orHas($query, $word), $word));
+        }
+        // A word that is in the name of no project is about the thing itself already.
+        $ofProjects = collect($words)->every(fn (string $word) => Words::named($this->titles, $word) !== []);
+
+        return $ofProjects ? $query->where(fn (Builder $query) => array_map(fn (string $word) => $orHas($query, $word), $words)) : $query;
+    }
+
+    private function orOfProject(string $column): callable
+    {
+        return fn (Builder $query, string $word) => $query->orWhereIntegerInRaw($column, Words::named($this->titles, $word));
     }
 
     private function projectRow(Project $project, string $place = ''): array
@@ -192,8 +214,8 @@ class Search
     /** They are no projects yet, so nothing else of them is looked through. */
     private function tenders(array $words): Collection
     {
-        return $this->user->visibleProjects(tenders: true)->whereIn('projects.status', array_keys(Project::TENDERS))->with(['customer', 'tender', 'offers', 'estimates'])->orderBy('projects.status', 'desc')->orderByDesc('projects.id')->get()->toBase()
-            ->filter(fn (Project $project) => self::fits($words, "{$project->title()} {$project->customer->name} {$project->address} {$project->tender->number}"))->values()
+        return $this->user->visibleProjects(tenders: true)->whereIn('projects.status', array_keys(Project::TENDERS))->with(['customer', 'tender'])->orderBy('projects.status', 'desc')->orderByDesc('projects.id')->get()
+            ->filter(fn (Project $project) => self::fits($words, "{$project->title()} {$project->customer->name} {$project->address} {$project->tender->number}"))->load(['offers', 'estimates'])->toBase()->values()
             ->map(fn (Project $project) => ['url' => $project->url(), 'title' => $project->title(), 'hint' => collect([$project->customer->name, $project->tender->number])->filter()->implode(', '), 'value' => Tender::STATUSES[$project->tender->state()]]);
     }
 
@@ -210,9 +232,18 @@ class Search
 
     private function invoices(array $words): Collection
     {
-        return $this->user->seesMoney() ? InvoiceRows::of($this->user)
-            ->filter(fn (array $row) => self::fits($words, "{$row['invoice']->title()} {$row['invoice']->supplier->name} {$row['invoice']->dated_on->format('d.m.Y')}", $row['projects']))->values()
-            ->map(fn (array $row) => ['url' => route('invoices.show', $row['invoice']->id), 'title' => $row['invoice']->title(), 'hint' => collect([$row['invoice']->supplier->name, $row['invoice']->dated_on->format('d.m.Y'), $row['projects']])->filter()->implode(', '), 'value' => null]) : collect();
+        if (! $this->user->seesMoney()) {
+            return collect();
+        }
+        $rows = new InvoiceRows($this->user);
+        $title = Text::fold(Invoice::called(''));
+        $found = $this->narrow($rows->query()->with('supplier'), $words, fn (Builder $query, string $word) => str_contains($title, $word) ? $query->orWhereRaw('1 = 1') : $rows->orHas($query, $word), $rows->orOfProject(...))->limit(self::SHOWN + 1)->get();
+        $projects = $rows->projects($found->modelKeys());
+
+        return $found->toBase()->map(fn (Invoice $invoice) => [
+            'url' => route('invoices.show', $invoice->id), 'title' => $invoice->title(), 'value' => null,
+            'hint' => collect([$invoice->supplier->name, $invoice->dated_on->format('d.m.Y'), $projects[$invoice->id] ?? null])->filter()->implode(', '),
+        ]);
     }
 
     /** A request has no name of its own: it is known by its number, its author and what it asks for. */
@@ -221,15 +252,19 @@ class Search
         if (! $this->user->seesRequests()) {
             return collect();
         }
-        $rows = DB::table('material_request_lines as lines')->leftJoin('estimate_lines', 'estimate_lines.id', '=', 'lines.estimate_line_id')->leftJoin('extra_materials', 'extra_materials.id', '=', 'lines.extra_material_id')
-            ->whereIn('lines.request_id', MaterialRequest::visibleTo($this->user)->select('id'))->where('lines.status', '!=', 'cancelled')->orderBy('lines.id')
-            ->get(['lines.request_id', 'estimate_lines.name', 'estimate_lines.spec', 'extra_materials.name as extra'])->groupBy('request_id');
+        $title = "('".rtrim(MaterialRequest::called(0), '0')."' || number)";
+        $authors = User::pluck('full_name', 'id')->all();
+        $asked = fn (string $word) => DB::table('material_request_lines')->select('request_id')->where('status', '!=', 'cancelled')->where(fn (Builder $query) => $query
+            ->whereIn('estimate_line_id', DB::table('estimate_lines')->select('id')->where('kind', '!=', 'work')->whereRaw(...Words::in("(name || ' ' || coalesce(spec, ''))", $word)))
+            ->orWhereIn('extra_material_id', DB::table('extra_materials')->select('id')->whereRaw(...Words::in('name', $word))));
+        $orHas = fn (Builder $query, string $word) => $query->orWhereRaw(...Words::in($title, $word))->orWhereIntegerInRaw('user_id', Words::named($authors, $word))->orWhereIn('id', $asked($word));
+        $found = $this->narrow(MaterialRequest::visibleTo($this->user)->with('user'), $words, $orHas, $this->orOfProject('project_id'))->orderByDesc('id')->limit(self::SHOWN + 1)->get();
+        $materials = DB::table('material_request_lines as lines')->leftJoin('estimate_lines', 'estimate_lines.id', '=', 'lines.estimate_line_id')->leftJoin('extra_materials', 'extra_materials.id', '=', 'lines.extra_material_id')
+            ->where('lines.status', '!=', 'cancelled')->whereIntegerInRaw('lines.request_id', $found->modelKeys())->orderBy('lines.id')->selectRaw('lines.request_id, coalesce(estimate_lines.name, extra_materials.name) as name')->get()->groupBy('request_id');
 
-        return MaterialRequest::visibleTo($this->user)->with('user')->orderByDesc('id')->get()->toBase()
-            ->filter(fn (MaterialRequest $found) => self::fits($words, "{$found->title()} {$found->user->full_name} ".$rows->get($found->id, collect())->map(fn (object $row) => "{$row->name} {$row->spec} {$row->extra}")->implode(' '), $this->projects[$found->project_id]->title()))
-            ->map(fn (MaterialRequest $found) => [
-                'url' => route('requests.show', $found->id), 'title' => $found->title(), 'value' => MaterialRequest::STATUSES[$found->status],
-                'hint' => collect([$this->projects[$found->project_id]->title(), $found->user->full_name, ($found->sent_at ?? $found->created_at)->format('d.m.Y')])->concat($rows->get($found->id, collect())->take(3)->map(fn (object $row) => $row->name ?? $row->extra))->implode(', '),
-            ])->values();
+        return $found->toBase()->map(fn (MaterialRequest $request) => [
+            'url' => route('requests.show', $request->id), 'title' => $request->title(), 'value' => MaterialRequest::STATUSES[$request->status],
+            'hint' => collect([$this->projects[$request->project_id]->title(), $request->user->full_name, ($request->sent_at ?? $request->created_at)->format('d.m.Y')])->concat($materials->get($request->id, collect())->take(3)->pluck('name'))->implode(', '),
+        ]);
     }
 }

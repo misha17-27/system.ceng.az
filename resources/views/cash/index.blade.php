@@ -17,7 +17,7 @@
 <span class="hint">{{ $open ? $first->about() : 'Başqa layihə' }}</span>
 @if ($operation->reason && $open)<span class="hint">Səbəb: {{ $operation->reason }}</span>@endif<span class="hint">Yazdı: {{ $operation->user->full_name }}</span></td>
 <td>{{ collect([$operation->fromAccount?->name, $operation->toAccount?->name])->filter()->implode(' → ') }}</td>
-<td class="n" data-l="Məbləğ, AZN">{{ match (true) { $operation->from_account_id === null || $chosen?->id === $operation->to_account_id => '+', $operation->to_account_id === null || $chosen !== null => '−', default => '' } }}{{ azn($operation->amount) }}</td>
+<td class="n" data-l="Məbləğ, AZN">{{ match (true) { $operation->from_account_id === null || $chosen && $chosen->id === $operation->to_account_id => '+', $operation->to_account_id === null || $chosen => '−', default => '' } }}{{ azn($operation->amount) }}</td>
 @if ($writes)<td>@if ($operation->reversal)<span class="tag loss">Geri alınıb</span>@elseif (! $open || $operation->reverses_id)@elseif ($operation->isPayment())<a href="{{ route('payments.show', $operation->id) }}">Ödənişə bax</a>@else @include('partials.danger', ['bag' => "geri{$operation->id}", 'action' => route('cash.reverse', $operation->id), 'text' => 'Geri al', 'question' => 'Səhvdirsə, əks əməliyyat yaradılacaq. Köhnə qeyd qalır.', 'yes' => 'Bəli, geri al'])@endif</td>@endif
 </tr>@endforeach</tbody></table>
 @include('partials.pages', ['list' => $operations])@endif</section>@endif

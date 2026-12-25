@@ -13,18 +13,19 @@ class CheckController extends Controller
     public function index(Request $request, int $id)
     {
         $project = $this->project($request, $id, tenders: true);
-        $check = new DrawingCheck($project);
+        $state = $this->word($request, 'hal');
+        $check = $state === 'uygun' ? new DrawingCheck($project) : DrawingCheck::questions($project);
         [$sum, $unknown] = $check->risk();
         $silent = $check->silent();
         // Without a drawing nobody expects its quantities.
         $drawn = $check->drawings->isNotEmpty();
         $page = [
             'project' => $project, 'check' => $check, 'edits' => $project->isInWork(), 'planned' => EstimateLine::whereNull('removed_in')->whereIn('estimate_id', $project->estimates()->reorder()->select('id'))->exists(),
-            'counts' => ['open' => $check->open()->count(), 'decided' => $check->decided()->count(), 'equal' => $check->equal->count(), 'silent' => $drawn ? $silent->count() : 0],
+            'counts' => ['open' => $check->open()->count(), 'decided' => $check->decided()->count(), 'equal' => $check->settled(), 'silent' => $drawn ? $silent->count() : 0],
             'risk' => $sum, 'unknown' => $unknown, 'unread' => $check->unread(),
         ];
 
-        return match ($this->word($request, 'hal')) {
+        return match ($state) {
             'uygun' => view('check.equal', [...$page, 'gaps' => $this->paged($check->equal->values())]),
             'qalan' => view('check.silent', [...$page, 'lines' => $silent->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()]),
             default => view('check.index', [...$page, 'lists' => [

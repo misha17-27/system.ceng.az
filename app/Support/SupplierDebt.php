@@ -7,7 +7,7 @@ use Brick\Math\RoundingMode;
 
 /**
  * One supplier in one project: what was invoiced, returned and paid, and what is left of every invoice.
- * The invoices' remainders always add up to the debt.
+ * The invoices' remainders always add up to the debt. Where all invoices are taken together, they are one here, and its number is 0. See Debts::totals().
  */
 class SupplierDebt
 {
@@ -29,9 +29,6 @@ class SupplierDebt
     /** @var array<int, BigDecimal> what is still to be paid, by invoice */
     public array $left = [];
 
-    /** @var array<int, array{invoice: int, quantity: BigDecimal, net: BigDecimal}> by invoice line */
-    private array $lines = [];
-
     /** @var array<int, BigDecimal> by invoice, 0 for an advance */
     private array $payments = [];
 
@@ -40,30 +37,26 @@ class SupplierDebt
         $this->invoiced = $this->returned = $this->paid = $this->advance = BigDecimal::zero()->toScale(2);
     }
 
-    /** A line of a posted invoice. Invoices come from the oldest to the newest. */
+    /** The lines of a posted invoice, added up. Invoices come from the oldest to the newest. */
     public function bill(object $row): void
     {
-        $sum = decimal($row->quantity)->multipliedBy(decimal($row->price))->toScale(2, RoundingMode::HalfUp);
-        $net = $sum->minus(self::money($row->discount));
-        $amount = $net->plus(self::money($row->delivery));
-        $this->amounts[$row->invoice_id] = ($this->amounts[$row->invoice_id] ?? BigDecimal::zero())->plus($amount);
+        $this->amounts[$row->invoice_id ?? 0] = $amount = self::money($row->goods)->minus(self::money($row->discount))->plus(self::money($row->delivery));
         $this->invoiced = $this->invoiced->plus($amount);
-        $this->lines[$row->id] = ['invoice' => (int) $row->invoice_id, 'quantity' => decimal($row->quantity), 'net' => $net];
     }
 
     /** Goods of this line went back and take off what was to be paid for them, their share of the discount included. The delivery was made and stays. */
-    public function credit(int $line, BigDecimal $quantity): void
+    public function credit(object $line, BigDecimal $quantity): void
     {
-        ['invoice' => $invoice, 'quantity' => $all, 'net' => $net] = $this->lines[$line];
-        $sum = $net->multipliedBy($quantity)->dividedBy($all, 2, RoundingMode::HalfUp);
-        $this->credits[$invoice] = ($this->credits[$invoice] ?? BigDecimal::zero())->plus($sum);
+        $net = decimal($line->quantity)->multipliedBy(decimal($line->price))->toScale(2, RoundingMode::HalfUp)->minus(self::money($line->discount));
+        $sum = $net->multipliedBy($quantity)->dividedBy(decimal($line->quantity), 2, RoundingMode::HalfUp);
+        $this->credits[$line->invoice_id ?? 0] = $sum->plus($this->credits[$line->invoice_id ?? 0] ?? 0);
         $this->returned = $this->returned->plus($sum);
     }
 
+    /** Payments for one invoice, or advances, added up. */
     public function pay(object $row): void
     {
-        $amount = self::money($row->amount);
-        $this->payments[$row->invoice_id ?? 0] = ($this->payments[$row->invoice_id ?? 0] ?? BigDecimal::zero())->plus($amount);
+        $this->payments[$row->invoice_id ?? 0] = $amount = self::money($row->amount);
         $this->paid = $this->paid->plus($amount);
     }
 
@@ -94,6 +87,6 @@ class SupplierDebt
 
     public function debt(): BigDecimal
     {
-        return array_reduce($this->left, fn (BigDecimal $sum, BigDecimal $left) => $sum->plus($left), BigDecimal::zero()->toScale(2));
+        return BigDecimal::max($this->invoiced->minus($this->returned)->minus($this->paid), 0)->toScale(2);
     }
 }

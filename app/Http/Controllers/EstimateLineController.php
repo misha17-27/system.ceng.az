@@ -163,10 +163,10 @@ class EstimateLineController extends Controller
             $this->onTheWay($request) => [],
             default => ['success' => 'Heç bir qiymət dəyişmədi.'],
         };
-        $lines = $estimate->lines()->get()->toBase();
+        $lines = $estimate->lines()->get();
         $found = $lines->filter($this->estimated($estimate, $this->nextFilter($request)));
 
-        return redirect()->route('estimates.prices', [$id, ...$this->onward($request, $lines->pluck('id'), $found->pluck('id'), array_keys($typed))])->with($said);
+        return redirect()->route('estimates.prices', [$id, ...$this->onward($request, collect($lines->modelKeys()), collect($found->modelKeys()), array_keys($typed))])->with($said);
     }
 
     /** @return array<int, array<string, ?string>> an empty box means that the price is not known, and zero means zero */

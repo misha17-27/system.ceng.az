@@ -786,6 +786,8 @@ class EstimateUpdateTest extends TestCase
         // What a person typed is a text in Excel, whatever it looks like.
         $book = IOFactory::load($this->exported($this->estimate)->getRealPath());
         $this->assertSame(['=SUM(A1:A9)', false, '=1+1', false], [$book->getSheetByName('Smeta')->getCell('D2')->getValue(), $book->getSheetByName('Smeta')->getCell('D2')->isFormula(), $book->getSheetByName('Layihə')->getCell('B3')->getValue(), $book->getSheetByName('Layihə')->getCell('B3')->isFormula()]);
+        // It stays one if somebody presses Enter in that cell.
+        $this->assertSame([true, false], [$book->getSheetByName('Smeta')->getStyle('D2')->getQuotePrefix(), $book->getSheetByName('Smeta')->getStyle('D3')->getQuotePrefix()]);
     }
 
     private function lineForm(Estimate $estimate, string $name): array
@@ -885,6 +887,9 @@ class EstimateUpdateTest extends TestCase
         $this->assertStringContainsString('1050', $sheet->getCell('L1050')->getValue());
         $this->assertStringContainsString('$A$84', $sheet->getCell('N1050')->getValue());
         $this->assertSame(['1.5', '#,##0.00##'], [(string) $sheet->getCell('H1050')->getValue(), $sheet->getStyle('H1050')->getNumberFormat()->getFormatCode()]);
+        foreach (range('A', 'N') as $column) {
+            $this->assertEquals($sheet->getStyle("{$column}50")->exportArray(), $sheet->getStyle("{$column}1050")->exportArray(), $column);
+        }
         $this->assertSame(['Bina B01', 'Ev 60'], [$info->getCell('B14')->getValue(), $info->getCell('B74')->getValue()]);
         // 1100 × 1,5 × 22
         $this->assertSame('36300', (string) round($info->getCell('D85')->getCalculatedValue(), 2));

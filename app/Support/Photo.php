@@ -16,6 +16,11 @@ class Photo
 
     private const QUALITY = 80;
 
+    /** In an album a photo is some 160 points wide, and a phone draws a point with two or three pixels. */
+    public const TILE = 480;
+
+    private const TILE_QUALITY = 70;
+
     /** More than this does not fit into memory. Phones stay far below it. */
     private const PIXELS = 64_000_000;
 
@@ -44,6 +49,21 @@ class Photo
         imageinterlace($small, true);
         ob_start();
         imagejpeg($small, null, self::QUALITY);
+
+        return ob_get_clean();
+    }
+
+    /** The same photo for an album, more than ten times lighter. Null if it cannot be opened. */
+    public static function tile(string $content): ?string
+    {
+        $photo = @imagecreatefromstring($content);
+        if (! $photo) {
+            return null;
+        }
+        $ratio = min(1, self::TILE / max(imagesx($photo), imagesy($photo)));
+        $small = imagescale($photo, max(1, (int) round(imagesx($photo) * $ratio)), max(1, (int) round(imagesy($photo) * $ratio)), IMG_BICUBIC);
+        ob_start();
+        imagejpeg($small, null, self::TILE_QUALITY);
 
         return ob_get_clean();
     }

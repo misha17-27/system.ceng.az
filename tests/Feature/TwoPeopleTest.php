@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\AssistantKey;
+use App\Models\Attachment;
 use App\Models\Contract;
 use App\Models\Estimate;
 use App\Models\ImportDraft;
 use App\Models\LogEntry;
+use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Notice;
 use App\Models\Offer;
@@ -18,6 +20,7 @@ use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
+use PDOException;
 use Symfony\Component\Process\Process;
 use Tests\BuildsProject;
 use Tests\TestCase;
@@ -114,6 +117,16 @@ class TwoPeopleTest extends TestCase
         $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
         $this->assertSame(self::ROUNDS, StockMovement::where('kind', 'issue')->count());
         $this->assertNumbers(['70'], [$this->stock($items[0])->at('stock')]);
+    }
+
+    public function test_a_waybill_sent_twice_at_once_is_kept_once(): void
+    {
+        File::put("{$this->folder}/photo.jpg", $this->picture()->getContent());
+        $order = $this->ordered($this->line('1', '100'), '10');
+        $receipts = array_map(fn () => (string) $this->startReceipt($order)->id, range(1, self::ROUNDS));
+        $this->together('storekeeper', 'attach', $receipts);
+        $this->assertSame(array_fill(0, self::ROUNDS, 1), Attachment::orderBy('attachable_id')->get()->countBy('attachable_id')->values()->all());
+        $this->assertCount(self::ROUNDS, File::allFiles("{$this->folder}/files"));
     }
 
     public function test_two_reports_of_30_from_40_on_the_site_only_one_is_approved(): void
@@ -294,6 +307,29 @@ class TwoPeopleTest extends TestCase
         }
         // What was refused waits for its person with the new comparison.
         $this->assertSame(self::ROUNDS, ImportDraft::count());
+    }
+
+    /** Of two actions that wait for each other the database breaks one off. Done once more with the same objects it would only look as if it had been done. */
+    public function test_an_action_that_was_broken_off_is_not_said_to_be_done(): void
+    {
+        $form = ['esas' => 'yox', 'name' => 'Lampa', 'unit' => 'ədəd', 'site_id' => $this->line('1', '100')->site_id, 'extra_reason' => 'x', 'quantity' => '2', 'needed_on' => today()->format('Y-m-d'), 'form_key' => $this->key()];
+        $this->switchTo('foreman')->post(route('requests.create', $this->project->id), $form)->assertSessionHasNoErrors();
+        $line = MaterialRequestLine::sole();
+        $step = 0;
+        DB::connection()->beforeExecuting(function (string $sql) use (&$step) {
+            if ($step === 1) {
+                $step = 2;
+                throw new PDOException('deadlock detected');
+            }
+            if ($step === 0 && str_starts_with($sql, 'delete from "material_request_lines"')) {
+                $step = 1;
+            }
+        });
+        $remove = fn () => $this->delete(route('requests.remove', [$line->request_id, $line->id]));
+        $remove()->assertRedirect()->assertSessionHasErrors(['project' => 'Eyni anda başqa əməkdaş da yazırdı, ona görə heç nə saxlanılmadı. Yenidən basın.']);
+        $this->assertSame([2, 1], [$step, MaterialRequestLine::count()]);
+        $remove()->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame(0, MaterialRequestLine::count());
     }
 
     /** Of 100 m² two managers want to give 60 to a work each. */

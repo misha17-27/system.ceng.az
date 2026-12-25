@@ -59,7 +59,7 @@ class Tenders
             }
 
             return $work($tender);
-        });
+        }, warns: false);
     }
 
     /** @param callable(Tender): void $unchanged refuses if someone else has saved this card in the meantime */
@@ -117,7 +117,7 @@ class Tenders
             }
 
             return count($new);
-        });
+        }, warns: false);
     }
 
     public function detach(Project $project, Attachment $file): void

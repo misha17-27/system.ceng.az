@@ -6,7 +6,10 @@ use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Supplier;
 use App\Support\Search;
+use App\Support\Text;
+use App\Support\Words;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
 use Tests\TestCase;
@@ -39,6 +42,40 @@ class SearchTest extends TestCase
             $this->find($text)->assertOk()->assertSee('B01-014 Dam örtüyü')->assertDontSee('Sement');
         }
         $this->find('dam sement')->assertSee('heç nə tapılmadı')->assertDontSee('B01-014');
+    }
+
+    public function test_the_database_finds_a_word_however_it_is_written(): void
+    {
+        $names = ['Şüşə blok', 'SÜMÜK rəngi', 'İri DAŞ', 'IŞIQ lampası', 'Çınqıl 5-20 mm.', 'ƏRZAQ', 'Boru Ø25*3', 'Vint M8?', 'a[b]c^d$e', 'x\\y|z+', "d'Arc (100%)", 'a_b {2}', 'КИРПИЧ', 'm² və m³', 'Ñandu ß', "LED 4000\u{212A}", "50 \u{2126} və 5 \u{212B}"];
+        foreach ($names as $number => $name) {
+            $this->line((string) (200 + $number), '1', more: ['name' => $name]);
+        }
+        foreach ($names as $name) {
+            foreach ([1, 2, 3] as $length) {
+                foreach (range(0, mb_strlen($name) - $length) as $from) {
+                    $word = mb_substr(Text::fold($name), $from, $length);
+                    $having = array_values(array_filter($names, fn (string $name) => str_contains(Text::fold($name), $word)));
+                    $this->assertSame($having, EstimateLine::where('seq', '>=', '200')->whereRaw(...Words::in('name', $word))->orderBy('id')->pluck('name')->all(), $word);
+                }
+            }
+        }
+    }
+
+    /** Copied from a data sheet, the K of "4000K" is often the sign of the kelvin, and nobody sees a difference. */
+    public function test_a_letter_that_only_looks_like_another_one_is_found(): void
+    {
+        $this->ask($this->line('201', '100', more: ['name' => "LED panel 4000\u{212A}"]), '5');
+        foreach (['panel', '4000k'] as $word) {
+            $this->find($word)->assertSee('B01-201 LED panel')->assertSee('Material sifarişi № 1');
+        }
+        // An underscore stands for whatever folds to a letter and is another one for the database.
+        $others = array_filter(range(0x80, 0xFFFF), function (int $code) {
+            $letter = mb_chr($code);
+            $word = $letter === false ? '' : Text::fold($letter);
+
+            return trim(Text::pattern($word), '%_') !== '';
+        });
+        $this->assertSame([], $others);
     }
 
     public function test_projects_positions_brands_suppliers_invoices_and_requests_are_found(): void
@@ -268,7 +305,13 @@ class SearchTest extends TestCase
         foreach (range(1, Search::SHOWN + 5) as $i) {
             $this->line((string) (200 + $i), '1', more: ['name' => "Boru {$i}-lik"]);
         }
-        $this->find('boru')->assertSee('B01-201 Boru')->assertSee('Hamısı göstərilmir')->assertDontSee('B01-221 Boru');
+        $this->switchTo('director');
+        DB::enableQueryLog();
+        $this->get(route('search', ['q' => 'boru']))->assertSee('B01-201 Boru')->assertSee('Hamısı göstərilmir')->assertDontSee('B01-221 Boru');
+        [$log] = [DB::getQueryLog(), DB::disableQueryLog()];
+        // What is not shown is not read either, but for one: it tells that there is more.
+        $read = array_map(fn (array $one) => str_starts_with($one['query'], 'select') ? count(DB::select($one['query'], $one['bindings'])) : 0, $log);
+        $this->assertSame(Search::SHOWN + 1, max($read));
         $this->find('boru 25-lik')->assertSee('B01-225 Boru')->assertDontSee('Hamısı göstərilmir');
         $this->find('dam ortuyu')->assertDontSee('Hamısı göstərilmir');
     }

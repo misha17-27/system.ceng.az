@@ -8,6 +8,9 @@ use Illuminate\Http\Request;
 
 class PanelController extends Controller
 {
+    /** Everything about a project is counted from its operations, and that takes its time. So there are not too many of them on one page. */
+    private const PROJECTS = 10;
+
     public function index(Request $request)
     {
         $closed = $this->word($request, 'hal') === 'bagli';
@@ -15,7 +18,7 @@ class PanelController extends Controller
 
         return view('panel.index', [
             'closed' => $closed, 'closedCount' => $projects->clone()->where('status', 'closed')->count(),
-            'panels' => $projects->where('status', $closed ? '=' : '!=', 'closed')->orderByDesc('id')->get()->toBase()->map(fn (Project $project) => new Panel($project)),
+            'panels' => $projects->where('status', $closed ? '=' : '!=', 'closed')->orderByDesc('id')->simplePaginate(self::PROJECTS, pageName: 'sehife')->withQueryString()->through(fn (Project $project) => new Panel($project)),
         ]);
     }
 
@@ -27,7 +30,7 @@ class PanelController extends Controller
 
         return view('panel.show', [
             'panel' => $panel, 'project' => $panel->project, 'what' => $figure, 'all' => $rows->count(), 'rows' => $this->paged($rows),
-            'unknown' => $unknown, 'partly' => $figure === 'maya' ? $panel->money->usedUnknown - $unknown : 0,
+            'unknown' => $unknown, 'partly' => $figure === 'maya' ? $panel->money()->usedUnknown() - $unknown : 0,
         ]);
     }
 }

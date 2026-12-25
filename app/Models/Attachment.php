@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Support\Files;
+use App\Support\Photo;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -35,15 +37,16 @@ class Attachment extends Model
 
     protected static function booted(): void
     {
-        static::deleted(fn (Attachment $file) => Storage::disk('local')->delete($file->path));
+        static::deleted(fn (Attachment $file) => Files::remove([$file->path, $file->tilePath()]));
     }
 
-    /** What a customer may be shown of a project: its own documents and the photos of approved reports. Papers with prices never. */
-    public function scopeForCabinet(Builder $query, Project $project): void
+    /** What a customer may be shown of a project: its own documents ("project") or the photos of its approved reports ("report"). Papers with prices never. */
+    public function scopeForCabinet(Builder $query, Project $project, string $type): void
     {
-        $query->where(fn (Builder $query) => $query
-            ->where(fn (Builder $query) => $query->where('attachable_type', 'project')->where('attachable_id', $project->id))
-            ->orWhere(fn (Builder $query) => $query->where('attachable_type', 'report')->whereIn('attachable_id', DailyReport::where('project_id', $project->id)->where('status', 'approved')->select('id'))));
+        $query->where('attachable_type', $type)->whereIn('attachable_id', match ($type) {
+            'project' => [$project->id],
+            'report' => DailyReport::where('project_id', $project->id)->where('status', 'approved')->select('id'),
+        });
     }
 
     /** Whoever added it. */
@@ -60,9 +63,23 @@ class Attachment extends Model
     /** A photo that has already been made small, see App\Support\Photo. */
     public static function keepPhoto(string $content, string $name, DailyReport|SiteVisit $owner, User $user): void
     {
-        $path = 'attachments/'.now()->format('Y-m').'/'.Str::random(40).'.jpg';
-        Storage::disk('local')->put($path, $content);
-        $owner->attachments()->create(['path' => $path, 'original_name' => $name, 'mime' => 'image/jpeg', 'size' => strlen($content), 'user_id' => $user->id]);
+        $owner->attachments()->create(['path' => Files::keep($content, self::folder($owner), 'jpg'), 'original_name' => $name, 'mime' => 'image/jpeg', 'size' => strlen($content), 'user_id' => $user->id]);
+    }
+
+    /**
+     * attachments/L-001/report/2026-12: the project, what the file belongs to, and the month. So a project can be found, copied or put into an archive by hand.
+     * An invoice may be about several projects and lies under "umumi". Every row knows where its file is, so what was laid down before stays there.
+     */
+    private static function folder(Model $owner): string
+    {
+        $project = match (true) {
+            $owner instanceof Project => $owner,
+            $owner instanceof MaterialRequestLine => $owner->request->project,
+            $owner instanceof Invoice => null,
+            default => $owner->project,
+        };
+
+        return implode('/', ['attachments', $project->code ?? 'umumi', $owner->getMorphClass(), now()->format('Y-m')]);
     }
 
     /** What the content says the file is, whatever its name. Null for everything that is not kept here, documents with macros among them. */
@@ -87,6 +104,38 @@ class Attachment extends Model
             in_array('xl/workbook.xml', $names, true) => 'xlsx',
             default => null,
         };
+    }
+
+    /**
+     * Where the small copy of a photo lies. It is made when somebody opens the album for the first time, so the whole folder may be deleted at any moment.
+     * If it cannot be written, the photo itself has to do.
+     *
+     * @return ?string null if this is not a photo that can be opened
+     */
+    public function tile(): ?string
+    {
+        [$disk, $path] = [Storage::disk('local'), $this->tilePath()];
+        if ($disk->exists($path)) {
+            return $path;
+        }
+        $tile = $this->mime === 'image/jpeg' && $disk->exists($this->path) ? Photo::tile($disk->get($this->path)) : null;
+        if ($tile === null) {
+            return null;
+        }
+        // It gets its name when it is written to the end: somebody else may be opening the same album.
+        $part = $path.'.'.Str::random(8);
+        if (! rescue(fn () => $disk->put($part, $tile) && $disk->move($part, $path), false)) {
+            $disk->delete($part);
+
+            return $this->path;
+        }
+
+        return $path;
+    }
+
+    private function tilePath(): string
+    {
+        return 'tiles/'.Str::after($this->path, 'attachments/');
     }
 
     public function isShownInBrowser(): bool
@@ -115,7 +164,7 @@ class Attachment extends Model
         $kind = self::kind($file->getRealPath());
         $owner->attachments()->create([
             ...$about, 'mime' => self::OFFICE[$kind] ?? array_search($kind, self::TYPES, true), 'user_id' => $user->id,
-            'path' => $file->storeAs('attachments/'.now()->format('Y-m'), Str::random(40).".{$kind}", 'local'),
+            'path' => Files::keep($file, self::folder($owner), $kind),
         ]);
 
         return true;

@@ -24,7 +24,8 @@
 <td class="what">@include('partials.item')@if ($here->onHand('customer')->isPositive())<span class="hint">O cümlədən sifarişçinin materialı: {{ qty($here->onHand('customer')) }} {{ $item->unit }}</span>@endif</td>
 <td class="n" data-l="Anbarda">{{ qty($here->at('stock')) }} {{ $item->unit }}</td><td class="n" data-l="Sahədə">{{ qty($here->at('site')) }} {{ $item->unit }}</td><td class="n" data-l="Qalıq"><strong>{{ qty($here->onHand()) }} {{ $item->unit }}</strong></td>
 @if ($costs)@php($value = $here->value())<td class="n" data-l="Dəyəri, AZN">@if ($value === null)<span class="unknown">məlum deyil</span>@else{{ azn($value) }}@endif</td>@endif
-</tr>@endforeach</tbody></table>@endif @endif
+</tr>@endforeach</tbody></table>
+@include('partials.pages', ['list' => $items, 'back' => 'Əvvəlki səhifə', 'next' => 'Növbəti səhifə'])@endif @endif
 @if ($receipts->isNotEmpty())<section id="qebullar"><h2>Qəbullar</h2>
 @foreach ($receipts as $receipt)<a class="row" href="{{ route('receipts.show', $receipt->id) }}"><strong>{{ $receipt->title() }}</strong><span class="hint">{{ $receipt->sourceText() }}, {{ $receipt->received_on->format('d.m.Y') }}, {{ $receipt->lines_count }} material</span>@unless ($receipt->posted_at)<span class="tag preparing">Qaralama</span>@endunless</a>@endforeach
 @include('partials.pages', ['list' => $receipts])</section>@endif

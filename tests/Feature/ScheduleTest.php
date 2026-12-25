@@ -191,7 +191,7 @@ class ScheduleTest extends TestCase
         $this->assertSame('late', $this->going($task)->state());
         $this->approve($this->reported([[$line, '360.1']], daysAgo: 1));
         $this->approve(DailyReport::where('status', 'sent')->sole(), 'director');
-        $this->assertSame(['done', 0, '11.03.2027'], [($work = $this->going($task))->state(), $work->delay(), date('d.m.Y', strtotime($work->finishedOn))]);
+        $this->assertSame(['done', 0, '11.03.2027'], [($work = $this->going($task))->state(), $work->delay(), date('d.m.Y', strtotime($work->finishedOn()))]);
         $this->assertSame('unbegun', $this->going(ScheduleTask::where('estimate_line_id', $other->id)->sole())->state());
     }
 
@@ -207,7 +207,7 @@ class ScheduleTest extends TestCase
         $this->approve($this->reported([[$line, '60']], daysAgo: 1));
         $this->assertNumbers(['150', '10', '50'], [$this->going($first)->done, $this->going($second)->done, $this->going($second)->planned()]);
         $this->assertSame(['done', 'behind'], [$this->going($first)->state(), $this->going($second)->state()]);
-        $this->assertSame(['2027-03-02', '2027-03-04', '2027-03-04', null], [$this->going($first)->begunOn, $this->going($first)->finishedOn, $this->going($second)->begunOn, $this->going($second)->finishedOn]);
+        $this->assertSame(['2027-03-02', '2027-03-04', '2027-03-04', null], [$this->going($first)->begunOn(), $this->going($first)->finishedOn(), $this->going($second)->begunOn(), $this->going($second)->finishedOn()]);
         // Both at the same time: each gets first what it should have by that day.
         $both = $this->work('6', '300');
         [$left, $right] = [$this->planned($both, '150', '2027-03-05', '2027-03-08', ['title' => 'Sol qanad']), $this->planned($both, '150', '2027-03-05', '2027-03-08', ['title' => 'Sağ qanad'])];

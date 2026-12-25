@@ -37,7 +37,7 @@ class Reporting
             }
 
             return $known;
-        });
+        }, warns: false);
     }
 
     private function sameDay(int $userId, int $siteId, string $date, array $except = []): ?DailyReport
@@ -64,7 +64,7 @@ class Reporting
             }
 
             return $work();
-        });
+        }, warns: false);
     }
 
     /** The same work written again replaces its volume. */
@@ -108,7 +108,7 @@ class Reporting
             }
             $report->attachments->each->delete();
             $report->delete();
-        });
+        }, warns: false);
     }
 
     public function send(DailyReport $report): void
@@ -185,17 +185,19 @@ class Reporting
     /**
      * What there is to use. For a correction, what the old report took is back on the site already.
      *
+     * @param  ?array<string>  $refs  null for the whole project
      * @return array<string, BigDecimal> by "position.owner"
      */
-    public static function onSite(DailyReport $report): array
+    public static function onSite(DailyReport $report, ?array $refs = null): array
     {
         $here = [];
-        foreach (Supply::stock($report->project_id) as $ref => $stock) {
+        $old = $report->corrects?->materials()->get() ?? collect();
+        foreach (Supply::amounts($report->project_id, $refs === null ? null : [...$refs, ...$old->map->ref()]) as $ref => $stock) {
             foreach (array_keys(StockMovement::OWNERS) as $owner) {
                 $here["{$ref}.{$owner}"] = $stock->at('site', $owner);
             }
         }
-        foreach ($report->corrects?->materials()->get() ?? [] as $line) {
+        foreach ($old as $line) {
             $key = "{$line->ref()}.{$line->owner}";
             $here[$key] = ($here[$key] ?? BigDecimal::zero())->plus($line->quantity);
         }
@@ -235,6 +237,6 @@ class Reporting
             }
 
             return $new;
-        });
+        }, warns: false);
     }
 }

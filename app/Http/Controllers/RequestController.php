@@ -7,6 +7,7 @@ use App\Models\ExtraMaterial;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
 use App\Models\Project;
+use App\Models\ScheduleMaterial;
 use App\Rules\Amount;
 use App\Support\DrawingCheck;
 use App\Support\Gap;
@@ -70,7 +71,8 @@ class RequestController extends Controller
     private function planned(Request $request, Project $project): array
     {
         $id = $this->word($request, 'qrafik');
-        $need = preg_match('/^[0-9]{1,15}$/', $id) ? (new Schedule($project))->materials()->first(fn (WorkMaterial $need) => $need->row->id === (int) $id && $need->row->ref() === $this->word($request, 'movqe')) : null;
+        $row = preg_match('/^[0-9]{1,15}$/', $id) ? ScheduleMaterial::with(ScheduleMaterial::ITEM)->find($id) : null;
+        $need = $row?->ref() === $this->word($request, 'movqe') ? Schedule::needsIn($project, collect([$row->item()]))->first(fn (WorkMaterial $need) => $need->row->id === $row->id) : null;
         if (! $need) {
             return [];
         }
@@ -94,7 +96,7 @@ class RequestController extends Controller
             return [null, null];
         }
         abort_unless($request->user()->checksDrawings() && preg_match('/^'.Gap::REF.'$/', $ref) === 1, 404);
-        $check = new DrawingCheck($project);
+        $check = DrawingCheck::questions($project);
         $gap = $check->find($ref);
         $isIts = fn () => $gap->isOutside() ? $item === '' || $check->materials($gap)->contains(fn (ExtraMaterial $material) => $material->ref() === $item && $gap->isIn($material->unit)) : $item === $gap->line->ref();
         if (! $gap?->isShortage() || ! $isIts()) {

@@ -249,7 +249,7 @@ class RequestsTest extends TestCase
 
         $line = $this->ask($item, '1', ['photo' => $this->picture('dam <b>.php.jpg')], send: false);
         $photo = $line->attachments->sole();
-        $this->assertMatchesRegularExpression('#^attachments/\d{4}-\d{2}/[A-Za-z0-9]{40}\.jpg$#', $photo->path);
+        $this->assertMatchesRegularExpression('#^attachments/L-001/request_line/\d{4}-\d{2}/[A-Za-z0-9]{40}\.jpg$#', $photo->path);
         $this->assertFalse($photo->fresh()->visible_to_customer);
         $answer = $this->get(route('files.show', $photo->id))->assertOk()->assertHeader('Content-Type', 'image/jpeg')->assertHeader('X-Content-Type-Options', 'nosniff');
         $this->assertStringContainsString('sandbox', $answer->headers->get('Content-Security-Policy'));

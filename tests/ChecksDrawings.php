@@ -29,9 +29,22 @@ trait ChecksDrawings
         $this->plaster = $this->line('1', '480', more: ['name' => 'Fasad suvağı']);
     }
 
+    protected function assertPostConditions(): void
+    {
+        parent::assertPostConditions();
+        Project::all()->each($this->check(...));
+    }
+
+    /** The whole check. Pages leave out what the drawings and the estimate agree about. Whatever has been tried here, they must ask the same. */
     protected function check(?Project $project = null): DrawingCheck
     {
-        return new DrawingCheck($project ?? $this->project);
+        $tell = fn (DrawingCheck $check) => [
+            $check->gaps->map(fn (Gap $gap) => [$gap->mark(), $gap->state(), $gap->history->pluck('id')->all()])->all(), $check->open()->keys()->all(), $check->settled(), $check->silent()->pluck('id')->all(),
+        ];
+        $whole = new DrawingCheck($project ?? $this->project);
+        $this->assertSame($tell($whole), $tell(DrawingCheck::questions($whole->project)));
+
+        return $whole;
     }
 
     protected function page(string $route, mixed $parameters, string $who = 'estimator'): string

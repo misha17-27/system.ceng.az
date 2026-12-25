@@ -239,6 +239,23 @@ class MoneyTest extends TestCase
         $this->operate('kocurme', ['from_account_id' => $bank->id, 'to_account_id' => "+{$bank->id}"])->assertSessionHasErrors('to_account_id');
     }
 
+    public function test_the_sign_says_whether_the_money_came_or_went(): void
+    {
+        [$bank, $cash] = [$this->account(), $this->account('Kassa', '100', 'cash')];
+        $this->income($bank, '700');
+        $this->spend('77', ['account_id' => $bank->id]);
+        $this->operate('kocurme', ['from_account_id' => $bank->id, 'to_account_id' => $cash->id, 'amount' => '500'])->assertSessionHasNoErrors();
+        $sums = function (?Account $account = null): array {
+            preg_match_all('~data-l="Məbləğ, AZN">([^<]*)<~u', $this->get(route('cash', array_filter(['hesab' => $account?->id])))->assertOk()->getContent(), $found);
+
+            return $found[1];
+        };
+        $this->assertSame(['−500,00', '−77,00', '+700,00'], $sums($bank));
+        $this->assertSame(['+500,00'], $sums($cash));
+        // For the company a transfer is neither.
+        $this->assertSame(['500,00', '−77,00', '+700,00'], $sums());
+    }
+
     public function test_the_cash_box_cannot_pay_more_than_it_has(): void
     {
         $this->invoice([[$this->line('1', '1000'), '100', '10']]);
@@ -461,12 +478,12 @@ class MoneyTest extends TestCase
         $this->move($known, 'ver', '2')->assertSessionHasNoErrors();
         $this->useOnSite($known, '2');
         $this->assertNumbers(['10', '40'], [$this->money()->cost(), $this->money()->stockValue()]);
-        $this->assertSame([1, 1], [$this->money()->usedUnknown, $this->money()->stockUnknown]);
+        $this->assertSame([1, 1], [$this->money()->usedUnknown(), $this->money()->stockUnknown()]);
         $this->switchTo('director')->get(route('projects.show', $this->project->id))->assertSee('Natamam hesab');
         // Once a part of it has a price, the rest is counted by that price, and it is still said.
         $this->bring($unknown, '10', '3');
         $this->assertNumbers(['22', '88'], [$this->money()->cost(), $this->money()->stockValue()]);
-        $this->assertSame([1, 1], [$this->money()->usedUnknown, $this->money()->stockUnknown]);
+        $this->assertSame([1, 1], [$this->money()->usedUnknown(), $this->money()->stockUnknown()]);
     }
 
     public function test_the_customers_material_makes_neither_debt_nor_cost(): void

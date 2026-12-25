@@ -2,9 +2,9 @@
 
 namespace App\Models;
 
+use App\Support\Files;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
-use Illuminate\Support\Facades\Storage;
 
 /** An uploaded estimate waiting for the user to look at it and confirm. */
 class ImportDraft extends Model
@@ -17,6 +17,9 @@ class ImportDraft extends Model
         'file.uploaded' => 'Fayl yüklənmədi. Ölçüsü 5 MB-dan çox olmamalıdır.',
     ];
 
+    /** For so many days a draft waits for somebody to confirm it. */
+    public const KEPT = 30;
+
     protected $fillable = ['project_id', 'estimate_id', 'user_id', 'filename', 'file', 'data'];
 
     protected function casts(): array
@@ -26,7 +29,7 @@ class ImportDraft extends Model
 
     protected static function booted(): void
     {
-        static::deleted(fn (ImportDraft $draft) => Storage::delete($draft->file));
+        static::deleted(fn (ImportDraft $draft) => Files::remove([$draft->file]));
     }
 
     public function project(): BelongsTo

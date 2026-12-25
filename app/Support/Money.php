@@ -25,11 +25,11 @@ class Money
      */
     public static function exclusively(callable $work): mixed
     {
-        return DB::transaction(function () use ($work) {
+        return all_or_nothing(function () use ($work) {
             DB::table('expense_categories')->whereRaw('id = (select min(id) from expense_categories)')->update(['name' => DB::raw('name')]);
 
             return $work();
-        }, 3);
+        });
     }
 
     /** @param array{name: string, kind: string, opening_balance: string, opened_on: string, form_key: string} $data */
@@ -142,7 +142,7 @@ class Money
                 $allocations[] = ['project_id' => $advanceProject, 'amount' => (string) $rest];
             }
             $operation = $this->write($user, [...$data, 'kind' => 'supplier_payment', 'supplier_id' => $supplier->id], $allocations);
-            Notices::payments();
+            Notices::payments($supplier->id);
             journal("{$operation->title()} yazıldı: {$supplier->name}", $this->onlyProject($allocations));
 
             return $operation;
@@ -153,7 +153,7 @@ class Money
     public static function payable(int $supplierId, array $projectIds): array
     {
         $open = [];
-        foreach (Debts::load($projectIds, $supplierId) as $debt) {
+        foreach (Debts::open(Debts::totals($projectIds, $supplierId)) as $debt) {
             foreach ($debt->left as $invoice => $left) {
                 if ($left->isPositive()) {
                     $open["{$invoice}-{$debt->projectId}"] = $left;
@@ -278,7 +278,9 @@ class Money
                 // The form has nothing but the reason to show the text at.
                 throw ValidationException::withMessages(['reason' => collect($refusal->errors())->flatten()->all()]);
             }
-            Notices::payments();
+            if ($operation->supplier_id) {
+                Notices::payments($operation->supplier_id);
+            }
             journal("{$operation->title()} geri alındı: {$reason}", $operation->project ?? $this->onlyProject($operation->allocations->toArray()));
 
             return $back;

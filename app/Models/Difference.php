@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\QuickRows;
 use App\Support\Text;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
@@ -10,6 +11,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /** What was decided about a difference between the drawings and the estimate, and what it looked like then. A new decision is a new record. Which difference it belongs to now, see App\Support\DrawingCheck. */
 class Difference extends Model
 {
+    use QuickRows;
+
     public const DECISIONS = ['extra' => 'Əlavə iş', 'included' => 'Mövcud qiymətə daxildir', 'customer' => 'Sifarişçi təmin edir', 'clarify' => 'Dəqiqləşmə gözlənilir'];
 
     /** The question stays open: somebody has to find something out. */

@@ -8,12 +8,14 @@ use App\Models\DrawingLine;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
+use App\Models\User;
 use Brick\Math\BigDecimal;
-use Brick\Math\BigRational;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as Records;
+use Illuminate\Database\Query\Builder as QueryBuilder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * What the last versions of the drawings say against what the estimates say. The result is not kept anywhere:
@@ -27,14 +29,20 @@ class DrawingCheck
     /** @var Collection<string, Gap> by ref: first the lines of the estimate in their order, then what it does not have */
     public readonly Collection $gaps;
 
-    /** @var Collection<string, Gap> what the drawings and the estimate agree about */
+    /** @var Collection<string, Gap> what the drawings and the estimate agree about, without what was left out */
     public readonly Collection $equal;
 
-    /** @var array<string, list<Gap>> all of them by what they may be called, see Gap::names(). What was found on the site is a question of its own, whatever it is called */
+    /** @var list<int> lines of the estimate that were left out, see agreed() */
+    private readonly array $agreed;
+
+    /** @var array<int, array<string, list<Gap>>> by what they may be called, the lines of the estimate and what it does not have apart, see called() */
     private array $named = [];
 
-    /** @var Collection<int, Gap> by line of the drawings, see Gap::roots() */
-    private readonly Collection $holding;
+    /** @var ?array<int, Gap> by line of the drawings, see holding() */
+    private ?array $holding = null;
+
+    /** @var ?Collection<string, Gap> see open() */
+    private ?Collection $open = null;
 
     /** @var ?array<string, list<Gap>> what each position is there for: materials outside the estimate, and lines that have left it. See sortGoods() */
     private ?array $purposes = null;
@@ -42,34 +50,112 @@ class DrawingCheck
     /** @var array<string, array<string, EstimateLine|ExtraMaterial>> the same the other way round, the last material first */
     private array $goods = [];
 
-    public function __construct(public readonly Project $project)
+    /** @param  bool  $isWhole  false for questions() */
+    public function __construct(public readonly Project $project, bool $isWhole = true)
     {
-        $this->drawings = Drawing::present($project)->load(['user', 'checker', 'attachments']);
+        $this->drawings = Drawing::present($project);
         // What was found on the site is asked about in the same way.
         $papers = $this->drawings->concat(Drawing::with('visit')->where('project_id', $project->id)->where('kind', Drawing::VISIT)->get());
-        $lines = DrawingLine::with(['site', 'estimateLine.site', 'estimateLine.estimate'])->whereIntegerInRaw('drawing_id', $papers->modelKeys())->orderBy('drawing_id')->orderBy('position')->orderBy('id')->get()
-            ->each(fn (DrawingLine $line) => $line->setRelation('drawing', $papers->find($line->drawing_id)));
+        $decisions = Difference::where('project_id', $project->id)->orderByDesc('id')->get();
+        $lines = DrawingLine::whereIntegerInRaw('drawing_id', $papers->modelKeys());
+        $this->agreed = $isWhole ? [] : $this->agreed($lines->clone()->toBase(), $decisions);
+        $lines = $lines->where(fn (Builder $query) => $query->whereNull('estimate_line_id')->orWhere('is_part', true)->orWhereIntegerNotInRaw('estimate_line_id', $this->agreed))
+            ->orderBy('drawing_id')->orderBy('position')->orderBy('id')->get()->toBase();
+        $plans = EstimateLine::ofProject($project, $lines->map(fn (DrawingLine $line) => $line->getAttributes()['estimate_line_id']));
+        relate($lines, 'drawing', 'drawing_id', $papers);
+        relate($lines, 'site', 'site_id', $project->sites()->get());
+        relate($lines, 'estimateLine', 'estimate_line_id', $plans);
 
-        [$known, $outside] = $lines->toBase()->partition(fn (DrawingLine $line) => $line->planned() !== null && ! $line->is_part);
-        [$this->equal, $this->gaps] = $known->groupBy('estimate_line_id')->map($this->compare(...))->sortBy(fn (Gap $gap) => [$gap->line->estimate_id, $gap->line->position])->values()
-            // The same material stands on several sheets, and that is still one question. What was found on the site comes on top of that.
-            ->concat($outside->groupBy(fn (DrawingLine $line) => $line->drawing->isVisit() ? "found\n{$line->id}" : $line->material()."\n".$line->planned()?->id)->map($this->outside(...))->values())
-            ->keyBy('ref')->partition(fn (Gap $gap) => $gap->kind === 'none');
-        $all = $this->gaps->concat($this->equal);
-        foreach ($all->reject(fn (Gap $gap) => $gap->isFromVisit()) as $gap) {
-            foreach ($gap->names() as $name) {
-                $this->named[$name][] = $gap;
+        $known = $outside = [];
+        foreach ($lines as $line) {
+            $plan = $line->planned();
+            if ($plan !== null && ! $line->is_part) {
+                $known[$plan->id][] = $line;
+            } else {
+                // The same material stands on several sheets, and that is still one question. What was found on the site comes on top of that.
+                $outside[$line->drawing->isVisit() ? "found\n{$line->id}" : $line->material()."\n".$plan?->id][] = $line;
             }
         }
-        $this->holding = $all->flatMap(fn (Gap $gap) => array_map(fn (int $root) => [$root, $gap], $gap->roots()))->mapWithKeys(fn (array $pair) => [$pair[0] => $pair[1]]);
-        $this->remember();
+        $gaps = [];
+        // In the order of the estimates, see EstimateLine::ofProject().
+        foreach (array_intersect_key($plans, $known) as $id => $plan) {
+            $gaps[] = $this->compare($plan, $known[$id]);
+        }
+        foreach ($outside as $sources) {
+            $gaps[] = $this->outside($sources);
+        }
+        [$this->equal, $this->gaps] = collect($gaps)->keyBy(fn (Gap $gap) => $gap->ref)->partition(fn (Gap $gap) => $gap->kind === 'none');
+        $this->remember($decisions);
         $this->lookForNamesakes();
+    }
+
+    /** The same without the lines of the estimate that the drawings simply agree with. Mostly those are nearly all of them, and there is nothing to ask about. */
+    public static function questions(Project $project): self
+    {
+        return new self($project, isWhole: false);
+    }
+
+    /**
+     * What questions() leaves out. Whatever somebody has decided about stays, and so does what has the volumes of it now.
+     *
+     * @param  QueryBuilder  $lines  of the drawings
+     * @param  Records<int, Difference>  $decisions
+     * @return list<int> lines of the estimate
+     */
+    private function agreed(QueryBuilder $lines, Records $decisions): array
+    {
+        $decided = $decisions->map(fn (Difference $row) => $row->estimate_line_id)->filter();
+        $gone = EstimateLine::whereIntegerInRaw('id', $decided)->whereNotNull('removed_in')->pluck('id')->flip();
+        // Another line may have them, and also those that a material was ordered for.
+        $volumes = $decisions->filter(fn (Difference $row) => $row->estimate_line_id === null || $gone->has($row->estimate_line_id))->map(fn (Difference $row) => $row->lines)
+            ->concat(ExtraMaterial::where('project_id', $this->project->id)->whereNotNull('drawing_lines')->pluck('drawing_lines'))->flatten();
+        $heirs = $lines->clone()->whereIntegerInRaw(DB::raw('coalesce(first_id, id)'), $volumes)->whereNotNull('estimate_line_id')->pluck('estimate_line_id');
+
+        return $lines->join('estimate_lines', 'estimate_lines.id', '=', 'estimate_line_id')->where('is_part', false)->whereNull('removed_in')->whereIntegerNotInRaw('estimate_line_id', $decided->concat($heirs))
+            ->groupBy('estimate_lines.id', 'estimate_lines.quantity')->havingRaw('count(*) = count(case when drawing_lines.unit = estimate_lines.unit then drawing_lines.quantity end)')
+            ->get(['estimate_lines.id', 'estimate_lines.quantity', Exact::sum('drawing_lines.quantity', 'drawn')])
+            ->filter(fn (object $line) => decimal($line->drawn)->isEqualTo(decimal($line->quantity)))->pluck('id')->all();
+    }
+
+    /** @return list<Gap> all that may be called so, see Gap::names(). What was found on the site is a question of its own, whatever it is called */
+    private function called(string $name, bool $isOutside): array
+    {
+        if (! isset($this->named[$isOutside])) {
+            $this->named[$isOutside] = [];
+            foreach ($this->gaps->concat($this->equal) as $gap) {
+                foreach ($gap->isOutside() !== $isOutside || $gap->isFromVisit() ? [] : $gap->names() as $one) {
+                    $this->named[$isOutside][$one][] = $gap;
+                }
+            }
+        }
+
+        return $this->named[$isOutside][$name] ?? [];
+    }
+
+    /**
+     * What these lines of the drawings have come to.
+     *
+     * @param  array<int>  $roots  by the version where each of them was written first, see Gap::roots()
+     * @return Collection<int, Gap>
+     */
+    private function holding(array $roots): Collection
+    {
+        if ($this->holding === null) {
+            $this->holding = [];
+            foreach ($this->gaps->concat($this->equal) as $gap) {
+                foreach ($gap->sources as $line) {
+                    $this->holding[$line->root()] = $gap;
+                }
+            }
+        }
+
+        return collect($roots)->map(fn (int $root) => $this->holding[$root] ?? null)->filter()->unique('ref');
     }
 
     /** Null when the project has no drawings and nothing was found on the site: then there is nothing to say. */
     public static function of(Project $project): ?self
     {
-        return $project->drawings()->where(fn (Builder $query) => $query->where('kind', '!=', Drawing::VISIT)->orWhereHas('lines'))->exists() ? new self($project) : null;
+        return $project->drawings()->where(fn (Builder $query) => $query->where('kind', '!=', Drawing::VISIT)->orWhereHas('lines'))->exists() ? self::questions($project) : null;
     }
 
     /**
@@ -80,7 +166,7 @@ class DrawingCheck
     public static function needed(Project $project, Collection $items): ?self
     {
         if ($items->isNotEmpty() && ExtraMaterial::where('project_id', $project->id)->whereNotNull('drawing_lines')->exists()) {
-            return new self($project);
+            return self::questions($project);
         }
         [$lines, $others] = $items->partition(fn (EstimateLine|ExtraMaterial $item) => $item instanceof EstimateLine && ! $item->isRemoved());
         // The numbers of the drawings count once somebody has decided who provides it. A decision about a line that is gone may be theirs now, see heirs().
@@ -88,7 +174,19 @@ class DrawingCheck
             ->when($others->isEmpty(), fn (Builder $query) => $query->where('kind', 'quantity')->where(fn (Builder $query) => $query->whereIntegerInRaw('estimate_line_id', $lines->map(fn (EstimateLine $line) => $line->id)->all())
                 ->orWhereNull('estimate_line_id')->orWhereHas('estimateLine', fn (Builder $line) => $line->whereNotNull('removed_in'))));
 
-        return $items->isNotEmpty() && $decided->exists() ? new self($project) : null;
+        return $items->isNotEmpty() && $decided->exists() ? self::questions($project) : null;
+    }
+
+    /**
+     * The same where nobody asks how much is needed, but only under which codes a material lies. A line of the estimate has no other one until something was ordered because of the drawings.
+     *
+     * @param  Collection<int, EstimateLine|ExtraMaterial>  $items
+     */
+    public static function shared(Project $project, Collection $items): ?self
+    {
+        $isOther = fn (EstimateLine|ExtraMaterial $item) => $item instanceof ExtraMaterial || $item->isRemoved();
+
+        return $items->contains($isOther) || ExtraMaterial::where('project_id', $project->id)->whereNotNull('drawing_lines')->exists() ? self::needed($project, $items) : null;
     }
 
     /**
@@ -116,6 +214,27 @@ class DrawingCheck
                 $found[$item->ref()] = ['item' => $item, 'gaps' => $gaps, 'isOther' => $all && ! $gaps];
                 array_push($left, ...$gaps);
             }
+        }
+
+        return $found;
+    }
+
+    /**
+     * Under which codes each of these positions stands: all that are there for the same questions, its own first.
+     *
+     * @param  Collection<int, EstimateLine|ExtraMaterial>  $items
+     * @return array<string, list<string>>
+     */
+    public function codes(Collection $items): array
+    {
+        [$goods, $codes, $found] = [$this->wanting($items), [], []];
+        foreach ($goods as $ref => $good) {
+            foreach ($good['gaps'] as $gap) {
+                $codes[$gap->ref][] = (string) $ref;
+            }
+        }
+        foreach ($items as $item) {
+            $found[$ref = $item->ref()] = array_values(array_unique([$ref, ...array_merge(...array_map(fn (Gap $gap) => $codes[$gap->ref], $goods[$ref]['gaps']))]));
         }
 
         return $found;
@@ -153,8 +272,10 @@ class DrawingCheck
         }
         // The estimate had it once, and the volume still holds on to that line: what was bought for it lies under its code.
         foreach ($this->gaps->concat($this->equal)->filter(fn (Gap $gap) => $gap->isOutside()) as $gap) {
-            foreach ($gap->sources->filter(fn (DrawingLine $line) => ! $line->is_part && $line->estimateLine?->isRemoved()) as $line) {
-                $this->join($line->estimateLine, [$gap]);
+            foreach ($gap->sources as $line) {
+                if (! $line->is_part && $line->estimateLine?->isRemoved()) {
+                    $this->join($line->estimateLine, [$gap]);
+                }
             }
         }
     }
@@ -209,12 +330,12 @@ class DrawingCheck
     private function purposesOf(ExtraMaterial $material, array $lines): array
     {
         $name = $material->material();
-        $holding = collect($material->drawing_lines)->map(fn (int $root) => $this->holding[$root] ?? null)->filter()->unique('ref');
+        $holding = $this->holding($material->drawing_lines ?? []);
         $isFor = fn (DrawingLine $line) => in_array($line->root(), $material->drawing_lines, true);
         $sources = $holding->flatMap(fn (Gap $gap) => $gap->sources->filter($isFor));
         $found = collect([
             ...$holding->filter(fn (Gap $gap) => in_array($name, $gap->names(), true)),
-            ...array_filter($this->named[$name] ?? [], fn (Gap $gap) => $gap->isOutside()),
+            ...$this->called($name, isOutside: true),
             // Unless somebody has said that what it was ordered for is not that line.
             ...array_filter($lines, fn (Gap $gap) => $sources->isEmpty() || $sources->contains(fn (DrawingLine $line) => ! $line->isRefused($gap->line))),
             // The drawings call it so, and the estimate has it under another name.
@@ -228,26 +349,24 @@ class DrawingCheck
         return ($bought->isEmpty() ? $found : $bought)->values()->all();
     }
 
-    /** @param Collection<int, DrawingLine> $sources all that speak of one line of the estimate */
-    private function compare(Collection $sources): Gap
+    /** @param list<DrawingLine> $sources all that speak of this line of the estimate */
+    private function compare(EstimateLine $line, array $sources): Gap
     {
-        $line = $sources->first()->planned();
-        $drawn = self::sum($sources, $line->unit);
+        $drawn = self::sum($sources, $unit = $line->unit);
         $kind = match (true) {
-            $sources->contains(fn (DrawingLine $source) => $source->factorTo($line->unit) === null) => 'unit',
-            $drawn === null => 'unread',
+            $drawn === null => collect($sources)->contains(fn (DrawingLine $source) => $source->factorTo($unit) === null) ? 'unit' : 'unread',
             $drawn->isEqualTo($line->plan()) => 'none',
             default => 'quantity',
         };
 
-        return new Gap("s{$line->id}", $kind, $sources->values(), $line, $drawn);
+        return new Gap("s{$line->ref()}", $kind, collect($sources), $line, $drawn);
     }
 
-    /** @param Collection<int, DrawingLine> $sources the same material in the same building */
-    private function outside(Collection $sources): Gap
+    /** @param list<DrawingLine> $sources the same material in the same building */
+    private function outside(array $sources): Gap
     {
-        $work = $sources->first()->planned();
-        $drawn = self::sum($sources, $sources->first()->unit);
+        $work = $sources[0]->planned();
+        $drawn = self::sum($sources, $sources[0]->unit);
         $kind = match (true) {
             $work !== null => 'part',
             // The drawing does not have it, and the estimate does not have it either any more.
@@ -255,33 +374,55 @@ class DrawingCheck
             default => 'missing',
         };
 
-        return new Gap('c'.$sources->min(fn (DrawingLine $line) => $line->root()), $kind, $sources->values(), $work, $drawn);
+        return new Gap('c'.min(array_map(fn (DrawingLine $line) => $line->root(), $sources)), $kind, collect($sources), $work, $drawn);
     }
 
-    /** @param Collection<int, DrawingLine> $sources */
-    private static function sum(Collection $sources, string $unit): ?BigDecimal
+    /** @param list<DrawingLine> $sources */
+    private static function sum(array $sources, string $unit): ?BigDecimal
     {
-        $sum = BigRational::zero();
+        // Most of it is in this unit already. Fractions are for the rest.
+        [$sum, $others] = [BigDecimal::zero(), null];
         foreach ($sources as $line) {
-            [$quantity, $factor] = [$line->amount(), $line->factorTo($unit)];
-            if ($quantity === null || $factor === null) {
+            [$quantity, $isIn] = [$line->amount(), $line->isIn($unit)];
+            $factor = $isIn ? null : $line->factorTo($unit);
+            if ($quantity === null || ! $isIn && $factor === null) {
                 return null;
             }
-            $sum = $sum->plus($factor->multipliedBy($quantity));
+            if ($isIn) {
+                $sum = $sum->plus($quantity);
+            } else {
+                $others = $factor->multipliedBy($quantity)->plus($others ?? 0);
+            }
         }
 
         // Six metres are one pipe, and a metre is no round number of pipes: rounded once, at the end.
-        return $sum->toScale(4, RoundingMode::HalfUp);
+        return $others === null ? $sum->toScale(4) : $others->plus($sum)->toScale(4, RoundingMode::HalfUp);
     }
 
     /**
      * Gives every decision to the question that it belongs to now, the last one first. That may be another one than before: the engineer has found the material in the estimate,
      * the estimate has lost the line, or a drawing the volume. Whatever somebody has decided is not lost with it.
+     *
+     * @param  Records<int, Difference>  $rows
      */
-    private function remember(): void
+    private function remember(Records $rows): void
     {
+        if ($rows->isEmpty()) {
+            return;
+        }
+        $ids = [...$rows->map(fn (Difference $row) => $row->responsible_id), ...$rows->map(fn (Difference $row) => $row->decided_by)];
+        $people = User::whereIntegerInRaw('id', array_unique(array_filter($ids)))->get();
+        relate($rows, 'responsible', 'responsible_id', $people);
+        relate($rows, 'decider', 'decided_by', $people);
+        // Only those that belong to another line now are looked at more closely.
+        $rows->filter(fn (Difference $row) => $this->at("s{$row->estimate_line_id}") === null)->load('estimateLine');
         $strays = [];
-        foreach (Difference::with(['responsible', 'decider', 'estimateLine'])->where('project_id', $this->project->id)->orderByDesc('id')->get() as $row) {
+        foreach ($rows as $row) {
+            if ($gap = $this->at("s{$row->estimate_line_id}")) {
+                $gap->history->push($row);
+
+                continue;
+            }
             [$own, $near] = $this->heirs($row);
             $own->each(fn (Gap $gap) => $gap->history->push($row));
             if ($own->isEmpty()) {
@@ -290,9 +431,10 @@ class DrawingCheck
         }
         $come = [];
         foreach ($strays as [$row, $near]) {
-            $named = $this->named[$row->material()] ?? [];
+            $named = [...$this->called($row->material(), isOutside: false), ...$this->called($row->material(), isOutside: true)];
+            $isOnly = $row->isOutside() && $near->isEmpty() && count($named) === 1 && ! $this->isAgreed($row->material());
             // Its volumes were deleted and written down anew, perhaps as a line of the estimate this time. A question that had an answer of its own before this one is another question.
-            $called = array_filter($named, fn (Gap $gap) => ($gap->isOutside() || $row->isOutside() && $near->isEmpty() && count($named) === 1) && ($gap->last() === null || $gap->last()->id > $row->id));
+            $called = array_filter($named, fn (Gap $gap) => ($gap->isOutside() || $isOnly) && ($gap->last() === null || $gap->last()->id > $row->id));
             foreach ($called ?: $near as $gap) {
                 $come[$gap->ref][] = $row;
             }
@@ -304,14 +446,18 @@ class DrawingCheck
         }
     }
 
+    /** Whether a line that was left out is called so. */
+    private function isAgreed(string $material): bool
+    {
+        return $this->agreed && EstimateLine::toBase()->whereIntegerInRaw('id', $this->agreed)->get(['site_id', 'name', 'spec', 'unit'])
+            ->contains(fn (object $line) => in_array($material, array_map(fn (string $name) => "{$name}\n".Text::plain($line->unit), EstimateLine::calls($line)), true));
+    }
+
     /** @return array{Collection<int, Gap>, Collection<int, Gap>} the questions that a decision was about, and all those that have its volumes now */
     private function heirs(Difference $row): array
     {
-        if ($gap = $this->at("s{$row->estimate_line_id}")) {
-            return [collect([$gap]), collect()];
-        }
         // The estimate still has the line that it was about. Of two pipes with one name the other one is not it.
-        $near = $this->holding->only($row->lines)->unique('ref')->filter(fn (Gap $gap) => $gap->isOutside() || ($row->estimateLine?->isRemoved() ?? true));
+        $near = $this->holding($row->lines)->filter(fn (Gap $gap) => $gap->isOutside() || ($row->estimateLine?->isRemoved() ?? true));
 
         // Of two volumes that it was about, one may have turned out to be something else. All of them together are the same question, whatever they were called.
         return [$near->filter(fn (Gap $gap) => $gap->isFromVisit() || $row->isAbout($gap->roots()) || in_array($row->material(), $gap->names(), true) || $gap->sources->contains($row->isStill(...))), $near];
@@ -367,16 +513,22 @@ class DrawingCheck
         return $found;
     }
 
-    /** @return Collection<int, Gap> what somebody still has to look at; first what is late */
+    /** @return Collection<string, Gap> what somebody still has to look at; first what is late */
     public function open(): Collection
     {
-        return $this->gaps->filter(fn (Gap $gap) => $gap->isOpen())->sortBy(fn (Gap $gap) => ! $gap->isLate())->values();
+        return $this->open ??= $this->gaps->filter(fn (Gap $gap) => $gap->isOpen())->sortBy(fn (Gap $gap) => ! $gap->isLate());
     }
 
-    /** @return Collection<int, Gap> */
+    /** @return Collection<string, Gap> */
     public function decided(): Collection
     {
-        return $this->gaps->reject(fn (Gap $gap) => $gap->isOpen())->values();
+        return $this->gaps->diffKeys($this->open());
+    }
+
+    /** How many positions the drawings and the estimate agree about. */
+    public function settled(): int
+    {
+        return $this->equal->count() + count($this->agreed);
     }
 
     /**
@@ -404,6 +556,6 @@ class DrawingCheck
         $spoken = $this->gaps->concat($this->equal)->reject(fn (Gap $gap) => $gap->isOutside())->map(fn (Gap $gap) => $gap->line->id);
 
         return EstimateLine::with(['site', 'estimate'])->whereNull('removed_in')->whereIn('estimate_id', $this->project->estimates()->reorder()->select('id'))
-            ->whereIntegerNotInRaw('id', $spoken->values()->all())->orderBy('estimate_id')->orderBy('position');
+            ->whereIntegerNotInRaw('id', [...$spoken->values(), ...$this->agreed])->orderBy('estimate_id')->orderBy('position');
     }
 }

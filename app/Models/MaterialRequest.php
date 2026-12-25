@@ -50,6 +50,11 @@ class MaterialRequest extends Model
 
     public function title(): string
     {
-        return "Material sifarişi № {$this->number}";
+        return self::called($this->number);
+    }
+
+    public static function called(int $number): string
+    {
+        return "Material sifarişi № {$number}";
     }
 }

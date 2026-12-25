@@ -40,7 +40,8 @@ class DrawingTable extends Model
     /** @param array<int, array{int, list<string>, int, int}> $rows by volume, see DrawnRow::kept() */
     public static function keep(Drawing $drawing, string $token, User $user, array $rows): void
     {
-        self::where('drawing_id', $drawing->document())->where('updated_at', '<', now()->subDays(self::KEPT))->delete();
+        // Those of other documents as well, or they would stay for ever: hardly anybody comes back to one.
+        self::where('updated_at', '<', now()->subDays(self::KEPT))->delete();
         if ($rows) {
             $table = self::firstOrNew(['drawing_id' => $drawing->document(), 'token' => $token, 'user_id' => $user->id]);
             $table->fill(['rows' => $rows + ($table->rows ?? [])])->save();

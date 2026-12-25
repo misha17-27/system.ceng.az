@@ -6,10 +6,14 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\ScheduleTask;
+use App\Models\User;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as Records;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * The schedule of a project as it stands today: how every work goes, when it will really end, what waits for it, and what material has to be bought by which day.
@@ -29,16 +33,20 @@ class Schedule
     /** @var array<int, LineProgress> by line of the estimate */
     private array $lines;
 
+    /** @var ?Collection<int, PlannedWork> */
+    private ?Collection $late = null;
+
     /** @var ?Collection<int, WorkMaterial> */
     private ?Collection $materials = null;
 
-    public function __construct(public readonly Project $project)
+    /** @param ?array<int> $lines only the works on these lines of the estimate, see needsIn(). Nothing can be said then about the days on which they will really go */
+    public function __construct(public readonly Project $project, ?array $lines = null)
     {
         $this->now = Workdays::from(today());
-        $this->tasks = ScheduleTask::present()->with(['line.site', 'line.estimate', 'responsible', 'previous:id'])->where('project_id', $project->id)->orderBy('id')->get()->toBase()
-            ->each(fn (ScheduleTask $task) => $task->setRelation('project', $project))->keyBy('id');
+        $this->tasks = self::read($project, $lines);
         $this->works = $this->tasks->filter(fn (ScheduleTask $task) => $task->isInForce())->map(fn (ScheduleTask $task) => new PlannedWork($task, $this->now))
-            ->sortBy(fn (PlannedWork $work) => [$work->start, $work->end, $work->task->id]);
+            // They come in the order of their ids. Neither day has more than five digits.
+            ->sortBy(fn (PlannedWork $work) => $work->start * 100000 + $work->end);
         $works = array_fill_keys($this->tasks->pluck('estimate_line_id')->all(), []);
         foreach ($this->works as $id => $work) {
             $works[$work->task->estimate_line_id][$id] = $work;
@@ -54,6 +62,25 @@ class Schedule
         foreach (self::inOrder($this->works->all(), fn (PlannedWork $work) => $work->previous) as $work) {
             $work->expect(max([0, ...array_values(array_map(fn (PlannedWork $before) => $before->isOpen() ? $before->ends : 0, $work->previous))]));
         }
+    }
+
+    /** @return Collection<int, ScheduleTask> by id, each with its line, the person who answers for it and what has to end before it */
+    private static function read(Project $project, ?array $lines): Collection
+    {
+        $tasks = ScheduleTask::present()->where('project_id', $project->id)->when($lines !== null, fn (Builder $query) => $query->whereIntegerInRaw('estimate_line_id', $lines))->orderBy('id')->get()->toBase()->keyBy('id');
+        if ($tasks->isEmpty()) {
+            return $tasks;
+        }
+        relate($tasks, 'line', 'estimate_line_id', EstimateLine::ofProject($project, $tasks->map(fn (ScheduleTask $task) => $task->getAttributes()['estimate_line_id'])));
+        relate($tasks, 'responsible', 'responsible_id', User::whereIntegerInRaw('id', $tasks->map(fn (ScheduleTask $task) => $task->getAttributes()['responsible_id'])->filter()->unique())->get());
+        $previous = [];
+        foreach (DB::table('schedule_links')->whereIn('task_id', ScheduleTask::present()->where('project_id', $project->id)->select('id'))->orderBy('previous_id')->get() as $link) {
+            if ($before = $tasks->get($link->previous_id)) {
+                $previous[$link->task_id][] = $before;
+            }
+        }
+
+        return $tasks->each(fn (ScheduleTask $task, int $id) => $task->setRelation('project', $project)->setRelation('previous', new Records($previous[$id] ?? [])));
     }
 
     /**
@@ -147,7 +174,7 @@ class Schedule
     /** @return Collection<int, PlannedWork> what should have begun, gone on faster or ended. Once the building is handed over, nothing should. */
     public function late(): Collection
     {
-        return $this->works->filter(fn (PlannedWork $work) => $this->project->isGoingOn() && $work->isLate());
+        return $this->late ??= $this->works->filter(fn (PlannedWork $work) => $this->project->isGoingOn() && $work->isLate());
     }
 
     /** @return Collection<int, PlannedWork> those that will not go by the plan, although some of them have not begun */
@@ -178,7 +205,7 @@ class Schedule
         $sums = [];
         foreach ($tasks as $task) {
             if (! $task->is_leaving && $task->id !== $except?->id) {
-                $sums[$task->estimate_line_id] = ($sums[$task->estimate_line_id] ?? BigDecimal::zero())->plus($task->wanted('quantity'));
+                $sums[$task->estimate_line_id] = $task->wantedVolume()->plus($sums[$task->estimate_line_id] ?? 0);
             }
         }
 
@@ -207,14 +234,73 @@ class Schedule
      */
     public function toBuy(): array
     {
+        return self::first($this->materials());
+    }
+
+    /** @param Collection<int, WorkMaterial> $needs */
+    private static function first(Collection $needs): array
+    {
         $first = [];
-        foreach ($this->materials() as $need) {
+        foreach ($needs as $need) {
             foreach ($need->missing->isPositive() ? $need->refs : [] as $ref) {
                 $first[$ref] ??= $need;
             }
         }
 
         return $first;
+    }
+
+    /**
+     * The same material may lie under other codes, and then all of them are one heap, see DrawingCheck::wanting().
+     *
+     * @param  Collection<int, EstimateLine|ExtraMaterial>  $items
+     * @return array{list<string>, ?DrawingCheck} all their positions, and what has found that out
+     */
+    private static function together(Project $project, Collection $items): array
+    {
+        $check = DrawingCheck::shared($project, $items);
+
+        return [$check ? array_map(strval(...), array_keys($check->wanting($items))) : $items->map(fn (EstimateLine|ExtraMaterial $item) => $item->ref())->unique()->values()->all(), $check];
+    }
+
+    /**
+     * What materials() says about these, and about nothing but what is counted together with them.
+     *
+     * @param  Collection<int, EstimateLine|ExtraMaterial>  $items
+     * @return Collection<int, WorkMaterial>
+     */
+    public function needsOf(Collection $items): Collection
+    {
+        return WorkMaterial::of($this, ...self::together($this->project, $items));
+    }
+
+    /**
+     * The same where nobody asks about anything else in the schedule. Only the works that need these materials are counted then, and that is a small part of it.
+     *
+     * @param  Collection<int, EstimateLine|ExtraMaterial>  $items
+     * @return Collection<int, WorkMaterial>
+     */
+    public static function needsIn(Project $project, Collection $items): Collection
+    {
+        if (! $project->isGoingOn()) {
+            return collect();
+        }
+        [$refs, $check] = self::together($project, $items);
+        $lines = Supply::only(DB::table('schedule_materials')->join('schedule_tasks', 'schedule_tasks.id', '=', 'schedule_materials.task_id')->where(aside('project_id'), $project->id)->whereNull('removed_in'), 'schedule_materials', $refs)
+            ->distinct()->pluck('schedule_tasks.estimate_line_id')->all();
+
+        return $lines ? WorkMaterial::of(new self($project, $lines), $refs, $check) : collect();
+    }
+
+    /**
+     * What toBuy() says about these materials.
+     *
+     * @param  Collection<int, EstimateLine|ExtraMaterial>  $items
+     * @return array<string, WorkMaterial> by position
+     */
+    public static function firstNeeds(Project $project, Collection $items): array
+    {
+        return self::first(self::needsIn($project, $items));
     }
 
     /**

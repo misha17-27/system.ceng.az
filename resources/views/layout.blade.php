@@ -4,16 +4,16 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>@yield('title', 'Tikinti layihələri')</title>
-<link rel="icon" type="image/png" href="{{ asset('img/icon.png') }}">
+<link rel="icon" type="image/png" href="{{ versioned('img/icon.png') }}">
 @foreach (['Regular', 'SemiBold', 'Bold'] as $font)<link rel="preload" href="{{ asset("fonts/montserrat-{$font}.woff") }}" as="font" type="font/woff" crossorigin>
 @endforeach
-<link rel="stylesheet" href="{{ asset('css/app.css') }}?v={{ filemtime(public_path('css/app.css')) }}">
+<link rel="stylesheet" href="{{ versioned('css/app.css') }}">
 </head>
 <body @guest class="guest" @endguest>
 @auth
 @php($menu = App\Support\Menu::of(auth()->user()))
 <header class="bar"><div>
-  <a class="brand" href="{{ route('home') }}"><img src="{{ asset('img/logo.png') }}" alt="Caspian Engineering Group" width="146" height="54"></a>
+  <a class="brand" href="{{ route('home') }}"><img src="{{ versioned('img/logo.png') }}" alt="Caspian Engineering Group" width="146" height="54"></a>
   <nav aria-label="Bölmələr">@include('partials.nav')</nav>
   @can('see-tasks')@include('partials.bell')@endcan
   <div class="me">

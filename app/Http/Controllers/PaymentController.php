@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Account;
 use App\Models\Invoice;
 use App\Models\MoneyOperation;
 use App\Models\Supplier;
@@ -45,7 +44,7 @@ class PaymentController extends Controller
         if ($supplier === null) {
             return $this->choose($request, $projects->modelKeys());
         }
-        $debts = collect(Debts::load($projects->modelKeys(), $supplier->id));
+        $debts = collect(Debts::totals($projects->modelKeys(), $supplier->id));
         $open = collect(Money::payable($supplier->id, $projects->modelKeys()));
         $chosen = $invoice ? $open->filter(fn (BigDecimal $left, string $key) => str_starts_with($key, "{$invoice->id}-")) : collect();
 
@@ -59,14 +58,14 @@ class PaymentController extends Controller
     private function choose(Request $request, array $projects)
     {
         $query = $this->word($request, 'q');
-        $debts = collect(Debts::load($projects))->groupBy('supplierId')->map(fn ($debts) => Debts::sum($debts->map->debt()));
-        $suppliers = Supplier::orderBy('name')->get()->each(fn (Supplier $supplier) => $supplier->debt = $debts->get($supplier->id, BigDecimal::zero()));
+        $debts = collect(Debts::totals($projects))->groupBy('supplierId')->map(fn ($debts) => Debts::sum($debts->map->debt()));
+        $suppliers = Supplier::orderBy('name')->orderBy('id')->get()->each(fn (Supplier $supplier) => $supplier->debt = $debts->get($supplier->id, BigDecimal::zero()));
         foreach (array_filter(explode(' ', Text::fold($query))) as $word) {
             $suppliers = $suppliers->filter(fn (Supplier $supplier) => str_contains(Text::fold("{$supplier->name} {$supplier->voen}"), $word));
         }
 
         // Those who are owed something come first.
-        return view('payments.choose', ['suppliers' => $suppliers->sortByDesc(fn (Supplier $supplier) => $supplier->debt->isPositive())->values(), 'query' => $query]);
+        return view('payments.choose', ['suppliers' => $this->paged($suppliers->sortByDesc(fn (Supplier $supplier) => $supplier->debt->isPositive())), 'query' => $query]);
     }
 
     public function store(Request $request)

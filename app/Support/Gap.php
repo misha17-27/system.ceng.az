@@ -184,7 +184,7 @@ class Gap
 
     public function isLate(): bool
     {
-        return $this->isOpen() && ($this->last()?->due_on?->isBefore(today()) ?? false);
+        return ($this->last()?->due_on?->isBefore(today()) ?? false) && $this->isOpen();
     }
 
     public function state(): string
@@ -272,7 +272,7 @@ class Gap
     /** Work is not bought, and on the site it is work that is found. */
     private function isProvided(string ...$decisions): bool
     {
-        return ! $this->isFromVisit() && ! $this->isOpen() && in_array($this->last()?->decision, $decisions, true) && ($this->lacking()?->isPositive() ?? false) && ($this->isOutside() || $this->line->kind !== 'work');
+        return in_array($this->last()?->decision, $decisions, true) && ! $this->isFromVisit() && ! $this->isOpen() && ($this->lacking()?->isPositive() ?? false) && ($this->isOutside() || $this->line->kind !== 'work');
     }
 
     /**

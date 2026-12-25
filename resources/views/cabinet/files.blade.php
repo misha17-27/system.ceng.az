@@ -7,7 +7,7 @@
 @include('partials.said', ['at' => 'fotolar'])
 @if ($photos->isEmpty())<p class="empty">Hələ foto yoxdur. Fotolar gündəlik hesabat təsdiqlənəndən sonra burada görünür.</p>@else
 <form method="post" action="{{ route('cabinet.photos', $project->id) }}">@csrf
-<ul class="album">@foreach ($photos as $photo)@php($caption = $photo->attachable->work_date->format('d.m.Y').', '.$photo->attachable->site->name)<li><a href="{{ route('files.show', $photo->id) }}" target="_blank" rel="noopener"><img src="{{ route('files.show', $photo->id) }}" alt="Foto: {{ $caption }}" loading="lazy"></a><p class="hint">{{ $caption }}</p>
+<ul class="album">@foreach ($photos as $photo)@php($caption = $photo->attachable->work_date->format('d.m.Y').', '.$photo->attachable->site->name)<li><a href="{{ route('files.show', $photo->id) }}" target="_blank" rel="noopener"><img src="{{ route('files.tile', $photo->id) }}" alt="Foto: {{ $caption }}" loading="lazy"></a><p class="hint">{{ $caption }}</p>
 @if ($edits)<input type="hidden" name="shown[{{ $photo->id }}]" value="{{ $photo->visible_to_customer ? 1 : 0 }}"><label class="check"><input type="checkbox" name="ticked[]" value="{{ $photo->id }}" @checked($photo->visible_to_customer)> Sifarişçi görsün</label>@else<span class="tag plain {{ $photo->visible_to_customer ? 'active' : '' }}">{{ $photo->visible_to_customer ? 'Sifarişçi görür' : 'Bağlıdır' }}</span>@endif</li>@endforeach</ul>
 @if ($edits)<button class="btn">Seçimi yadda saxla</button>@endif</form>
 @include('partials.pages', ['list' => $photos])@endif</section>

@@ -4,26 +4,16 @@ namespace App\Support;
 
 use App\Models\DailyReport;
 use App\Models\User;
-use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /** From whom and for which days a daily report is expected: every working day from a foreman who has a project in progress. */
 class Duties
 {
-    /** Monday to Saturday, see the open questions in docs/TZ.md. */
-    public static function isWorkday(CarbonInterface $day): bool
-    {
-        return ! $day->isSunday();
-    }
-
     /** "Yesterday" for the list of missing reports: on Monday it is Saturday. */
     public static function lastWorkday(): string
     {
-        $day = today()->subDay();
-
-        return (self::isWorkday($day) ? $day : $day->subDay())->format('Y-m-d');
+        return Workdays::day(Workdays::number(today()->subDay()))->format('Y-m-d');
     }
 
     /** Called after every change of roles, teams, accounts and project statuses. What was expected on the days before stays as it was. */
@@ -46,13 +36,11 @@ class Duties
     public static function days(string $from, string $to): array
     {
         $to = min($to, today()->subDay()->format('Y-m-d'));
-        $days = [];
+        $days = $named = [];
         foreach (DB::table('report_duties')->where('starts_on', '<=', $to)->where(fn ($query) => $query->whereNull('ends_on')->orWhere('ends_on', '>=', $from))->get() as $duty) {
-            $last = min($to, substr($duty->ends_on ?? $to, 0, 10));
-            for ($day = Carbon::parse(max($from, substr($duty->starts_on, 0, 10))); $day->format('Y-m-d') <= $last; $day->addDay()) {
-                if (self::isWorkday($day)) {
-                    $days[$duty->user_id][$day->format('Y-m-d')] = true;
-                }
+            $last = Workdays::number(min($to, substr($duty->ends_on ?? $to, 0, 10)));
+            for ($day = Workdays::from(max($from, substr($duty->starts_on, 0, 10))); $day <= $last; $day++) {
+                $days[$duty->user_id][$named[$day] ??= Workdays::day($day)->format('Y-m-d')] = true;
             }
         }
 
@@ -68,7 +56,7 @@ class Duties
     {
         $days = [];
         $own = fn (Builder $query) => $query->whereNull('corrects_id')->orWhereExists(fn ($query) => $query->from('daily_reports as first')->whereColumn('first.id', 'daily_reports.corrects_id')->whereColumn('first.user_id', 'daily_reports.user_id'));
-        foreach (DailyReport::where('status', '!=', 'draft')->where($own)->whereDate('work_date', '>=', $from)->whereDate('work_date', '<=', $to)->toBase()->get(['user_id', 'work_date']) as $row) {
+        foreach (DailyReport::where('status', '!=', 'draft')->where($own)->where('work_date', '>=', $from)->where('work_date', '<', day_after($to))->toBase()->get(['user_id', 'work_date']) as $row) {
             $days[$row->user_id][substr($row->work_date, 0, 10)] = true;
         }
 

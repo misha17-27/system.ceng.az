@@ -10,6 +10,6 @@
 <section id="senedler"><h2>Sənədlər</h2>
 @if ($documents->isEmpty())<p class="empty">Hələ sənəd yoxdur.</p>@else @include('partials.files', ['files' => $documents])@endif</section>
 <section id="fotolar"><h2>Fotolar</h2>
-@if ($photos->isEmpty())<p class="empty">Hələ foto yoxdur.</p>@else<ul class="album">@foreach ($photos as $photo)@php($caption = $photo->attachable->work_date->format('d.m.Y').', '.$photo->attachable->site->name)<li><a href="{{ route('files.show', $photo->id) }}" target="_blank" rel="noopener"><img src="{{ route('files.show', $photo->id) }}" alt="Foto: {{ $caption }}" loading="lazy"></a><p class="hint">{{ $caption }}</p></li>@endforeach</ul>
+@if ($photos->isEmpty())<p class="empty">Hələ foto yoxdur.</p>@else<ul class="album">@foreach ($photos as $photo)@php($caption = $photo->attachable->work_date->format('d.m.Y').', '.$photo->attachable->site->name)<li><a href="{{ route('files.show', $photo->id) }}" target="_blank" rel="noopener"><img src="{{ route('files.tile', $photo->id) }}" alt="Foto: {{ $caption }}" loading="lazy"></a><p class="hint">{{ $caption }}</p></li>@endforeach</ul>
 @include('partials.pages', ['list' => $photos])@endif</section>
 @endsection

@@ -24,8 +24,9 @@ class Purchasing
     public function asked(User $user): Builder
     {
         return MaterialRequestLine::with(['request.project', 'request.user', 'attachments', ...MaterialRequestLine::ITEM])->where('status', '!=', 'cancelled')
-            ->whereHas('request', fn (Builder $query) => $query->whereIn('status', MaterialRequest::OPEN)
-                ->whereIn('project_id', $user->visibleProjects()->where('status', '!=', 'closed')->select('projects.id')));
+            // From the few open requests to their lines. The other way round every line that was ever written would be looked at.
+            ->whereIn('request_id', MaterialRequest::whereIn('status', MaterialRequest::OPEN)
+                ->whereIn('project_id', $user->visibleProjects()->where('status', '!=', 'closed')->select('projects.id'))->select('id'));
     }
 
     /** Adds "left": what is decided to be bought and is not in any order yet. */
@@ -45,11 +46,11 @@ class Purchasing
     public function inOrder(Collection $lines): Collection
     {
         foreach ($lines->groupBy('request.project_id') as $some) {
-            $needs = (new Schedule($some->first()->request->project))->toBuy();
+            $needs = Schedule::firstNeeds($some->first()->request->project, $some->map(fn (MaterialRequestLine $line) => $line->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref()));
             $some->each(fn (MaterialRequestLine $line) => $line->need = $needs[$line->ref()] ?? null);
         }
 
-        return $lines->sortBy(fn (MaterialRequestLine $line) => [($line->need?->buyBy() ?? $line->needed_on)->format('Y-m-d'), $line->needed_on->format('Y-m-d'), $line->id])->values();
+        return $lines->sortBy(fn (MaterialRequestLine $line) => [$line->need?->buyBy()->format('Y-m-d') ?? $line->day('needed_on'), $line->day('needed_on'), $line->id])->values();
     }
 
     /**
@@ -95,7 +96,7 @@ class Purchasing
             Attachment::keep($photo, $line, $user);
 
             return $line;
-        });
+        }, warns: $drawn !== [] || is_array($item));
     }
 
     /**
@@ -139,7 +140,7 @@ class Purchasing
             $line->attachments->each->delete();
             $line->delete();
             $line->extraMaterial?->dropIfUnused();
-        });
+        }, warns: false);
     }
 
     /**
@@ -178,7 +179,7 @@ class Purchasing
             journal("{$request->title()} göndərildi", $request->project);
             Notices::tell('request', "request:{$request->id}", $request->project, $request->project->inCharge(Role::Buyer), "{$request->title()}, {$request->user->full_name}");
             Notices::extras($request->project, $request->lines()->with('extraMaterial')->get()->pluck('extraMaterial'));
-        });
+        }, warns: false);
     }
 
     /** @param ?MaterialRequestLine $only null cancels the whole request */
@@ -202,7 +203,7 @@ class Purchasing
             $this->refresh([$request->id]);
             Notices::extrasChecked($request->project_id);
             journal($request->title().($only ? ', bir sətir' : '')." ləğv edildi: {$reason}", $request->project);
-        });
+        }, warns: false);
     }
 
     /** The buyer takes a part from the store; the rest is to be bought. Null takes the decision back. */
@@ -235,7 +236,7 @@ class Purchasing
             $line->save();
             $this->refresh([$request->id]);
             journal("{$request->title()}: {$line->item()->code()} üzrə qərar ".($fromStock === null ? 'geri götürüldü' : 'verildi'), $request->project);
-        });
+        }, warns: false);
     }
 
     /**
@@ -291,7 +292,7 @@ class Purchasing
             }
 
             return $order;
-        });
+        }, warns: $place);
     }
 
     public function cancelOrder(PurchaseOrder $order, string $reason): void
@@ -301,12 +302,15 @@ class Purchasing
             if (! in_array($order->status, ['draft', ...PurchaseOrder::OPEN], true)) {
                 throw ValidationException::withMessages(['project' => 'Bu sifariş artıq bağlanıb.']);
             }
+            if ($order->isOpen()) {
+                Project::mustWarn();
+            }
             $order->status = 'cancelled';
             $order->cancel_reason = $reason;
             $order->save();
             $this->refresh($this->requestsOf($order));
             journal("{$order->title()} ləğv edildi: {$reason}", $order->project);
-        });
+        }, warns: false);
     }
 
     /** After goods arrive, or an arrival is turned back. */

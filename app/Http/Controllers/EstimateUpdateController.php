@@ -11,7 +11,6 @@ use App\Support\EstimateSheet;
 use App\Support\ImportProblem;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
-use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 /** A corrected file for an estimate that is here already: first the comparison, then the next version. */
 class EstimateUpdateController extends Controller
@@ -42,9 +41,9 @@ class EstimateUpdateController extends Controller
     public function excel(Request $request, int $id)
     {
         $sheet = new EstimateSheet($this->estimate($request, $id));
-        $book = $sheet->book();
+        $table = $sheet->table();
 
-        return response()->streamDownload(fn () => (new Xlsx($book))->setPreCalculateFormulas(false)->save('php://output'), $sheet->filename(), ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control' => 'private, no-store']);
+        return response()->streamDownload(fn () => $table->setPreCalculateFormulas(false)->save('php://output'), $sheet->filename(), ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control' => 'private, no-store']);
     }
 
     public function upload(Request $request, int $id)
@@ -92,10 +91,11 @@ class EstimateUpdateController extends Controller
         if ($draft->data['errors']) {
             return redirect()->route('estimates.compare', $id);
         }
-        $changes = new EstimateChanges($estimate, $draft);
-        $chosen = $changes->choose((array) $request->input('links', []));
+        [$known, $typed] = [$draft->data['links'] ?? [], (array) $request->input('links', [])];
+        // Where nothing has been chosen there is nothing to find out, and before it is saved the file is compared once more in any case.
+        $chosen = $known || $typed ? (new EstimateChanges($estimate, $draft))->choose($typed) : [];
         $again = redirect()->route('estimates.compare', [$id, ...$request->only(['deyisen', 'qiymet', 'nomre', 'yeni', 'qayidan', 'cixan'])])->withInput($request->only(['dated_on', 'note']));
-        if ($chosen != ($draft->data['links'] ?? [])) {
+        if ($chosen != $known) {
             $draft->update(['data' => [...$draft->data, 'links' => $chosen]]);
 
             return $again->with(...$request->input('action') === 'save'

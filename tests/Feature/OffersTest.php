@@ -359,7 +359,8 @@ class OffersTest extends TestCase
     public function test_whole_quantities_stand_in_excel_without_a_stray_comma(): void
     {
         $offer = $this->mixed();
-        $sheet = (new OfferSheet($offer->fresh()))->book()->getActiveSheet();
+        (new OfferSheet($offer->fresh()))->table()->save($path = $this->tempFile());
+        $sheet = IOFactory::load($path)->getActiveSheet();
         $formats = [];
         foreach (range(9, $sheet->getHighestRow()) as $row) {
             if (($value = $sheet->getCell("E{$row}")->getValue()) !== null) {
@@ -491,7 +492,7 @@ class OffersTest extends TestCase
         DB::listen(function ($query) use (&$queries): void {
             $queries[] = $query->sql;
         });
-        (new OfferSheet($offer->fresh()))->book();
+        (new OfferSheet($offer->fresh()))->table();
         $this->assertStringNotContainsString('purchase_price', implode(' ', $queries));
     }
 

@@ -32,6 +32,9 @@ class Project extends Model
     /** One operation may be made of several, see exclusively(). */
     private static int $depth = 0;
 
+    /** Whether the warnings may depend on one of them. */
+    private static bool $warns = false;
+
     protected function casts(): array
     {
         return ['starts_on' => 'date', 'ends_on' => 'date'];
@@ -146,28 +149,40 @@ class Project extends Model
      * so a balance cannot be spent twice. The first step is a write that changes nothing: it takes
      * the lock in PostgreSQL and also in SQLite, which has no "select for update".
      * Whatever has been done, the warnings of the project are true at the end of it.
+     *
+     * @param  bool  $warns  false for drafts, tasks, prices, photos and papers: no warning follows from them, and in a big project it takes longer to count the warnings than to do the work.
+     *                       What only sometimes matters is false as well, and says so once it does, see mustWarn()
      */
-    public function exclusively(callable $work): mixed
+    public function exclusively(callable $work, bool $warns = true): mixed
     {
-        return DB::transaction(function () use ($work) {
+        return all_or_nothing(function () use ($work, $warns) {
             $row = DB::table('projects')->where('id', $this->id);
             $row->update(['status' => DB::raw('status')]);
-            if ($row->value('status') === 'closed') {
+            $now = $row->first(['status', 'reminded_on']);
+            if ($now?->status === 'closed') {
                 throw ValidationException::withMessages(['project' => self::CLOSED]);
             }
+            // Without a day they have never been counted, or the team has changed since then.
+            self::$warns = $warns || $now?->reminded_on === null || self::$depth > 0 && self::$warns;
             self::$depth++;
             try {
                 $result = $work();
             } finally {
                 self::$depth--;
             }
-            if (self::$depth === 0) {
-                // A warning that could not be written must not undo what the person has done.
-                rescue(fn () => DB::transaction(fn () => Notices::warnings($this->fresh())));
+            if (self::$depth === 0 && self::$warns) {
+                // A warning that could not be written must not undo what the person has done. The next action counts them again.
+                rescue(fn () => DB::transaction(fn () => Notices::warnings($this->fresh())), fn () => DB::table('projects')->where('id', $this->id)->update(['reminded_on' => null]));
             }
 
             return $result;
-        }, 3);
+        });
+    }
+
+    /** What has just been done inside exclusively() may change the warnings of the project after all. */
+    public static function mustWarn(): void
+    {
+        self::$warns = true;
     }
 
     public function title(): string

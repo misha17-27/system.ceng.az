@@ -37,7 +37,7 @@ class Tasks
             $this->tell($task);
 
             return $task;
-        });
+        }, warns: false);
     }
 
     private function tell(Task $task, string $day = 'Son tarix'): void
@@ -77,7 +77,7 @@ class Tasks
                 throw ValidationException::withMessages(['project' => 'Bu tapşırıq artıq bağlanıb.']);
             }
             $work();
-        });
+        }, warns: false);
     }
 
     /** The task may have been given to somebody else while the page was open. */
@@ -115,7 +115,7 @@ class Tasks
             journal("Tapşırıq yerinə yetirildi: {$task->title}", $task->project);
 
             return true;
-        });
+        }, warns: false);
     }
 
     /**
@@ -133,7 +133,7 @@ class Tasks
             $task->forceFill(['status' => 'new', 'done_at' => null, 'answer' => null])->save();
             journal("Tapşırıq yenidən açıldı: {$task->title}. Səbəb: {$reason}", $task->project);
             Notices::tell('task', "task:{$task->id}", $task->project, [$task->assignee], "{$task->title}. Yenidən açılıb: {$reason}");
-        });
+        }, warns: false);
     }
 
     /** @param callable $unchanged refuses if somebody else has changed this task since the question was asked */

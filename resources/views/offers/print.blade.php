@@ -5,14 +5,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Teklif_{{ $offer->project->code }}_v{{ $offer->version }}</title>
-<link rel="icon" type="image/png" href="{{ asset('img/icon.png') }}">
-<link rel="stylesheet" href="{{ asset('css/app.css') }}?v={{ filemtime(public_path('css/app.css')) }}">
+<link rel="icon" type="image/png" href="{{ versioned('img/icon.png') }}">
+<link rel="stylesheet" href="{{ versioned('css/app.css') }}">
 </head>
 <body>
 <main class="sheet">
 <div class="actions noprint"><button class="btn" type="button" onclick="print()">Çap et</button><a class="btn quiet" href="{{ route('offers.show', $offer->id) }}">Geri</a></div>
 <p class="hint noprint">PDF almaq üçün çap pəncərəsində printer yerinə “PDF kimi saxla” seçin.</p>
-<p class="brand"><img src="{{ asset('img/logo.png') }}" alt="Caspian Engineering Group" width="146" height="54"></p>
+<p class="brand"><img src="{{ versioned('img/logo.png') }}" alt="Caspian Engineering Group" width="146" height="54"></p>
 <h1>Qiymət təklifi</h1>
 <dl class="facts">@foreach ($sheet->facts() as $name => $value)<div><dt>{{ $name }}</dt><dd>{{ $value }}</dd></div>@endforeach</dl>
 @foreach ($sheet->estimates() as $part)<section><h2>Smeta {{ $part->number }}, {{ $part->vat }}</h2>

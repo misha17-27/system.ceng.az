@@ -50,7 +50,6 @@ class AssistantKey extends Model
         return 'ceng_'.substr(hash_hmac('sha256', json_encode(['assistant', $user->id, $form['form_key'], $form['name'], (int) $form['months']]), config('app.key')), 0, 40);
     }
 
-    /** All that is kept of a key. It is long and random, so it needs no slow hash like a password. */
     /** Nobody has more working keys than allowed, and a second press of the button finds the key of the first one. */
     public static function issue(User $user, array $form): self
     {
@@ -71,6 +70,7 @@ class AssistantKey extends Model
         });
     }
 
+    /** All that is kept of a key. It is long and random, so it needs no slow hash like a password. */
     public static function hashOf(string $text): string
     {
         return hash('sha256', $text);

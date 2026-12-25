@@ -5,12 +5,13 @@ namespace App\Support;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Site;
+use Brick\Math\BigDecimal;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
-use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Reader\IReadFilter;
+use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
-use PhpOffice\PhpSpreadsheet\Spreadsheet;
 use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 /** The present version in our own template: to be corrected in Excel and loaded back as the next one. */
@@ -35,22 +36,34 @@ class EstimateSheet
         return implode('_', array_filter([$this->estimate->project->code, 'smeta', Str::slug($this->estimate->number), "v{$this->estimate->version}"])).'.xlsx';
     }
 
-    public function book(): Spreadsheet
+    public function table(): LongTable
     {
-        $book = IOFactory::load(resource_path('templates/Smeta_sablonu.xlsx'));
-        $lines = $this->estimate->lines()->with('site')->get();
+        // Of the prepared lines two are enough: the second row is the pattern of a line, and the third one of an empty row below.
+        $book = (new Xlsx)->setReadFilter(new class implements IReadFilter
+        {
+            public function readCell(string $columnAddress, int $row, string $worksheetName = ''): bool
+            {
+                return $worksheetName !== 'Smeta' || $row <= 3;
+            }
+        })->load(resource_path('templates/Smeta_sablonu.xlsx'));
         [$info, $sheet] = [$book->getSheetByName('Layihə'), $book->getSheetByName('Smeta')];
+        $lines = $this->estimate->lines()->with('site')->get();
         $sites = $this->estimate->project->sites->sortBy(fn (Site $site) => [$site->code !== Site::GENERAL, $site->code])->values();
-        $this->makeRoom($info, $sheet, $lines->count(), $sites->count());
+        $last = max(self::LAST_LINE, $lines->count() + 1 + self::SPARE);
+        $this->makeRoom($info, $sheet, $last, $sites->count());
         $this->describe($info, $sites);
-        foreach ($lines as $index => $line) {
-            $this->write($sheet, $index + 2, $line);
-        }
         // The cells of the template show two decimals: 1,505 would look like 1,51.
-        $sheet->getStyle('H2:K'.($lines->count() + 1))->getNumberFormat()->setFormatCode('#,##0.00##');
+        $sheet->getStyle('H2:K2')->getNumberFormat()->setFormatCode('#,##0.00##');
         $book->setActiveSheetIndexByName('Smeta');
+        $table = new LongTable($book);
+        foreach ($lines as $line) {
+            $table->add($this->cells($line), 2);
+        }
+        for ($row = $lines->count() + 2; $row <= $last; $row++) {
+            $table->add([], 3);
+        }
 
-        return $book;
+        return $table;
     }
 
     private function describe(Worksheet $info, Collection $sites): void
@@ -68,19 +81,17 @@ class EstimateSheet
         }
     }
 
-    private function write(Worksheet $sheet, int $row, EstimateLine $line): void
+    /** @return array<string, string|int|BigDecimal|null> by column. An empty cell means that the price is not known, and that is not zero */
+    private function cells(EstimateLine $line): array
     {
-        foreach (['B' => $line->site->code, 'C' => $line->section, 'D' => $line->name, 'E' => $line->spec, 'F' => EstimateLine::KINDS[$line->kind], 'G' => $line->unit, 'M' => $line->note] as $column => $value) {
-            $this->text($sheet, $column.$row, $value);
-        }
-        // "014" and "1.10" are not numbers: Excel would make 14 and 1.1 of them.
-        $line->seq === (string) (int) $line->seq ? $sheet->setCellValue("A{$row}", (int) $line->seq) : $this->text($sheet, "A{$row}", $line->seq);
-        foreach (['H' => $line->quantity, 'I' => $line->sale_price, 'J' => $line->purchase_price, 'K' => $line->labor_price] as $column => $value) {
-            // An empty cell means that the price is not known, and that is not zero.
-            if ($value !== null) {
-                $sheet->setCellValueExplicit($column.$row, $value, DataType::TYPE_NUMERIC);
-            }
-        }
+        $number = fn (?string $value) => $value === null ? null : BigDecimal::of($value);
+
+        return [
+            // "014" and "1.10" are not numbers: Excel would make 14 and 1.1 of them.
+            'A' => $line->seq === (string) (int) $line->seq ? (int) $line->seq : $line->seq,
+            'B' => $line->site->code, 'C' => $line->section, 'D' => $line->name, 'E' => $line->spec, 'F' => EstimateLine::KINDS[$line->kind], 'G' => $line->unit,
+            'H' => $number($line->quantity), 'I' => $number($line->sale_price), 'J' => $number($line->purchase_price), 'K' => $number($line->labor_price), 'M' => $line->note,
+        ];
     }
 
     /** Whatever a person has typed stays a text, even if it starts like a formula. */
@@ -91,13 +102,9 @@ class EstimateSheet
         }
     }
 
-    private function makeRoom(Worksheet $info, Worksheet $sheet, int $lines, int $sites): void
+    private function makeRoom(Worksheet $info, Worksheet $sheet, int $last, int $sites): void
     {
-        $last = max(self::LAST_LINE, $lines + 1 + self::SPARE);
         $lastSite = max(self::LAST_SITE, self::FIRST_SITE + $sites - 1 + self::SPARE_SITES);
-        if ($last === self::LAST_LINE && $lastSite === self::LAST_SITE) {
-            return;
-        }
         if ($lastSite > self::LAST_SITE) {
             $info->insertNewRowBefore(self::LAST_SITE, $lastSite - self::LAST_SITE);
         }
@@ -109,18 +116,8 @@ class EstimateSheet
             }
             $info->setCellValue($column.($lastSite + 1), $wide($info->getCell($column.($lastSite + 1))->getValue()));
         }
-        if ($last > self::LAST_LINE) {
-            $sheet->duplicateStyle($sheet->getStyle('A'.self::LAST_LINE), 'A'.(self::LAST_LINE + 1).":N{$last}");
-            foreach (['H', 'L', 'N'] as $column) {
-                $sheet->duplicateStyle($sheet->getStyle($column.self::LAST_LINE), $column.(self::LAST_LINE + 1).":{$column}{$last}");
-            }
-            $sheet->duplicateStyle($sheet->getStyle('H'.self::LAST_LINE), 'I'.(self::LAST_LINE + 1).":K{$last}");
-        }
-        [$sum, $check] = [$sheet->getCell('L2')->getValue(), $wide($sheet->getCell('N2')->getValue())];
-        for ($row = 2; $row <= $last; $row++) {
-            foreach (['L' => $sum, 'N' => $check] as $column => $formula) {
-                $sheet->setCellValueExplicit($column.$row, preg_replace('/(?<![A-Z$\d])([A-N])2(?!\d)/', '${1}'.$row, $formula), DataType::TYPE_FORMULA);
-            }
+        foreach (['N2', 'N3'] as $check) {
+            $sheet->setCellValue($check, $wide($sheet->getCell($check)->getValue()));
         }
         $lists = $sheet->getDataValidationCollection();
         foreach ($lists as $range => $list) {

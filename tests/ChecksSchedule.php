@@ -4,10 +4,16 @@ namespace Tests;
 
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
+use App\Models\MaterialRequestLine;
 use App\Models\Notice;
 use App\Models\Project;
+use App\Models\PurchaseOrder;
 use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
+use App\Support\Schedule;
+use App\Support\Warning;
+use App\Support\Warnings;
+use App\Support\WorkMaterial;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Testing\TestResponse;
 
@@ -32,6 +38,29 @@ trait ChecksSchedule
             Exceptions::throwFirstReported();
         } finally {
             parent::tearDown();
+        }
+    }
+
+    /** Purchases, one order and one work count only what they ask about. Whatever has been tried here, they must say the same as the whole schedule. */
+    protected function assertPostConditions(): void
+    {
+        parent::assertPostConditions();
+        $tell = fn (?WorkMaterial $need) => $need ? [$need->row->id, $need->work->task->id, $need->day, $need->buyBy(), (string) $need->missing, (string) $need->needed, $need->state(), $need->orders] : null;
+        $say = fn (?Warning $warning) => $warning ? [$warning->key, $warning->title, $warning->risk, $warning->day, $warning->mark, $warning->isProblem] : null;
+        foreach (Project::all() as $project) {
+            $schedule = new Schedule($project);
+            [$needs, $all] = [$schedule->materials(), $schedule->toBuy()];
+            foreach ($needs->map(fn (WorkMaterial $need) => $need->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref()) as $item) {
+                $this->assertEquals($tell($all[$item->ref()] ?? null), $tell(Schedule::firstNeeds($project, collect([$item]))[$item->ref()] ?? null), $item->code());
+            }
+            foreach ($needs->groupBy(fn (WorkMaterial $need) => $need->work->task->id) as $id => $own) {
+                $found = $schedule->needsOf($own->map(fn (WorkMaterial $need) => $need->item()))->filter(fn (WorkMaterial $need) => $need->work->task->id === $id)->values();
+                $this->assertEquals($own->map($tell), $found->map($tell));
+            }
+            $warnings = Warnings::of($project, $schedule)->deliveries()->keyBy(fn (Warning $warning) => $warning->order->id);
+            foreach (PurchaseOrder::with(['project', 'supplier', ...array_map(fn (string $name) => "lines.requestLine.{$name}", MaterialRequestLine::ITEM)])->where('project_id', $project->id)->get() as $order) {
+                $this->assertEquals($say($warnings[$order->id] ?? null), $say(Warnings::ofOrder($order)), $order->title());
+            }
         }
     }
 

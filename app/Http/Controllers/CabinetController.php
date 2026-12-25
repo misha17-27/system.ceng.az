@@ -30,12 +30,12 @@ class CabinetController extends Controller
 
     private function page(Project $project)
     {
-        $files = fn (string $type) => Attachment::forCabinet($project)->where('attachable_type', $type)->where('visible_to_customer', true);
+        $files = fn (string $type) => Attachment::forCabinet($project, $type)->where('visible_to_customer', true);
 
         return view('cabinet.show', [
             'project' => $project,
             'percent' => (new Progress($project))->percent(),
-            'documents' => $files('project')->orderBy('original_name')->get(),
+            'documents' => $files('project')->orderBy('original_name')->orderBy('id')->get(),
             'photos' => $this->photos($files('report')),
         ]);
     }
@@ -54,7 +54,7 @@ class CabinetController extends Controller
         return view('cabinet.files', [
             'project' => $project, 'edits' => $request->user()->editsCabinet() && ! $project->isClosed(),
             'documents' => $project->attachments()->with('user')->get(),
-            'photos' => $this->photos(Attachment::forCabinet($project)->where('attachable_type', 'report')),
+            'photos' => $this->photos(Attachment::forCabinet($project, 'report')),
         ]);
     }
 

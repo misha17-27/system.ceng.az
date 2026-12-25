@@ -40,11 +40,12 @@ class Billing
         });
     }
 
-    public function saveHead(Invoice $invoice, array $head): void
+    public function saveHead(Invoice $invoice, array $head, ?UploadedFile $file, User $user): void
     {
-        Money::exclusively(function () use ($invoice, $head) {
+        Money::exclusively(function () use ($invoice, $head, $file, $user) {
             $this->mustBeDraft($invoice);
             $this->correct($invoice, $head);
+            Attachment::keep($file, $invoice, $user);
         });
     }
 
@@ -201,7 +202,7 @@ class Billing
             foreach ($lines->groupBy('project_id') as $same) {
                 Notices::extras($same->first()->project, $same->pluck('extraMaterial'));
             }
-            Notices::payments();
+            Notices::payments($invoice->supplier_id);
 
             return true;
         });
@@ -272,7 +273,7 @@ class Billing
             $invoice->cancel_reason = $reason;
             $invoice->save();
             $lines->pluck('project_id')->unique()->each(fn (int $id) => Notices::extrasChecked($id));
-            Notices::payments();
+            Notices::payments($invoice->supplier_id);
             journal("{$invoice->title()} ləğv edildi: {$reason}", $this->onlyProject($lines));
         });
     }
@@ -286,7 +287,7 @@ class Billing
     public function compare(Invoice $invoice): array
     {
         $lines = $invoice->lines()->get();
-        $coverage = Coverage::load($lines->pluck('project_id')->unique()->values()->all(), $invoice->supplier_id, draft: $invoice->isDraft() ? $invoice->id : null);
+        $coverage = Coverage::load($lines->pluck('project_id')->unique()->values()->all(), $invoice->supplier_id, draft: $invoice->isDraft() ? $invoice->id : null, refs: $lines->map->ref()->unique()->values()->all());
         $of = fn (InvoiceLine $line) => $coverage["{$invoice->supplier_id}.{$line->project_id}.{$line->ref()}"] ?? null;
         $about = $lines->mapWithKeys(fn (InvoiceLine $line) => [$line->id => $of($line)?->receipts($line->id) ?: array_filter([$line->receipt_line_id])]);
         $priced = ReceiptLine::findMany($about->flatten()->unique())->whereNotNull('price');

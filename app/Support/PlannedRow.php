@@ -60,10 +60,10 @@ class PlannedRow
         [$this->shown, $this->code, $this->title] = [$text['number'], mb_strtoupper($text['code']), $text['title']];
     }
 
-    /** Its work by the number that the table remembers, or its own row if there is no work yet. */
-    public function key(): int|string
+    /** Its work by the number that the table remembers, or its own row, less than zero, if there is no work yet. */
+    public function key(): int
     {
-        return $this->task->id ?? (($this->known['task'] ?? 0) ?: "+{$this->row}");
+        return $this->task->id ?? (($this->known['task'] ?? 0) ?: -$this->row);
     }
 
     /** Whoever leaves the name empty means the line of the estimate. */

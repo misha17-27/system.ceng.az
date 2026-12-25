@@ -146,10 +146,11 @@ class Contracts
                 $contract->unsetRelation('manager');
                 Notices::settle("contract:{$contract->project_id}");
                 $this->appoint($contract);
+                Project::mustWarn();
             }
 
             return $moved;
-        });
+        }, warns: false);
     }
 
     /** The project has got its days from the contract, so they are corrected together. A day that somebody has planned otherwise stays. */
@@ -178,7 +179,7 @@ class Contracts
             }
 
             return $added;
-        });
+        }, warns: false);
     }
 
     private static function said(string $field, mixed $value): string

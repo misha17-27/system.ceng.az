@@ -5,23 +5,31 @@ namespace Tests\Feature;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\LogEntry;
+use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
 use App\Models\Notice;
+use App\Models\Receipt;
 use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
+use App\Models\User;
 use App\Support\Notices;
+use App\Support\Role;
 use App\Support\Schedule;
 use App\Support\WorkMaterial;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Exceptions;
+use Illuminate\Testing\TestResponse;
+use RuntimeException;
 use Tests\ChecksSchedule;
+use Tests\OrdersFromDrawings;
 use Tests\TestCase;
 
 /** What the works need by which day, and who is told about it when. */
 class ScheduleWarningsTest extends TestCase
 {
-    use ChecksSchedule, RefreshDatabase;
+    use ChecksSchedule, OrdersFromDrawings, RefreshDatabase;
 
     /** What this work needs of this material, as it is counted today. */
     private function needs(ScheduleTask $task, ?EstimateLine $item = null): WorkMaterial
@@ -475,5 +483,179 @@ class ScheduleWarningsTest extends TestCase
         });
         $this->switchTo('manager')->get(route('stock', $this->project->id))->assertOk();
         $this->assertSame(0, $count);
+    }
+
+    /** A warning that could not be written does not undo what has been done, and whatever is done next makes up for it. */
+    public function test_a_recount_that_failed_is_made_up_for(): void
+    {
+        $line = $this->line('1', '100');
+        $this->inForce($line, '100', '2027-03-01', '2027-03-12', ['delivery_days' => '3']);
+        $isTold = fn () => Notice::where('type', 'purchase')->exists();
+        $this->assertTrue($isTold());
+        $fails = true;
+        DB::connection()->beforeExecuting(function (string $sql) use (&$fails) {
+            if ($fails && preg_match('/^(delete from|update) "notifications"(?!.*"read_at" = )/', $sql)) {
+                $fails = false;
+                throw new RuntimeException('Not now.');
+            }
+        });
+        $this->bring($line, '100', '3');
+        $this->assertSame([false, true], [$fails, $isTold()]);
+        Exceptions::assertReported(RuntimeException::class);
+        Exceptions::fake();
+        // No warning follows from a draft, and all the same.
+        $this->ask($this->line('2', '100'), '5', send: false);
+        $this->assertFalse($isTold());
+    }
+
+    /** To count the warnings of twenty projects takes seconds, so nobody waits for those that have nothing to say to them. */
+    public function test_a_new_day_is_counted_only_for_the_projects_that_can_warn_the_person(): void
+    {
+        $task = $this->inForce($this->work('5', '100'), '100', '2027-03-08', '2027-03-13');
+        $this->travelTo('2027-03-01 08:00');
+        $isCounted = function (string $who): bool {
+            DB::table('projects')->update(['reminded_on' => '2027-02-28']);
+            $this->switchTo($who)->get(route('home'))->assertOk();
+
+            return substr($this->project->fresh()->reminded_on, 0, 10) === '2027-03-01';
+        };
+        $this->assertSame(['foreman', 'manager', 'buyer', 'storekeeper'], array_values(array_filter(['director', 'estimator', 'foreman', 'manager', 'buyer', 'storekeeper', 'finance'], $isCounted)));
+        // Whoever answers for a work is warned of it, and where nobody buys the directors answer for that.
+        $task->forceFill(['responsible_id' => $this->people['director']->id])->save();
+        $this->assertSame([true, false], [$isCounted('director'), $isCounted('foreman')]);
+        $task->forceFill(['responsible_id' => $this->people['foreman']->id])->save();
+        $this->project->members()->detach($this->people['buyer']);
+        $this->assertSame([true, false], [$isCounted('director'), $isCounted('buyer')]);
+    }
+
+    public function test_whoever_joins_the_team_is_told_what_waits_there(): void
+    {
+        $this->inForce($this->work('5', '100'), '100', '2027-03-08', '2027-03-13');
+        $this->travelTo('2027-03-10 08:00');
+        $this->assertCount(1, $this->told('manager'));
+        $card = ['full_name' => 'Orxan Əliyev', 'username' => 'orxan', 'roles' => ['manager'], 'projects' => [$this->project->id]];
+        $this->switchTo('admin')->post(route('users.store'), $card)->assertOk();
+        $orxan = $this->people['orxan'] = User::firstWhere('username', 'orxan');
+        $orxan->forceFill(['must_change_password' => false])->save();
+        $this->assertSame($this->told('manager'), $this->told('orxan'));
+        // Whoever has seen a page today already is told with the next thing that happens in the project.
+        Notice::where('notifiable_id', $orxan->id)->delete();
+        $this->switchTo('admin')->put(route('users.update', $orxan->id), [...$card, 'had' => (string) $this->project->id, 'is_active' => '1'])->assertSessionHasNoErrors();
+        $this->task();
+        $this->assertSame(1, Notice::where('notifiable_id', $orxan->id)->count());
+    }
+
+    /** Nobody buys for the project any more, and there is a second director since today. */
+    public function test_another_team_is_told_with_the_next_thing_that_happens(): void
+    {
+        $this->inForce($this->line('1', '100'), '100', '2027-03-01', '2027-03-12', ['delivery_days' => '3']);
+        $asked = fn () => User::whereIn('id', Notice::where('type', 'purchase')->select('notifiable_id'))->orderBy('username')->pluck('username')->all();
+        $this->assertSame(['buyer', 'manager'], $asked());
+        $this->people['rena'] = $this->person('rena', [Role::Manager]);
+        $save = fn (string $name, Role $role, array $had) => $this->switchTo('director')->put(route('users.update', $this->people[$name]->id), [
+            'full_name' => $name, 'username' => $name, 'roles' => [$role->value], 'projects' => [], 'had' => implode(',', $had), 'is_active' => '1',
+        ])->assertSessionHasNoErrors();
+        $save('buyer', Role::Buyer, [$this->project->id]);
+        $this->task();
+        $this->assertSame(['director', 'manager'], $asked());
+        // Nobody was put into the project or taken out of it, but a director is in all of them.
+        $save('rena', Role::Director, []);
+        $this->task();
+        $this->assertSame(['director', 'manager', 'rena'], $asked());
+    }
+
+    /** Whoever was a buyer and is a foreman now has nothing to buy any more. Nobody else has to open a page before they are rid of it. */
+    public function test_another_role_leaves_no_reminder_of_the_former_one(): void
+    {
+        $this->inForce($this->line('1', '100'), '100', '2027-03-01', '2027-03-12', ['delivery_days' => '3']);
+        $this->assertCount(1, $this->told('buyer'));
+        $this->switchTo('director')->put(route('users.update', $this->people['buyer']->id), [
+            'full_name' => 'buyer', 'username' => 'buyer', 'roles' => ['foreman'], 'projects' => [$this->project->id], 'had' => (string) $this->project->id, 'is_active' => '1',
+        ])->assertSessionHasNoErrors();
+        $this->travelTo('2027-02-23 08:00');
+        $this->assertSame([], $this->told('buyer'));
+    }
+
+    /**
+     * Two works need glue. It was ordered for each of them under the name that the drawing had then, and now both volumes are called the same. The first order has brought enough for both,
+     * and that is known as soon as somebody writes this name by hand, even into a draft. Without this draft the glue of the second work is missing as before.
+     *
+     * @param  callable(array): TestResponse  $write
+     * @param  callable(): TestResponse  $drop
+     */
+    private function glueWrittenByHand(callable $write, callable $drop): void
+    {
+        [$works, $drawing] = [[$this->work('1', '100'), $this->work('2', '100')], $this->drawing()];
+        $volumes = array_map(fn (string $name) => $this->volume($drawing, $name, '10', ['unit' => 'kq']), ['Yapışqan A', 'Yapışqan B']);
+        foreach ($volumes as $i => $volume) {
+            $gap = $this->gap($volume);
+            $this->switchTo('manager')->post(route('gaps.link', [$this->project->id, $gap->ref]), ['movqe' => $works[$i]->ref(), 'way' => 'part', 'ticked' => [$volume->id], 'version' => $gap->mark()])->assertSessionHasNoErrors();
+            $this->orderFrom($this->gap($volume), more: ['needed_on' => '2027-03-01'])->assertSessionHasNoErrors();
+            $this->send()->assertSessionHasNoErrors();
+            $this->switchTo('estimator')->post(route('extras.approve', ExtraMaterial::max('id')))->assertSessionHasNoErrors();
+        }
+        [$first, $second] = ExtraMaterial::orderBy('id')->get()->all();
+        foreach ($volumes as $volume) {
+            $url = route('drawings.line.edit', [$drawing->id, $volume->id]);
+            $this->switchTo('manager')->put($url, ['site_id' => $volume->site_id, 'unit' => 'kq', 'name' => 'Yapışqan', 'quantity' => '10', 'version' => $this->versionOf($url)])->assertSessionHasNoErrors();
+        }
+        foreach ([[$works[0], $first], [$works[1], $second]] as [$work, $glue]) {
+            $this->putMaterial($this->planned($work, '100', '2027-03-01', '2027-03-05'), $glue, ['quantity' => '10', 'delivery_days' => '3'])->assertSessionHasNoErrors();
+        }
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        $this->bring($first, '20');
+        $missing = fn () => array_values(preg_grep('/Yapışqan B .*10 kq alınmalıdır/u', $this->told('buyer')));
+        $this->assertCount(1, $missing());
+        $write(['esas' => 'yox', 'name' => 'Yapışqan', 'unit' => 'kq', 'extra_reason' => 'Lazımdır', 'quantity' => '1', 'site_id' => $works[0]->site_id, 'needed_on' => '2027-03-01', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->assertSame([3, []], [ExtraMaterial::count(), $missing()]);
+        $drop()->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame([2, 1], [ExtraMaterial::count(), count($missing())]);
+    }
+
+    public function test_a_new_material_in_a_request_counts_at_once(): void
+    {
+        $this->glueWrittenByHand(fn (array $form) => $this->switchTo('foreman')->post(route('requests.create', $this->project->id), $form), function () {
+            $line = MaterialRequest::where('status', 'draft')->sole()->lines()->sole();
+
+            return $this->switchTo('foreman')->delete(route('requests.remove', [$line->request_id, $line->id]));
+        });
+    }
+
+    public function test_a_new_material_in_a_receipt_counts_at_once(): void
+    {
+        $this->glueWrittenByHand(
+            fn (array $form) => $this->post(route('receipts.line', $this->startReceipt(null)->id), $form),
+            fn () => $this->switchTo('storekeeper')->delete(route('receipts.drop', [$this->project->id, Receipt::max('id')])),
+        );
+    }
+
+    public function test_a_supplier_is_named_as_it_is_called_now(): void
+    {
+        $this->buy([[$this->decided($this->line('1', '100'), '100'), '100', '10']], ['expected_on' => '2027-03-02']);
+        $this->travelTo('2027-03-10 08:00');
+        $this->assertStringContainsString('Metal MMC', implode($this->told('buyer')));
+        $this->put(route('suppliers.update', $this->supplier->id), ['name' => 'Metal və oğulları', 'version' => $this->versionOf(route('suppliers.edit', $this->supplier->id))])->assertSessionHasNoErrors();
+        $this->task();
+        $told = Notice::where('type', 'delivery')->get()->map(fn (Notice $notice) => $notice->data['text']);
+        $this->assertNotEmpty($told->all());
+        $this->assertSame([], $told->reject(fn (string $text) => str_contains($text, 'Metal və oğulları'))->all());
+    }
+
+    public function test_another_status_changes_the_warnings_and_another_name_does_not(): void
+    {
+        $this->inForce($this->work('5', '100'), '100', '2027-03-08', '2027-03-13');
+        $this->travelTo('2027-03-01 08:00');
+        $this->assertCount(1, $this->told('foreman'));
+        $counted = 0;
+        DB::listen(function (QueryExecuted $query) use (&$counted) {
+            $counted += (int) str_contains($query->sql, 'from "schedule_links"');
+        });
+        $card = ['customer_id' => $this->project->customer_id, 'status' => 'active'];
+        $this->switchTo('director')->put(route('projects.update', $this->project->id), ['name' => 'Yeni məktəb', ...$card])->assertSessionHasNoErrors();
+        $this->assertSame(0, $counted);
+        $this->put(route('projects.update', $this->project->id), ['name' => 'Yeni məktəb', ...$card, 'status' => 'closed'])->assertSessionHasNoErrors();
+        $this->assertSame([], $this->told('foreman'));
+        $this->switchTo('director')->put(route('projects.update', $this->project->id), ['name' => 'Yeni məktəb', ...$card])->assertSessionHasNoErrors();
+        $this->assertCount(1, $this->told('foreman'));
     }
 }

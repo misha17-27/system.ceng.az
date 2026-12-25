@@ -6,8 +6,10 @@ use App\Models\ExtraMaterial;
 use App\Models\Notice;
 use App\Models\Preparation;
 use App\Models\Project;
+use App\Models\ScheduleTask;
 use App\Models\Tender;
 use App\Models\User;
+use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -23,7 +25,7 @@ class Notices
 
     private const PAYMENTS = ['due', 'late'];
 
-    private const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery'];
+    public const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery'];
 
     /** An offer is reminded of this many days before it has to be handed in. Each of these days makes the reminder new again. */
     private const TENDER_DAYS = [0, 1, 3, 7];
@@ -147,7 +149,7 @@ class Notices
         return array_filter([
             'reminded_on' => $user->editsMoney() ? fn () => Money::exclusively(fn () => self::payments()) : null,
             'tenders_on' => $user->seesTenders() ? fn () => DB::transaction(fn () => self::tenders()) : null,
-            'warned_on' => $user->seesSchedule() ? fn () => self::ofToday() : null,
+            'warned_on' => $user->seesSchedule() ? fn () => self::ofToday($user) : null,
         ]);
     }
 
@@ -155,35 +157,38 @@ class Notices
      * Invoices that are to be paid within three days and those that should have been paid already. A reminder lives
      * as long as something is left to pay, and leads to a project where it is. Nothing runs here at night, so this is
      * called after every change of a debt and with the first page that a person who pays opens in a day.
+     *
+     * @param  ?int  $supplierId  whose debt has changed, null for a new day: after some years nearly all invoices are paid, and those of the others need not be gone through
      */
-    public static function payments(): void
+    public static function payments(?int $supplierId = null): void
     {
-        $wanted = [];
-        $due = DB::table('invoices')->where('status', 'posted')->whereDate('due_on', '<=', today()->addDays(self::AHEAD))->get(['id', 'number', 'due_on', 'supplier_id'])->keyBy('id');
-        if ($due->isNotEmpty()) {
-            $names = DB::table('suppliers')->pluck('name', 'id');
-            $people = [];
-            foreach (Debts::load() as $debt) {
-                foreach ($debt->left as $id => $left) {
-                    if (! $left->isPositive() || ! $invoice = $due->get($id)) {
-                        continue;
-                    }
-                    $day = substr($invoice->due_on, 0, 10);
-                    $type = $day < today()->format('Y-m-d') ? 'late' : 'due';
-                    $text = "İnvoys № {$invoice->number}, {$names[$invoice->supplier_id]}. Son tarix: ".date('d.m.Y', strtotime($day));
-                    foreach ($people[$debt->projectId] ??= Project::findOrFail($debt->projectId)->inCharge(Role::Finance) as $user) {
-                        $wanted["{$user->id} {$type} invoice:{$id}"] ??= self::row($type, "invoice:{$id}", $debt->projectId, $user, $text);
-                    }
-                }
+        $owed = $wanted = $people = [];
+        foreach (Debts::open(Debts::totals(supplierId: $supplierId)) as $debt) {
+            foreach (array_filter($debt->left, fn (BigDecimal $left) => $left->isPositive()) as $id => $left) {
+                $owed[] = [$id, $debt->projectId];
             }
         }
-        $known = Notice::whereIn('type', self::PAYMENTS)->get(['id', 'type', 'notifiable_id', 'subject', 'project_id'])->keyBy(fn (Notice $notice) => "{$notice->notifiable_id} {$notice->type} {$notice->subject}");
+        $due = DB::table('invoices')->join('suppliers', 'suppliers.id', '=', 'invoices.supplier_id')->whereIntegerInRaw('invoices.id', array_column($owed, 0))
+            ->where('due_on', '<', day_after(today()->addDays(self::AHEAD)->format('Y-m-d')))->get(['invoices.id', 'number', 'due_on', 'suppliers.name'])->keyBy('id');
+        foreach ($owed as [$id, $projectId]) {
+            if (! $invoice = $due->get($id)) {
+                continue;
+            }
+            $day = substr($invoice->due_on, 0, 10);
+            $type = $day < today()->format('Y-m-d') ? 'late' : 'due';
+            $text = "İnvoys № {$invoice->number}, {$invoice->name}. Son tarix: ".date('d.m.Y', strtotime($day));
+            foreach ($people[$projectId] ??= Project::findOrFail($projectId)->inCharge(Role::Finance) as $user) {
+                $wanted["{$user->id} {$type} invoice:{$id}"] ??= self::row($type, "invoice:{$id}", $projectId, $user, $text);
+            }
+        }
+        $known = Notice::whereIn('type', self::PAYMENTS)->when($supplierId, fn (Builder $query) => $query->whereIn('subject', DB::table('invoices')->where('supplier_id', $supplierId)->selectRaw("'invoice:' || id")))
+            ->get(['id', 'type', 'notifiable_id', 'subject', 'project_id', 'data'])->keyBy(fn (Notice $notice) => "{$notice->notifiable_id} {$notice->type} {$notice->subject}");
         if (($gone = $known->diffKeys($wanted))->isNotEmpty()) {
             Notice::whereKey($gone->pluck('id'))->delete();
         }
         DB::table('notifications')->insertOrIgnore(array_values(array_diff_key($wanted, $known->all())));
-        // One invoice may be for several projects: paid in the first one, it is still owed in the second.
-        $known->intersectByKeys($wanted)->each(fn (Notice $notice, string $key) => $notice->forceFill(['project_id' => $wanted[$key]['project_id']])->save());
+        // One invoice may be for several projects: paid in the first one, it is still owed in the second. And its supplier may be called otherwise by now.
+        $known->intersectByKeys($wanted)->each(fn (Notice $notice, string $key) => $notice->forceFill(['project_id' => $wanted[$key]['project_id'], 'data' => json_decode($wanted[$key]['data'], true)])->save());
     }
 
     /**
@@ -209,7 +214,7 @@ class Notices
     }
 
     /**
-     * What has to be seen to in one project, see Warnings. Called after everything that happens in the project, and with the first page that somebody opens in a day.
+     * What has to be seen to in one project, see Warnings. Called after everything in the project that may change it, see Project::exclusively(), and with the first page that one of its people opens in a day.
      * For the works and for their materials a person has one notification in a project, the most urgent first: there may be many of them at a time.
      */
     public static function warnings(Project $project): void
@@ -266,12 +271,23 @@ class Notices
         }
     }
 
-    /** What happens in a project brings its warnings up to date, a new day does not. So this is done with the first page that somebody opens. */
-    public static function ofToday(): void
+    /**
+     * What happens in a project brings its warnings up to date, a new day does not. So this is done with the first page that a person opens in a day,
+     * and only for the projects that may have something to say to this person: the others wait for their own people.
+     */
+    public static function ofToday(User $user): void
     {
         Project::whereNotIn('status', ['closed', ...array_keys(Project::TENDERS)])
             ->where(fn (Builder $query) => $query->whereNull('reminded_on')->orWhereDate('reminded_on', '<', today()))->orderBy('id')->get()
-            ->each(fn (Project $project) => $project->exclusively(fn () => null));
+            ->filter(fn (Project $project) => self::isWarned($project, $user))->each(fn (Project $project) => $project->exclusively(fn () => null));
+    }
+
+    /** Whether any warning of this project can be meant for this person, see warned(), or still stands with them because they had another role. */
+    private static function isWarned(Project $project, User $user): bool
+    {
+        return ScheduleTask::present()->where('project_id', $project->id)->where('responsible_id', $user->id)->exists()
+            || collect([Role::Manager, Role::Buyer, Role::Storekeeper])->contains(fn (Role $role) => $user->hasRole($role, Role::Director) && $project->inCharge($role)->contains($user))
+            || Notice::where('project_id', $project->id)->where('notifiable_id', $user->id)->whereIn('type', self::WARNINGS)->exists();
     }
 
     /**

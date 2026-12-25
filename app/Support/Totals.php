@@ -87,16 +87,32 @@ class Totals
      */
     public static function parts(array $projectIds): Collection
     {
-        $parts = [];
-        $line = new EstimateLine;
-        $rows = DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->whereIn('project_id', $projectIds)->whereNull('removed_in')
-            ->select(['project_id', 'estimate_id', 'site_id', 'kind', 'quantity', 'sale_price', 'purchase_price', 'labor_price']);
-        foreach ($rows->cursor() as $row) {
-            $part = $parts["{$row->estimate_id}.{$row->site_id}"] ??= (object) ['project_id' => (int) $row->project_id, 'estimate_id' => (int) $row->estimate_id, 'site_id' => (int) $row->site_id, 'total' => new self];
-            $part->total->add($line->setRawAttributes((array) $row));
-        }
+        // The same as EstimateLine::unitCost().
+        $cost = "coalesce(purchase_price, case when kind = 'work' then 0 end) + labor_price";
 
-        return collect(array_values($parts));
+        // By the estimate alone, without a join: an index has the lines in this order already, and nobody has to sort all of them.
+        return DB::table('estimate_lines')->whereIn('estimate_id', DB::table('estimates')->whereIn('project_id', $projectIds)->select('id'))->whereNull('removed_in')
+            ->groupBy('estimate_id', 'site_id')->orderBy('estimate_id')->orderBy('site_id')
+            ->get([
+                DB::raw('(select project_id from estimates where estimates.id = estimate_lines.estimate_id) as project_id'), 'estimate_id', 'site_id',
+                DB::raw("count(*) as lines, count(sale_price) as priced, count({$cost}) as known"),
+                Exact::money('quantity', 'sale_price', 'sale'), Exact::money('quantity', $cost, 'cost'),
+                // Of the lines that have only one of the two. Most have both, and those need not be added up twice.
+                Exact::money('quantity', "case when {$cost} is null then sale_price end", 'uncosted'), Exact::money('quantity', "case when sale_price is null then {$cost} end", 'unsold'),
+            ])
+            ->map(fn (object $row) => (object) ['project_id' => (int) $row->project_id, 'estimate_id' => (int) $row->estimate_id, 'site_id' => (int) $row->site_id, 'total' => self::counted($row)]);
+    }
+
+    /** What the database has added up. */
+    private static function counted(object $row): self
+    {
+        $total = new self;
+        [$total->sale, $total->cost, $uncosted, $unsold] = array_map(fn (string $sum) => decimal($row->{$sum})->toScale(2), ['sale', 'cost', 'uncosted', 'unsold']);
+        $total->compared = $total->sale->minus($uncosted);
+        $total->profit = $total->compared->minus($total->cost->minus($unsold));
+        [$total->count, $total->unpriced, $total->incomplete] = [(int) $row->lines, $row->lines - $row->priced, $row->lines - $row->known];
+
+        return $total;
     }
 
     /** @param iterable<object{total: self}> $parts */

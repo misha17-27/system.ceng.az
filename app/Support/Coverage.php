@@ -40,31 +40,28 @@ class Coverage
 
     /**
      * @param  ?array<int>  $projectIds  null for all
+     * @param  int|array<int>|null  $supplierId  one, several, or null for all
      * @param  ?int  $draft  counts this invoice as if it were posted already
+     * @param  ?array<string>  $refs  only these positions, null for all
      * @return array<string, self> by "supplier.project.position"
      */
-    public static function load(?array $projectIds = null, ?int $supplierId = null, ?int $draft = null): array
+    public static function load(?array $projectIds = null, int|array|null $supplierId = null, ?int $draft = null, ?array $refs = null): array
     {
         $found = [];
         $of = function (object $row) use (&$found): self {
             return $found["{$row->supplier_id}.{$row->project_id}.".Supply::ref($row)] ??= new self((int) $row->supplier_id, (int) $row->project_id);
         };
-        $moves = DB::table('stock_movements')->join('receipt_lines', 'receipt_lines.id', '=', 'stock_movements.receipt_line_id')->join('receipts', 'receipts.id', '=', 'receipt_lines.receipt_id')
-            ->whereIn('stock_movements.kind', ['receipt', 'supplier_return'])->where('stock_movements.owner', 'company')->whereNotNull('receipts.supplier_id')
-            // What was turned back has never happened.
-            ->whereNull('stock_movements.reverses_id')->whereNotExists(fn (Builder $query) => $query->from('stock_movements as undone')->whereColumn('undone.reverses_id', 'stock_movements.id'))
-            ->when($projectIds !== null, fn (Builder $query) => $query->whereIn('stock_movements.project_id', $projectIds))->when($supplierId, fn (Builder $query) => $query->where('receipts.supplier_id', $supplierId))
-            ->orderBy('stock_movements.id')
+        $few = $refs !== null || self::isFew($supplierId, $projectIds);
+        $moves = Supply::only(self::moves($projectIds, $supplierId, $few), 'stock_movements', $refs)->whereIn('kind', ['receipt', 'supplier_return'])->orderBy('stock_movements.id')
             ->get(['receipts.supplier_id', 'stock_movements.project_id', 'stock_movements.estimate_line_id', 'stock_movements.extra_material_id', 'receipt_line_id', 'kind', 'stock_movements.quantity', 'happened_on']);
         foreach ($moves as $row) {
             $of($row)->moved($row);
         }
         $lines = DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')
             ->where(fn (Builder $query) => $query->where('invoices.status', 'posted')->when($draft, fn (Builder $query) => $query->orWhere('invoices.id', $draft)))
-            ->when($projectIds !== null, fn (Builder $query) => $query->whereIn('invoice_lines.project_id', $projectIds))->when($supplierId, fn (Builder $query) => $query->where('invoices.supplier_id', $supplierId))
-            ->orderBy('invoices.dated_on')->orderBy('invoices.id')->orderBy('invoice_lines.id')
-            ->get(['invoices.supplier_id', 'invoices.dated_on', 'invoice_lines.*']);
-        foreach ($lines as $row) {
+            ->when($projectIds !== null, fn (Builder $query) => $query->whereIn(aside('invoice_lines.project_id', $few), $projectIds))->when($supplierId !== null, fn (Builder $query) => $query->whereIn('invoices.supplier_id', (array) $supplierId))
+            ->orderBy('invoices.dated_on')->orderBy('invoices.id')->orderBy('invoice_lines.id');
+        foreach (Supply::only($lines, 'invoice_lines', $refs)->get(['invoices.supplier_id', 'invoices.dated_on', 'invoice_lines.*']) as $row) {
             $quantity = decimal($row->quantity);
             $of($row)->bills[$row->id] = ['quantity' => $quantity, 'price' => decimal($row->price ?? 0), 'day' => substr($row->dated_on, 0, 10), 'receipt' => (int) $row->receipt_line_id, 'rest' => $quantity];
         }
@@ -72,11 +69,49 @@ class Coverage
         return array_map(fn (self $coverage) => $coverage->settle(), $found);
     }
 
-    /** @return array<int, BigDecimal> what the invoices of a project say about the price, by receipt line; the average if there are several */
-    public static function prices(int $projectId): array
+    /** Whether to begin with the suppliers and only to check the projects: a supplier has far fewer documents than a project. */
+    public static function isFew(int|array|null $supplierId, ?array $projectIds): bool
+    {
+        return $supplierId !== null && count((array) $supplierId) <= count($projectIds ?? []);
+    }
+
+    /** What the company got from suppliers and gave back to them. What was turned back has never happened. */
+    private static function moves(?array $projectIds, int|array|null $supplierId, bool $few = false): Builder
+    {
+        return DB::table('stock_movements')->join('receipt_lines', 'receipt_lines.id', '=', 'stock_movements.receipt_line_id')->join('receipts', 'receipts.id', '=', 'receipt_lines.receipt_id')
+            ->where('stock_movements.owner', 'company')->whereNotNull('receipts.supplier_id')
+            ->whereNull('stock_movements.reverses_id')->whereNotExists(fn (Builder $query) => $query->from('stock_movements as undone')->whereColumn('undone.reverses_id', 'stock_movements.id'))
+            ->when($projectIds !== null, fn (Builder $query) => $query->whereIn(aside('stock_movements.project_id', $few), $projectIds))->when($supplierId !== null, fn (Builder $query) => $query->whereIn('receipts.supplier_id', (array) $supplierId));
+    }
+
+    /**
+     * How much of what was invoiced went back, by invoice line. Little is ever given back, so only those positions are gone through.
+     *
+     * @param  ?array<int>  $projectIds  null for all
+     * @param  int|array<int>|null  $supplierId  one, several, or null for all
+     * @return array<int, BigDecimal>
+     */
+    public static function givenBack(?array $projectIds = null, int|array|null $supplierId = null): array
+    {
+        $back = self::moves($projectIds, $supplierId)->where('kind', 'supplier_return')->get(['stock_movements.project_id', 'stock_movements.estimate_line_id', 'stock_movements.extra_material_id']);
+        $quantities = [];
+        foreach ($back->isEmpty() ? [] : self::load($back->pluck('project_id')->unique()->values()->all(), $supplierId, refs: $back->map(Supply::ref(...))->unique()->values()->all()) as $coverage) {
+            $quantities += $coverage->returned();
+        }
+
+        return $quantities;
+    }
+
+    /**
+     * What the invoices of a project say about the price; the average if there are several.
+     *
+     * @param  ?array<string>  $refs  only of these positions, null for all
+     * @return array<int, BigDecimal> by receipt line
+     */
+    public static function prices(int $projectId, ?array $refs = null): array
     {
         $prices = [];
-        foreach (self::load([$projectId]) as $coverage) {
+        foreach (self::load([$projectId], refs: $refs) as $coverage) {
             $quantity = $sum = [];
             foreach ($coverage->parts as $part) {
                 $quantity[$part->receipt] = $part->quantity->plus($quantity[$part->receipt] ?? 0);

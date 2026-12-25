@@ -6,7 +6,9 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\ScheduleMaterial;
+use App\Models\ScheduleTask;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 
@@ -57,29 +59,40 @@ class WorkMaterial
         $this->missing = $this->needed;
     }
 
-    /** @return Collection<int, self> for everything that is not finished, the first to be bought first */
-    public static function of(Schedule $schedule): Collection
+    /**
+     * For everything that is not finished, the first to be bought first.
+     *
+     * @param  ?array<string>  $refs  only these positions, with all that is counted together with them. Null for all
+     * @param  ?DrawingCheck  $check  if the drawings have been compared with the estimate already
+     * @return Collection<int, self>
+     */
+    public static function of(Schedule $schedule, ?array $refs = null, ?DrawingCheck $check = null): Collection
     {
         $works = $schedule->works->filter(fn (PlannedWork $work) => $work->isOpen());
-        $all = ScheduleMaterial::with(ScheduleMaterial::ITEM)->whereIn('task_id', $works->keys())->orderBy('id')->get()->toBase()
-            ->map(fn (ScheduleMaterial $row) => new self($row->setRelation('task', $works[$row->task_id]->task), $works[$row->task_id]))
+        if ($works->isEmpty()) {
+            return collect();
+        }
+        $rows = ScheduleMaterial::whereIntegerInRaw(aside('task_id', $refs !== null), $works->keys())->tap(fn (Builder $query) => Supply::only($query->getQuery(), 'schedule_materials', $refs))->orderBy('id')->get()->toBase();
+        // Most works need the very material that the estimate names in their line.
+        ScheduleMaterial::loadItems($schedule->project, $rows, $schedule->tasks->mapWithKeys(fn (ScheduleTask $task) => [$task->estimate_line_id => $task->line])->all());
+        $all = $rows->map(fn (ScheduleMaterial $row) => new self($row->setRelation('task', $works[$row->task_id]->task), $works[$row->task_id]))
             ->filter(fn (self $need) => $need->needed->isPositive() && ! $need->row->isGone())
             ->sortBy(fn (self $need) => [$need->buyBy, $need->day, $need->row->id])->values();
         if ($all->isEmpty()) {
             return $all;
         }
-        $needs = Supply::needs($schedule->project, $all->map(fn (self $need) => $need->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref()));
-        $heaps = self::heaps($needs);
-        // Of the same material under other codes only the share of these works is known so far, and not what there is of it.
-        $others = array_map(strval(...), array_keys(array_diff_key($heaps, $needs)));
-        [$stock, $requested] = $others ? [Supply::stock($schedule->project->id, $others), Supply::requested($schedule->project->id, $others)] : [[], []];
+        $items = $all->map(fn (self $need) => $need->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref());
+        $check ??= DrawingCheck::shared($schedule->project, $items);
+        $heaps = self::heaps($check?->codes($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => [$item->ref()]])->all());
+        $codes = array_map(strval(...), array_keys($heaps));
+        [$stock, $requested] = [Supply::amounts($schedule->project->id, $codes), Supply::requested($schedule->project->id, $codes)];
         $here = $asked = array_fill_keys($heaps, BigDecimal::zero());
         foreach ($heaps as $ref => $heap) {
-            $here[$heap] = $here[$heap]->plus(($needs[$ref] ?? null)?->onHand ?? ($stock[$ref] ?? null)?->onHand() ?? 0);
-            $asked[$heap] = $asked[$heap]->plus(($needs[$ref] ?? null)?->requested ?? $requested[$ref] ?? 0);
+            $here[$heap] = $here[$heap]->plus(($stock[$ref] ?? null)?->onHand() ?? 0);
+            $asked[$heap] = $asked[$heap]->plus($requested[$ref] ?? 0);
         }
         // Nobody knows when an order without a day will come. It is taken for one that comes in time, or it would be bought twice.
-        $orders = Supply::arriving($schedule->project->id, array_map(strval(...), array_keys($heaps)))->filter(fn (object $order) => $order->left->isPositive())
+        $orders = Supply::arriving($schedule->project->id, $codes)->filter(fn (object $order) => $order->left->isPositive())
             ->sortBy(fn (object $order) => [$order->expected_on ?? '', $order->order_id])->groupBy(fn (object $order) => $heaps[Supply::ref($order)])->map(fn (Collection $orders) => $orders->values()->all())->all();
         $same = [];
         foreach ($heaps as $ref => $heap) {
@@ -102,20 +115,21 @@ class WorkMaterial
     /**
      * The same material may stand under several codes. Then it is one heap for all of them.
      *
-     * @param  array<string, Need>  $needs
+     * @param  array<string, list<string>>  $codes  see DrawingCheck::codes()
      * @return array<string, string> heap by position
      */
-    private static function heaps(array $needs): array
+    private static function heaps(array $codes): array
     {
         $heaps = [];
-        foreach ($needs as $ref => $need) {
-            $same = [$ref, ...array_keys($need->others)];
-            $known = array_values(array_unique(array_filter(array_map(fn (int|string $one) => $heaps[$one] ?? null, $same))));
+        foreach ($codes as $ref => $same) {
+            $known = array_values(array_unique(array_filter(array_map(fn (string $one) => $heaps[$one] ?? null, $same))));
             $heap = $known[0] ?? (string) $ref;
             if (count($known) > 1) {
                 $heaps = array_map(fn (string $one) => in_array($one, $known, true) ? $heap : $one, $heaps);
             }
-            $heaps = array_fill_keys($same, $heap) + $heaps;
+            foreach ($same as $one) {
+                $heaps[$one] = $heap;
+            }
         }
 
         return $heaps;

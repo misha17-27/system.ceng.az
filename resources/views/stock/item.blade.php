@@ -15,7 +15,7 @@
 @if ($costs && $stock->hasUnpriced() && $stock->averagePrice())<p class="note warning">Bəzi qəbulların qiyməti məlum deyil. Orta qiymət yalnız qiyməti məlum olanlardan hesablanıb.</p>@endif
 @if ($actions)<div class="actions">@foreach ($actions as $slug => $action)<a class="btn {{ $loop->first && $item->isApproved() ? '' : 'quiet' }}" href="{{ route('stock.move', [$project->id, $item->ref(), $slug]) }}">{{ $action[1] }}</a>@endforeach</div>@endif
 <section><h2>Ehtiyac</h2>@include('items.need', ['unit' => $item->unit])</section>
-<section><h2>Hərəkətlər</h2>
+<section id="hereketler"><h2>Hərəkətlər</h2>
 @if ($movements->isEmpty())<p class="empty">Bu material hələ anbara gəlməyib.</p>@else
 <table class="grid"><thead><tr><th>Tarix</th><th>Əməliyyat</th><th class="n">Miqdar</th><th>Kim</th>@if ($keeps)<th></th>@endif</tr></thead><tbody>
 @foreach ($movements as $movement)<tr>
@@ -25,5 +25,6 @@
 <td class="n" data-l="Miqdar">{{ $movement->from_place === null ? '+' : ($movement->to_place === null ? '−' : '') }}{{ qty($movement->quantity) }} {{ $item->unit }}</td>
 <td class="what">@if ($movement->given_by)<span class="hint">Verdi: {{ $movement->given_by }}</span>@endif @if ($movement->taken_by)<span class="hint">Aldı: {{ $movement->taken_by }}</span>@endif<span class="hint">Yazdı: {{ $movement->user->full_name }}</span></td>
 @if ($keeps)<td>@if ($movement->reversal)<span class="tag loss">Geri alınıb</span>@elseif (! $movement->reverses_id && $movement->kind !== 'use')@include('partials.danger', ['bag' => "back{$movement->id}", 'action' => route('stock.reverse', $movement->id), 'text' => 'Geri al', 'question' => 'Səhvdirsə, əks əməliyyat yaradılacaq. Köhnə qeyd qalır.', 'yes' => 'Bəli, geri al'])@endif</td>@endif
-</tr>@endforeach</tbody></table>@endif</section>
+</tr>@endforeach</tbody></table>@endif
+@include('partials.pages', ['list' => $movements])</section>
 @endsection

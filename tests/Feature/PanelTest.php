@@ -52,7 +52,7 @@ class PanelTest extends TestCase
             $rows = $panel->behind($what);
             $sum = Debts::sum($rows->map(fn (array $row) => $row['value'] ?? null)->filter());
             match ($what) {
-                'icra' => $this->assertTrue($sum->isEqualTo($panel->progress->done), $name),
+                'icra' => $this->assertTrue($sum->isEqualTo($panel->progress()->done), $name),
                 'gecikme' => $this->assertCount($panel->figure($what), $rows, $name),
                 default => $this->assertTrue($sum->isEqualTo($panel->figure($what)), "{$name}: {$sum} and {$panel->figure($what)}"),
             };
@@ -118,7 +118,7 @@ class PanelTest extends TestCase
             $page->assertSee(route('panel.show', [$this->project->id, $what]));
         }
         $this->assertSame('40,00', $this->page('borc', $other)[0]);
-        $this->assertSame(['100.00', '40.00'], [(string) $second->total, (string) (new Panel($other))->money->owed]);
+        $this->assertSame(['100.00', '40.00'], [(string) $second->total, (string) (new Panel($other))->money()->owed]);
     }
 
     public function test_a_price_known_only_in_part_is_said_with_the_figure(): void

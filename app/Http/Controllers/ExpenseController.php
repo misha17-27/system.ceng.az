@@ -13,7 +13,9 @@ use App\Support\Debts;
 use App\Support\Items;
 use App\Support\Money;
 use App\Support\Text;
+use App\Support\Words;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -30,21 +32,22 @@ class ExpenseController extends Controller
     public function index(Request $request)
     {
         [$query, $state] = [$this->word($request, 'q'), $this->word($request, 'hal')];
-        $paid = Debts::paidExpenses($request->user()->visibleProjects()->pluck('projects.id')->all());
-        $expenses = Expense::visibleTo($request->user())->with(['project', 'category'])->orderByDesc('spent_on')->orderByDesc('id')->get()->toBase()
-            ->map(fn (Expense $expense) => $this->state($expense, $paid[$expense->id] ?? BigDecimal::zero()));
-        if ($words = array_filter(explode(' ', Text::fold($query)))) {
-            $expenses = $expenses->filter(function (array $row) use ($words) {
-                $text = Text::fold("{$row['expense']->payee} {$row['expense']->category->name} {$row['expense']->project->title()} {$row['expense']->spent_on->format('d.m.Y')}");
-
-                return collect($words)->every(fn (string $word) => str_contains($text, $word));
-            });
+        $projects = $request->user()->visibleProjects()->get(['projects.id', 'code', 'name'])->keyBy('id');
+        $list = Expense::visibleTo($request->user())->orderByDesc('spent_on')->orderByDesc('id');
+        $words = array_filter(explode(' ', Text::fold($query)));
+        $categories = $words ? ExpenseCategory::pluck('name', 'id')->all() : [];
+        foreach ($words as $word) {
+            $list->where(fn (Builder $query) => $query->whereRaw(...Words::in('payee', $word))->orWhereRaw(...Words::in(Words::day('spent_on'), $word))
+                ->orWhereIntegerInRaw('category_id', Words::named($categories, $word))->orWhereIntegerInRaw('project_id', Words::named($projects->map->title()->all(), $word)));
         }
         if ($state === 'borc') {
-            $expenses = $expenses->filter(fn (array $row) => $row['left']->isPositive());
+            $paid = Debts::paidExpenses($projects->modelKeys());
+            $list->whereIntegerInRaw('id', $list->clone()->whereNull('cancelled_at')->toBase()->get(['id', 'amount'])->filter(fn (object $row) => decimal($row->amount)->isGreaterThan($paid[$row->id] ?? 0))->pluck('id'));
         }
+        $page = $list->with(['project', 'category'])->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString();
+        $paid = Debts::paidExpenses($projects->modelKeys(), $page->getCollection()->modelKeys());
 
-        return view('expenses.index', ['expenses' => $this->paged($expenses->values()), 'query' => $query, 'chosen' => $state]);
+        return view('expenses.index', ['expenses' => $page->through(fn (Expense $expense) => $this->state($expense, $paid[$expense->id] ?? BigDecimal::zero())), 'query' => $query, 'chosen' => $state]);
     }
 
     /** @return array{expense: Expense, paid: BigDecimal, left: BigDecimal, state: string} */
@@ -97,7 +100,7 @@ class ExpenseController extends Controller
             'title' => 'Smetanın sətri', 'intro' => 'Xərc smetanın hansı sətrinə aiddir?', 'empty' => 'Bu layihənin smetasında hələ sətir yoxdur.',
             'back' => route('expenses.create', ['layihe' => $id]), 'backText' => 'Yeni xərc', 'items' => $found->take(self::SHOWN), 'total' => $found->count(), 'query' => $text,
             'to' => fn (EstimateLine $line) => route('expenses.create', ['layihe' => $id, 'setir' => $line->id]),
-            'beside' => $found->mapWithKeys(fn (EstimateLine $line) => [$line->ref() => qty($line->quantity).' '.$line->unit]),
+            'beside' => $found->take(self::SHOWN)->mapWithKeys(fn (EstimateLine $line) => [$line->ref() => qty($line->quantity).' '.$line->unit]),
         ]);
     }
 

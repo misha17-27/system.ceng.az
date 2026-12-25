@@ -6,7 +6,7 @@
 @if (! $changes)<p class="hint">{{ $draft->filename }}</p>
 @include('estimates.errors', ['problems' => $draft->data['errors'], 'again' => route('estimates.renew', $estimate->id)])
 @else
-@php($number = $draft->data['info']['number'])
+@php($number = $changes->info['number'])
 @php($names = ['deyisen' => 'Dəyişən mövqelər', 'qiymet' => 'Müqavilə qiyməti qalan mövqelər', 'nomre' => 'Nömrəsi dəyişən mövqelər', 'yeni' => 'Yeni mövqelər', 'qayidan' => 'Qayıdan mövqelər', 'cixan' => 'Çıxarılan mövqelər'])
 @php($empty = $changes->isEmpty())
 @php($more = $after->sale->minus($before->sale))
@@ -43,7 +43,7 @@
 @include('partials.pages', ['list' => $list->fragment($name), 'back' => 'Əvvəlki səhifə', 'next' => 'Növbəti səhifə'])
 @if ($name !== 'cixan' && collect($list->items())->contains(fn (int $index) => ! $changes->isCertain($index) && $changes->offers($index)->isNotEmpty()))<div class="actions" style="margin-top:14px"><button class="btn quiet" name="action" value="link">Seçimləri tətbiq et</button></div>@endif</section>@endif @endforeach
 @if (! $empty && ! $problems)<section><h2>Yeni versiyanı saxla</h2><div class="narrow left" style="margin-bottom:0">
-@include('partials.input', ['name' => 'dated_on', 'label' => 'Yeni smetanın tarixi', 'type' => 'date', 'value' => $draft->data['info']['dated_on'], 'optional' => true])
+@include('partials.input', ['name' => 'dated_on', 'label' => 'Yeni smetanın tarixi', 'type' => 'date', 'value' => $changes->info['dated_on'], 'optional' => true])
 @include('partials.input', ['name' => 'note', 'label' => 'Nə dəyişib və niyə?', 'optional' => true, 'extra' => ['maxlength' => 300, 'placeholder' => 'Məsələn: sifarişçi damın sahəsini dəqiqləşdirib']])
 <div class="actions"><button class="btn" name="action" value="save">Versiya {{ $estimate->version + 1 }} kimi saxla</button><a class="btn quiet" href="{{ route('estimates.renew', $estimate->id) }}">Başqa fayl</a></div></div></section>
 @else<p style="margin-top:24px"><a class="btn" href="{{ route('estimates.renew', $estimate->id) }}">Başqa fayl yüklə</a></p>@endif</form>

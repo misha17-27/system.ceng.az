@@ -2,9 +2,11 @@
 
 namespace App\Support;
 
+use App\Models\EstimateLine;
+use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
-use Brick\Math\BigDecimal;
+use App\Models\PurchaseOrderLine;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
 
@@ -44,7 +46,7 @@ class Warnings
 
     private static function daysTo(CarbonInterface $day): int
     {
-        return (int) today()->diffInDays($day->copy()->startOfDay());
+        return Workdays::daysBetween(today(), $day);
     }
 
     /** "bu gün", "sabah", "28.12.2026 tarixində" */
@@ -66,16 +68,27 @@ class Warnings
     /** @return Collection<int, Warning> the worst first: what is late, then what begins soon */
     public function works(): Collection
     {
-        $late = $this->schedule?->late()->map(fn (PlannedWork $work) => $this->lateWork($work)) ?? collect();
+        return $this->late()->concat($this->soon());
+    }
+
+    /** @return Collection<int, Warning> what should have begun, gone on faster or ended */
+    public function late(): Collection
+    {
+        return collect($this->schedule?->late()->map($this->lateWork(...)))->values();
+    }
+
+    /** @return Collection<int, Warning> */
+    private function soon(): Collection
+    {
+        [$today, $last] = [today()->format('Y-m-d'), today()->addDays(max(self::DAYS))->format('Y-m-d')];
         // One that should have begun and has nothing to show yet may well go by the plan, see LineProgress::compare().
-        $soon = $this->schedule?->works->filter(fn (PlannedWork $work) => $work->state() === 'new' && ! $work->task->starts_on->isBefore(today()))->map(function (PlannedWork $work) {
-            $mark = self::mark($day = $work->task->starts_on);
-            $lacks = $mark === null ? [] : $this->lacks($work);
+        $isSoon = fn (PlannedWork $work) => $work->task->day('starts_on') >= $today && $work->task->day('starts_on') <= $last && $work->state() === 'new';
 
-            return $mark === null ? null : new Warning("start{$work->task->id}", $work->title(), self::when($day).' başlamalıdır'.($lacks ? '. Hazır deyil: '.implode('; ', $lacks) : ''), $day, $mark, $lacks !== [], $work);
-        })->filter() ?? collect();
+        return collect($this->schedule?->works->filter($isSoon)->map(function (PlannedWork $work) {
+            [$day, $lacks] = [$work->task->starts_on, $this->lacks($work)];
 
-        return $late->values()->concat($soon->values());
+            return new Warning("start{$work->task->id}", $work->title(), self::when($day).' başlamalıdır'.($lacks ? '. Hazır deyil: '.implode('; ', $lacks) : ''), $day, self::mark($day), $lacks !== [], $work);
+        }))->values();
     }
 
     private function lateWork(PlannedWork $work): Warning
@@ -133,38 +146,71 @@ class Warnings
     /** @return Collection<int, Warning> orders that will come soon or should have come, the first day first */
     public function deliveries(): Collection
     {
-        // The work that needs it first, by order.
+        $waiting = self::waiting($this->schedule?->materials() ?? []);
+
+        return PurchaseOrder::with('supplier')->findMany(self::undelivered($this->project, null))->toBase()->map(fn (PurchaseOrder $order) => self::delivery($order, $waiting[$order->id] ?? null))
+            ->filter()->sortBy(fn (Warning $warning) => [$warning->day->format('Y-m-d'), $warning->order->id])->values();
+    }
+
+    /** What deliveries() says about one order. */
+    public static function ofOrder(PurchaseOrder $order): ?Warning
+    {
+        $items = $order->lines->map(fn (PurchaseOrderLine $line) => $line->requestLine->item())->toBase();
+        if (! self::undelivered($order->project, $items->map(fn (EstimateLine|ExtraMaterial $item) => $item->ref())->all())->contains($order->id)) {
+            return null;
+        }
+
+        return self::delivery($order, self::waiting(Schedule::needsIn($order->project, $items))[$order->id] ?? null);
+    }
+
+    /**
+     * @param  ?array<string>  $refs  null for the whole project
+     * @return Collection<int, int> the orders of which something still has to come
+     */
+    private static function undelivered(Project $project, ?array $refs): Collection
+    {
+        return Supply::arriving($project->id, $refs)->filter(fn (object $line) => $line->left->isPositive())->pluck('order_id')->unique();
+    }
+
+    /**
+     * @param  iterable<WorkMaterial>  $needs
+     * @return array<int, WorkMaterial> by order: for which work it is needed first
+     */
+    private static function waiting(iterable $needs): array
+    {
         $waiting = [];
-        foreach ($this->schedule?->materials() ?? [] as $need) {
+        foreach ($needs as $need) {
             foreach (array_keys($need->orders) as $id) {
                 if (! isset($waiting[$id]) || $need->arriveBy()->isBefore($waiting[$id]->arriveBy())) {
                     $waiting[$id] = $need;
                 }
             }
         }
-        $left = Supply::arriving($this->project->id, null)->filter(fn (object $line) => $line->left->isPositive())->pluck('order_id')->unique();
 
-        return PurchaseOrder::with('supplier')->findMany($left)->toBase()->map(function (PurchaseOrder $order) use ($waiting) {
-            $need = $waiting[$order->id] ?? null;
-            $isLate = $order->expected_on?->isBefore(today()) || $need && ($order->expected_on ?? today())->isAfter($need->arriveBy());
-            $days = collect([$order->expected_on, $need?->arriveBy()])->filter()->sort();
-            if ($days->isEmpty()) {
-                return null;
-            }
-            $day = $days->first();
-            // The work should have had it already, but it comes on the day that was agreed: then that one is waited for.
-            $next = $order->expected_on?->isBefore(today()) || $order->expected_on === null ? $day : $days->first(fn (CarbonInterface $one) => ! $one->isBefore(today()));
-            $mark = self::mark($next) ?? ($isLate ? self::mark($day, false) ?? 'known' : null);
-            if ($mark === null) {
-                return null;
-            }
-            $risk = match (true) {
-                $order->expected_on === null => 'çatdırılma tarixi yazılmayıb',
-                $order->expected_on->isBefore(today()) => "{$order->expected_on->format('d.m.Y')} tarixində gəlməli idi",
-                default => self::when($order->expected_on).' gəlməlidir',
-            }.($need && ($isLate || $order->expected_on === null) ? ". “{$need->work->task->title}” işi üçün {$need->arriveBy()->format('d.m.Y')} tarixinə qədər lazımdır" : '');
+        return $waiting;
+    }
 
-            return new Warning("order{$order->id}", "Sifariş № {$order->number}, {$order->supplier->name}", $risk, $day, $mark, $isLate, $need?->work, $need, $order);
-        })->filter()->sortBy(fn (Warning $warning) => [$warning->day->format('Y-m-d'), $warning->order->id])->values();
+    /** Null while there is nothing to say about it. */
+    private static function delivery(PurchaseOrder $order, ?WorkMaterial $need): ?Warning
+    {
+        $isLate = $order->expected_on?->isBefore(today()) || $need && ($order->expected_on ?? today())->isAfter($need->arriveBy());
+        $days = collect([$order->expected_on, $need?->arriveBy()])->filter()->sort();
+        if ($days->isEmpty()) {
+            return null;
+        }
+        $day = $days->first();
+        // The work should have had it already, but it comes on the day that was agreed: then that one is waited for.
+        $next = $order->expected_on?->isBefore(today()) || $order->expected_on === null ? $day : $days->first(fn (CarbonInterface $one) => ! $one->isBefore(today()));
+        $mark = self::mark($next) ?? ($isLate ? self::mark($day, false) ?? 'known' : null);
+        if ($mark === null) {
+            return null;
+        }
+        $risk = match (true) {
+            $order->expected_on === null => 'çatdırılma tarixi yazılmayıb',
+            $order->expected_on->isBefore(today()) => "{$order->expected_on->format('d.m.Y')} tarixində gəlməli idi",
+            default => self::when($order->expected_on).' gəlməlidir',
+        }.($need && ($isLate || $order->expected_on === null) ? ". “{$need->work->task->title}” işi üçün {$need->arriveBy()->format('d.m.Y')} tarixinə qədər lazımdır" : '');
+
+        return new Warning("order{$order->id}", "Sifariş № {$order->number}, {$order->supplier->name}", $risk, $day, $mark, $isLate, $need?->work, $need, $order);
     }
 }

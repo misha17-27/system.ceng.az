@@ -4,6 +4,7 @@ namespace App\Models\Concerns;
 
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
+use App\Models\Project;
 use App\Models\Site;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -12,6 +13,8 @@ use LogicException;
 /** A row about one position: a line of the estimate or a material outside it, never both. */
 trait HasItem
 {
+    use QuickRows;
+
     public const ITEM = ['estimateLine.site', 'estimateLine.estimate', 'extraMaterial.site'];
 
     protected static function bootHasItem(): void
@@ -21,6 +24,22 @@ trait HasItem
                 throw new LogicException('Exactly one of estimate_line_id and extra_material_id must be filled.');
             }
         });
+    }
+
+    /**
+     * What with(self::ITEM) does, for thousands of rows of one project.
+     *
+     * @param  iterable<self>  $rows
+     * @param  array<int, EstimateLine>  $known  by id, what EstimateLine::ofProject() has read already
+     */
+    public static function loadItems(Project $project, iterable $rows, array $known = []): void
+    {
+        [$lines, $extras] = [[], []];
+        foreach ($rows as $row) {
+            [$lines[], $extras[]] = [$row->attributes['estimate_line_id'], $row->attributes['extra_material_id']];
+        }
+        relate($rows, 'estimateLine', 'estimate_line_id', $known + EstimateLine::ofProject($project, array_diff($lines, array_keys($known))));
+        relate($rows, 'extraMaterial', 'extra_material_id', array_filter($extras) ? ExtraMaterial::with('site')->whereIntegerInRaw('id', array_unique(array_filter($extras)))->get() : []);
     }
 
     public function estimateLine(): BelongsTo

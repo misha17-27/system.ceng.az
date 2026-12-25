@@ -35,6 +35,12 @@ class EstimateChanges
     /** @var array<int, array<string, ?string>> what the file says */
     public readonly array $rows;
 
+    /** @var array{number: string, dated_on: string, vat: string} what it says about the whole estimate */
+    public readonly array $info;
+
+    /** @var array<string, string> buildings that stand in its list, by code */
+    private readonly array $sites;
+
     /** After the contract the sale prices of the lines that are here do not change. */
     public readonly bool $agreed;
 
@@ -69,8 +75,14 @@ class EstimateChanges
     /** @var ?array<int, list<string>> what has been done on the lines, by line */
     private ?array $operations = null;
 
+    /** @var array<int, array<string, ?string>> what will stand in the estimate, see after() */
+    private array $after = [];
+
     /** @var array<int, array<string, array{?string, ?string}>> counted once: every list of the page asks for them */
     private array $differences = [];
+
+    /** @var ?array<string, list<int>> the rows by what happens to their lines, see kind() */
+    private ?array $kinds = null;
 
     /** @var ?array<string, list<int>> lines that no row stands for, by building and unit */
     private ?array $free = null;
@@ -81,12 +93,19 @@ class EstimateChanges
     /** @var array<int, list<string>> the words of a line, for the list of offers */
     private array $words = [];
 
-    public function __construct(public readonly Estimate $estimate, public readonly ImportDraft $draft)
+    public function __construct(public readonly Estimate $estimate, ImportDraft $draft)
     {
-        [$this->lines, $this->gone] = array_map(fn (HasMany $lines) => $lines->with('site')->get()->each(fn (EstimateLine $line) => $line->setRelation('estimate', $estimate))->keyBy('id'), [$estimate->lines(), $estimate->removedLines()]);
-        $this->rows = array_map(fn (array $row) => ['spec' => self::filled($row['spec']), 'note' => self::filled($row['note'])] + $row, $draft->data['rows']);
+        [$this->lines, $this->gone] = array_map(fn (HasMany $lines) => $lines->get()->keyBy('id'), [$estimate->lines(), $estimate->removedLines()]);
+        foreach ([$this->lines, $this->gone] as $lines) {
+            relate($lines, 'site', 'site_id', $estimate->project->sites);
+            relate($lines, 'estimate', 'estimate_id', [$estimate]);
+        }
+        // The whole file is unpacked every time that the draft is asked for it.
+        $data = $draft->data;
+        [$this->info, $this->sites] = [$data['info'], $data['new_sites']];
+        $this->rows = array_map(fn (array $row) => ['spec' => self::filled($row['spec']), 'note' => self::filled($row['note'])] + $row, $data['rows']);
         $this->agreed = $estimate->project->contract()->exists();
-        $this->chosen = array_map(intval(...), $draft->data['links'] ?? []);
+        $this->chosen = array_map(intval(...), $data['links'] ?? []);
         $this->recognise();
     }
 
@@ -260,6 +279,9 @@ class EstimateChanges
      */
     public function after(int $index): array
     {
+        if (isset($this->after[$index])) {
+            return $this->after[$index];
+        }
         $row = [];
         foreach (self::FIELDS as $field => $name) {
             $row[$field] = $this->rows[$index][$field];
@@ -274,7 +296,7 @@ class EstimateChanges
             }
         }
 
-        return $row;
+        return $this->after[$index] = $row;
     }
 
     /** The sale price of a line that has been in the estimate since the contract does not change. */
@@ -307,51 +329,67 @@ class EstimateChanges
         return $price !== null && $line && $this->isAgreed($line) && $price !== $line->sale_price ? $price : null;
     }
 
-    private function isRenumbered(int $index): bool
+    private function kind(int $index): string
     {
-        return $this->line($index)->code() !== $this->code($index);
+        $line = $this->line($index);
+
+        return match (true) {
+            $line === null => 'added',
+            $line->isRemoved() => 'returned',
+            $line->code() !== $this->code($index) => 'renumbered',
+            $this->differences($index) !== [] => 'changed',
+            $this->refusedPrice($index) !== null => 'refused',
+            default => 'same',
+        };
+    }
+
+    /** @return list<int> in the order of the file. They are sorted once: a page asks for these lists several times */
+    private function ofKind(string $kind): array
+    {
+        if ($this->kinds === null) {
+            $this->kinds = [];
+            foreach (array_keys($this->rows) as $index) {
+                $this->kinds[$this->kind($index)][] = $index;
+            }
+        }
+
+        return $this->kinds[$kind] ?? [];
     }
 
     /** @return array<int> rows whose line keeps its number and says something else now */
     public function changed(): array
     {
-        return $this->known(fn (int $index) => ! $this->isRenumbered($index) && $this->differences($index) !== []);
+        return $this->ofKind('changed');
     }
 
     /** @return array<int> rows that have nothing new but a sale price, and that one the contract does not let in */
     public function refused(): array
     {
-        return $this->known(fn (int $index) => ! $this->isRenumbered($index) && $this->differences($index) === [] && $this->refusedPrice($index) !== null);
+        return $this->ofKind('refused');
     }
 
     /** @return array<int> rows whose line gets another number */
     public function renumbered(): array
     {
-        return $this->known($this->isRenumbered(...));
+        return $this->ofKind('renumbered');
     }
 
     /** @return array<int> rows whose line says the same as before */
     public function same(): array
     {
-        return $this->known(fn (int $index) => ! $this->isRenumbered($index) && $this->differences($index) === [] && $this->refusedPrice($index) === null);
-    }
-
-    /** @return array<int> of the lines that are in the estimate now, in the order of the file */
-    private function known(callable $filter): array
-    {
-        return array_values(array_filter(array_keys($this->rows), fn (int $index) => isset($this->pairs[$index]) && ! $this->line($index)->isRemoved() && $filter($index)));
+        return $this->ofKind('same');
     }
 
     /** @return array<int> rows whose line was taken out earlier and is in the estimate again */
     public function returned(): array
     {
-        return array_values(array_filter(array_keys($this->rows), fn (int $index) => (bool) $this->line($index)?->isRemoved()));
+        return $this->ofKind('returned');
     }
 
     /** @return array<int> rows that no line stands for */
     public function added(): array
     {
-        return array_keys(array_diff_key($this->rows, $this->pairs));
+        return $this->ofKind('added');
     }
 
     /** @return Lines<int, EstimateLine> lines that the file does not have */
@@ -363,12 +401,12 @@ class EstimateChanges
     /** The file says just what is here already. Another order or a price that the contract does not let in changes nothing. */
     public function isEmpty(): bool
     {
-        return $this->added() === [] && $this->returned() === [] && $this->removed()->isEmpty() && $this->renumbered() === [] && $this->known(fn (int $index) => $this->differences($index) !== []) === [];
+        return $this->added() === [] && $this->returned() === [] && $this->removed()->isEmpty() && $this->renumbered() === [] && $this->changed() === [];
     }
 
     public function before(): Totals
     {
-        return new Totals($this->lines);
+        return Totals::sum(Totals::parts([$this->estimate->project_id])->where('estimate_id', $this->estimate->id));
     }
 
     public function total(): Totals
@@ -496,7 +534,7 @@ class EstimateChanges
     public function problems(): array
     {
         $problems = [];
-        $vat = $this->draft->data['info']['vat'];
+        $vat = $this->info['vat'];
         if (in_array($vat, Estimate::VAT, true) && $vat !== $this->estimate->vat) {
             $problems[] = "Bu smetanın qiymətləri “{$this->estimate->vat}”, faylda isə “{$vat}” yazılıb. Qiymətləri eyni qaydada yazın.";
         }
@@ -518,7 +556,7 @@ class EstimateChanges
     /** @return array<string, string> buildings that the project does not have yet, by code */
     public function newSites(): array
     {
-        return array_diff_key($this->draft->data['new_sites'], $this->estimate->project->sites->mapWithKeys(fn (Site $site) => [$site->code => true])->all());
+        return array_diff_key($this->sites, $this->estimate->project->sites->mapWithKeys(fn (Site $site) => [$site->code => true])->all());
     }
 
     /** A mark of what the person has looked at: the lines as they were, the file and what stands for what. */

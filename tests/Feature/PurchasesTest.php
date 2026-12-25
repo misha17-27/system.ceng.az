@@ -310,9 +310,14 @@ class PurchasesTest extends TestCase
         $this->get(route('requests.show', $line->request_id))->assertSee('Təchizatçıya sifariş: 60, gəlib: 80 m²');
         $this->post(route('orders.store', $this->project->id), $this->orderForm([[$line, '21', '10']]))->assertSessionHasErrors("lines.{$line->id}.excess_reason");
         // Of the other material all 100 came on an order of 60: it is not offered any more, though the request is still open.
-        $this->postReceipt($this->startReceipt($this->buy([[$whole, '60', '10']])), ['100'], ['confirm_over' => 1])->assertSessionHasNoErrors();
+        $placed = $this->buy([[$whole, '60', '10']]);
+        $draft = $this->buy([[$whole, '40', '10']], ['action' => 'draft']);
+        $this->postReceipt($this->startReceipt($placed), ['100'], ['confirm_over' => 1])->assertSessionHasNoErrors();
         $this->assertSame(['done', 'partial', '20'], [$whole->fresh()->status, $line->request->fresh()->status, $left()]);
-        $this->assertSame([$line->id], $this->get(route('orders.create', $this->project->id))->viewData('lines')->pluck('id')->all());
+        $offered = fn (string $url) => $this->get($url)->viewData('lines')->pluck('id')->all();
+        $this->assertSame([$line->id], $offered(route('orders.create', $this->project->id)));
+        // A draft that has it already still shows it.
+        $this->assertSame([$line->id, $whole->id], $offered(route('orders.show', $draft->id)));
     }
 
     public function test_cancelled_order_frees_what_has_not_arrived(): void
@@ -618,6 +623,21 @@ class PurchasesTest extends TestCase
         $this->move($item, 'techizatciya', '20', ['receipt_line_id' => $second->lines->sole()->id, 'reason' => 'Zay'])->assertSessionHasNoErrors();
         $this->post(route('receipts.cancel', $second->id), ['reason' => 'x'])->assertSessionHasErrorsIn('cancel', ['reason']);
         $this->assertNumbers(['129'], [$this->stock($item)->at('stock')]);
+    }
+
+    public function test_a_receipt_with_one_material_in_two_lines_is_not_cancelled_when_some_of_it_has_left(): void
+    {
+        $item = $this->line('14', '100');
+        $order = $this->buy([[$this->decided($item, '10'), '10', '5'], [$this->decided($item, '10', ['excess_reason' => 'Bir də lazımdır']), '10', '5']]);
+        $receipt = $this->receive($order, '10', '10');
+        $this->move($item, 'ver', '5')->assertSessionHasNoErrors();
+        $url = route('receipts.cancel', $receipt->id);
+        // Each line alone could still go back.
+        $this->post($url, ['reason' => 'x'])->assertSessionHasErrorsIn('cancel', ['reason' => "B01-014: anbarda cəmi 5 {$item->unit} qalıb. Əvvəlcə sonrakı əməliyyatları geri alın."]);
+        $this->assertSame(3, StockMovement::count());
+        $this->move($item, 'qaytar', '5')->assertSessionHasNoErrors();
+        $this->post($url, ['reason' => 'x'])->assertSessionHasNoErrors();
+        $this->assertNumbers(['0'], [$this->stock($item)->at('stock')]);
     }
 
     public function test_supplier_card_shows_only_visible_projects(): void

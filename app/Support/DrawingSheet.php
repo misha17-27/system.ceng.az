@@ -9,11 +9,10 @@ use App\Models\EstimateLine;
 use App\Models\Site;
 use App\Models\User;
 use App\Rules\Amount;
+use Brick\Math\BigDecimal;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
-use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\Spreadsheet;
-use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
 
 /** The quantities of one document as a table: every line of the estimate stands in it already, and the engineer fills in how much the drawing has. */
 class DrawingSheet
@@ -43,9 +42,15 @@ class DrawingSheet
     /** @var array<string, true> how these lines are called in their buildings, see calls() */
     private array $names = [];
 
+    /** A volume of which nothing is known yet. A table has thousands of them, and a copy is there at once: a new one looks for its casts again. */
+    private readonly DrawingLine $empty;
+
     public function __construct(private readonly Drawing $drawing)
     {
-        $this->lines = EstimateLine::with(['site', 'estimate'])->whereNull('removed_in')->whereIn('estimate_id', $drawing->project->estimates()->reorder()->select('id'))->orderBy('estimate_id')->orderBy('position')->get()->toBase()->keyBy('id');
+        $this->lines = EstimateLine::whereNull('removed_in')->whereIn('estimate_id', $drawing->project->estimates()->reorder()->select('id'))->orderBy('estimate_id')->orderBy('position')->get()->toBase()->keyBy('id');
+        relate($this->lines, 'site', 'site_id', $drawing->project->sites);
+        relate($this->lines, 'estimate', 'estimate_id', $drawing->project->estimates);
+        $this->empty = new DrawingLine;
     }
 
     public function filename(): string
@@ -54,7 +59,7 @@ class DrawingSheet
     }
 
     /** @param User $user whoever takes it */
-    public function book(User $user): Spreadsheet
+    public function table(User $user): LongTable
     {
         $book = new Spreadsheet;
         $sheet = $book->getActiveSheet()->setTitle(self::SHEET);
@@ -62,47 +67,47 @@ class DrawingSheet
             $sheet->setCellValue([$index + 1, 1], $title);
             $sheet->getColumnDimensionByColumn($index + 1)->setWidth($width);
         }
-        // Whatever is written from this moment on is newer than the table.
-        $origin = [$this->drawing->document(), now()->getTimestamp(), $user->id, Str::random(20)];
-        $here = $this->drawing->lines()->with(['site', 'estimateLine.site', 'estimateLine.estimate'])->get()->toBase();
-        [$known, $outside] = $here->partition(fn (DrawingLine $line) => $line->planned() !== null && ! $line->is_part);
-        $known = $known->groupBy('estimate_line_id');
-        $row = 1;
-        foreach ($this->lines as $line) {
-            foreach ($known[$line->id] ?? [null] as $drawn) {
-                $this->write($sheet, ++$row, $origin, $drawn, $line);
-            }
-        }
-        foreach ($outside as $drawn) {
-            $this->write($sheet, ++$row, $origin, $drawn, null);
-        }
         $sheet->getStyle('A1:J1')->applyFromArray(['font' => ['bold' => true, 'color' => ['rgb' => 'FFFFFF']], 'fill' => ['fillType' => 'solid', 'startColor' => ['rgb' => '011640']]]);
-        $sheet->getStyle("H2:H{$row}")->applyFromArray(['fill' => ['fillType' => 'solid', 'startColor' => ['rgb' => 'FFF7F1']]]);
-        $sheet->getStyle("G2:H{$row}")->getNumberFormat()->setFormatCode('#,##0.00##');
-        $sheet->getStyle("D2:E{$row}")->getAlignment()->setWrapText(true);
-        $sheet->getStyle("A2:J{$row}")->getAlignment()->setVertical('top');
+        // The second row is the pattern of all that follow.
+        $sheet->getStyle('H2')->applyFromArray(['fill' => ['fillType' => 'solid', 'startColor' => ['rgb' => 'FFF7F1']]]);
+        $sheet->getStyle('G2:H2')->getNumberFormat()->setFormatCode('#,##0.00##');
+        $sheet->getStyle('D2:E2')->getAlignment()->setWrapText(true);
+        $sheet->getStyle('A2:J2')->getAlignment()->setVertical('top');
         $sheet->getColumnDimension('J')->setVisible(false);
         $sheet->freezePane('A2');
         Workbook::forPaper($sheet);
+        $table = new LongTable($book);
+        // Whatever is written from this moment on is newer than the table.
+        $origin = [$this->drawing->document(), now()->getTimestamp(), $user->id, Str::random(20)];
+        $here = $this->drawing->lines()->get()->toBase();
+        relate($here, 'site', 'site_id', $this->drawing->project->sites);
+        [$known, $outside] = $here->partition(fn (DrawingLine $line) => $this->lines->has($line->estimate_line_id) && ! $line->is_part);
+        $known = $known->groupBy('estimate_line_id');
+        foreach ($this->lines as $line) {
+            foreach ($known[$line->id] ?? [null] as $drawn) {
+                $table->add($this->cells($origin, $drawn, $line), 2);
+            }
+        }
+        foreach ($outside as $drawn) {
+            $table->add($this->cells($origin, $drawn, null), 2);
+        }
 
-        return $book;
+        return $table;
     }
 
-    /** @param array{int, int, int, string} $origin the document, when the table was taken, by whom, and a mark of its own */
-    private function write(Worksheet $sheet, int $row, array $origin, ?DrawingLine $drawn, ?EstimateLine $line): void
+    /**
+     * @param  array{int, int, int, string}  $origin  the document, when the table was taken, by whom, and a mark of its own
+     * @return array<string, string|BigDecimal|null> by column
+     */
+    private function cells(array $origin, ?DrawingLine $drawn, ?EstimateLine $line): array
     {
         $cells = [
             'estimate' => $line?->estimate->number, 'code' => $line?->code(), 'site' => ($line ?? $drawn)->site->code, 'name' => ($drawn ?? $line)->name, 'spec' => $line?->spec, 'unit' => ($drawn ?? $line)->unit,
-            'planned' => $line?->quantity, 'drawn' => $drawn ? $drawn->quantity ?? self::UNREAD : null, 'place' => $drawn?->place,
+            'planned' => $line?->plan(), 'drawn' => $drawn ? $drawn->amount() ?? self::UNREAD : null, 'place' => $drawn?->place,
         ];
         $cells['memory'] = json_encode([...$origin, $drawn?->root() ?? 0, $line->id ?? 0, array_values(self::said($cells))], JSON_UNESCAPED_UNICODE);
-        foreach (array_keys(self::COLUMNS) as $index => $field) {
-            if (($cells[$field] ?? '') !== '') {
-                // Whatever a person has typed stays a text, even if it starts like a formula.
-                $isNumber = in_array($field, ['planned', 'drawn'], true) && $cells[$field] !== self::UNREAD;
-                $sheet->setCellValueExplicit([$index + 1, $row], $cells[$field], $isNumber ? DataType::TYPE_NUMERIC : DataType::TYPE_STRING);
-            }
-        }
+
+        return array_combine(range('A', 'J'), $cells);
     }
 
     /**
@@ -128,23 +133,21 @@ class DrawingSheet
      */
     public function read(string $path, User $user): array
     {
-        $book = Workbook::open($path, [self::SHEET], self::MAX_ROWS, 'Fayl açılmadı. Bu səhifədən götürdüyünüz Excel cədvəlini (.xlsx) yükləyin.');
-        $sheet = $book->getSheetByName(self::SHEET) ?? throw new ImportProblem('“'.self::SHEET.'” vərəqi tapılmadı. Bu səhifədən götürdüyünüz cədvəldən istifadə edin.');
+        $sheet = Workbook::read($path, [self::SHEET], self::MAX_ROWS, 'Fayl açılmadı. Bu səhifədən götürdüyünüz Excel cədvəlini (.xlsx) yükləyin.')[self::SHEET] ?? throw new ImportProblem('“'.self::SHEET.'” vərəqi tapılmadı. Bu səhifədən götürdüyünüz cədvəldən istifadə edin.');
         $titles = array_map(fn (array $column) => $column[0], self::COLUMNS);
-        $positions = Workbook::columns($sheet, array_flip(array_map(Text::lower(...), $titles)));
+        $positions = Workbook::columns($sheet[1] ?? [], array_flip(array_map(Text::lower(...), $titles)));
         if ($missing = array_diff_key($titles, $positions, self::OPTIONAL)) {
             throw new ImportProblem('Bu sütunlar tapılmadı: '.implode(', ', $missing).'. Cədvəlin başlıqlarını dəyişməyin.');
         }
+        unset($sheet[1]);
         $all = [];
-        $last = $sheet->getHighestDataRow();
-        for ($number = 2; $number <= $last; $number++) {
-            $raw = array_map(fn (int $column) => Workbook::value($sheet, $column, $number), $positions);
+        foreach ($sheet as $number => $cells) {
+            $raw = array_map(fn (int $column) => $cells[$column] ?? null, $positions);
             $row = new DrawnRow($number, self::said($raw), $this->remembered($raw['memory'] ?? null));
             if ($row->memory || implode('', $row->said) !== '') {
                 $all[] = $row;
             }
         }
-        $book->disconnectWorksheets();
         $memories = collect($all)->pluck('memory')->filter();
         $tokens = $memories->pluck('token')->unique()->values()->all();
         DrawnRow::recall($all, $loaded = DrawingTable::loaded($this->drawing, $tokens, $user));
@@ -198,8 +201,8 @@ class DrawingSheet
     {
         $codes = $this->lines->groupBy(fn (EstimateLine $line) => mb_strtoupper($line->code()));
         $sites = $this->drawing->project->sites->keyBy(fn (Site $site) => mb_strtoupper($site->code));
-        // Which lines had these codes when the table was taken.
-        $then = $memories->where('line', '!=', 0)->groupBy(fn (array $memory) => $memory['said']['code']);
+        // Which lines had these codes when the table was taken. Whoever has the same thing on many sheets copies its row, and all of them say the same about that.
+        $then = $memories->where('line', '!=', 0)->keyBy(fn (array $memory) => implode("\n", [$memory['line'], $memory['said']['estimate'], $memory['said']['code']]))->groupBy(fn (array $memory) => $memory['said']['code']);
         $problems = [];
         foreach ($rows as $row) {
             [$row->work, $wrong] = $this->workOf($row, $then[$row->said['code']] ?? collect(), $codes[$row->said['code']] ?? collect());
@@ -289,7 +292,8 @@ class DrawingSheet
                 $text[$field] = mb_substr($text[$field], 0, $limit);
             }
         }
-        $row->line = new DrawingLine([
+        $row->line = (clone $this->empty)->setRawAttributes([
+            ...$this->empty->getAttributes(),
             // Without its line a pipe is known by its name alone, and there may be others with that name.
             'name' => $line ? $text['name'] : EstimateLine::marked($text['name'], $said['spec']), 'unit' => $text['unit'], 'place' => $text['place'] === '' ? null : $text['place'],
             'site_id' => $line->site_id ?? $site?->id, 'quantity' => $quantity?->__toString(), 'estimate_line_id' => $line?->id,

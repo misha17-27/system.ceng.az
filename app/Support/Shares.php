@@ -42,9 +42,11 @@ class Shares
             $left[$ref] = ($gap->planned() ?? BigDecimal::zero())->plus($this->beyond[$ref] ?? 0);
         }
         // Those that are there for one thing only go first, and the rest covers what is still open.
-        uasort($goods, fn (array $one, array $two) => [count($one['gaps']), $one['item'] instanceof ExtraMaterial, $one['item']->id] <=> [count($two['gaps']), $two['item'] instanceof ExtraMaterial, $two['item']->id]);
+        $order = array_map(fn (array $good) => [count($good['gaps']), $good['item'] instanceof ExtraMaterial, $good['item']->id], array_filter($goods, fn (array $good) => $good['gaps'] !== []));
+        asort($order);
         foreach (['provided', 'requested'] as $index => $what) {
-            foreach (array_filter($goods, fn (array $good) => $good['gaps'] !== []) as $ref => ['gaps' => $wanting]) {
+            foreach (array_keys($order) as $ref) {
+                $wanting = $goods[$ref]['gaps'];
                 $rest = $index === 0 ? $alone[$ref]->provided() : $alone[$ref]->requested;
                 foreach ($wanting as $gap) {
                     $share = BigDecimal::max(BigDecimal::min($rest, $left[$gap->ref]), 0);

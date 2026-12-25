@@ -446,6 +446,11 @@ class AssistantTest extends TestCase
         $this->assertStringContainsString('Son tarix: 10.01.2027', $news);
         $this->assertStringContainsString('- Tender üzrə xatırlatma: L-002 Anbar binası. Təklifin son tarixi keçib: 30.12.2026', $this->asks('estimator', 'notifications'));
         $this->assertStringNotContainsString('BTM-77', $this->asks('storekeeper', 'notifications'));
+        // The reminders of a day are made with the first question of a person. What happens after it is told all the same, and the next day has its own.
+        $this->invoice([[$this->cement, '10', '8']], ['number' => 'BTM-78', 'due_on' => '2027-01-14']);
+        $this->assertStringContainsString('Ödəniş vaxtı yaxınlaşır: İnvoys № BTM-78', $this->asks('finance', 'notifications'));
+        $this->travelTo('2027-01-15 09:00');
+        $this->assertStringContainsString('Ödəniş vaxtı keçib: İnvoys № BTM-78', $this->asks('finance', 'notifications'));
         $this->switchTo('manager')->post(route('tenders.outcome', $tender->id), ['outcome' => 'lost', 'reason' => 'Qiymət', 'decided_on' => '2027-01-12'])->assertSessionHasNoErrors();
         $this->assertStringStartsWith('Davam edən tender yoxdur.', $this->asks('director', 'tenders'));
     }

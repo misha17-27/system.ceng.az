@@ -14,6 +14,7 @@ use App\Models\ReportMaterial;
 use App\Models\StockMovement;
 use App\Models\User;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\ValidationException;
 
@@ -51,7 +52,16 @@ class Warehouse
             Attachment::keep($photo, $receipt, $user);
 
             return $receipt;
-        });
+        }, warns: false);
+    }
+
+    public function attach(Receipt $receipt, UploadedFile $photo, User $user): void
+    {
+        $receipt->project->exclusively(function () use ($receipt, $photo, $user) {
+            if (Attachment::keep($photo, $receipt, $user)) {
+                journal("{$receipt->title()}: fayl əlavə edildi", $receipt->project);
+            }
+        }, warns: false);
     }
 
     /**
@@ -71,7 +81,7 @@ class Warehouse
             $line->setItem($item)->save();
 
             return true;
-        });
+        }, warns: is_array($item));
     }
 
     private function mustBeDraft(Receipt $receipt): void
@@ -87,7 +97,7 @@ class Warehouse
         $receipt->project->exclusively(function () use ($receipt, $values) {
             $this->mustBeDraft($receipt);
             $this->write($receipt, $values);
-        });
+        }, warns: false);
     }
 
     private function write(Receipt $receipt, array $values): void
@@ -103,7 +113,7 @@ class Warehouse
             $this->mustBeDraft($receipt);
             $line->delete();
             $line->extraMaterial?->dropIfUnused();
-        });
+        }, warns: false);
     }
 
     public function dropDraft(Receipt $receipt): void
@@ -117,7 +127,7 @@ class Warehouse
             $receipt->attachments->each->delete();
             $receipt->delete();
             $extras->each->dropIfUnused();
-        });
+        }, warns: false);
     }
 
     /**
@@ -162,7 +172,7 @@ class Warehouse
                 $this->purchasing->received($receipt->order);
             }
             journal("{$receipt->title()} təsdiqləndi: {$receipt->sourceText()}, {$lines->count()} sətir", $receipt->project);
-            $this->remind();
+            $this->remind($receipt);
             Notices::extras($receipt->project, $lines->pluck('extraMaterial'));
 
             return true;
@@ -214,11 +224,20 @@ class Warehouse
             $movement->setItem($item)->save();
             journal(StockMovement::KINDS[$kind].": {$item->code()}, ".qty($quantity)." {$item->unit}".(($data['reason'] ?? null) ? ". Səbəb: {$data['reason']}" : ''), $project);
             if ($kind === 'supplier_return') {
-                $this->remind();
+                $this->remind($source->receipt);
             }
+            self::watch($movement);
 
             return $movement;
-        });
+        }, warns: false);
+    }
+
+    /** What only goes from the store to the site or back is still there, and no work lacks more or less of it than before, see WorkMaterial. */
+    private static function watch(StockMovement $movement): void
+    {
+        if ($movement->from_place === null || $movement->to_place === null) {
+            Project::mustWarn();
+        }
     }
 
     private function mustHave(EstimateLine|ExtraMaterial $item, int $projectId, string $place, string $owner, BigDecimal $quantity): void
@@ -249,7 +268,7 @@ class Warehouse
     {
         $project = Project::findOrFail($movement->project_id);
         $project->exclusively(function () use ($project, $movement, $reason, $user) {
-            $this->turnBack($movement, $reason, $user);
+            $this->turnBack($movement->newCollection([$movement]), $reason, $user);
             $order = $movement->kind === 'receipt' ? $movement->receiptLine->receipt->order : null;
             if ($order) {
                 $this->purchasing->received($order);
@@ -257,19 +276,23 @@ class Warehouse
             $item = $movement->item();
             journal('Geri alındı ('.StockMovement::KINDS[$movement->kind]."): {$item->code()}, ".qty($movement->quantity)." {$item->unit}. Səbəb: {$reason}", $project);
             if (in_array($movement->kind, ['receipt', 'supplier_return'], true)) {
-                $this->remind();
+                $this->remind($movement->receiptLine->receipt);
                 Notices::extrasChecked($project->id);
             }
-        });
+            self::watch($movement);
+        }, warns: false);
     }
 
     /**
      * What came from a supplier and what went back decides how much the company owes. Always in this order:
      * the project first, then the money, then the notifications, or two people would wait for each other for ever.
      */
-    private function remind(): void
+    private function remind(Receipt $receipt): void
     {
-        Money::exclusively(fn () => Notices::payments());
+        // What the customer has given is owed to nobody.
+        if ($receipt->supplier_id) {
+            Money::exclusively(fn () => Notices::payments($receipt->supplier_id));
+        }
     }
 
     public function cancelReceipt(Receipt $receipt, string $reason, User $user): void
@@ -281,39 +304,43 @@ class Warehouse
             if ($movements->isEmpty()) {
                 throw ValidationException::withMessages(['reason' => 'Bu qəbul artıq ləğv edilib.']);
             }
-            foreach ($movements as $movement) {
-                $this->turnBack($movement, $reason, $user);
-            }
+            $this->turnBack($movements, $reason, $user);
             if ($receipt->order) {
                 $this->purchasing->received($receipt->order);
             }
-            $this->remind();
+            $this->remind($receipt);
             Notices::extrasChecked($receipt->project_id);
             journal("{$receipt->title()} ləğv edildi: {$reason}", $receipt->project);
         });
     }
 
-    private function turnBack(StockMovement $movement, string $reason, User $user): void
+    /** @param Collection<int, StockMovement> $movements of one project: all of them, or none if one cannot be turned back any more */
+    private function turnBack(Collection $movements, string $reason, User $user): void
     {
-        $item = $movement->item();
         $refuse = fn (string $text) => throw ValidationException::withMessages(['reason' => $text]);
-        if ($movement->reverses_id !== null || $movement->kind === 'use' || $movement->reversal()->exists()) {
+        if ($movements->contains(fn (StockMovement $movement) => $movement->reverses_id !== null || $movement->kind === 'use') || StockMovement::whereIn('reverses_id', $movements->modelKeys())->exists()) {
             $refuse('Bu əməliyyat artıq geri alınıb və ya geri alına bilməz.');
         }
-        $quantity = BigDecimal::of($movement->quantity);
-        if ($movement->kind === 'receipt' && $quantity->isGreaterThan($this->returnable($item, $movement->project_id)->find($movement->receipt_line_id)?->left ?? ($movement->owner === 'customer' ? $quantity : 0))) {
-            $refuse("{$item->code()}: bu qəbuldan təchizatçıya qaytarma var. Əvvəlcə onu geri alın.");
-        }
-        if ($movement->to_place !== null) {
-            $here = Supply::stockOf($item, $movement->project_id)->at($movement->to_place, $movement->owner);
-            if ($quantity->isGreaterThan($here)) {
-                $refuse("{$item->code()}: ".($movement->to_place === 'stock' ? 'anbarda' : 'sahədə').' cəmi '.qty($here)." {$item->unit} qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.");
+        $returned = StockMovement::where('kind', 'supplier_return')->whereIn('receipt_line_id', $movements->where('kind', 'receipt')->pluck('receipt_line_id'))
+            ->whereNull('reverses_id')->whereDoesntHave('reversal')->pluck('receipt_line_id')->all();
+        $stock = Supply::amounts($movements->first()->project_id, $movements->map->ref()->all());
+        foreach ($movements as $movement) {
+            $item = $movement->item();
+            if ($movement->kind === 'receipt' && in_array($movement->receipt_line_id, $returned, true)) {
+                $refuse("{$item->code()}: bu qəbuldan təchizatçıya qaytarma var. Əvvəlcə onu geri alın.");
             }
+            if ($movement->to_place !== null) {
+                $here = $stock[$item->ref()]->at($movement->to_place, $movement->owner);
+                if (BigDecimal::of($movement->quantity)->isGreaterThan($here)) {
+                    $refuse("{$item->code()}: ".($movement->to_place === 'stock' ? 'anbarda' : 'sahədə').' cəmi '.qty($here)." {$item->unit} qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.");
+                }
+            }
+            // The next one may be of the same material.
+            $stock[$item->ref()]->move($this->oppose($movement, $reason, $user));
         }
-        $this->oppose($movement, $reason, $user);
     }
 
-    private function oppose(StockMovement $movement, string $reason, User $user): void
+    private function oppose(StockMovement $movement, string $reason, User $user): StockMovement
     {
         $back = new StockMovement([
             ...$movement->only(['project_id', 'owner', 'kind', 'quantity', 'unit_price', 'receipt_line_id', 'report_material_id']),
@@ -321,13 +348,15 @@ class Warehouse
             'user_id' => $user->id, 'reason' => mb_substr($reason, 0, 300), 'happened_on' => today(),
         ]);
         $back->setItem($movement->item())->save();
+
+        return $back;
     }
 
     /** What an approved daily report says was used up leaves the site. Every shortage is named at once. */
     public function spend(DailyReport $report, User $user): void
     {
         $lines = $report->materials()->with(ReportMaterial::ITEM)->get();
-        $stock = Supply::stock($report->project_id, $lines->map->ref()->all());
+        $stock = Supply::amounts($report->project_id, $lines->map->ref()->all());
         $problems = [];
         foreach ($lines as $line) {
             $here = ($stock[$line->ref()] ?? new ItemStock)->at('site', $line->owner);

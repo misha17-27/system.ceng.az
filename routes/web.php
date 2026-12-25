@@ -68,20 +68,27 @@ Route::middleware('auth')->group(function () {
     Route::get('/', [ProjectController::class, 'index'])->name('home');
     Route::get('layihe/{id}', [ProjectController::class, 'show'])->name('projects.show');
 
+    // Panel
     Route::middleware('can:direct')->group(function () {
         Route::get('panel', [PanelController::class, 'index'])->name('panel');
         Route::get('panel/{project}/{figure}', [PanelController::class, 'show'])->whereIn('figure', array_keys(Panel::FIGURES))->name('panel.show');
     });
+
+    // Search, with words or by voice
     Route::middleware('can:search')->group(function () {
         Route::get('axtaris', [SearchController::class, 'index'])->name('search');
         Route::post('axtaris/ses', [SearchController::class, 'voice'])->middleware('throttle:20,1')->name('search.voice');
     });
+
+    // Voice assistant
     Route::middleware('can:use-assistant')->group(function () {
         Route::get('komekci', [AssistantController::class, 'index'])->name('assistant');
         Route::post('komekci', [AssistantController::class, 'store'])->name('assistant.store');
         Route::get('komekci/fayl', [AssistantController::class, 'program'])->name('assistant.program');
         Route::delete('komekci/{id}', [AssistantController::class, 'drop'])->name('assistant.drop');
     });
+
+    // Tasks, notifications, control over who has to do what
     Route::middleware('can:see-tasks')->group(function () {
         Route::get('tapsiriqlar', [TaskController::class, 'index'])->name('tasks');
         Route::get('tapsiriq/{id}', [TaskController::class, 'show'])->name('tasks.show');
@@ -102,6 +109,8 @@ Route::middleware('auth')->group(function () {
         Route::get('emekdaslar/nezaret', [ControlController::class, 'index'])->name('control');
         Route::get('emekdaslar/nezaret/{id}', [ControlController::class, 'show'])->name('control.show');
     });
+
+    // What a customer sees
     Route::middleware('can:see-cabinet')->group(function () {
         Route::get('kabinet', [CabinetController::class, 'index'])->name('cabinet');
         Route::get('kabinet/{id}', [CabinetController::class, 'show'])->name('cabinet.show');
@@ -114,6 +123,7 @@ Route::middleware('auth')->group(function () {
         Route::delete('kabinet/{id}/sened/{line}', [CabinetController::class, 'drop'])->name('cabinet.drop');
     });
 
+    // People
     Route::middleware('can:manage-users')->group(function () {
         Route::get('emekdaslar', [UserController::class, 'index'])->name('users');
         Route::get('emekdaslar/yeni', [UserController::class, 'create'])->name('users.create');
@@ -125,6 +135,7 @@ Route::middleware('auth')->group(function () {
         });
     });
 
+    // Customers, projects, buildings
     Route::middleware('can:edit-projects')->group(function () {
         Route::get('sifarisciler', [CustomerController::class, 'index'])->name('customers');
         Route::get('sifarisciler/yeni', [CustomerController::class, 'create'])->name('customers.create');
@@ -139,6 +150,7 @@ Route::middleware('auth')->group(function () {
         Route::post('layihe/{id}/bina', [ProjectController::class, 'storeSite'])->name('sites.store');
     });
 
+    // Tenders, offers, contracts
     Route::middleware('can:see-tenders')->group(function () {
         Route::get('tenderler', [TenderController::class, 'index'])->name('tenders');
         Route::get('tender/{id}', [TenderController::class, 'show'])->name('tenders.show');
@@ -175,6 +187,7 @@ Route::middleware('auth')->group(function () {
     });
     Route::get('layihe/{id}/muqavile', [ContractController::class, 'show'])->middleware('can:see-contracts')->name('contracts.show');
 
+    // Drawings and how they differ from the estimate
     Route::middleware('can:check-drawings')->group(function () {
         Route::get('layihe/{id}/yoxlama', [CheckController::class, 'index'])->name('check');
         Route::get('layihe/{id}/cizgiler', [DrawingController::class, 'index'])->name('drawings');
@@ -202,6 +215,7 @@ Route::middleware('auth')->group(function () {
         Route::post('layihe/{id}/ferq/{ref}/movqe', [GapController::class, 'link']);
     });
 
+    // Preparations and visits to the site
     Route::middleware('can:see-preparations')->group(function () {
         Route::get('layihe/{id}/hazirliq', [PreparationController::class, 'index'])->name('preparations');
         Route::get('hazirliq/{id}', [PreparationController::class, 'show'])->name('preparations.show');
@@ -211,6 +225,8 @@ Route::middleware('auth')->group(function () {
         Route::delete('hazirliq/{id}/fayl/{line}', [PreparationController::class, 'detach'])->name('preparations.detach');
         Route::get('baxis/{id}', [VisitController::class, 'show'])->name('visits.show');
     });
+
+    // Schedule
     Route::middleware('can:see-schedule')->group(function () {
         Route::get('layihe/{id}/qrafik', [ScheduleController::class, 'index'])->name('schedule');
         Route::get('layihe/{id}/qrafik/versiyalar', [ScheduleController::class, 'versions'])->name('schedule.versions');
@@ -239,6 +255,7 @@ Route::middleware('auth')->group(function () {
         Route::post('qrafik/{id}/qalsin', [ScheduleTaskController::class, 'stay'])->name('schedule.stay');
     });
 
+    // Changing preparations and visits
     Route::middleware('can:edit-preparations')->group(function () {
         Route::get('layihe/{id}/hazirliq/yeni', [PreparationController::class, 'create'])->name('preparations.create');
         Route::post('layihe/{id}/hazirliq/yeni', [PreparationController::class, 'store']);
@@ -264,6 +281,7 @@ Route::middleware('auth')->group(function () {
         Route::delete('baxis/{id}/foto/{line}', [VisitController::class, 'removePhoto'])->name('visits.photo');
     });
 
+    // Estimates
     Route::middleware('can:import-estimates')->group(function () {
         Route::get('layihe/{id}/smeta', [EstimateController::class, 'create'])->name('estimates.create');
         Route::post('layihe/{id}/smeta', [EstimateController::class, 'upload'])->name('estimates.upload');
@@ -294,6 +312,8 @@ Route::middleware('auth')->group(function () {
         Route::get('smeta/{id}/versiya/{number}', [EstimateController::class, 'past'])->name('estimates.version');
     });
     Route::get('smeta/{id}/fayl/{number?}', [EstimateController::class, 'file'])->middleware(['can:see-estimates', 'can:see-costs'])->name('estimates.file');
+
+    // Suppliers and purchase orders
     Route::middleware('can:see-purchases')->group(function () {
         Route::get('techizatcilar', [SupplierController::class, 'index'])->name('suppliers');
         Route::get('techizatci/{id}', [SupplierController::class, 'show'])->name('suppliers.show');
@@ -312,6 +332,7 @@ Route::middleware('auth')->group(function () {
         Route::post('satinalma/{id}/legv', [PurchaseController::class, 'cancel'])->name('orders.cancel');
     });
 
+    // Material requests
     Route::middleware('can:see-requests')->group(function () {
         Route::get('layihe/{id}/sifarisler', [RequestController::class, 'index'])->name('requests');
         Route::get('sifaris/{id}', [RequestController::class, 'show'])->name('requests.show');
@@ -326,6 +347,7 @@ Route::middleware('auth')->group(function () {
         Route::post('sifaris/{id}/legv/{line?}', [RequestController::class, 'cancel'])->name('requests.cancel');
     });
 
+    // Stock and deliveries
     Route::middleware('can:see-stock')->group(function () {
         Route::get('layihe/{id}/anbar', [StockController::class, 'index'])->name('stock');
         Route::get('layihe/{id}/anbar/{item}', [StockController::class, 'show'])->name('stock.item');
@@ -344,6 +366,8 @@ Route::middleware('auth')->group(function () {
         Route::post('qebul/{id}/fayl', [ReceiptController::class, 'attach'])->name('receipts.attach');
         Route::post('qebul/{id}/legv', [ReceiptController::class, 'cancel'])->name('receipts.cancel');
     });
+
+    // Daily reports
     Route::middleware('can:see-reports')->group(function () {
         Route::get('layihe/{id}/hesabatlar', [ReportController::class, 'index'])->name('reports');
         Route::get('hesabat/{id}', [ReportController::class, 'show'])->name('reports.show');
@@ -367,6 +391,8 @@ Route::middleware('auth')->group(function () {
         Route::post('hesabat/{id}/tesdiq', [ReportController::class, 'approve'])->name('reports.approve');
         Route::post('hesabat/{id}/geri', [ReportController::class, 'sendBack'])->name('reports.back');
     });
+
+    // Invoices, payments, expenses, cash
     Route::middleware('can:see-money')->group(function () {
         Route::get('invoyslar', [InvoiceController::class, 'index'])->name('invoices');
         Route::get('invoys/{id}', [InvoiceController::class, 'show'])->name('invoices.show');
@@ -407,6 +433,7 @@ Route::middleware('auth')->group(function () {
     Route::post('xercler/kateqoriya', [ExpenseController::class, 'storeCategory'])->middleware('can:direct')->name('expenses.category');
     Route::post('elave-material/{id}/tesdiq', [StockController::class, 'approve'])->middleware('can:approve-extras')->name('extras.approve');
     Route::get('fayl/{id}', [AttachmentController::class, 'show'])->name('files.show');
+    Route::get('fayl/{id}/kicik', [AttachmentController::class, 'tile'])->name('files.tile');
 
     Route::get('jurnal', [ProjectController::class, 'journal'])->middleware('can:direct')->name('journal');
 });

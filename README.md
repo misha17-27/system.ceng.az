@@ -11,15 +11,22 @@
 
 Система открывается только на этом компьютере. Чтобы остановить её, закройте чёрное окно.
 
+Обновление: закройте чёрное окно, получите новый код (`git pull`) и снова запустите `start.bat`. Из архива новую версию распаковывайте в пустую папку и перенесите в неё данные (см. ниже): старые файлы рядом с новыми мешают.
+
 В копии с GitHub нет папки `vendor`. Перед первым запуском выполните в папке проекта `composer install`.
 
 ## Где лежат данные
 
 - База: `database/database.sqlite`
-- Файлы смет, накладные и фото: `storage/app/private`
-- Настройки и ключ: `.env`
+- Файлы: `storage/app/private`. Внутри `attachments/L-001/report/2026-12`: проект, вид документа, месяц. Инвойсы лежат в `attachments/umumi`: в одном может быть несколько проектов. Файлы смет: `estimates/L-001`
+- Настройки и ключ: `.env`. Этот файл никому не пересылайте
+- Журнал ошибок: `storage/logs`, файл на каждый день, хранится 30 дней
 
-Для копии скопируйте эти три места. Файл `.env` никому не пересылайте.
+**Копии.** При каждом запуске `start.bat` сам кладёт копию базы в `database/copies`: за последние два дня остаются все, за двенадцать дней до них по одной. Это тот же диск, поэтому раз в неделю копируйте всё на другой: закройте чёрное окно и скопируйте базу, файлы и `.env`. Пока система работает, `database.sqlite` не копируйте, такая копия может не открыться: возьмите последний файл из `database/copies`. Папку `tiles` копировать не нужно, это лёгкие копии фото, они появляются сами.
+
+Вернуть копию: закройте чёрное окно, удалите из папки `database` файл `database.sqlite` и, если он там есть, `database.sqlite-journal` (с чужим журналом копия не откроется), положите туда копию под именем `database.sqlite` и запустите `start.bat`. Все ли файлы на месте, скажет команда. Откройте папку проекта, вверху окна вместо адреса папки напишите `cmd`, нажмите Enter и введите: `"%USERPROFILE%\.config\herd\bin\php83\php.exe" -d auto_prepend_file=none -d display_startup_errors=0 artisan files:check`. Она ничего не удаляет.
+
+**Фото.** На этом компьютере отправляйте их по пять: пять фото по 4 МБ принимаются 12 секунд, двадцать почти две минуты, и другие в это время ждут. На сервере с Nginx такого нет.
 
 ## На сервере
 
@@ -30,9 +37,43 @@
 3. `php artisan migrate --force`, потом `php artisan optimize`
 4. Первый руководитель: `php artisan director логин "Имя Фамилия"`. Команда покажет пароль для первого входа.
 
-- PHP: `memory_limit=512M` (смета на 5 000 строк не помещается в обычные 128M), `upload_max_filesize=50M`, `post_max_size=128M` (чертежи бывают большими), `max_input_vars=20000`. В `start.bat` это уже задано.
-- Nginx: корень сайта в папке `public`, `client_max_body_size 128m`, заголовки `Permissions-Policy: microphone=(self)`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`.
-- Обновление: `php artisan down`, новый код, пункты 1 и 3, `php artisan up`. Очереди и расписание не нужны.
+- PHP: `memory_limit=512M` (смета на 5 000 строк не помещается в обычные 128M), `upload_max_filesize=50M`, `post_max_size=210M`, `max_file_uploads=60` (двадцать фото сразу и большие чертежи), `max_input_vars=20000`, `opcache.memory_consumption=128`, `opcache.interned_strings_buffer=16`, `expose_php=Off`. В `start.bat` нужное уже задано.
+- `.env`: `LOG_LEVEL=warning`, порт PostgreSQL 5432.
+- PostgreSQL: если диск SSD, в `postgresql.conf` поставьте `random_page_cost = 1.1`. Без этого база считает чтение по индексу дорогим и просматривает таблицы целиком. На данных за пять лет панель, карточка проекта и поиск с этим числом ждут базу примерно на треть меньше.
+- Обновление: `php artisan down`, `php artisan optimize:clear`, новый код, пункты 1 и 3, `php artisan up`. Папки `storage` и файл `.env` должны лежать отдельно от кода, который заменяется.
+- Очереди не нужны. По расписанию (cron) нужны только копии: сначала `pg_dump -Fc`, потом `rsync -a` папки `storage/app/private` без `tiles` и `ses`. База идёт первой, тогда каждый файл, о котором она знает, попадёт в копию. Обе копии уходят зашифрованными в другое место. После восстановления: `php artisan files:check`.
+- `php artisan optimize` и `config:cache` нужны только на сервере. На компьютере, где идёт работа, их не запускайте: `start.bat` всё равно уберёт, что они запомнили.
+
+Nginx (проверено без HTTPS):
+
+```nginx
+root /var/www/tikinti/public;
+index index.php;
+charset utf-8;
+server_tokens off;
+client_max_body_size 210m;
+add_header X-Frame-Options DENY always;
+add_header X-Content-Type-Options nosniff always;
+add_header Referrer-Policy same-origin always;
+add_header Permissions-Policy "microphone=(self)" always;
+gzip on;
+gzip_vary on;
+gzip_min_length 1000;
+gzip_types text/css application/javascript text/javascript application/json;
+location / { try_files $uri /index.php?$query_string; }
+location ~ ^/(css|js|fonts)/ { expires 1y; try_files $uri =404; }
+location ^~ /img/ { expires 30d; try_files $uri =404; }
+location ~ /\.(?!well-known) { deny all; }
+location = /index.php {
+    include fastcgi_params;
+    fastcgi_param SCRIPT_FILENAME $realpath_root/index.php;
+    fastcgi_pass unix:/run/php/php8.3-fpm.sock;
+    fastcgi_buffer_size 32k;
+    fastcgi_buffers 32 16k;
+    fastcgi_read_timeout 300;
+}
+location ~ \.php$ { return 404; }
+```
 
 ## Поиск голосом
 
@@ -59,6 +100,6 @@
 - Ежедневный отчёт: `app/Support/Reporting.php`, процент выполнения: `app/Support/Progress.php`
 - Инвойсы: `app/Support/Billing.php`, оплаты, расходы и касса: `app/Support/Money.php`, долги: `app/Support/Debts.php`
 - Задачи: `app/Support/Tasks.php`, контроль: `app/Support/Control.php`, панель: `app/Support/Panel.php`, кабинет заказчика: `app/Support/Cabinet.php`, уведомления: `app/Support/Notices.php`
-- Поиск: `app/Support/Search.php`, речь в текст: `app/Support/Voice.php`, микрофон: `public/js/ses.js`
+- Поиск: `app/Support/Search.php`, слово в самой базе: `app/Support/Words.php`, речь в текст: `app/Support/Voice.php`, микрофон: `public/js/ses.js`
 - Голосовой помощник: вопросы и права `app/Support/Assistant.php`, ответы `app/Support/Answers.php`, протокол `app/Support/Mcp.php`, файл для Claude `app/Support/AssistantProgram.php`
 - Тесты: `composer install`, затем `vendor/bin/phpunit`

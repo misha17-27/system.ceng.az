@@ -4,4 +4,4 @@
   <button class="btn quiet">Axtar</button>
   <p class="hint" role="status"></p>
 </form>
-<script src="{{ asset('js/ses.js') }}?v={{ filemtime(public_path('js/ses.js')) }}" defer></script>
+<script src="{{ versioned('js/ses.js') }}" defer></script>

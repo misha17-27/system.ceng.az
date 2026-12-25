@@ -92,7 +92,7 @@ class ReportController extends Controller
             'corrects' => $open && ! $report->isReplaced() && $report->canBeCorrectedBy($user),
             // An approved report is history: it does not compare itself with what came later.
             'before' => $report->status === 'approved' ? null : Progress::volumes($report->project_id, $lines, except: $report->corrects_id),
-            'onSite' => $report->status === 'approved' ? null : Reporting::onSite($report),
+            'onSite' => $report->status === 'approved' ? null : Reporting::onSite($report, $report->materials->map->ref()->all()),
         ]);
     }
 
@@ -212,7 +212,7 @@ class ReportController extends Controller
 
         return view('items.lines', [...$page,
             'title' => 'Görülən iş', 'intro' => 'İşi tapın və üzərinə basın.', 'empty' => 'Bu binanın smetasında hələ iş yoxdur.',
-            'items' => $found->take(self::SHOWN), 'total' => $found->count(), 'query' => $text, 'beside' => $found->mapWithKeys(fn (EstimateLine $line) => [$line->ref() => qty($line->plan()).' '.$line->unit]),
+            'items' => $found->take(self::SHOWN), 'total' => $found->count(), 'query' => $text, 'beside' => $found->take(self::SHOWN)->mapWithKeys(fn (EstimateLine $line) => [$line->ref() => qty($line->plan()).' '.$line->unit]),
         ]);
     }
 
@@ -238,10 +238,11 @@ class ReportController extends Controller
     public function pickMaterial(Request $request, int $id)
     {
         $report = $this->editable($request, $id);
-        $onSite = Reporting::onSite($report);
+        $ref = $this->word($request, 'movqe');
+        $onSite = Reporting::onSite($report, $ref ? [$ref] : null);
         $page = $this->picking($request, $report);
         $at = fn (EstimateLine|ExtraMaterial $item, string $owner) => $onSite["{$item->ref()}.{$owner}"] ?? BigDecimal::zero();
-        if ($ref = $this->word($request, 'movqe')) {
+        if ($ref) {
             $item = $this->material($request, $report, $ref);
             $known = $report->materials()->ofItem($item)->pluck('quantity', 'owner');
             // Whose material it was is asked only when there is a choice.

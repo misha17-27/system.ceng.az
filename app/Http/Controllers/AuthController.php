@@ -72,6 +72,8 @@ class AuthController extends Controller
             return redirect()->intended(route('home'));
         } else {
             RateLimiter::hit($key, self::LOCK_SECONDS);
+            // Every wrong name leaves two lines, and they would go only when the same name is tried again.
+            DB::table('cache')->where('expiration', '<=', now()->getTimestamp())->delete();
         }
 
         return back()->withInput(['username' => $username])->withErrors(['username' => $error]);

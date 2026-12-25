@@ -4,6 +4,9 @@ namespace App\Support;
 
 class Text
 {
+    /** @var array<string, string> what plain() has said already: an estimate has thousands of lines and a dozen units */
+    private static array $plain = [];
+
     /** Lower case by Azerbaijani rules: İ becomes i, and I becomes ı. */
     public static function lower(string $text): string
     {
@@ -19,7 +22,12 @@ class Text
     /** People write the same thing differently: "m²" and "m2", "Dam örtüyü" and "DAM ÖRTÜYÜ.". */
     public static function plain(?string $text): string
     {
-        return rtrim(strtr(self::fold(self::clean($text)), ['²' => '2', '³' => '3']), ' .');
+        // A large file must not fill the memory.
+        if (count(self::$plain) > 20000) {
+            self::$plain = [];
+        }
+
+        return self::$plain[$text ?? ''] ??= rtrim(strtr(self::fold(self::clean($text)), ['²' => '2', '³' => '3']), ' .');
     }
 
     /** One mark out of several texts: the same for whatever people would call the same, however it is written. No text has a line break after clean(). */
@@ -39,10 +47,11 @@ class Text
     /**
      * A pattern for the database that lets through whatever fold() would take for this word, and a little more:
      * neither database folds Azerbaijani letters itself. What it lets through has to be checked again.
+     * Neither i nor k stand here: the sign of the kelvin looks like a K and is another letter.
      */
     public static function pattern(string $word): string
     {
-        return '%'.preg_replace('/[^abdfhjklmnpqrtvwxyz0-9]/u', '_', $word).'%';
+        return '%'.preg_replace('/[^abdfhjlmnpqrtvwxyz0-9]/u', '_', $word).'%';
     }
 
     /** @param list<string> $texts the first of them, and how many more there are */

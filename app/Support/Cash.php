@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\Account;
 use App\Models\MoneyOperation;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -19,25 +20,31 @@ class Cash
         'start' => 'Əvvəlki qalıq', 'income' => 'Daxilolma', 'paid' => 'Ödənişlər', 'in' => 'Köçürmə ilə gəlib', 'out' => 'Köçürmə ilə gedib', 'corrected' => 'Düzəlişlər', 'end' => 'Son qalıq',
     ];
 
-    /** @return Collection<int, object{day: string, account: int, change: BigDecimal, kind: string, back: bool}> one row for each end of an operation */
-    private static function changes(?int $accountId = null): Collection
+    /**
+     * What left the accounts, as a negative number, and what came to them.
+     *
+     * @param  callable(Builder, string): mixed  $only  says which operations; the second one is the column of the account
+     * @param  array<string, string>  $apart  what is not to be added together, name => column
+     * @return Collection<int, object{account: int, change: BigDecimal}>
+     */
+    private static function changes(callable $only, array $apart = []): Collection
     {
-        return DB::table('money_operations')
-            ->when($accountId, fn ($query) => $query->where(fn ($query) => $query->where('from_account_id', $accountId)->orWhere('to_account_id', $accountId)))
-            ->get(['kind', 'from_account_id', 'to_account_id', 'amount', 'happened_on', 'reverses_id'])
-            ->flatMap(function (object $row) {
-                $amount = decimal($row->amount)->toScale(2);
-                $end = fn (?int $account, BigDecimal $change) => $account === null ? [] : [(object) ['day' => substr($row->happened_on, 0, 10), 'account' => $account, 'change' => $change, 'kind' => $row->kind, 'back' => $row->reverses_id !== null]];
+        return collect(['from_account_id', 'to_account_id'])->flatMap(function (string $end) use ($only, $apart) {
+            $query = DB::table('money_operations')->whereNotNull($end)->groupBy($end, ...array_map(DB::raw(...), array_values($apart)));
+            $only($query, $end);
 
-                return [...$end($row->from_account_id, $amount->negated()), ...$end($row->to_account_id, $amount)];
+            return $query->get(["{$end} as account", Exact::sum('amount', 'change'), ...array_map(fn (string $name) => DB::raw("{$apart[$name]} as {$name}"), array_keys($apart))])->each(function (object $row) use ($end) {
+                $sum = decimal($row->change)->toScale(2);
+                $row->change = $end === 'to_account_id' ? $sum : $sum->negated();
             });
+        });
     }
 
     /** @return array<int, BigDecimal> by account */
     public static function balances(): array
     {
         $balances = Account::pluck('opening_balance', 'id')->map(fn (mixed $opening) => BigDecimal::of($opening))->all();
-        foreach (self::changes() as $row) {
+        foreach (self::changes(fn () => null) as $row) {
             $balances[$row->account] = $balances[$row->account]->plus($row->change);
         }
 
@@ -55,9 +62,10 @@ class Cash
     /** The lowest end-of-day balance from this day on. What leaves on that day must be there on every later day too. */
     public static function lowest(Account $account, string $day): BigDecimal
     {
-        [$before, $after] = self::changes($account->id)->where('account', $account->id)->partition(fn (object $row) => $row->day <= $day);
-        $lowest = $balance = $before->reduce(fn (BigDecimal $sum, object $row) => $sum->plus($row->change), BigDecimal::of($account->opening_balance));
-        foreach ($after->groupBy('day')->sortKeys() as $rows) {
+        $lowest = $balance = self::changes(fn (Builder $query, string $end) => $query->where($end, $account->id)->where('happened_on', '<', day_after($day)))
+            ->reduce(fn (BigDecimal $sum, object $row) => $sum->plus($row->change), BigDecimal::of($account->opening_balance));
+        $later = self::changes(fn (Builder $query, string $end) => $query->where($end, $account->id)->where('happened_on', '>=', day_after($day)), ['day' => 'happened_on']);
+        foreach ($later->groupBy('day')->sortKeys() as $rows) {
             $balance = $rows->reduce(fn (BigDecimal $sum, object $row) => $sum->plus($row->change), $balance);
             $lowest = BigDecimal::min($lowest, $balance);
         }
@@ -72,14 +80,17 @@ class Cash
      */
     public static function report(string $from, string $to): Collection
     {
-        $changes = self::changes()->where('day', '<=', $to)->groupBy('account');
+        $before = self::changes(fn (Builder $query) => $query->where('happened_on', '<', $from))->groupBy('account');
+        $changes = self::changes(fn (Builder $query) => $query->where('happened_on', '>=', $from)->where('happened_on', '<', day_after($to)), [
+            'kind' => 'kind', 'back' => 'case when reverses_id is null then 0 else 1 end',
+        ])->groupBy('account');
 
-        return Account::orderBy('id')->whereDate('opened_on', '<=', $to)->get()->toBase()->map(function (Account $account) use ($changes, $from) {
-            [$old, $new] = $changes->get($account->id, collect())->partition(fn (object $row) => $row->day < $from);
+        return Account::orderBy('id')->whereDate('opened_on', '<=', $to)->get()->toBase()->map(function (Account $account) use ($before, $changes) {
+            [$old, $new] = [$before->get($account->id, collect()), $changes->get($account->id, collect())];
             $sum = fn (Collection $rows) => Debts::sum($rows->pluck('change'));
             $of = fn (string ...$kinds) => $new->whereIn('kind', $kinds);
             $start = $sum($old)->plus($account->opening_balance);
-            $came = fn (object $row) => $row->change->isPositive() !== $row->back;
+            $came = fn (object $row) => $row->change->isPositive() !== (bool) $row->back;
 
             return [
                 'name' => $account->name, 'start' => $start,

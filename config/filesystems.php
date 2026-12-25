@@ -33,7 +33,8 @@ return [
         'local' => [
             'driver' => 'local',
             'root' => storage_path('app/private'),
-            'serve' => true,
+            // Files are only ever given out by AttachmentController, after it has checked the rights.
+            'serve' => false,
             'throw' => false,
             'report' => false,
         ],

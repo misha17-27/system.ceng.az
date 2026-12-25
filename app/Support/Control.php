@@ -83,11 +83,11 @@ class Control
         [$expected, $handedIn] = [Duties::days($from, $to), Duties::handedIn($from, $to)];
         $within = fn (string $day) => $day >= $from && $day <= $to;
         $tasks = Task::visibleTo($viewer)->with(['project', 'site'])->where('status', '!=', 'cancelled')->when($personId, fn (Builder $query) => $query->where('assignee_id', $personId))
-            ->where(fn (Builder $query) => $query->whereDate('due_on', '>=', $from)->orWhereDate('done_at', '>=', $from))->orderBy('due_on')->orderBy('id')->get()->toBase();
+            ->where(fn (Builder $query) => $query->where('due_on', '>=', $from)->orWhere('done_at', '>=', $from))->orderBy('due_on')->orderBy('id')->get()->toBase();
         // Done in time on the day it was done, late on the day that was the last one.
-        $inTime = $tasks->filter(fn (Task $task) => $task->isDoneInTime() && $within($task->done_at->format('Y-m-d')))->groupBy('assignee_id');
-        $late = $tasks->filter(fn (Task $task) => $within($task->due_on->format('Y-m-d')) && ($task->status === 'done' ? ! $task->isDoneInTime() : $task->state() === 'late' && ! $task->project->isClosed()))->groupBy('assignee_id');
-        $returned = DailyReport::visibleTo($viewer)->with(['project', 'site'])->whereNotNull('return_reason')->whereDate('work_date', '>=', $from)->whereDate('work_date', '<=', $to)
+        $inTime = $tasks->filter(fn (Task $task) => $task->isDoneInTime() && $within($task->day('done_at')))->groupBy('assignee_id');
+        $late = $tasks->filter(fn (Task $task) => $within($task->day('due_on')) && ($task->status === 'done' ? ! $task->isDoneInTime() : $task->state() === 'late' && ! $task->project->isClosed()))->groupBy('assignee_id');
+        $returned = DailyReport::visibleTo($viewer)->with(['project', 'site'])->whereNotNull('return_reason')->where('work_date', '>=', $from)->where('work_date', '<', day_after($to))
             ->when($personId, fn (Builder $query) => $query->where('user_id', $personId))->orderBy('work_date')->orderBy('id')->get()->toBase()->groupBy('user_id');
 
         return self::people($viewer)->when($personId, fn (Builder $query) => $query->whereKey($personId))->get()->toBase()

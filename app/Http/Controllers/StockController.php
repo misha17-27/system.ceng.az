@@ -27,13 +27,16 @@ class StockController extends Controller
         'silinme' => ['write_off', 'Silinmə', ['stock', 'site']],
     ];
 
+    /** How many positions the page shows at a time. Few buildings have more, and a page with thousands of them is slow on a phone. */
+    private const ITEMS = 200;
+
     public function __construct(private Warehouse $warehouse) {}
 
     public function index(Request $request, int $id)
     {
         $project = $this->project($request, $id);
         Notices::seen($request->user(), "extras:{$id}");
-        $stock = Supply::stock($project->id);
+        $stock = $request->user()->seesCosts() ? Supply::stock($project->id) : Supply::amounts($project->id);
         [$site, $query] = [$this->word($request, 'bina'), $this->word($request, 'q')];
         $items = $all = Items::many($project, array_keys($stock));
         if ($site !== '') {
@@ -44,8 +47,8 @@ class StockController extends Controller
         $known = $values->whereNotNull();
 
         return view('stock.index', [
-            'project' => $project, 'stock' => $stock, 'items' => $items, 'query' => $query, 'chosen' => $site,
-            'sites' => $all->pluck('site')->unique('id')->sortBy('code'),
+            'project' => $project, 'stock' => $stock, 'items' => $this->paged($items, 'siyahi', self::ITEMS), 'query' => $query, 'chosen' => $site,
+            'sites' => $all->unique(fn ($item) => $item->site_id)->map(fn ($item) => $item->site)->sortBy('code'),
             // Not one price is known: the value is unknown too, and not zero.
             'worth' => $known->isEmpty() && $values->isNotEmpty() ? null : $known->reduce(fn (BigDecimal $sum, BigDecimal $value) => $sum->plus($value), BigDecimal::zero()),
             'unknown' => $values->count() - $known->count(),
@@ -63,7 +66,7 @@ class StockController extends Controller
 
         return view('stock.item', [
             'project' => $project, 'item' => $found, 'stock' => $stock = Supply::stockOf($found, $id), 'need' => Supply::needs($project, [$found])[$found->ref()],
-            'movements' => StockMovement::with(['user', 'reversal', 'receiptLine', 'reportMaterial'])->where('project_id', $id)->where($column, $found->id)->orderByDesc('happened_on')->orderByDesc('id')->get(),
+            'movements' => StockMovement::with(['user', 'reversal', 'receiptLine', 'reportMaterial'])->where('project_id', $id)->where($column, $found->id)->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->fragment('hereketler'),
             'actions' => $request->user()->keepsStock() && ! $project->isClosed() ? array_filter(self::ACTIONS, fn (string $slug) => $this->owners($found, $stock, $slug) !== [], ARRAY_FILTER_USE_KEY) : [],
         ]);
     }
@@ -148,7 +151,7 @@ class StockController extends Controller
                 journal("Smetadan kənar material təsdiqləndi: {$extra->code()} {$extra->name}", $project);
                 Notices::extrasChecked($project->id);
             }
-        });
+        }, warns: false);
 
         return back()->with('success', "{$extra->name} təsdiqləndi. İndi onu sahəyə vermək olar.");
     }

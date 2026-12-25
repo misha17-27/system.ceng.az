@@ -11,6 +11,7 @@ use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
 use App\Models\User;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Collection as Records;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
@@ -33,17 +34,16 @@ class Planning
             if ($known = ScheduleTask::firstWhere('form_key', $data['form_key'])) {
                 return $known;
             }
-            $schedule = new Schedule($project);
-            if ($schedule->tasks->count() >= self::MOST) {
+            if (ScheduleTask::present()->where('project_id', $project->id)->count() >= self::MOST) {
                 throw ValidationException::withMessages(['project' => 'Bir qrafikdə ən çox '.self::MOST.' iş ola bilər.']);
             }
             $line->refresh();
-            $this->mustFit($schedule, $line, $data['quantity']);
+            $this->mustFit($line, $data['quantity']);
             $task = $this->create($project, $user, $line, $data);
             journal("Qrafikə iş yazıldı: {$task->said()}", $project);
 
             return $task;
-        });
+        }, warns: false);
     }
 
     private function create(Project $project, User $user, EstimateLine $line, array $data): ScheduleTask
@@ -59,12 +59,12 @@ class Planning
     }
 
     /** No more than the estimate has can be given to the works of one line. */
-    private function mustFit(Schedule $schedule, EstimateLine $line, string $quantity, ?ScheduleTask $except = null): void
+    private function mustFit(EstimateLine $line, string $quantity, ?ScheduleTask $except = null): void
     {
         if ($line->isRemoved()) {
             throw ValidationException::withMessages(['quantity' => 'Bu mövqe smetadan çıxarılıb. Qrafikə yalnız smetada olan işi yazmaq olar.']);
         }
-        $others = $schedule->distributed($except)[$line->id] ?? BigDecimal::zero();
+        $others = Schedule::distribute(ScheduleTask::present()->where('estimate_line_id', $line->id)->get(), $except)[$line->id] ?? BigDecimal::zero();
         $left = BigDecimal::max($line->plan()->minus($others), 0);
         if ($left->isLessThan($quantity)) {
             throw ValidationException::withMessages(['quantity' => 'Smetada '.qty($line->plan())." {$line->unit} var".($others->isPositive() ? ', başqa işlərə '.qty($others)." {$line->unit} yazılıb" : '').'. Bu işə ən çox '.qty($left)." {$line->unit} yazmaq olar."]);
@@ -81,7 +81,15 @@ class Planning
             $task->refresh();
 
             return $work();
-        });
+        }, warns: false);
+    }
+
+    /** People are only warned of the plan in force, see Warnings. What waits to be approved changes nothing for them. */
+    private static function watch(ScheduleTask ...$tasks): void
+    {
+        if (collect($tasks)->every(fn (ScheduleTask $task) => $task->isInForce())) {
+            Project::mustWarn();
+        }
     }
 
     /**
@@ -92,17 +100,21 @@ class Planning
     {
         return $this->present($task, function () use ($task, $data, $unchanged) {
             $unchanged();
-            $schedule = new Schedule($task->project);
-            $this->mustFit($schedule, $task->line, $data['quantity'], $task);
-            $this->mustFollow($schedule, $task, $data['starts_on']);
+            $this->mustFit($task->line, $data['quantity'], $task);
+            $this->mustFollow($schedule = new Schedule($task->project), $task, $data['starts_on']);
             $task->fill(array_intersect_key($data, array_flip(['title', 'responsible_id', 'executor', 'resource'])))->want($data['quantity'], $data['starts_on'], $data['ends_on']);
             if ($task->isClean()) {
                 return collect();
             }
+            if ($task->isDirty(['title', 'responsible_id'])) {
+                self::watch($task);
+            }
             $task->save();
             journal("Qrafikdə iş dəyişdirildi: {$task->said()}", $task->project);
+            // The schedule was read before that.
+            $schedule->tasks->get($task->id)->setRawAttributes($task->getAttributes(), true);
 
-            return $this->arrange($task->project);
+            return $this->arrange($schedule);
         });
     }
 
@@ -138,10 +150,8 @@ class Planning
      *
      * @return Collection<int, ScheduleTask> those that have moved
      */
-    private function arrange(Project $project): Collection
+    private function arrange(Schedule $schedule): Collection
     {
-        $schedule = new Schedule($project);
-
         return collect(Schedule::inOrder($schedule->tasks->all(), fn (ScheduleTask $task) => $task->previous->keyBy('id')->all()))->filter(function (ScheduleTask $task) use ($schedule) {
             $after = self::before($schedule, $task)->map(fn (ScheduleTask $before) => Workdays::number($before->wanted('ends_on')))->max();
             if ($task->is_leaving || $after === null || $after < Workdays::from($task->wanted('starts_on')) || self::isFixed($schedule, $task)) {
@@ -185,10 +195,10 @@ class Planning
             if (! $task->is_leaving) {
                 return;
             }
-            $this->mustFit(new Schedule($task->project), $task->line, $task->wanted('quantity'), $task);
+            $this->mustFit($task->line, $task->wanted('quantity'), $task);
             $task->forceFill(['is_leaving' => false])->save();
             journal("İş qrafikdə qalır: {$task->title}", $task->project);
-            $this->arrange($task->project);
+            $this->arrange(new Schedule($task->project));
         });
     }
 
@@ -208,9 +218,11 @@ class Planning
                 throw ValidationException::withMessages(['project' => $before->is($task) ? 'İş özündən asılı ola bilməz.' : "“{$before->title}” özü bu işdən asılıdır. Əks asılılıq yazmaq olmaz."]);
             }
             $task->previous()->attach($before->id);
+            $task->previous->push($before);
+            self::watch($task, $before);
             journal("Qrafikdə asılılıq yazıldı: “{$task->title}” yalnız “{$before->title}” bitəndən sonra başlayır", $task->project);
 
-            return $this->arrange($task->project);
+            return $this->arrange($schedule);
         });
     }
 
@@ -218,6 +230,7 @@ class Planning
     {
         $this->present($task, function () use ($task, $before) {
             if ($task->previous()->detach($before->id)) {
+                self::watch($task, $before);
                 journal("Qrafikdə asılılıq silindi: “{$task->title}” artıq “{$before->title}” işini gözləmir", $task->project);
             }
         });
@@ -241,6 +254,7 @@ class Planning
             if ($row->isDirty()) {
                 $unchanged($known);
                 $row->save();
+                self::watch($task);
                 journal("Qrafikdə işin materialı yazıldı: “{$task->title}”, {$item->code()} {$item->name}", $task->project);
             }
         });
@@ -257,6 +271,7 @@ class Planning
             $unchanged();
             $row->delete();
             $row->extraMaterial?->dropIfUnused();
+            self::watch($task);
             journal("Qrafikdə işin materialı silindi: “{$task->title}”, {$row->item()->code()} {$row->item()->name}", $task->project);
         });
     }
@@ -284,28 +299,35 @@ class Planning
                 $row->task = $this->create($project, $user, $row->line, [...$row->said, 'form_key' => (string) Str::uuid(), 'resource' => null]);
             }
             foreach ($known as $row) {
-                $row->task->fill(array_intersect_key($row->said, array_flip(['title', 'responsible_id', 'executor'])))->want($row->said['quantity'], $row->said['starts_on'], $row->said['ends_on'])->save();
+                $row->task->fill(array_intersect_key($row->said, array_flip(['title', 'responsible_id', 'executor'])))->want($row->said['quantity'], $row->said['starts_on'], $row->said['ends_on']);
             }
+            self::saveAll($known->map(fn (PlannedRow $row) => $row->task));
+            (new Records(array_map(fn (PlannedRow $row) => $row->task, $works)))->load('materials');
             foreach ($works as $row) {
-                $row->task->previous()->sync([...array_map(fn (PlannedRow $before) => $before->task->id, $row->previous), ...$row->task->wasRecentlyCreated ? [] : $sheet->beside($row->task)]);
+                $before = $row->task->wasRecentlyCreated ? [] : $row->task->previous->modelKeys();
+                $after = [...array_map(fn (PlannedRow $previous) => $previous->task->id, $row->previous), ...$before ? $sheet->beside($row->task) : []];
+                if (array_diff($before, $after) || array_diff($after, $before)) {
+                    $row->task->previous()->sync($after);
+                }
                 $terms = array_map(fn (string $term) => $row->said[$term], array_combine(ScheduleMaterial::TERMS, ScheduleMaterial::TERMS));
                 if ($row->line->kind !== 'work' && ($own = $this->own($row->task, $row->line, $terms))) {
                     $own->fill(['delivery_days' => $terms['delivery_days'], ...array_map(intval(...), array_diff_key($terms, ['delivery_days' => 0]))])->save();
                 }
             }
-            $moved = $this->arrange($project)->count();
+            $moved = $this->arrange($schedule = new Schedule($project))->count();
+            $known->each(fn (PlannedRow $row) => self::watch($row->task));
             $said = implode(', ', array_filter([$new->isEmpty() ? '' : "{$new->count()} yeni iş", $known->isEmpty() ? '' : "{$known->count()} dəyişiklik", $moved ? "{$moved} asılı işin tarixi dəyişdi" : '']));
             journal("Qrafik Excel-dən yükləndi: {$said}", $project);
-            ScheduleTable::keep($project, $user, (new ScheduleSheet(new Schedule($project), $people))->memories($all));
+            ScheduleTable::keep($project, $user, (new ScheduleSheet($schedule, $people))->memories($all));
 
             return (object) ['problems' => [], 'said' => $said, 'left' => $left];
-        });
+        }, warns: false);
     }
 
     /** The material that is the line of the work itself. If somebody has taken it away, it comes back only when there is something to say about it. */
     private function own(ScheduleTask $task, EstimateLine $line, array $terms): ?ScheduleMaterial
     {
-        return $task->materials()->ofItem($line)->first() ?? (array_filter($terms, fn (?int $days) => $days !== null) ? (new ScheduleMaterial(['task_id' => $task->id]))->setItem($line) : null);
+        return $task->materials->firstWhere('estimate_line_id', $line->id) ?? (array_filter($terms, fn (?int $days) => $days !== null) ? (new ScheduleMaterial(['task_id' => $task->id]))->setItem($line) : null);
     }
 
     /**
@@ -317,7 +339,8 @@ class Planning
     {
         return $project->exclusively(function () use ($project) {
             $moved = 0;
-            foreach ((new Schedule($project))->delayed() as $work) {
+            $schedule = new Schedule($project);
+            foreach ($schedule->delayed() as $work) {
                 $task = $work->task;
                 if ($task->is_leaving) {
                     continue;
@@ -328,13 +351,13 @@ class Planning
                 $moved += $task->want($task->wanted('quantity'), Workdays::day($start), Workdays::day($end))->isDirty() ? 1 : 0;
                 $task->save();
             }
-            $moved += $this->arrange($project)->count();
+            $moved += $this->arrange($schedule)->count();
             if ($moved) {
                 journal("Qrafikin yeni tarixləri hazırlandı: {$moved} iş", $project);
             }
 
             return $moved;
-        });
+        }, warns: false);
     }
 
     /**
@@ -360,10 +383,11 @@ class Planning
             $number = self::nextNumber($project);
             $settled = $schedule->settled();
             $changes = $changed->map(fn (ScheduleTask $task) => $this->enforce($task, $settled[$task->estimate_line_id][$task->id] ?? BigDecimal::zero(), $schedule->line($task->estimate_line_id)->goesOn, $number))->values()->all();
+            self::saveAll($changed);
             LineProgress::keep($schedule, $settled);
 
             return $this->write($project, $user, $number, $reason, $changes, $formKey);
-        });
+        }, warns: false);
     }
 
     /** @return list<object{text: string, url: string}> what the schedule has and the estimate has not, and where it is put right: with it no new version can be approved */
@@ -384,13 +408,23 @@ class Planning
 
     private function write(Project $project, User $user, int $number, ?string $reason, array $changes, string $formKey): ScheduleVersion
     {
-        $version = ScheduleVersion::create(['project_id' => $project->id, 'number' => $number, 'reason' => $reason, 'changes' => $changes, 'ends_on' => (new Schedule($project))->endsOn()?->format('Y-m-d'), 'user_id' => $user->id, 'form_key' => $formKey]);
+        $last = ScheduleTask::present()->where('project_id', $project->id)->whereNotNull('quantity')->whereRelation('line', 'removed_in', null)->max('ends_on');
+        $version = ScheduleVersion::create(['project_id' => $project->id, 'number' => $number, 'reason' => $reason, 'changes' => $changes, 'ends_on' => $last, 'user_id' => $user->id, 'form_key' => $formKey]);
         journal("İş qrafiki təsdiqləndi: versiya {$number}, ".count($changes).' iş'.($reason === null ? '' : ". Səbəb: {$reason}"), $project);
+        Project::mustWarn();
 
         return $version;
     }
 
+    /** A table from Excel or a new version may change the whole schedule at once. @param Collection<int, ScheduleTask> $tasks */
+    private static function saveAll(Collection $tasks): void
+    {
+        rewrite('schedule_tasks', $tasks->filter(fn (ScheduleTask $task) => $task->isDirty())->map(fn (ScheduleTask $task) => ['updated_at' => now()] + $task->getAttributes())->values()->all());
+    }
+
     /**
+     * The plan of the work becomes what was wanted. All of them are saved together.
+     *
      * @param  BigDecimal  $done  so much of the work is done
      * @param  int  $goesOn  the first working day of which nothing is reported yet
      * @return array{id: int, title: string, code: string, unit: string, was: ?array, now: ?array} what has changed, for the version
@@ -401,7 +435,7 @@ class Planning
         $change = ['id' => $task->id, 'title' => $task->title, 'code' => $task->line->code(), 'unit' => $task->line->unit, 'was' => $plan(), 'now' => null];
         $nothing = ['new_quantity' => null, 'new_starts_on' => null, 'new_ends_on' => null, 'is_leaving' => false];
         if ($task->is_leaving) {
-            $task->forceFill([...$nothing, 'removed_in' => $number])->save();
+            $task->forceFill([...$nothing, 'removed_in' => $number]);
 
             return $change;
         }
@@ -411,7 +445,7 @@ class Planning
             $task->forceFill(['first_quantity' => $task->quantity, 'first_starts_on' => $task->starts_on, 'first_ends_on' => $task->ends_on]);
         }
         // Whoever approves new days for a work that goes on starts from what is done: the days lost before are not counted against it any more.
-        $task->forceFill($done->isPositive() ? self::from($task, $done, $goesOn) : ['from_on' => $task->starts_on, 'from_quantity' => '0'])->save();
+        $task->forceFill($done->isPositive() ? self::from($task, $done, $goesOn) : ['from_on' => $task->starts_on, 'from_quantity' => '0']);
 
         return [...$change, 'now' => $plan()];
     }
@@ -430,12 +464,12 @@ class Planning
             $unchanged($schedule);
             $changed = $schedule->changed();
             [$known, $drafts] = $changed->partition(fn (ScheduleTask $task) => $task->isInForce());
-            $known->each(fn (ScheduleTask $task) => $task->forceFill(['new_quantity' => null, 'new_starts_on' => null, 'new_ends_on' => null, 'is_leaving' => false])->save());
+            self::saveAll($known->each(fn (ScheduleTask $task) => $task->forceFill(['new_quantity' => null, 'new_starts_on' => null, 'new_ends_on' => null, 'is_leaving' => false])));
             $this->erase($drafts);
             if ($changed->isNotEmpty()) {
                 journal("Qrafikin təsdiqlənməmiş dəyişiklikləri silindi: {$changed->count()} iş", $project);
             }
-        });
+        }, warns: false);
     }
 
     /**

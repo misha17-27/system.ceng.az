@@ -6,39 +6,71 @@ use Brick\Math\BigDecimal;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
-/**
- * Debts to suppliers and for expenses, counted from invoices, returns and payments. Nothing here is stored.
- * Sums are made here and not by the database, because SQLite adds decimals up as floats.
- */
+/** Debts to suppliers and for expenses, counted from invoices, returns and payments. Nothing here is stored. */
 class Debts
 {
     /**
      * Every project apart: money given for one of them does not cover the debt of another.
      *
      * @param  ?array<int>  $projectIds  null for all
+     * @param  int|array<int>|null  $supplierId  one, several, or null for all
      * @return array<string, SupplierDebt> by "supplier.project"
      */
-    public static function load(?array $projectIds = null, ?int $supplierId = null): array
+    public static function load(?array $projectIds = null, int|array|null $supplierId = null): array
+    {
+        return self::count($projectIds, $supplierId, byInvoice: true);
+    }
+
+    /**
+     * The same where nobody asks about single invoices: the database adds all of them up, and here they are one.
+     *
+     * @return array<string, SupplierDebt> by "supplier.project", in no order
+     */
+    public static function totals(?array $projectIds = null, int|array|null $supplierId = null): array
+    {
+        return self::count($projectIds, $supplierId, byInvoice: false);
+    }
+
+    /**
+     * Those who are owed something, invoice by invoice. After some years nearly all invoices are paid, and the others need not be gone through.
+     *
+     * @param  array<string, SupplierDebt>  $totals  see totals()
+     * @return array<string, SupplierDebt>
+     */
+    public static function open(array $totals): array
+    {
+        $owed = array_filter($totals, fn (SupplierDebt $debt) => $debt->debt()->isPositive());
+        $all = fn (string $what) => array_values(array_unique(array_column($owed, $what)));
+
+        return $owed ? array_intersect_key(self::load($all('projectId'), $all('supplierId')), $owed) : [];
+    }
+
+    /** @return array<string, SupplierDebt> */
+    private static function count(?array $projectIds, int|array|null $supplierId, bool $byInvoice): array
     {
         $debts = [];
         $of = function (object $row) use (&$debts): SupplierDebt {
             return $debts["{$row->supplier_id}.{$row->project_id}"] ??= new SupplierDebt((int) $row->supplier_id, (int) $row->project_id);
         };
         $only = fn (Builder $query, string $project, string $supplier) => $query
-            ->when($projectIds !== null, fn (Builder $query) => $query->whereIn($project, $projectIds))
-            ->when($supplierId, fn (Builder $query) => $query->where($supplier, $supplierId));
+            ->when($projectIds !== null, fn (Builder $query) => $query->whereIn(aside($project, Coverage::isFew($supplierId, $projectIds)), $projectIds))
+            ->when($supplierId !== null, fn (Builder $query) => $query->whereIn($supplier, (array) $supplierId));
 
-        $lines = DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')->where('invoices.status', 'posted')
-            ->orderBy('invoices.dated_on')->orderBy('invoices.id')->orderBy('invoice_lines.id');
-        foreach ($only($lines, 'invoice_lines.project_id', 'invoices.supplier_id')->get(['invoices.supplier_id', 'invoice_lines.*']) as $row) {
+        $lines = DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id');
+        $invoice = $byInvoice ? ['invoice_id'] : [];
+        $invoices = $only($lines->clone()->where('invoices.status', 'posted'), 'invoice_lines.project_id', 'invoices.supplier_id')->groupBy('supplier_id', 'project_id', ...$invoice)
+            ->when($byInvoice, fn (Builder $query) => $query->groupBy('invoices.dated_on')->orderBy('invoices.dated_on')->orderBy('invoice_id')->orderByRaw('min(invoice_lines.id)'))
+            ->get(['supplier_id', 'project_id', ...$invoice, Exact::money('quantity', 'price', 'goods'), Exact::sum('invoice_lines.discount', 'discount'), Exact::sum('invoice_lines.delivery', 'delivery')]);
+        foreach ($invoices as $row) {
             $of($row)->bill($row);
         }
-        foreach (Coverage::load($projectIds, $supplierId) as $coverage) {
-            foreach ($coverage->returned() as $line => $quantity) {
-                $of($coverage)->credit($line, $quantity);
-            }
+        $back = Coverage::givenBack($projectIds, $supplierId);
+        foreach ($back ? $lines->whereIntegerInRaw('invoice_lines.id', array_keys($back))->get(['supplier_id', 'project_id', ...$invoice, 'invoice_lines.id', 'quantity', 'price', 'invoice_lines.discount']) : [] as $row) {
+            $of($row)->credit($row, $back[$row->id]);
         }
-        foreach ($only(self::payments(), 'payment_allocations.project_id', 'money_operations.supplier_id')->whereNotNull('money_operations.supplier_id')->get(['money_operations.supplier_id', 'payment_allocations.*']) as $row) {
+        $paid = $only(self::payments(), 'payment_allocations.project_id', 'money_operations.supplier_id')->whereNotNull('money_operations.supplier_id')
+            ->groupBy('money_operations.supplier_id', 'payment_allocations.project_id', ...$invoice);
+        foreach ($paid->get(['money_operations.supplier_id', 'payment_allocations.project_id', ...$invoice, Exact::sum('payment_allocations.amount', 'amount')]) as $row) {
             $of($row)->pay($row);
         }
 
@@ -54,20 +86,16 @@ class Debts
 
     /**
      * @param  ?array<int>  $projectIds  null for all
+     * @param  int|array<int>|null  $expenseId  one, several, or null for all
      * @return array<int, BigDecimal> paid by expense
      */
-    public static function paidExpenses(?array $projectIds = null, ?int $expenseId = null): array
+    public static function paidExpenses(?array $projectIds = null, int|array|null $expenseId = null): array
     {
-        $paid = [];
-        $rows = self::payments()->whereNotNull('expense_id')
+        return self::payments()->whereNotNull('expense_id')
             ->when($projectIds !== null, fn (Builder $query) => $query->whereIn('payment_allocations.project_id', $projectIds))
-            ->when($expenseId, fn (Builder $query) => $query->where('expense_id', $expenseId))
-            ->get(['expense_id', 'payment_allocations.amount']);
-        foreach ($rows as $row) {
-            $paid[$row->expense_id] = ($paid[$row->expense_id] ?? BigDecimal::zero()->toScale(2))->plus(decimal($row->amount)->toScale(2));
-        }
-
-        return $paid;
+            ->when($expenseId !== null, fn (Builder $query) => $query->whereIn('expense_id', (array) $expenseId))
+            ->groupBy('expense_id')->get(['expense_id', Exact::sum('payment_allocations.amount', 'amount')])
+            ->mapWithKeys(fn (object $row) => [$row->expense_id => decimal($row->amount)->toScale(2)])->all();
     }
 
     /** @param iterable<BigDecimal> $parts */

@@ -36,6 +36,7 @@ class MaterialRequestLine extends Model
     /** What the buyer has to buy, or null until the decision is made. */
     public function toBuy(): ?BigDecimal
     {
-        return $this->stock_quantity === null ? null : BigDecimal::of($this->quantity)->minus($this->stock_quantity);
+        // As they are in the database, see EstimateLine::number().
+        return isset($this->attributes['stock_quantity']) ? decimal($this->attributes['quantity'])->minus(decimal($this->attributes['stock_quantity'])) : null;
     }
 }

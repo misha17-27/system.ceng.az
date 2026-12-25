@@ -65,10 +65,12 @@ trait PricesLines
         $places = $all->flip();
         $found = $found->map(fn (int $line) => $places[$line]);
         $seen = $places->only($typed);
+        // Asked once: there are thousands of lines, and a hundred of them on the page.
+        [$top, $bottom] = [$seen->min(), $seen->max()];
         $first = match (true) {
             $filter !== $this->filter($request) => 0,
-            $request->input('action') === 'next' && $seen->isNotEmpty() => $found->filter(fn (int $place) => $place <= $seen->max())->count(),
-            $request->input('action') === 'back' && $seen->isNotEmpty() => $found->filter(fn (int $place) => $place < $seen->min())->count() - 1,
+            $request->input('action') === 'next' && $seen->isNotEmpty() => $found->filter(fn (int $place) => $place <= $bottom)->count(),
+            $request->input('action') === 'back' && $seen->isNotEmpty() => $found->filter(fn (int $place) => $place < $top)->count() - 1,
             default => ($request->integer('sehife') - 1) * self::LINES,
         };
         $page = intdiv(max(0, min($first, $found->count() - 1)), self::LINES) + 1;

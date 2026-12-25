@@ -41,6 +41,20 @@ PHP 8.3+, Laravel 13, Blade, обычный CSS в `public/css/app.css`. Лок�
 10. **Готовые миграции не меняй**, у пользователя уже есть данные. Только новые.
 11. SMS и вход по коду не делаем: только логин и пароль.
 
+## Скорость
+
+Проверяется на данных за пять лет: 350 000 записей журнала, 280 000 движений склада, смета на 5 000 строк.
+
+- Страница читает только то, что показывает. Список, который растёт годами, идёт по страницам из самой базы, а фильтр ищет по всему списку.
+- Суммы по большим таблицам считает база через `Exact`: точно и одинаково в обеих базах. Запоминать остаток или долг между страницами нельзя (правило 5).
+- Запрос в цикле запрещён, при записи тоже: связь для многих строк ставь через `with()`, `relate()` или `loadItems()`, много строк меняй через `rewrite()`. Длинный список номеров передавай через `whereIntegerInRaw()`, день сравнивай через `day_after()`, а не `whereDate()`.
+- Слово в длинном списке ищет сама база через `Words`, таблицу Excel на тысячи строк пишет `LongTable`.
+- SQLite не знает, какое условие оставит меньше строк. Условие, которое не должно выбирать указатель, пиши через `aside()`.
+- Новая колонка со ссылкой на другую таблицу получает указатель (индекс), почти всегда пустая: указатель с условием `where … is not null`, см. `…_index_more_columns.php`.
+- Напоминания пересчитываются после любого действия в проекте. Если на действие ни одно из них не опирается: `exclusively(…, warns: false)`, а если опирается только иногда, действие само вызывает `Project::mustWarn()`.
+- Пределы на число запросов стоят в `SpeedTest`, `LongListsTest` и `StockTest`. Не поднимай их, а ищи, что читается лишнее.
+- `php artisan optimize` и `config:cache` на компьютере пользователя не запускай: тесты тогда откроют его настоящую базу.
+
 ## Интерфейс
 
 - Одно главное действие на экране, кнопки от 48 px, понятные слова без сокращений.
@@ -65,23 +79,25 @@ PHP 8.3+, Laravel 13, Blade, обычный CSS в `public/css/app.css`. Лок�
 
 - `routes/web.php`: адреса
 - `app/Models/User.php`, `app/Providers/AppServiceProvider.php`: права
-- `app/Support/EstimateImporter.php`: загрузка сметы; `Totals.php`: итоги, целые проекты через `parts()`; `Text.php`: поиск без учёта регистра и букв; `Role.php`: роли
+- `app/Support/EstimateImporter.php`: загрузка сметы; `Totals.php`: итоги, целые проекты через `parts()`; `Text.php`: поиск без учёта регистра и букв; `Role.php`: роли; `Exact.php`: точные суммы в самой базе; `Files.php`: файлы, которые приносят люди, появляются и исчезают вместе с записью о них; `Words.php`: поиск слова в самой базе
 - `app/Support/Purchasing.php`: заявки, решения снабженца, заказы; `Warehouse.php`: приёмка и движения; `Supply.php`: остатки, «в пути», «нужно купить»; `Items.php`: поиск позиции
 - `app/Support/Tenders.php`: тендер от карточки до итога; `Offers.php`: версии предложения и их цены; `OfferSheet.php`: файл для заказчика, без внутренних цен; `Contracts.php`: договор; `Estimates.php`: строки вручную, цены закупки и работы с историей, версии сметы; `EstimateChanges.php`: чем новый файл отличается от нынешней сметы; `EstimateSheet.php`: нынешняя смета в шаблоне
-- `app/Support/Drawings.php`: чертежи, объёмы из них и решения; `DrawingCheck.php`: чем чертежи отличаются от сметы; `Gap.php`: одна разница; `Shares.php`: на что идёт материал, у которого несколько кодов; `DrawingSheet.php`: таблица объёмов в Excel; `DrawnRow.php`: одна её строка и что в ней было раньше; `DrawingMerge.php`: что из этой таблицы новое, исправленное или спорное; `Workbook.php`: чтение любого Excel и подготовка наших файлов к печати
+- `app/Support/Drawings.php`: чертежи, объёмы из них и решения; `DrawingCheck.php`: чем чертежи отличаются от сметы; `Gap.php`: одна разница; `Shares.php`: на что идёт материал, у которого несколько кодов; `DrawingSheet.php`: таблица объёмов в Excel; `DrawnRow.php`: одна её строка и что в ней было раньше; `DrawingMerge.php`: что из этой таблицы новое, исправленное или спорное; `Workbook.php` и `WorkbookReader.php`: чтение любого Excel; `LongTable.php`: Excel с тысячами строк
 - `app/Support/Visits.php`: осмотры объекта и работы, найденные на них; `Preparations.php`: подготовка к работам и готовые списки
 - `app/Support/Schedule.php`: график работ, каким он стоит сегодня; `PlannedWork.php`: одна работа, её дневной план, отставание и новый срок; `LineProgress.php`: какой работе принадлежит сделанное, если строка сметы разделена или план менялся; `WorkMaterial.php`: её материал и крайний день покупки; `Planning.php`: изменить, связать, утвердить; `Warnings.php` и `Warning.php`: о чём предупредить, рассылает `Notices::warnings()`; `Workdays.php`: рабочие дни; `Gantt.php`: диаграмма; `ScheduleSheet.php` и `PlannedRow.php`: таблица Excel и её строка
 - `app/Support/Reporting.php`: ежедневный отчёт от черновика до исправления; `Progress.php`: процент выполнения; `Photo.php`: сжатие фото
-- `app/Support/Billing.php`: инвойсы; `Money.php`: оплаты, расходы, счета; `SupplierDebt.php` и `Debts.php`: долг и аванс; `Coverage.php`: о каком товаре каждая строка инвойса, возвраты и цены из инвойсов; `Cash.php`: остатки счетов и отчёт; `ProjectMoney.php`: суммы проекта
+- `app/Support/Billing.php`: инвойсы; `Money.php`: оплаты, расходы, счета; `SupplierDebt.php` и `Debts.php`: долг и аванс; `Coverage.php`: о каком товаре каждая строка инвойса, возвраты и цены из инвойсов; `InvoiceRows.php`: инвойсы в списках, с долгом и сроком; `Cash.php`: остатки счетов и отчёт; `ProjectMoney.php`: суммы проекта
 - `app/Support/Tasks.php`: задачи; `Duties.php`: от кого ждём отчёт; `Control.php`: списки и сводка по людям; `Panel.php`: числа панели и что за ними; `Cabinet.php`: что открыто заказчику; `Notices.php`: уведомления; `Menu.php`: меню и вкладки
 - `app/Support/Search.php`: поиск и шаблоны `borc`, `qalıq`, `smeta`, `təchizatçı`; `Voice.php`: речь в текст через Whisper; `public/js/ses.js`: микрофон, единственный JavaScript на сайте
 - `app/Support/Assistant.php`: вопросы голосового помощника, их слова и права; `Answers.php`: ответы, всегда теми же расчётами, что на страницах; `Mcp.php` и `McpController.php`: протокол и адрес `/mcp` (`routes/mcp.php`); `AssistantProgram.php` и `resources/assistant/index.js`: файл для программы Claude, при его изменении подними `Mcp::PROGRAM`; `app/Models/AssistantKey.php`: ключи
-- `app/Http/Controllers/Controller.php`: чужой и закрытый проект, ошибки в нужной форме, одновременная правка, проверка даты (`DAY`) и периода, ответ в нужной части страницы (`toPart()`); `Concerns/PicksItems.php` выбор материала, `Concerns/PicksWorks.php` выбор любой строки сметы, `Concerns/TakesFiles.php` проверка нескольких файлов, `Concerns/PricesLines.php` длинный список с полями для цен
-- `app/Http/Middleware`: `KeepAccountValid.php` отключённый аккаунт и временный пароль; `RefuseBrokenInput.php` список вместо текста или наоборот, битый текст; `RemindOfDates.php` напоминания о сроках оплаты, подачи тендера и графика
-- `app/helpers.php`: `azn()` сумма, `qty()` количество, `price()` цена до 4 знаков, `box()` число в поле формы, `decimal()` число из базы, `seen()` отпечаток того, что человек видел на странице, `journal()`
-- `routes/console.php`: команда `director`, первый руководитель на сервере
+- `app/Http/Controllers/Controller.php`: чужой и закрытый проект, ошибки в нужной форме, одновременная правка, проверка даты (`DAY`) и периода, ответ в нужной части страницы (`toPart()`); `Concerns/PicksItems.php` выбор материала, `Concerns/PicksWorks.php` выбор любой строки сметы, `Concerns/TakesFiles.php` проверка нескольких файлов, `Concerns/TakesPhotos.php` фото отчёта и осмотра, `Concerns/PricesLines.php` длинный список с полями для цен
+- `app/Http/Middleware`: `KeepAccountValid.php` отключённый аккаунт и временный пароль; `RefuseBrokenInput.php` список вместо текста или наоборот, битый текст; `RemindOfDates.php` напоминания о сроках оплаты, подачи тендера и графика; `StartSession.php` запрос фото не переписывает сессию
+- `app/Rules/Amount.php`: введённое количество или сумма; `app/Models/Concerns`: `HasItem.php` материал строки, из сметы или вне её, `QuickRows.php` быстрое чтение тысяч строк
+- `app/helpers.php`: `azn()` сумма, `qty()` количество, `price()` цена до 4 знаков, `box()` число в поле формы, `decimal()` число из базы, `seen()` отпечаток того, что человек видел на странице, `day_after()` конец дня для сравнения в базе, `relate()` связь сразу для многих строк, `rewrite()` изменить много строк сразу, `all_or_nothing()` одна транзакция: если помешал другой человек, страница говорит, что ничего не сохранено, `aside()` условие, которое не выбирает указатель, `versioned()` адрес готового файла из `public` с его версией, `journal()`
+- `server.php`: адреса для `start.bat`; стили, шрифты и логотип браузер хранит месяц, поэтому их адреса пиши через `versioned()`
+- `routes/console.php`: команды `director` первый руководитель на сервере, `backup` копия базы при каждом запуске, `files:check` все ли файлы на месте
 - `resources/views/partials`: готовые части страниц: `input` поле, `danger` отмена с причиной, `photos` фото, `pages` длинный список, `files` файлы, `once` защита от повторного нажатия, `filter` поиск в длинном списке, `tabs` вкладки раздела, `bell` счётчик уведомлений
 - `resources/templates/Smeta_sablonu.xlsx`: шаблон сметы, колонки не менять
 - `tests/Feature/FirstPartTest.php`: образец тестов. Для смены пользователя в тесте бери `switchTo()`
-- `tests/BuildsProject.php`: готовые действия для тестов: заявка, заказ, приёмка, движение, отчёт, инвойс, оплата, расход, задача, тендер, предложение, договор, чертёж, осмотр, подготовка, график; `tests/MakesWorkbook.php`: Excel со сметой; `tests/ChecksDrawings.php`: сверка с чертежами; `tests/FillsTables.php`: таблица объёмов; `tests/OrdersFromDrawings.php`: заявка со страницы разницы; `tests/AsksAssistant.php`: вопросы помощнику; `tests/ChecksSchedule.php`: график работ
+- `tests/BuildsProject.php`: готовые действия для тестов: заявка, заказ, приёмка, движение, отчёт, инвойс, оплата, расход, задача, тендер, предложение, договор, чертёж, осмотр, подготовка, график; `tests/MakesWorkbook.php`: Excel со сметой; `tests/ChecksDrawings.php`: сверка с чертежами; `tests/FillsTables.php`: таблица объёмов; `tests/OrdersFromDrawings.php`: заявка со страницы разницы; `tests/AsksAssistant.php`: вопросы помощнику; `tests/ChecksSchedule.php`: график работ; `tests/TestCase.php`: временный файл (`tempFile()`); `tests/at-once.php`: второй человек для `TwoPeopleTest`
 

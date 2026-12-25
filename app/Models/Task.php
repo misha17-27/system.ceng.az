@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\QuickRows;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -9,6 +10,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /** What one person has to do by a certain day. */
 class Task extends Model
 {
+    use QuickRows;
+
     public const STATUSES = [
         'new' => 'Yeni', 'working' => 'İcrada', 'done' => 'Yerinə yetirilib', 'cancelled' => 'Ləğv edilib',
         // Counted from the day and never stored.
@@ -69,12 +72,12 @@ class Task extends Model
 
     public function state(): string
     {
-        return $this->isOpen() && $this->due_on->isBefore(today()) ? 'late' : $this->status;
+        return $this->isOpen() && $this->day('due_on') < today()->format('Y-m-d') ? 'late' : $this->status;
     }
 
     public function isDoneInTime(): bool
     {
-        return $this->status === 'done' && $this->done_at->copy()->startOfDay()->lessThanOrEqualTo($this->due_on);
+        return $this->status === 'done' && $this->day('done_at') <= $this->day('due_on');
     }
 
     /** The one who has to do it says how it goes, and so does whoever gives out tasks. */

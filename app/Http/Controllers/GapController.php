@@ -31,7 +31,7 @@ class GapController extends Controller
     /** The numbers may have been corrected since somebody was told of it: then there is no question any more. */
     private function gap(Project $project, string $ref, ?DrawingCheck $check = null): Gap
     {
-        return ($check ?? new DrawingCheck($project))->find($ref)
+        return ($check ?? DrawingCheck::questions($project))->find($ref) ?? (new DrawingCheck($project))->find($ref)
             ?? throw new HttpResponseException(redirect()->route('check', $project->id)->with('warning', 'Bu fərq artıq yoxdur: həcm düzəldilib və ya silinib.'));
     }
 
@@ -40,7 +40,7 @@ class GapController extends Controller
         $user = $request->user();
         $project = $this->project($request, $id, tenders: true);
         Notices::seen($user, "difference:{$id}/{$ref}");
-        $gap = $this->gap($project, $ref, $check = new DrawingCheck($project));
+        $gap = $this->gap($project, $ref, $check = DrawingCheck::questions($project));
         if ($last = $gap->last()) {
             Notices::seen($user, $last->subject());
         }

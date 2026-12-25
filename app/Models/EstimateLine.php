@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\QuickRows;
 use App\Support\Text;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -10,6 +11,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class EstimateLine extends Model
 {
+    use QuickRows;
+
     public const KINDS = ['work' => 'İş', 'material' => 'Material', 'both' => 'İş və material'];
 
     public $timestamps = false;
@@ -29,9 +32,32 @@ class EstimateLine extends Model
         return $this->belongsTo(Estimate::class);
     }
 
+    /**
+     * Many lines of one project in the order of its estimates, each with its building and its estimate.
+     *
+     * @param  iterable<?int>  $ids
+     * @return array<int, self> by id
+     */
+    public static function ofProject(Project $project, iterable $ids): array
+    {
+        $lines = [];
+        if ($ids = array_unique(array_filter([...$ids]))) {
+            foreach (self::whereIntegerInRaw('id', $ids)->orderBy('estimate_id')->orderBy('position')->orderBy('id')->get() as $line) {
+                $lines[$line->attributes['id']] = $line;
+            }
+        }
+        if (! $lines) {
+            return [];
+        }
+        relate($lines, 'site', 'site_id', $project->sites()->get());
+        relate($lines, 'estimate', 'estimate_id', $project->estimates()->get());
+
+        return $lines;
+    }
+
     public function ref(): string
     {
-        return (string) $this->id;
+        return (string) $this->attributes['id'];
     }
 
     /** The code is unique only inside one estimate, so the estimate's number goes next to it. A line that is gone may have the code of another one. */
@@ -43,13 +69,14 @@ class EstimateLine extends Model
     /** A newer version of the estimate does not have it. */
     public function isRemoved(): bool
     {
-        return $this->removed_in !== null;
+        // Asked thousands of times on a page, and reading a property of a model takes ten times longer than this.
+        return isset($this->attributes['removed_in']);
     }
 
     /** How much of it the estimate has now. */
     public function plan(): BigDecimal
     {
-        return $this->isRemoved() ? BigDecimal::zero() : BigDecimal::of($this->quantity);
+        return $this->isRemoved() ? BigDecimal::zero() : $this->number('quantity');
     }
 
     /** Only materials outside the estimate wait for the estimator. */

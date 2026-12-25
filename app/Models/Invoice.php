@@ -86,6 +86,11 @@ class Invoice extends Model
 
     public function title(): string
     {
-        return "İnvoys № {$this->number}";
+        return self::called($this->number);
+    }
+
+    public static function called(string $number): string
+    {
+        return "İnvoys № {$number}";
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\QuickRows;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -9,6 +10,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /** The volume of one line of the estimate, for this day only. */
 class ReportWork extends Model
 {
+    use QuickRows;
+
     public $timestamps = false;
 
     protected $fillable = ['report_id', 'estimate_line_id', 'quantity', 'extra_quantity'];

@@ -16,7 +16,6 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
-use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 class OfferController extends Controller
 {
@@ -191,9 +190,9 @@ class OfferController extends Controller
     public function excel(Request $request, int $id)
     {
         $sheet = $this->sheet($request, $id);
-        $book = $sheet->book();
+        $table = $sheet->table();
 
-        return response()->streamDownload(fn () => (new Xlsx($book))->setPreCalculateFormulas(false)->save('php://output'), $sheet->filename(), ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control' => 'private, no-store']);
+        return response()->streamDownload(fn () => $table->setPreCalculateFormulas(false)->save('php://output'), $sheet->filename(), ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control' => 'private, no-store']);
     }
 
     public function print(Request $request, int $id)

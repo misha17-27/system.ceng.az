@@ -372,7 +372,7 @@ class Drawings
         if ($lost->isNotEmpty()) {
             journal("Cizgilərdəki {$lost->count()} həcmin smetadakı mövqeyi artıq dəqiq deyil: yenidən göstərilməlidir", $project);
         }
-        $lines->each->save();
+        rewrite('drawing_lines', $lines->filter(fn (DrawingLine $line) => $line->isDirty())->map(fn (DrawingLine $line) => $line->getAttributes())->values()->all());
         self::settle($project);
     }
 
@@ -393,8 +393,8 @@ class Drawings
             $line->name = self::nameAlone($line, $line->estimateLine);
             $left = array_filter($names[Text::key($line->site_id, $line->name)] ?? [], fn (object $plan) => ! in_array($plan->id, $ids, true));
             $line->refuse(...array_values(array_map(EstimateLine::thing(...), $left)));
-            $line->save();
         }
+        rewrite('drawing_lines', $lines->filter(fn (DrawingLine $line) => $line->isDirty())->map(fn (DrawingLine $line) => $line->getAttributes())->values()->all());
     }
 
     /** A question that has found its answer waits for nobody any more, and one that is still open is told with the present numbers. */
@@ -433,9 +433,7 @@ class Drawings
             $by = ['user_id' => $user->id, 'written_at' => now()];
             array_map(self::rename(...), $merge->changed);
             self::recognize($drawing->project, $merge->changed);
-            foreach ($merge->changed as $line) {
-                $line->fill($by)->save();
-            }
+            rewrite('drawing_lines', array_map(fn (DrawingLine $line) => $line->fill($by)->getAttributes(), array_values($merge->changed)));
             $position = $last = (int) $drawing->lines()->reorder()->max('position');
             foreach (array_chunk($merge->new, 200) as $chunk) {
                 $rows = [];

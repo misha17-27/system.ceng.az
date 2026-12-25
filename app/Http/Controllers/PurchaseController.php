@@ -5,14 +5,12 @@ namespace App\Http\Controllers;
 use App\Models\MaterialRequestLine;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
-use App\Models\PurchaseOrderLine;
 use App\Models\Supplier;
 use App\Rules\Amount;
 use App\Support\ItemStock;
 use App\Support\Notices;
 use App\Support\Purchasing;
 use App\Support\Supply;
-use App\Support\Warning;
 use App\Support\Warnings;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -29,10 +27,12 @@ class PurchaseController extends Controller
     public function index(Request $request)
     {
         $decides = $request->user()->editsPurchases();
-        $undecided = $decides ? $this->purchasing->inOrder($this->purchasing->asked($request->user())->whereNull('stock_quantity')->get()) : collect();
+        $isNew = fn (MaterialRequestLine $line) => $line->stock_quantity === null;
+        [$new, $decided] = $decides ? $this->purchasing->asked($request->user())->where(fn (Builder $query) => $query->whereNull('stock_quantity')->orWhere('status', '!=', 'done'))->get()->partition($isNew) : [collect(), collect()];
+        // The schedule of a project says what is first, so it is counted once for both lists.
+        [$undecided, $toBuy] = $this->purchasing->inOrder($new->concat($this->purchasing->toOrder($decided)->filter(fn ($line) => $line->left->isPositive())))->partition($isNew);
         $waiting = $undecided->take(self::UNDECIDED);
-        $toBuy = $decides ? $this->purchasing->inOrder($this->purchasing->toOrder($this->purchasing->asked($request->user())->whereNotNull('stock_quantity')->where('status', '!=', 'done')->get())->filter(fn ($line) => $line->left->isPositive())) : collect();
-        $stock = $waiting->groupBy('request.project_id')->map(fn (Collection $lines, int $id) => Supply::stock($id, $lines->map->ref()->unique()->all()));
+        $stock = $waiting->groupBy('request.project_id')->map(fn (Collection $lines, int $id) => Supply::amounts($id, $lines->map->ref()->unique()->all()));
 
         return view('purchases.index', [
             'waiting' => $waiting->each(fn ($line) => $line->here = ($stock[$line->request->project_id][$line->ref()] ?? new ItemStock)->at('stock')),
@@ -79,11 +79,9 @@ class PurchaseController extends Controller
         }
         $order->load(['receipts', 'lines.requestLine.request', ...array_map(fn ($name) => "lines.requestLine.{$name}", MaterialRequestLine::ITEM)]);
         Notices::seen($request->user(), "order:{$id}");
+        $warning = $order->isOpen() && ! $order->project->isClosed() ? Warnings::ofOrder($order) : null;
 
-        return view('purchases.show', [
-            'order' => $order, 'received' => Supply::received($order->lines->pluck('id')->all()),
-            'warning' => $order->isOpen() && ! $order->project->isClosed() ? Warnings::of($order->project)->deliveries()->first(fn (Warning $warning) => $warning->isProblem && $warning->order->id === $order->id) : null,
-        ]);
+        return view('purchases.show', ['order' => $order, 'received' => Supply::received($order->lines->pluck('id')->all()), 'warning' => $warning?->isProblem ? $warning : null]);
     }
 
     public function create(Request $request, int $id)
@@ -99,7 +97,9 @@ class PurchaseController extends Controller
     private function form(Request $request, Project $project, ?PurchaseOrder $order)
     {
         $inOrder = $order?->lines->keyBy('request_line_id') ?? collect();
-        $lines = $this->purchasing->toOrder($this->purchasing->asked($request->user())->whereNotNull('stock_quantity')->whereRelation('request', 'project_id', $project->id)->orderBy('needed_on')->orderBy('id')->get(), $order?->id)
+        // Of what is done nothing is left to buy.
+        $asked = $this->purchasing->asked($request->user())->whereNotNull('stock_quantity')->whereRelation('request', 'project_id', $project->id)->where(fn (Builder $query) => $query->where('status', '!=', 'done')->orWhereIn('id', $inOrder->keys()));
+        $lines = $this->purchasing->toOrder($asked->orderBy('needed_on')->orderBy('id')->get(), $order?->id)
             ->filter(fn ($line) => $line->left->isPositive() || $inOrder->has($line->id))->values();
 
         return view('purchases.form', [

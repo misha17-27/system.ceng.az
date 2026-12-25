@@ -16,6 +16,7 @@ use App\Support\InvoiceRows;
 use App\Support\Items;
 use App\Support\Notices;
 use App\Support\Text;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -33,21 +34,19 @@ class InvoiceController extends Controller
     public function index(Request $request)
     {
         [$query, $state] = [$this->word($request, 'q'), $this->word($request, 'hal')];
-        $rows = InvoiceRows::of($request->user());
-        if ($words = array_filter(explode(' ', Text::fold($query)))) {
-            $rows = $rows->filter(function (array $row) use ($words) {
-                $text = Text::fold("{$row['invoice']->number} {$row['invoice']->supplier->name} {$row['projects']} {$row['invoice']->dated_on->format('d.m.Y')}");
-
-                return collect($words)->every(fn (string $word) => str_contains($text, $word));
-            });
+        $rows = new InvoiceRows($request->user());
+        $list = $rows->query()->with('supplier');
+        // Whether an invoice is paid follows from all the payments, so then the debts of everybody are counted, and otherwise only those of the suppliers on the page.
+        $debts = in_array($state, ['borc', 'gecikir'], true) ? $rows->debts() : null;
+        if ($debts !== null) {
+            $list->whereIntegerInRaw('invoices.id', InvoiceRows::owed($debts))->when($state === 'gecikir', fn (Builder $query) => $query->where('due_on', '<', today()->format('Y-m-d')));
         }
-        $rows = match ($state) {
-            'borc' => $rows->filter(fn (array $row) => $row['left']->isPositive()),
-            'gecikir' => $rows->where('state', 'overdue'),
-            default => $rows,
-        };
+        foreach (array_filter(explode(' ', Text::fold($query))) as $word) {
+            $list->where(fn (Builder $query) => $rows->orOfProject($rows->orHas($query, $word), $word));
+        }
+        $page = $list->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString();
 
-        return view('invoices.index', ['invoices' => $this->paged($rows->values()), 'query' => $query, 'chosen' => $state]);
+        return view('invoices.index', ['invoices' => $page->setCollection($rows->of($page->getCollection(), $debts)), 'query' => $query, 'chosen' => $state]);
     }
 
     private function find(Request $request, int $id): Invoice
@@ -116,8 +115,7 @@ class InvoiceController extends Controller
     public function update(Request $request, int $id)
     {
         $invoice = $this->draft($request, $id);
-        $this->billing->saveHead($invoice, $this->head($request, new: false));
-        Attachment::keep($request->file('file'), $invoice, $request->user());
+        $this->billing->saveHead($invoice, $this->head($request, new: false), $request->file('file'), $request->user());
 
         return redirect()->route('invoices.show', $id)->with('success', 'Yadda saxlanıldı.');
     }

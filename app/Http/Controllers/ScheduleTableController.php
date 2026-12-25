@@ -10,7 +10,6 @@ use App\Support\Schedule;
 use App\Support\ScheduleSheet;
 use App\Support\Tasks;
 use Illuminate\Http\Request;
-use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 /** The schedule in Excel: taken from here with every line of the estimate, filled in with days and people, and loaded back. */
 class ScheduleTableController extends Controller
@@ -27,9 +26,9 @@ class ScheduleTableController extends Controller
     {
         $project = $this->openProject($request, $id);
         $sheet = new ScheduleSheet(new Schedule($project), Tasks::people($project, 'seesSchedule'));
-        $book = $sheet->book();
+        $table = $sheet->table();
 
-        return response()->streamDownload(fn () => (new Xlsx($book))->save('php://output'), $sheet->filename(), ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control' => 'private, no-store']);
+        return response()->streamDownload(fn () => $table->save('php://output'), $sheet->filename(), ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control' => 'private, no-store']);
     }
 
     public function store(Request $request, int $id, Planning $planning)

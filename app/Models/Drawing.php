@@ -54,7 +54,7 @@ class Drawing extends Model
 
     public function isVisit(): bool
     {
-        return $this->kind === self::VISIT;
+        return $this->attributes['kind'] === self::VISIT;
     }
 
     /** The page where its lines are. */
@@ -99,9 +99,9 @@ class Drawing extends Model
      */
     public static function present(Project $project): Collection
     {
-        $last = self::where('project_id', $project->id)->where('kind', '!=', self::VISIT)->toBase()->selectRaw('max(id) as id')->groupByRaw('coalesce(first_id, id)')->pluck('id');
+        $last = self::where('project_id', $project->id)->where('kind', '!=', self::VISIT)->selectRaw('max(id)')->groupByRaw('coalesce(first_id, id)');
 
-        return self::whereIntegerInRaw('id', $last->all())->orderBy('name')->orderBy('id')->get();
+        return self::whereIn('id', $last)->orderBy('name')->orderBy('id')->get();
     }
 
     /** @return Collection<int, self> every version of this document, the newest first */

@@ -6,10 +6,12 @@ use App\Models\MoneyOperation;
 use App\Models\PurchaseOrder;
 use App\Models\Receipt;
 use App\Models\Supplier;
-use App\Support\Debts;
 use App\Support\InvoiceRows;
+use App\Support\Money;
+use App\Support\Notices;
 use App\Support\SupplierDebt;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class SupplierController extends Controller
 {
@@ -17,7 +19,7 @@ class SupplierController extends Controller
     {
         $query = $this->word($request, 'q');
 
-        return view('suppliers.index', ['suppliers' => Supplier::matching($query), 'query' => $query]);
+        return view('suppliers.index', ['suppliers' => Supplier::matching($query)->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString(), 'query' => $query]);
     }
 
     public function show(Request $request, int $id)
@@ -35,13 +37,16 @@ class SupplierController extends Controller
     private function money(Request $request, int $id): array
     {
         $projects = $request->user()->visibleProjects()->orderBy('code')->get()->keyBy('id');
-        $debts = collect($request->user()->seesOrderPrices() ? Debts::load($projects->keys()->all(), $id) : [])
+        $rows = new InvoiceRows($request->user());
+        $all = $rows->debts([$id]);
+        $invoices = $rows->query()->with('supplier')->where('supplier_id', $id)->simplePaginate(self::PAGE, pageName: 'invoys')->withQueryString()->fragment('invoyslar');
+        $debts = collect($request->user()->seesOrderPrices() ? $all : [])
             ->reject(fn (SupplierDebt $debt) => $debt->invoiced->isZero() && $debt->paid->isZero())
             ->sortBy(fn (SupplierDebt $debt) => $projects[$debt->projectId]->code);
 
         return [
             'debts' => $debts->mapWithKeys(fn (SupplierDebt $debt) => [$projects[$debt->projectId]->title() => $debt]), 'mine' => $projects->keys()->all(),
-            'invoices' => $this->paged(InvoiceRows::of($request->user(), $id), 'invoys')->fragment('invoyslar'),
+            'invoices' => $invoices->setCollection($rows->of($invoices->getCollection(), $all)),
             'payments' => MoneyOperation::paymentsFor($request->user())->with(PaymentController::FULL)->where('supplier_id', $id)->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'odenis')->withQueryString()->fragment('odenisler'),
         ];
     }
@@ -82,7 +87,14 @@ class SupplierController extends Controller
         ], ['payment_days.integer' => 'Günlərin sayını yazın. Məsələn: 30']);
         $this->guardVersion($request, $supplier);
         if ($supplier->exists) {
-            $supplier->update($data);
+            all_or_nothing(function () use ($supplier, $data) {
+                $supplier->update($data);
+                if ($supplier->wasChanged('name')) {
+                    // It is named in the reminders of what it has to bring, see Project::exclusively(), and of what it has to be paid.
+                    DB::table('projects')->whereIn('id', PurchaseOrder::where('supplier_id', $supplier->id)->select('project_id'))->update(['reminded_on' => null]);
+                    Money::exclusively(fn () => Notices::payments($supplier->id));
+                }
+            });
         } elseif (! ($supplier = Supplier::createOrFirst(['form_key' => $data['form_key']], $data))->wasRecentlyCreated) {
             return redirect()->route('suppliers.show', $supplier->id)->with('warning', 'Bu təchizatçı artıq saxlanılıb, təkrar yazılmadı. Məlumatları “Düzəliş et” ilə dəyişmək olar.');
         }

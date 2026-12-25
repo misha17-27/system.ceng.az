@@ -6,7 +6,7 @@
  *        php at-once.php <folder for signals> <own number> <project> <user> approve <report> ...
  *        ... pay <amount>:<account>[:<form key>], settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
  *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>
- *        ... plan <quantity>:<line>, enforce <project>
+ *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
  */
 
 use App\Models\AssistantKey;
@@ -19,6 +19,7 @@ use App\Models\Invoice;
 use App\Models\MoneyOperation;
 use App\Models\Offer;
 use App\Models\Project;
+use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\Supplier;
 use App\Models\User;
@@ -35,6 +36,7 @@ use App\Support\Tenders;
 use App\Support\Warehouse;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -59,6 +61,11 @@ $prepare = [
         $item = ReceiptLine::with(ReceiptLine::ITEM)->findOrFail($id)->item();
 
         return fn () => app(Warehouse::class)->move($project, $item, 'supplier_return', ['owner' => 'company', 'quantity' => $quantity, 'happened_on' => '2026-12-23', 'given_by' => 'a', 'reason' => 'x', 'receipt_line_id' => (int) $id, 'form_key' => (string) Str::uuid()], $user);
+    },
+    'attach' => function (string $what) use ($signals, $user): Closure {
+        $receipt = Receipt::findOrFail($what);
+
+        return fn () => app(Warehouse::class)->attach($receipt, new UploadedFile("{$signals}/photo.jpg", 'photo.jpg', test: true), $user);
     },
     'approve' => function (string $what) use ($user): Closure {
         $report = DailyReport::findOrFail($what);
@@ -146,7 +153,7 @@ $prepare = [
 // without a lock both people then read the same 40. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions)"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments)"/', $query->sql)) {
         usleep($pause);
     }
 });

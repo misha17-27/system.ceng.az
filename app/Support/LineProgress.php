@@ -25,6 +25,9 @@ class LineProgress
     /** Of the approved volumes. */
     private readonly BigDecimal $outside;
 
+    /** @var ?array<int, array{?string, ?string}> by work, see days() */
+    private ?array $dates = null;
+
     /**
      * @param  array<int, PlannedWork>  $works  the plan in force by work, in the order of its days
      * @param  array<string, BigDecimal>  $days  approved volumes, the first day first
@@ -43,22 +46,39 @@ class LineProgress
         ksort($reported);
         $this->reported = $reported;
         $after = fn (array $days) => max($today, $days ? Workdays::number(array_key_last($days)) + 1 : 0);
-        $this->goesOn = $after($reported);
-        $done = $this->divide($days, function (string $day, array $shares) {
-            foreach ($this->works as $id => $work) {
-                $work->begunOn ??= $shares[$id]->isPositive() ? $day : null;
-                $work->finishedOn ??= $shares[$id]->isLessThan($work->quantity) ? null : $day;
-            }
-        });
+        // Once the volume of today is approved, today counts as well: otherwise a work would seem to be a day ahead every evening.
+        [$now, $this->goesOn] = [$after($days), $after($reported)];
+        $done = $this->divide($days);
         $this->outside = $done[self::OUTSIDE];
         $all = $sent ? $this->divide($reported) : $done;
         foreach ($works as $id => $work) {
-            [$work->done, $work->waiting] = [$done[$id], $all[$id]->minus($done[$id])];
-            // Once the volume of today is approved, today counts as well: otherwise a work would seem to be a day ahead every evening.
-            [$work->now, $work->goesOn] = [$after($days), $this->goesOn];
-            [$work->begunOn, $work->finishedOn] = [$done[$id]->isPositive() ? $work->begunOn : null, $work->isDone() ? $work->finishedOn : null];
+            [$work->done, $work->waiting] = [$done[$id], $sent ? $all[$id]->minus($done[$id]) : BigDecimal::zero()];
+            [$work->now, $work->goesOn, $work->progress] = [$now, $this->goesOn, $this];
         }
         $this->compare($all, $today);
+    }
+
+    /** Something of the line was done before that day, whether it belongs to one of the works or not. */
+    public function isReportedBefore(string $day): bool
+    {
+        return $this->days && array_key_first($this->days) < $day;
+    }
+
+    /** @return array{?string, ?string} the days of the approved reports that have brought the first and the last of a work. Null while there are none, and while it is not all done */
+    public function days(PlannedWork $work): array
+    {
+        if ($this->dates === null) {
+            $this->dates = array_map(fn () => [null, null], $this->works);
+            $this->divide($this->days, function (string $day, array $shares) {
+                foreach ($this->works as $id => $work) {
+                    $this->dates[$id][0] ??= $shares[$id]->isPositive() ? $day : null;
+                    $this->dates[$id][1] ??= $shares[$id]->isLessThan($work->quantity) ? null : $day;
+                }
+            });
+        }
+        [$first, $last] = $this->dates[$work->task->id];
+
+        return [$work->done->isPositive() ? $first : null, $work->isDone() ? $last : null];
     }
 
     /**
@@ -76,9 +96,9 @@ class LineProgress
             foreach ($this->works as $id => $work) {
                 $lacks[$id] = $work->exactly($day)->minus($shares[$id]);
             }
-            $ofLine = $lacks ? BigRational::sum(...array_values($lacks)) : null;
+            $ofLine = count($lacks) > 1 ? BigRational::sum(...array_values($lacks)) : null;
             foreach ($this->works as $id => $work) {
-                $missing = BigRational::min($lacks[$id], $ofLine);
+                $missing = $ofLine ? BigRational::min($lacks[$id], $ofLine) : $lacks[$id];
                 if ($index === 0 || $missing->isLessThan($work->missing)) {
                     [$work->missing, $work->missingBy] = [$missing, $day];
                 }
@@ -98,16 +118,14 @@ class LineProgress
         }
         $ids = array_keys($works);
         [$days, $sent] = [Progress::days($project->id, $ids), Progress::days($project->id, $ids, 'sent')];
-        $settled = DB::table('schedule_shares')->whereIntegerInRaw('estimate_line_id', $ids)->get()->groupBy('estimate_line_id');
-        $lines = [];
+        $settled = $known = $until = $lines = [];
+        foreach (DB::table('schedule_shares')->whereIntegerInRaw('estimate_line_id', $ids)->get() as $row) {
+            [$line, $id] = [$row->estimate_line_id, $row->task_id ?? self::OUTSIDE];
+            [$settled[$line][$id], $known[$line][$id], $until[$line]] = [decimal($row->quantity), decimal($row->approved), substr($row->until, 0, 10)];
+        }
         foreach ($works as $line => $its) {
-            $rows = ($settled->get($line) ?? collect())->keyBy(fn (object $row) => $row->task_id ?? self::OUTSIDE);
-            $column = [];
-            foreach ([self::OUTSIDE, ...array_keys($its)] as $id) {
-                $column['quantity'][$id] = decimal($rows->get($id)->quantity ?? 0);
-                $column['approved'][$id] = decimal($rows->get($id)->approved ?? 0);
-            }
-            $lines[$line] = new self($its, $days[$line] ?? [], $sent[$line] ?? [], $column['quantity'], $column['approved'], substr((string) $rows->first()?->until, 0, 10), $today);
+            $none = array_fill_keys([self::OUTSIDE, ...array_keys($its)], BigDecimal::zero());
+            $lines[$line] = new self($its, $days[$line] ?? [], $sent[$line] ?? [], array_replace($none, array_intersect_key($settled[$line] ?? [], $none)), array_replace($none, array_intersect_key($known[$line] ?? [], $none)), $until[$line] ?? '', $today);
         }
 
         return $lines;
@@ -138,18 +156,27 @@ class LineProgress
      */
     private function divide(array $days, ?callable $each = null): array
     {
-        $each ??= fn () => null;
+        $shares = array_fill_keys([self::OUTSIDE, ...array_keys($this->works)], BigDecimal::zero());
         $old = array_filter($days, fn (string $day) => $day <= $this->until, ARRAY_FILTER_USE_KEY);
+        $new = array_diff_key($days, $old);
         $volume = BigDecimal::zero();
         foreach ($old as $day => $more) {
-            $each($day, self::pour($volume = $volume->plus($more), $this->rounds(Workdays::number($day), isSettled: true)));
+            $volume = $volume->plus($more);
+            if ($each) {
+                $each($day, self::pour($volume, $this->rounds(Workdays::number($day), isSettled: true)));
+            }
         }
-        $shares = self::pour($volume, $this->rounds($this->until === '' ? 0 : Workdays::number($this->until), isSettled: true));
         if ($old) {
-            $each(array_key_last($old), $shares);
+            $shares = self::pour($volume, $this->rounds(Workdays::number($this->until), isSettled: true));
+            $each && $each(array_key_last($old), $shares);
         }
-        foreach (array_diff_key($days, $old) as $day => $more) {
-            $each($day, $shares = self::pour($more, $this->rounds(Workdays::number($day)), $shares));
+        if ($new && ! $each && count($this->works) < 2) {
+            // A single work gets all of it, whatever the day is.
+            $new = [array_key_last($new) => self::sum($new)];
+        }
+        foreach ($new as $day => $more) {
+            $shares = self::pour($more, $this->rounds(Workdays::number($day)), $shares);
+            $each && $each($day, $shares);
         }
 
         return $shares;
@@ -187,9 +214,11 @@ class LineProgress
     {
         foreach ($rounds as $round) {
             foreach ($round as $id => $most) {
-                $had = $shares[$id] ?? BigDecimal::zero();
-                $more = BigDecimal::max(BigDecimal::min($most->minus($had), $volume), 0);
-                [$shares[$id], $volume] = [$had->plus($more), $volume->minus($more)];
+                $shares[$id] ??= BigDecimal::zero();
+                if ($volume->isPositive() && $most->isGreaterThan($shares[$id])) {
+                    $more = BigDecimal::min($most->minus($shares[$id]), $volume);
+                    [$shares[$id], $volume] = [$shares[$id]->plus($more), $volume->minus($more)];
+                }
             }
         }
 

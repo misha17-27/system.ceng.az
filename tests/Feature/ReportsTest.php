@@ -562,9 +562,13 @@ class ReportsTest extends TestCase
         // The second press adds nothing.
         $this->post(route('reports.photos', $report->id), ['photos' => [$photo()]])->assertSessionHas('warning');
         $this->assertSame(2, $report->attachments()->count());
-        $this->get(route('reports.show', $report->id))->assertSee('src="'.route('files.show', $first->id).'"', false);
+        // The album is made of small copies, a press opens the photo itself.
+        $this->get(route('reports.show', $report->id))->assertSee('src="'.route('files.tile', $first->id).'"', false)->assertSee('href="'.route('files.show', $first->id).'"', false);
+        $this->get(route('files.tile', $first->id))->assertOk();
+        $this->assertCount(3, Storage::disk('local')->allFiles());
         $this->delete(route('reports.remove', [$report->id, 'foto', $first->id]))->assertSessionHasNoErrors();
         Storage::disk('local')->assertMissing($first->path);
+        $this->assertCount(1, Storage::disk('local')->allFiles());
         $this->assertSame(1, $report->attachments()->count());
         // A dropped draft takes its files along.
         $left = $report->attachments()->sole();
@@ -598,20 +602,70 @@ class ReportsTest extends TestCase
         $this->get(route('reports.show', $report->id))->assertDontSee('Fotoları əlavə et');
     }
 
+    public function test_album_loads_small_copies_once(): void
+    {
+        $report = $this->report();
+        $noise = imagecreatetruecolor(1200, 900);
+        mt_srand(1);
+        for ($i = 0; $i < 4000; $i++) {
+            imagefilledrectangle($noise, $x = mt_rand(0, 1199), $y = mt_rand(0, 899), $x + 20, $y + 20, mt_rand(0, 0xFFFFFF));
+        }
+        ob_start();
+        imagejpeg($noise);
+        $this->post(route('reports.photos', $report->id), ['photos' => [$this->upload('Tava.jpg', ob_get_clean()), $this->picture('Kicik.jpg')]])->assertSessionHasNoErrors();
+        [$photo, $little] = $report->attachments()->orderBy('id')->get()->all();
+        $disk = Storage::disk('local');
+        $before = $disk->allFiles();
+        $tile = $this->get(route('files.tile', $photo->id))->assertOk()->assertHeader('Content-Type', 'image/jpeg')->assertHeader('X-Content-Type-Options', 'nosniff');
+        [$made] = array_values(array_diff($disk->allFiles(), $before));
+        $this->assertSame([480, 360], array_slice(getimagesizefromstring($disk->get($made)), 0, 2));
+        $this->assertSame($disk->get($made), $tile->streamedContent());
+        $this->assertLessThan($disk->size($photo->path) / 4, $disk->size($made));
+        // The browser keeps the copy, but may show it only after it has asked.
+        $this->assertSame('no-cache, private', $tile->headers->get('Cache-Control'));
+        $mark = $tile->headers->get('ETag');
+        $again = $this->get(route('files.tile', $photo->id), ['If-None-Match' => $mark])->assertStatus(304);
+        $this->assertSame(['', 'no-cache, private', $mark], [$again->getContent(), $again->headers->get('Cache-Control'), $again->headers->get('ETag')]);
+        $this->get(route('files.tile', $little->id), ['If-None-Match' => $mark])->assertOk();
+        // The photo itself is not kept: once the person has signed out, the Back button does not bring it back.
+        $whole = $this->get(route('files.show', $photo->id), ['If-None-Match' => $mark])->assertOk();
+        $this->assertSame([$disk->get($photo->path), 'no-store, private', null], [$whole->streamedContent(), $whole->headers->get('Cache-Control'), $whole->headers->get('ETag')]);
+        // Who may no longer see it gets nothing, not even the word that the copy is still good.
+        $this->switchTo('manager')->get(route('files.tile', $photo->id), ['If-None-Match' => $mark])->assertNotFound();
+        // A photo that is small already is not made larger, and the copies may be deleted at any moment.
+        $tiles = array_diff($disk->allFiles(), $before);
+        $this->assertCount(2, $tiles);
+        $this->assertContains([8, 8], array_map(fn (string $path) => array_slice(getimagesizefromstring($disk->get($path)), 0, 2), $tiles));
+        $disk->delete($tiles);
+        $this->assertSame($tile->streamedContent(), $this->switchTo('foreman')->get(route('files.tile', $photo->id))->assertOk()->streamedContent());
+        // Without the photo there is nothing to make a copy of.
+        $disk->delete([$photo->path, $made]);
+        $this->get(route('files.tile', $photo->id))->assertNotFound();
+        $this->get(route('files.tile', 999999))->assertNotFound();
+    }
+
     public function test_photos_open_only_to_those_who_see_the_report(): void
     {
         $line = $this->line('14', '100');
         $report = $this->report();
         $this->post(route('reports.photos', $report->id), ['photos' => [$this->picture()]]);
         $file = route('files.show', $report->attachments()->sole()->id);
+        $tile = route('files.tile', $report->attachments()->sole()->id);
         $this->get($file)->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->get($tile)->assertOk();
         $this->switchTo('manager')->get($file)->assertNotFound();
+        $this->get($tile)->assertNotFound();
         $this->fill($report, [[$line, '1']]);
         $this->post(route('reports.send', $report->id));
         foreach (Role::cases() as $role) {
-            $this->switchTo($role->value)->get($file)->assertStatus(in_array($role->value, ['director', 'manager', 'estimator', 'foreman'], true) ? 200 : 404);
+            $status = in_array($role->value, ['director', 'manager', 'estimator', 'foreman'], true) ? 200 : 404;
+            $this->switchTo($role->value)->get($file)->assertStatus($status);
+            $this->get($tile)->assertStatus($status);
         }
         $this->switchTo($this->person('stranger', [Role::Foreman]))->get($file)->assertNotFound();
+        $this->get($tile)->assertNotFound();
+        $this->app['auth']->forgetGuards();
+        $this->flushSession()->get($tile)->assertRedirect(route('login'));
     }
 
     public function test_foreman_sees_no_prices_in_reports(): void

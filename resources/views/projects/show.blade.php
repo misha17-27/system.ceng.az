@@ -43,7 +43,7 @@
 <section><div class="head"><h2>Binalar və sahələr</h2>@can('edit-projects')<a class="btn quiet" href="{{ route('sites.create', $project->id) }}">Bina əlavə et</a>@endcan</div>
 @foreach ($sites as ['site' => $site, 'total' => $sum])<div class="row"><strong><span class="code">{{ $site->code }}</span> {{ $site->name }}</strong><span class="hint">{{ $sum->count }} mövqe</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</div>@endforeach</section>
 <section><h2>Komanda</h2>
-@forelse ($project->members as $person)<div class="row"><strong>{{ $person->full_name }}</strong><span class="hint">{{ $person->roleNames() }}</span></div>@empty<p class="empty">Bu layihəyə hələ əməkdaş təyin edilməyib.</p>@endforelse</section>
+@forelse ($project->members->sortBy('id') as $person)<div class="row"><strong>{{ $person->full_name }}</strong><span class="hint">{{ $person->roleNames() }}</span></div>@empty<p class="empty">Bu layihəyə hələ əməkdaş təyin edilməyib.</p>@endforelse</section>
 @else
 <p class="empty">Bu layihə üzrə sizə açılmış məlumat hələ yoxdur.</p>
 @endcan

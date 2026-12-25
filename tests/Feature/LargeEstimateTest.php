@@ -74,7 +74,7 @@ class LargeEstimateTest extends TestCase
         $progress = new Progress($this->project);
         $lines = EstimateLine::whereIn('estimate_id', $this->project->estimates()->pluck('id'))->get();
         $this->assertNumbers([(string) (new Totals($lines))->sale, '262.35'], [$progress->plan, $progress->done]);
-        $this->assertNumbers([(string) $progress->done], [(new Panel($this->project))->progress->done]);
+        $this->assertNumbers([(string) $progress->done], [(new Panel($this->project))->progress()->done]);
     }
 
     public function test_the_list_of_projects_adds_up_only_for_those_who_see_the_sums(): void
@@ -98,7 +98,7 @@ class LargeEstimateTest extends TestCase
             $this->fillEstimates($this->makeProject($name), $n);
         }
         // The first page of a day looks once at every project that is new to it, and only then at the list.
-        Notices::ofToday();
+        Notices::ofToday($this->people['director']);
         $read = [];
         $this->switchTo('director')->get(route('home'))->assertOk()->assertSee('Klinika');
         $this->assertSame($before, $count());

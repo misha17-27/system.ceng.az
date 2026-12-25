@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\QuickRows;
 use App\Support\Workdays;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonInterface;
@@ -17,6 +18,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class ScheduleTask extends Model
 {
+    use QuickRows;
+
     /** How it goes is counted from the reports and never stored, see App\Support\PlannedWork. */
     public const STATES = [
         'draft' => 'Təsdiq gözləyir', 'new' => 'Başlanmayıb', 'unbegun' => 'Başlamalı idi', 'working' => 'İcrada', 'behind' => 'Geri qalır',
@@ -35,6 +38,11 @@ class ScheduleTask extends Model
             'starts_on' => 'date', 'ends_on' => 'date', 'from_on' => 'date', 'first_starts_on' => 'date', 'first_ends_on' => 'date', 'new_starts_on' => 'date', 'new_ends_on' => 'date',
             'is_leaving' => 'boolean', 'responsible_id' => 'integer',
         ];
+    }
+
+    public function volume(string $field): BigDecimal
+    {
+        return decimal($this->attributes[$field]);
     }
 
     public function project(): BelongsTo
@@ -83,19 +91,36 @@ class ScheduleTask extends Model
     /** It has been approved at least once. */
     public function isInForce(): bool
     {
-        return $this->quantity !== null;
+        return isset($this->attributes['quantity']);
     }
 
     /** Something about it waits to be approved. */
     public function isChanged(): bool
     {
-        return $this->is_leaving || ! $this->isInForce() || $this->new_quantity !== null || $this->new_starts_on !== null || $this->new_ends_on !== null;
+        return $this->is_leaving || ! $this->isInForce() || isset($this->attributes['new_quantity']) || isset($this->attributes['new_starts_on']) || isset($this->attributes['new_ends_on']);
     }
 
     /** What the plan will be once it is approved. */
     public function wanted(string $field): string|CarbonInterface|null
     {
-        return $this->{"new_{$field}"} ?? $this->$field;
+        return $this->{$this->wantedIn($field)};
+    }
+
+    /** The column that says it. */
+    private function wantedIn(string $field): string
+    {
+        return isset($this->attributes["new_{$field}"]) ? "new_{$field}" : $field;
+    }
+
+    /** The same as day() and volume(). */
+    public function wantedDay(string $field): string
+    {
+        return $this->day($this->wantedIn($field));
+    }
+
+    public function wantedVolume(): BigDecimal
+    {
+        return $this->volume($this->wantedIn('quantity'));
     }
 
     /** Writes down what is wanted. Where that is the plan in force, nothing waits. */

@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\EstimateLine;
 use App\Models\ScheduleTask;
 use Brick\Math\BigDecimal;
 use Brick\Math\BigRational;
@@ -30,14 +31,12 @@ class PlannedWork
     public BigDecimal $waiting;
 
     /** What should be done by the end of that day and is not in the reports, see LineProgress. Below zero it is ahead of the plan. */
-    public BigRational $missing;
+    public BigDecimal|BigRational $missing;
 
     public int $missingBy;
 
-    /** The days of the reports, null while there are none and while it is not all done. */
-    public ?string $begunOn = null;
-
-    public ?string $finishedOn = null;
+    /** What the reports say about the line of the estimate that it is a part of. */
+    public LineProgress $progress;
 
     /** When it will really begin and end. */
     public int $begins;
@@ -55,6 +54,15 @@ class PlannedWork
 
     private readonly bool $isCounted;
 
+    private readonly EstimateLine $line;
+
+    private readonly bool $isGoingOn;
+
+    /** One working day of it, see rate(). */
+    private ?BigRational $rate = null;
+
+    private ?int $behind = null;
+
     /** The first working day whose volume is not expected yet: tomorrow once a report of today is approved. */
     public int $now;
 
@@ -65,53 +73,53 @@ class PlannedWork
     public function __construct(public readonly ScheduleTask $task, private readonly int $today)
     {
         [$this->now, $this->goesOn, $this->missingBy] = [$today, $today, $today - 1];
-        $this->quantity = BigDecimal::of($task->quantity);
-        [$this->start, $this->end] = [Workdays::from($task->starts_on), Workdays::number($task->ends_on)];
-        [$this->from, $this->base] = [Workdays::from($task->from_on), BigDecimal::of($task->from_quantity)];
+        $this->quantity = $task->volume('quantity');
+        [$this->start, $this->end] = [Workdays::from($task->day('starts_on')), Workdays::number($task->day('ends_on'))];
+        [$this->from, $this->base] = [Workdays::from($task->day('from_on')), $task->volume('from_quantity')];
         [$this->begins, $this->ends] = [$this->start, $this->end];
         $this->done = $this->waiting = BigDecimal::zero();
-        $this->missing = BigRational::zero();
-        $this->isCounted = in_array(Text::plain($task->line->unit), self::PIECES, true);
+        $this->missing = BigDecimal::zero();
+        [$this->line, $this->isGoingOn] = [$task->line, $task->project->isGoingOn()];
+        $this->isCounted = in_array(Text::plain($this->line->unit), self::PIECES, true);
     }
 
     /** How much should be done by the end of that day. The volume is divided equally between the working days. */
     public function plannedBy(int $day): BigDecimal
     {
-        return self::rounded($this->exactly($day));
+        return $this->exactly($day)->toScale(4, RoundingMode::HalfUp);
     }
 
-    public function exactly(int $day): BigRational
+    /** Only a work in the middle of its days needs a fraction. */
+    public function exactly(int $day): BigDecimal|BigRational
     {
-        $volume = BigRational::of(match (true) {
+        $volume = match (true) {
             $day >= $this->end, $day >= $this->from && $this->base->isGreaterThanOrEqualTo($this->quantity) => $this->quantity,
             $day >= $this->from => $this->rate()->multipliedBy($day - $this->from + 1)->plus($this->base),
             // The days before the plan was changed have brought what was done by then.
             $day >= $this->start => BigRational::of($this->base)->multipliedBy($day - $this->start + 1)->dividedBy($this->from - $this->start),
             // It goes on after a break. Until then nothing more is planned.
-            default => $this->from > $this->start ? 0 : $this->base,
-        });
+            default => $this->from > $this->start ? BigDecimal::zero() : $this->base,
+        };
 
-        return $this->isCounted && $volume->isLessThan($this->quantity) ? BigRational::of($volume->toScale(0, RoundingMode::Down)) : $volume;
+        return $this->isCounted && $volume->isLessThan($this->quantity) ? $volume->toScale(0, RoundingMode::Down) : $volume;
     }
 
     /** One working day of it. */
     private function rate(): BigRational
     {
-        [$left, $days] = [$this->quantity->minus($this->base), $this->end - $this->from + 1];
+        if ($this->rate === null) {
+            [$left, $days] = [$this->quantity->minus($this->base), $this->end - $this->from + 1];
+            // The plan may have been changed after its last day, or when everything was done.
+            $this->rate = $left->isPositive() && $days > 0 ? BigRational::of($left)->dividedBy($days) : BigRational::of($this->quantity)->dividedBy($this->end - $this->start + 1);
+        }
 
-        // The plan may have been changed after its last day, or when everything was done.
-        return $left->isPositive() && $days > 0 ? BigRational::of($left)->dividedBy($days) : BigRational::of($this->quantity)->dividedBy($this->end - $this->start + 1);
-    }
-
-    private static function rounded(BigRational $volume): BigDecimal
-    {
-        return $volume->toScale(4, RoundingMode::HalfUp);
+        return $this->rate;
     }
 
     /** How many working days it takes, a part of a day as a whole one. A few hundredths are only the rounding of the volumes in the reports. */
-    private function inDays(BigRational $volume): int
+    private function inDays(BigDecimal|BigRational $volume): int
     {
-        return $volume->dividedBy($this->rate())->toScale(1, RoundingMode::HalfUp)->toScale(0, RoundingMode::Up)->toInt();
+        return BigRational::of($volume)->dividedBy($this->rate())->toScale(1, RoundingMode::HalfUp)->toScale(0, RoundingMode::Up)->toInt();
     }
 
     /** How much should be done by now. */
@@ -180,21 +188,24 @@ class PlannedWork
     /** The estimate does not have this work any more: nothing is expected of it. */
     public function isGone(): bool
     {
-        return $this->task->line->isRemoved();
+        return $this->line->isRemoved();
     }
 
     /** Something is still to be done. Once the building is handed over, nothing is expected any more. */
     public function isOpen(): bool
     {
-        return ! $this->isGone() && ! $this->isReported() && $this->task->project->isGoingOn();
+        return $this->isGoingOn && ! $this->isGone() && ! $this->isReported();
     }
 
     /** Working days that are lost so far. No work goes exactly by the plan: it is behind when a tenth of what should be done is missing, or as much as is done in a day. Before its first day nobody expects anything. */
     public function daysBehind(): int
     {
-        $isMuch = $this->missing->multipliedBy(10)->isGreaterThan($this->exactly($this->missingBy)) || $this->missing->isGreaterThanOrEqualTo($this->rate());
+        return $this->behind ??= $this->today > $this->start && $this->missing->isPositive() && $this->isOpen() && $this->isMuch() ? max(1, $this->inDays($this->missing)) : 0;
+    }
 
-        return $this->isOpen() && $this->today > $this->start && $this->missing->isPositive() && $isMuch ? max(1, $this->inDays($this->missing)) : 0;
+    private function isMuch(): bool
+    {
+        return $this->missing->multipliedBy(10)->isGreaterThan($this->exactly($this->missingBy)) || $this->missing->isGreaterThanOrEqualTo($this->rate());
     }
 
     /**
@@ -214,7 +225,7 @@ class PlannedWork
         } elseif ($this->today <= $this->end || ! $this->missing->isPositive()) {
             $this->ends = $this->end + $this->daysBehind();
         } else {
-            $this->ends = $this->goesOn - 1 + max(1, $this->inDays(BigRational::of($this->quantity)->minus($this->reported())));
+            $this->ends = $this->goesOn - 1 + max(1, $this->inDays($this->quantity->minus($this->reported())));
         }
     }
 
@@ -229,7 +240,7 @@ class PlannedWork
         return match (true) {
             $this->isGone() => 'gone',
             $this->isDone() => 'done',
-            ! $this->task->project->isGoingOn() => 'left',
+            ! $this->isGoingOn => 'left',
             $this->isReported() => 'working',
             $this->today > $this->end && $this->missing->isPositive() => 'late',
             $this->hasBegun() => $this->daysBehind() > 0 ? 'behind' : 'working',
@@ -244,10 +255,22 @@ class PlannedWork
         return in_array($this->state(), ['unbegun', 'behind', 'late'], true);
     }
 
+    /** The day of the first report about it. Null while there is none. */
+    public function begunOn(): ?string
+    {
+        return $this->progress->days($this)[0];
+    }
+
+    /** The day of the report that has brought the last of it. Null while it is not all done. */
+    public function finishedOn(): ?string
+    {
+        return $this->progress->days($this)[1];
+    }
+
     /** "Dam örtüyü (B01-5)" */
     public function title(): string
     {
-        return "{$this->task->title} ({$this->task->line->code()})";
+        return "{$this->task->title} ({$this->line->code()})";
     }
 
     public function beginsOn(): Carbon

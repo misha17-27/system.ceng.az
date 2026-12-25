@@ -29,7 +29,7 @@ class CashController extends Controller
         return view('cash.index', [
             'accounts' => $accounts, 'balances' => Cash::balances(), 'chosen' => $chosen, 'mine' => $this->mine($request),
             'operations' => MoneyOperation::with([...$about, 'fromAccount', 'toAccount', 'user', 'reversal', ...array_map(fn (string $name) => "reverses.{$name}", $about)])
-                ->when($chosen, fn ($query) => $query->where(fn ($query) => $query->where('from_account_id', $chosen->id)->orWhere('to_account_id', $chosen->id)))
+                ->when($chosen, fn ($query) => $query->whereRaw('? in (from_account_id, to_account_id)', [$chosen->id]))
                 ->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()->fragment('emeliyyatlar'),
         ]);
     }

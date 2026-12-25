@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Project;
 use App\Models\User;
 use App\Support\Duties;
+use App\Support\Money;
+use App\Support\Notices;
 use App\Support\Role;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -69,6 +71,10 @@ class UserController extends Controller
         $person->memberProjects()->detach(array_diff($had, $has));
         $person->memberProjects()->syncWithoutDetaching(array_diff($has, $had));
         Duties::sync();
+        // Who is reminded of what depends on the team, and where nobody has a role the directors are asked, in every project:
+        // whatever happens there next, or the first page of a person who has just come, counts it again.
+        DB::table('projects')->update(['reminded_on' => null]);
+        Money::exclusively(fn () => Notices::payments());
     }
 
     public function store(Request $request)

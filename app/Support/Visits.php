@@ -28,7 +28,7 @@ class Visits
             journal("{$visit->title()} yazıldı", $project);
 
             return $visit;
-        });
+        }, warns: false);
     }
 
     /** @param callable $unchanged refuses if someone else has saved this visit in the meantime */
@@ -52,7 +52,7 @@ class Visits
             $visit->refresh();
 
             return $work();
-        });
+        }, warns: false);
     }
 
     /**
@@ -94,7 +94,10 @@ class Visits
             $works = $found->lines->map(fn (DrawingLine $line) => $line->root())->all();
             $visit->delete();
             $found->delete();
-            Drawings::forget($visit->project, $works);
+            if ($works) {
+                Drawings::forget($visit->project, $works);
+                Project::mustWarn();
+            }
             journal("{$visit->title()} silindi".($works ? ', aşkar edilmiş '.count($works).' iş ilə birlikdə' : ''), $visit->project);
             // A file does not come back, so it goes last.
             $photos->each->delete();

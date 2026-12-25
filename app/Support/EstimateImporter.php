@@ -8,12 +8,9 @@ use App\Models\ImportDraft;
 use App\Models\Project;
 use App\Models\User;
 use Illuminate\Http\UploadedFile;
-use Illuminate\Support\Facades\Storage;
-use Illuminate\Support\Str;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 use PhpOffice\PhpSpreadsheet\Shared\Date;
-use PhpOffice\PhpSpreadsheet\Worksheet\Worksheet;
-use RuntimeException;
 
 /** Reads our Excel estimate template and reports every problem it finds. */
 class EstimateImporter
@@ -45,17 +42,21 @@ class EstimateImporter
 
     /**
      * Keeps the file and what was read from it until the person has looked at it. A person has one such draft
-     * for the new estimates of a project and one for every estimate that is being renewed.
+     * for the new estimates of a project and one for every estimate that is being renewed. Those that nobody has come back to go in passing.
      */
     public function receive(UploadedFile $file, Project $project, User $user, ?Estimate $estimate = null): ImportDraft
     {
         $data = $this->parse($file->getRealPath(), $project, priced: ! $project->isTender() && $estimate === null);
-        ImportDraft::where(['project_id' => $project->id, 'user_id' => $user->id, 'estimate_id' => $estimate?->id])->get()->each->delete();
 
-        return ImportDraft::create([
-            'project_id' => $project->id, 'user_id' => $user->id, 'estimate_id' => $estimate?->id, 'data' => $data,
-            'filename' => mb_substr($file->getClientOriginalName(), 0, 200), 'file' => $file->storeAs('drafts', Str::random(40).'.xlsx'),
-        ]);
+        return DB::transaction(function () use ($file, $project, $user, $estimate, $data) {
+            ImportDraft::where(['project_id' => $project->id, 'user_id' => $user->id, 'estimate_id' => $estimate?->id])
+                ->orWhere('created_at', '<', now()->subDays(ImportDraft::KEPT))->get(['id', 'file'])->each->delete();
+
+            return ImportDraft::create([
+                'project_id' => $project->id, 'user_id' => $user->id, 'estimate_id' => $estimate?->id, 'data' => $data,
+                'filename' => mb_substr($file->getClientOriginalName(), 0, 200), 'file' => Files::keep($file, 'drafts', 'xlsx'),
+            ]);
+        });
     }
 
     /**
@@ -64,12 +65,11 @@ class EstimateImporter
      */
     private function parse(string $path, Project $project, bool $priced): array
     {
-        $book = Workbook::open($path, ['Layihə', 'Smeta'], self::MAX_ROWS + 500, 'Fayl açılmadı. Smetanı bizim Excel şablonunda (.xlsx) yükləyin.');
-        $sheet = $book->getSheetByName('Smeta') ?? throw new ImportProblem('“Smeta” vərəqi tapılmadı. Bizim şablondan istifadə edin.');
-        [$info, $declared] = $this->readInfo($book->getSheetByName('Layihə'));
+        $book = Workbook::read($path, ['Layihə', 'Smeta'], self::MAX_ROWS + 500, 'Fayl açılmadı. Smetanı bizim Excel şablonunda (.xlsx) yükləyin.');
+        $sheet = $book['Smeta'] ?? throw new ImportProblem('“Smeta” vərəqi tapılmadı. Bizim şablondan istifadə edin.');
+        [$info, $declared] = $this->readInfo($book['Layihə'] ?? []);
         $known = $project->sites()->pluck('code')->all();
         [$rows, $errors] = $this->readRows($sheet, array_merge($known, array_map(strval(...), array_keys($declared))), $priced ? self::REQUIRED : array_diff_key(self::REQUIRED, ['sale_price' => '']));
-        $book->disconnectWorksheets();
         if (! $rows) {
             throw new ImportProblem('“Smeta” vərəqində doldurulmuş sətir yoxdur.');
         }
@@ -80,13 +80,16 @@ class EstimateImporter
     }
 
     /** The project sheet: the estimate's number, date, VAT and the list of buildings. */
-    private function readInfo(?Worksheet $sheet): array
+    private function readInfo(array $sheet): array
     {
         $info = ['number' => '', 'dated_on' => '', 'vat' => ''];
         $sites = [];
         $listing = false;
-        foreach ($sheet?->rangeToArray('A1:B'.self::MAX_SITES, null, false, false) ?? [] as [$first, $second]) {
-            $label = Text::clean($first);
+        foreach ($sheet as $number => $cells) {
+            if ($number > self::MAX_SITES) {
+                break;
+            }
+            [$label, $second] = [Text::clean($cells[1] ?? null), $cells[2] ?? null];
             if ($label === 'Bina kodu') {
                 $listing = true;
             } elseif ($label === 'Cəmi') {
@@ -106,19 +109,19 @@ class EstimateImporter
         return [$info, $sites];
     }
 
-    private function readRows(Worksheet $sheet, array $known, array $required): array
+    private function readRows(array $sheet, array $known, array $required): array
     {
-        $positions = Workbook::columns($sheet, self::COLUMNS);
+        $positions = Workbook::columns($sheet[1] ?? [], self::COLUMNS);
         if ($missing = array_diff_key($required, $positions)) {
             throw new ImportProblem('Bu sütunlar tapılmadı: '.implode(', ', $missing).'. Şablonun başlıqlarını dəyişməyin.');
         }
 
+        unset($sheet[1]);
         $rows = $errors = $seen = [];
-        $last = $sheet->getHighestDataRow();
-        for ($number = 2; $number <= $last; $number++) {
+        foreach ($sheet as $number => $cells) {
             $raw = [];
             foreach (self::COLUMNS as $field) {
-                $raw[$field] = Workbook::value($sheet, $positions[$field] ?? null, $number);
+                $raw[$field] = $cells[$positions[$field] ?? 0] ?? null;
             }
             if (implode('', array_map(Text::clean(...), $raw)) === '') {
                 continue;
@@ -191,17 +194,13 @@ class EstimateImporter
 
     private static function place(ImportDraft $draft): string
     {
-        return "estimates/{$draft->project_id}/".basename($draft->file);
+        return "estimates/{$draft->project->code}/".basename($draft->file);
     }
 
     /** The file goes on lying next to the estimate. Without it nothing is saved. */
     public static function keep(ImportDraft $draft): string
     {
-        if (! Storage::copy($draft->file, self::place($draft))) {
-            throw new RuntimeException("The file of the estimate could not be copied: {$draft->file}");
-        }
-
-        return self::place($draft);
+        return Files::copy($draft->file, self::place($draft));
     }
 
     /** @param array{number: string, dated_on: ?string, vat: string} $info */

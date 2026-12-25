@@ -78,7 +78,9 @@ class ReceiptController extends Controller
     {
         $receipt = $this->find($request, $id)->load(['user', 'attachments', 'lines.orderLine', 'lines.movement.reversal', ...array_map(fn ($name) => "lines.{$name}", ReceiptLine::ITEM)]);
         if ($receipt->posted_at) {
-            return view('receipts.show', ['receipt' => $receipt, 'project' => $receipt->project, 'prices' => $request->user()->seesCosts() ? Coverage::prices($receipt->project_id) : []]);
+            $unknown = $receipt->lines->whereNull('price')->map->ref()->unique()->values()->all();
+
+            return view('receipts.show', ['receipt' => $receipt, 'project' => $receipt->project, 'prices' => $request->user()->seesCosts() ? Coverage::prices($receipt->project_id, $unknown) : []]);
         }
 
         return view('receipts.draft', ['receipt' => $receipt, 'project' => $receipt->project, 'received' => Supply::received($receipt->lines->pluck('order_line_id')->filter()->all())]);
@@ -178,9 +180,7 @@ class ReceiptController extends Controller
         $receipt = $this->find($request, $id);
         $this->mustBeOpen($receipt->project);
         $request->validate(['photo' => ['required', ...array_diff(Attachment::RULES, ['nullable'])]], self::FILE_TEXTS);
-        if (Attachment::keep($request->file('photo'), $receipt, $request->user())) {
-            journal("{$receipt->title()}: fayl əlavə edildi", $receipt->project);
-        }
+        $this->warehouse->attach($receipt, $request->file('photo'), $request->user());
 
         return redirect()->route('receipts.show', $id)->with('success', 'Fayl əlavə edildi.');
     }

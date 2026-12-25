@@ -16,6 +16,7 @@ use App\Support\Schedule;
 use App\Support\Tasks;
 use App\Support\Text;
 use App\Support\Workdays;
+use App\Support\WorkMaterial;
 use Brick\Math\BigDecimal;
 use Closure;
 use Illuminate\Database\Eloquent\Model;
@@ -77,11 +78,13 @@ class ScheduleTaskController extends Controller
         $task = $schedule->tasks->get($id) ?? $found;
         $work = $schedule->works->get($id);
         $open = $request->user()->editsSchedule() && ! $found->project->isClosed() && $task->removed_in === null;
+        $materials = $task->materials()->with(ScheduleMaterial::ITEM)->get();
+        $needs = $work?->isOpen() ? $schedule->needsOf($materials->toBase()->map(fn (ScheduleMaterial $row) => $row->item())) : collect();
 
         return view('schedule.show', [
             'task' => $task, 'work' => $work, 'project' => $found->project, 'schedule' => $schedule, 'edits' => $open, 'mark' => self::version($task->withoutRelations()), 'done' => self::progress($task, $work),
             'before' => $task->previous->map(fn (ScheduleTask $before) => $schedule->tasks->get($before->id))->filter(), 'after' => $schedule->tasks->filter(fn (ScheduleTask $other) => $other->previous->contains($id)),
-            'materials' => $task->materials()->with(ScheduleMaterial::ITEM)->get(), 'needs' => $schedule->materials()->filter(fn ($need) => $need->work === $work)->keyBy('row.id'),
+            'materials' => $materials, 'needs' => $needs->filter(fn (WorkMaterial $need) => $need->work === $work)->keyBy('row.id'),
             'asks' => $request->user()->editsRequests() && ! $found->project->isClosed(),
             'history' => ScheduleVersion::with('user')->where('project_id', $found->project_id)->orderByDesc('number')->get()->toBase()
                 ->map(fn (ScheduleVersion $version) => ['version' => $version, 'change' => collect($version->changes)->firstWhere('id', $id)])->whereNotNull('change')->values(),

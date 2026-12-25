@@ -13,6 +13,7 @@ use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Task;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -25,44 +26,59 @@ class Panel
         'borc' => 'Təchizatçılara borc', 'daxilolma' => 'Sifarişçidən gəlib', 'gecikme' => 'Gecikmələr',
     ];
 
-    public readonly Totals $estimates;
+    /** @var ?Collection<int, object> see Totals::parts() */
+    private ?Collection $parts = null;
 
-    public readonly Progress $progress;
+    private ?Progress $progress = null;
 
-    public readonly ProjectMoney $money;
+    private ?ProjectMoney $money = null;
 
-    public readonly BigDecimal $income;
+    /** @var ?Collection<int, array{title: string, hint: string, url: string}> */
+    private ?Collection $late = null;
 
-    /** @var Collection<int, array{title: string, hint: string, url: string}> what should have happened already */
-    public readonly Collection $late;
+    /** Everything is counted when it is asked for: whoever opens one figure does not wait for the other six. */
+    public function __construct(public readonly Project $project) {}
 
-    public function __construct(public readonly Project $project)
+    private function parts(): Collection
     {
-        $this->estimates = Totals::of($project);
-        $this->progress = new Progress($project, $this->estimates);
-        $this->money = new ProjectMoney($project);
-        $this->income = Debts::sum(self::incomes($project)->pluck('amount'));
-        $this->late = $this->lateThings();
+        return $this->parts ??= Totals::parts([$this->project->id]);
+    }
+
+    public function progress(): Progress
+    {
+        return $this->progress ??= new Progress($this->project, Totals::sum($this->parts()));
+    }
+
+    public function money(): ProjectMoney
+    {
+        return $this->money ??= new ProjectMoney($this->project);
+    }
+
+    /** What should have happened already. */
+    private function late(): Collection
+    {
+        return $this->late ??= $this->lateThings();
     }
 
     /** @return BigDecimal|int|null null: not known */
     public function figure(string $what): BigDecimal|int|null
     {
         return match ($what) {
-            'icra' => $this->progress->percent(),
-            'smeta' => $this->estimates->sale,
-            'maya' => $this->money->cost(),
-            'odenilib' => $this->money->paid,
-            'borc' => $this->money->owed,
-            'daxilolma' => $this->income,
-            'gecikme' => $this->late->count(),
+            'icra' => $this->progress()->percent(),
+            'smeta' => Totals::sum($this->parts())->sale,
+            'maya' => $this->money()->cost(),
+            'odenilib' => $this->money()->paid,
+            'borc' => $this->money()->owed,
+            'daxilolma' => Debts::sum(self::incomes($this->project)->pluck('amount')),
+            'gecikme' => $this->late()->count(),
         };
     }
 
     /**
      * What the figure is made of. The values add up to it; of the percent, to the work done in money.
+     * There may be thousands of rows, and a page shows a few of them: what takes long to write is written when it is shown.
      *
-     * @return Collection<int, array{title: string, hint: string, url: ?string, value?: ?BigDecimal, links?: array<string, string>}>
+     * @return Collection<int, array{title: string, hint: string|callable(): string, url: ?string, value?: ?BigDecimal, links?: callable(): array<string, string>}>
      */
     public function behind(string $what): Collection
     {
@@ -72,10 +88,10 @@ class Panel
             'maya' => $this->usedMaterial()->concat($this->expenses()),
             'odenilib' => $this->payments(),
             'borc' => $this->debts(),
-            'daxilolma' => self::incomes($this->project)->map(fn (MoneyOperation $income) => [
+            'daxilolma' => self::incomes($this->project)->with('toAccount')->get()->toBase()->map(fn (MoneyOperation $income) => [
                 'title' => $income->title(), 'hint' => self::hint($income->happened_on->format('d.m.Y'), $income->toAccount->name, $income->document), 'url' => route('cash', ['hesab' => $income->to_account_id]).'#emeliyyatlar', 'value' => BigDecimal::of($income->amount),
             ]),
-            'gecikme' => $this->late,
+            'gecikme' => $this->late(),
         };
     }
 
@@ -84,15 +100,15 @@ class Panel
         return implode(', ', array_filter($parts, filled(...)));
     }
 
-    /** @return Collection<int, MoneyOperation> what the customer has paid and was not turned back */
-    public static function incomes(Project $project): Collection
+    /** @return Builder<MoneyOperation> what the customer has paid and was not turned back */
+    public static function incomes(Project $project): Builder
     {
-        return MoneyOperation::with('toAccount')->where('kind', 'customer_income')->where('project_id', $project->id)->whereNull('reverses_id')->whereDoesntHave('reversal')->orderByDesc('happened_on')->orderByDesc('id')->get()->toBase();
+        return MoneyOperation::where('kind', 'customer_income')->where('project_id', $project->id)->whereNull('reverses_id')->whereDoesntHave('reversal')->orderByDesc('happened_on')->orderByDesc('id');
     }
 
     private function estimateRows(): Collection
     {
-        $parts = Totals::parts([$this->project->id])->groupBy('estimate_id');
+        $parts = $this->parts()->groupBy('estimate_id');
 
         return $this->project->estimates()->get()->toBase()->map(function (Estimate $estimate) use ($parts) {
             $total = Totals::sum($parts->get($estimate->id, []));
@@ -103,33 +119,33 @@ class Panel
 
     private function doneWork(): Collection
     {
-        $reports = DB::table('report_works')->join('daily_reports', 'daily_reports.id', '=', 'report_works.report_id')->where('project_id', $this->project->id)->where('daily_reports.status', 'approved')
+        $done = $reports = [];
+        $works = DB::table('report_works')->join('daily_reports', 'daily_reports.id', '=', 'report_works.report_id')->where('project_id', $this->project->id)->where('daily_reports.status', 'approved')
             ->whereNotExists(fn ($query) => $query->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'))
-            ->orderBy('work_date')->orderBy('daily_reports.id')->get(['daily_reports.id', 'work_date', 'estimate_line_id', 'quantity', 'extra_quantity'])->groupBy('estimate_line_id');
+            ->orderBy('work_date')->orderBy('daily_reports.id')->get(['daily_reports.id', 'work_date', 'estimate_line_id', 'quantity', 'extra_quantity']);
+        foreach ($works as $row) {
+            $row->volume = decimal($row->quantity)->plus(decimal($row->extra_quantity));
+            $done[$row->estimate_line_id] = $row->volume->plus($done[$row->estimate_line_id] ?? 0);
+            $reports[$row->estimate_line_id][] = $row;
+        }
 
-        return EstimateLine::with(['site', 'estimate'])->whereNull('removed_in')->findMany($reports->keys())->sortBy(['estimate_id', 'position'])->toBase()->values()->map(function (EstimateLine $line) use ($reports) {
-            $volumes = $reports[$line->id]->mapWithKeys(fn (object $row) => [$row->id => decimal($row->quantity)->plus(decimal($row->extra_quantity))]);
-            $done = $volumes->reduce(fn (BigDecimal $sum, BigDecimal $volume) => $sum->plus($volume), BigDecimal::zero());
-            $counted = BigDecimal::min($done, $line->quantity);
-
-            return [
-                'title' => "{$line->code()} {$line->name}", 'url' => null, 'value' => $line->saleOf($counted),
-                'hint' => self::hint('görülüb: '.qty($done).' '.$line->unit, 'smetada: '.qty($line->quantity)." {$line->unit}", 'qiymət: '.price($line->sale_price)),
-                'links' => $reports[$line->id]->mapWithKeys(fn (object $row) => [route('reports.show', $row->id) => date('d.m.Y', strtotime($row->work_date)).': '.qty($volumes[$row->id])])->all(),
-            ];
-        });
+        return collect(EstimateLine::ofProject($this->project, array_keys($done)))->reject(fn (EstimateLine $line) => $line->isRemoved())->values()->map(fn (EstimateLine $line) => [
+            'title' => "{$line->code()} {$line->name}", 'url' => null, 'value' => $line->saleOf(BigDecimal::min($done[$line->id], $line->plan())),
+            'hint' => fn () => self::hint('görülüb: '.qty($done[$line->id]).' '.$line->unit, 'smetada: '.qty($line->quantity)." {$line->unit}", 'qiymət: '.price($line->sale_price)),
+            'links' => fn () => collect($reports[$line->id])->mapWithKeys(fn (object $row) => [route('reports.show', $row->id) => date('d.m.Y', strtotime($row->work_date)).': '.qty($row->volume)])->all(),
+        ]);
     }
 
     private function usedMaterial(): Collection
     {
-        $stock = array_filter(Supply::stock($this->project->id), fn (ItemStock $stock) => ! $stock->used('company')->isZero());
+        $stock = array_filter($this->money()->materials(), fn (ItemStock $stock) => ! $stock->used('company')->isZero());
 
         return Items::many($this->project, array_keys($stock))->toBase()->values()->map(function ($item) use ($stock) {
             $here = $stock[$item->ref()];
 
             return [
                 'title' => "{$item->code()} {$item->name}", 'url' => route('stock.item', [$this->project->id, $item->ref()]), 'value' => $here->usedValue(),
-                'hint' => self::hint('işlədilib: '.qty($here->used('company'))." {$item->unit}", $here->averagePrice() ? 'orta alış qiyməti: '.azn($here->averagePrice()).($here->hasUnpriced() ? ' (bəzi qəbulların qiyməti məlum deyil)' : '') : null),
+                'hint' => fn () => self::hint('işlədilib: '.qty($here->used('company'))." {$item->unit}", $here->averagePrice() ? 'orta alış qiyməti: '.azn($here->averagePrice()).($here->hasUnpriced() ? ' (bəzi qəbulların qiyməti məlum deyil)' : '') : null),
             ];
         });
     }
@@ -155,7 +171,7 @@ class Panel
     private function unpaid(): Collection
     {
         $left = [];
-        foreach (Debts::load([$this->project->id]) as $debt) {
+        foreach (Debts::open($this->money()->debts) as $debt) {
             $left += array_filter($debt->left, fn (BigDecimal $left) => $left->isPositive());
         }
 
@@ -184,7 +200,7 @@ class Panel
         return collect($ends?->isBefore(today()) && $this->project->status !== 'handed' ? [$row('Layihənin bitmə tarixi keçib', 'Bitməli idi', $ends, route('projects.show', $this->project->id))] : [])
             ->concat(Task::where('project_id', $this->project->id)->late()->with('assignee')->orderBy('due_on')->orderBy('id')->get()->map(fn (Task $task) => $row("Tapşırıq: {$task->title}, {$task->assignee->full_name}", 'Son tarix', $task->due_on, route('tasks.show', $task->id))))
             ->concat(Preparation::where('project_id', $this->project->id)->late()->with('responsible')->orderBy('planned_on')->orderBy('id')->get()->map(fn (Preparation $work) => $row("Hazırlıq: {$work->title}, {$work->responsible->full_name}", 'Hazır olmalı idi', $work->planned_on, route('preparations.show', $work->id))))
-            ->concat($warnings->works()->filter(fn (Warning $warning) => $warning->work->isLate())->map(fn (Warning $warning) => ['title' => "İş: {$warning->title}, {$warning->work->task->responsible->full_name}", 'hint' => $warning->risk, 'url' => route('schedule.show', $warning->work->task->id)]))
+            ->concat($warnings->late()->map(fn (Warning $warning) => ['title' => "İş: {$warning->title}, {$warning->work->task->responsible->full_name}", 'hint' => $warning->risk, 'url' => route('schedule.show', $warning->work->task->id)]))
             ->concat($warnings->purchases()->where('isProblem', true)->map(fn (Warning $warning) => ['title' => "Material: {$warning->title}", 'hint' => $warning->risk, 'url' => route('schedule', [$this->project->id, 'gorunus' => 'materiallar'])]))
             ->concat($invoices)
             ->concat(PurchaseOrder::where('project_id', $this->project->id)->whereIn('status', PurchaseOrder::OPEN)->whereDate('expected_on', '<', today())->with('supplier')->orderBy('expected_on')->orderBy('id')->get()

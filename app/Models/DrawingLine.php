@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\QuickRows;
 use App\Support\Text;
 use Brick\Math\BigDecimal;
 use Brick\Math\BigRational;
@@ -11,6 +12,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /** What stands in a drawing: a material or a work, how much of it and on which sheet. */
 class DrawingLine extends Model
 {
+    use QuickRows;
+
     /** Nobody knows which line of the estimate it is, and so nothing is known of what its unit makes there. */
     public const FREE = ['estimate_line_id' => null, 'is_part' => false, 'is_apart' => false, 'is_found' => false, 'per' => null, 'factor' => null, 'factor_unit' => null];
 
@@ -58,13 +61,15 @@ class DrawingLine extends Model
     /** The same line in the version where it was written first. */
     public function root(): int
     {
-        return $this->first_id ?? $this->id;
+        return (int) ($this->attributes['first_id'] ?? $this->attributes['id']);
     }
 
     /** The line of the estimate it holds on to, as long as the estimate has it. */
     public function planned(): ?EstimateLine
     {
-        return $this->estimateLine?->isRemoved() ? null : $this->estimateLine;
+        $line = $this->relations['estimateLine'] ?? $this->estimateLine;
+
+        return $line?->isRemoved() ? null : $line;
     }
 
     /**
@@ -121,12 +126,13 @@ class DrawingLine extends Model
     /** Null when it could not be read. */
     public function amount(): ?BigDecimal
     {
-        return $this->quantity === null ? null : BigDecimal::of($this->quantity);
+        // As it is in the database, see EstimateLine::number().
+        return isset($this->attributes['quantity']) ? decimal($this->attributes['quantity']) : null;
     }
 
     public function isIn(string $unit): bool
     {
-        return Text::plain($this->unit) === Text::plain($unit);
+        return Text::plain($this->attributes['unit']) === Text::plain($unit);
     }
 
     /** What one unit of the drawing makes in this unit, exactly. Null while nobody has confirmed it; what was confirmed for another unit says nothing. */

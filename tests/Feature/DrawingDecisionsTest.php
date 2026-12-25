@@ -246,6 +246,23 @@ class DrawingDecisionsTest extends TestCase
         $this->assertSame('customer', $this->gap($this->volume($drawing, 'mismar', '5', ['unit' => 'KQ']))->state());
     }
 
+    /** Its only volume is deleted, and this time it is written down as a line of the estimate. If two lines are called so, nobody can tell which of them it is, even though there is nothing to ask about the other one. */
+    public function test_a_decision_goes_to_a_line_of_the_estimate_only_if_no_other_is_called_so(): void
+    {
+        $drawing = $this->drawing();
+        foreach (['Boru' => ['changed', ['100' => '120']], 'Kabel' => ['undecided', ['50' => '60', '80' => '80']]] as $name => [$state, $volumes]) {
+            $was = $this->volume($drawing, $name, '5', ['unit' => 'm']);
+            $this->decideGap($this->gap($was), 'customer')->assertSessionHasNoErrors();
+            $this->eraseVolume($was);
+            $lines = [];
+            foreach ($volumes as $planned => $drawn) {
+                $lines[] = $line = $this->line("{$name} {$planned}", (string) $planned, more: ['name' => $name, 'unit' => 'm']);
+                $this->volume($drawing, $line, $drawn);
+            }
+            $this->assertSame([$state, count($lines) - 1], [$this->gap($lines[0])->state(), $this->check()->settled()]);
+        }
+    }
+
     /** Two questions with one name, each with a decision of its own. When the volume of one goes away, nothing changes for the other. */
     public function test_a_question_keeps_its_own_decision_when_its_namesake_goes(): void
     {

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\QuickRows;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Model;
@@ -9,6 +10,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class PurchaseOrderLine extends Model
 {
+    use QuickRows;
+
     public $timestamps = false;
 
     protected $fillable = ['request_line_id', 'quantity', 'price', 'excess_reason'];
@@ -30,6 +33,7 @@ class PurchaseOrderLine extends Model
 
     public function total(): ?BigDecimal
     {
-        return $this->price === null ? null : BigDecimal::of($this->quantity)->multipliedBy($this->price)->toScale(2, RoundingMode::HalfUp);
+        // As they are in the database, see EstimateLine::number().
+        return isset($this->attributes['price']) ? decimal($this->attributes['quantity'])->multipliedBy(decimal($this->attributes['price']))->toScale(2, RoundingMode::HalfUp) : null;
     }
 }

@@ -60,6 +60,6 @@
 <section><div class="head"><h2>Binalar və sahələr</h2>@if ($open && $runs)<a class="btn quiet" href="{{ route('sites.create', $project->id) }}">Bina əlavə et</a>@endif</div>
 @foreach ($project->sites as $site)<div class="row"><strong><span class="code">{{ $site->code }}</span> {{ $site->name }}</strong></div>@endforeach</section>
 <section><h2>Komanda</h2>
-@foreach ($project->members as $person)<div class="row"><strong>{{ $person->full_name }}</strong><span class="hint">{{ $person->roleNames() }}</span></div>@endforeach</section>
+@foreach ($project->members->sortBy('id') as $person)<div class="row"><strong>{{ $person->full_name }}</strong><span class="hint">{{ $person->roleNames() }}</span></div>@endforeach</section>
 @if (! $open && $project->isTender() && $runs)<div class="actions" style="margin-top:28px">@include('partials.danger', ['bag' => 'ac', 'action' => route('tenders.reopen', $project->id), 'text' => 'Tenderi yenidən aç', 'question' => 'Nəticə silinəcək və tender yenidən işə qayıdacaq. Əvvəlki nəticə jurnalda qalacaq. Niyə açırsınız?', 'yes' => 'Bəli, yenidən aç'])</div>@endif
 @endsection

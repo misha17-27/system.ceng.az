@@ -10,7 +10,6 @@ use App\Support\ImportProblem;
 use App\Support\Text;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
-use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 
 /** The quantities of one document in Excel: taken from here with every line of the estimate, filled in and loaded back. */
 class DrawingTableController extends Controller
@@ -39,9 +38,9 @@ class DrawingTableController extends Controller
     public function excel(Request $request, int $id)
     {
         $sheet = new DrawingSheet($this->find($request, $id));
-        $book = $sheet->book($request->user());
+        $table = $sheet->table($request->user());
 
-        return response()->streamDownload(fn () => (new Xlsx($book))->save('php://output'), $sheet->filename(), ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control' => 'private, no-store']);
+        return response()->streamDownload(fn () => $table->save('php://output'), $sheet->filename(), ['Content-Type' => 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'Cache-Control' => 'private, no-store']);
     }
 
     public function store(Request $request, int $id, Drawings $drawings)

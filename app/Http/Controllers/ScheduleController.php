@@ -2,7 +2,6 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Project;
 use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
 use App\Support\Gantt;
@@ -14,7 +13,6 @@ use App\Support\Warnings;
 use App\Support\Workdays;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 /** The schedule of a project: a list, a calendar, a chart, what has to be bought for it, and its approval. */
@@ -63,7 +61,7 @@ class ScheduleController extends Controller
 
         return [
             'filter' => $filter, 'warnings' => $filter ? collect() : $all->take(self::FIRST), 'left' => max(0, $all->count() - self::FIRST),
-            'tasks' => $this->paged($tasks->sortBy(fn (ScheduleTask $task) => [$task->line->site->code, $task->wanted('starts_on')->format('Y-m-d'), $task->id])->values(), size: self::SHOWN),
+            'tasks' => $this->paged($tasks->sortBy(fn (ScheduleTask $task) => [$task->line->site->code, $task->wantedDay('starts_on'), $task->id])->values(), size: self::SHOWN),
         ];
     }
 
@@ -120,7 +118,7 @@ class ScheduleController extends Controller
         $stays = $schedule->tasks->reject(fn (ScheduleTask $task) => $task->is_leaving || $task->line->isRemoved());
 
         return view('schedule.review', [
-            'project' => $project, 'schedule' => $schedule, 'settled' => $schedule->settled(), 'changed' => $changed->sortBy(fn (ScheduleTask $task) => [$task->wanted('starts_on')->format('Y-m-d'), $task->id]), 'problems' => Planning::problems($schedule),
+            'project' => $project, 'schedule' => $schedule, 'settled' => $schedule->settled(), 'changed' => $changed->sortBy(fn (ScheduleTask $task) => [$task->wantedDay('starts_on'), $task->id]), 'problems' => Planning::problems($schedule),
             'ends' => $stays->map(fn (ScheduleTask $task) => $task->wanted('ends_on'))->sort()->last(), 'contract' => $project->contract, 'isFirst' => ScheduleVersion::where('project_id', $id)->doesntExist(),
         ]);
     }

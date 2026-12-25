@@ -2,7 +2,6 @@
 
 namespace App\Support;
 
-use App\Models\EstimateLine;
 use App\Models\Project;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -20,14 +19,11 @@ class Progress
     public function __construct(Project $project, ?Totals $estimates = null)
     {
         $this->plan = ($estimates ?? Totals::of($project))->sale;
-        $this->done = BigDecimal::zero();
-        $volumes = self::volumes($project->id);
-        // Work on a line that is not in the estimate any more is in neither of the two sums.
-        $lines = EstimateLine::whereNull('removed_in')->whereIn('id', self::works($project->id, 'approved', null, null)->select('estimate_line_id'));
-        foreach ($lines->get(['id', 'quantity', 'sale_price']) as $line) {
-            // What went over the estimate does not count.
-            $this->done = $this->done->plus($line->saleOf(BigDecimal::min($volumes[$line->id] ?? 0, $line->quantity)));
-        }
+        $volumes = self::approved($project->id, null)->groupBy('estimate_line_id')->select('estimate_line_id')->selectRaw('sum(quantity + extra_quantity) as volume');
+        // What went over the estimate does not count. Work on a line that is not in the estimate any more is in neither of the two sums.
+        $done = DB::query()->fromSub($volumes, 'works')->join('estimate_lines', 'estimate_lines.id', '=', 'works.estimate_line_id')->whereNull('removed_in')
+            ->select(Exact::money('case when volume < quantity then volume else quantity end', 'sale_price', 'done'))->first();
+        $this->done = decimal($done->done)->toScale(2);
     }
 
     /** Null when there is nothing to divide by: then the page says why, and does not show 0%. */
@@ -69,10 +65,8 @@ class Progress
     {
         $days = [];
         $works = $status === 'sent' ? self::sent($projectId, $lineIds) : self::approved($projectId, $lineIds);
-        foreach ($works->orderBy('work_date')->get(['estimate_line_id', 'quantity', 'extra_quantity', 'work_date'])->groupBy(fn (object $row) => substr($row->work_date, 0, 10)) as $day => $rows) {
-            foreach (self::added($rows) as $line => $volume) {
-                $days[$line][$day] = $volume;
-            }
+        foreach ($works->groupBy('estimate_line_id', 'work_date')->orderBy('work_date')->get(['estimate_line_id', 'work_date', Exact::sum('quantity + extra_quantity', 'volume')]) as $row) {
+            $days[$row->estimate_line_id][substr($row->work_date, 0, 10)] = decimal($row->volume);
         }
 
         return $days;
@@ -92,24 +86,18 @@ class Progress
 
     private static function works(int $projectId, string $status, ?array $lineIds, ?int $except): Builder
     {
+        // Thousands of reports are approved, and SQLite would ask every one of them for each of the lines: so the lines choose. Only a few reports wait.
+        $byLine = $lineIds !== null && $status === 'approved';
+
         return DB::table('report_works')->join('daily_reports', 'daily_reports.id', '=', 'report_works.report_id')
-            ->where('daily_reports.project_id', $projectId)->where('daily_reports.status', $status)
-            ->when($lineIds !== null, fn (Builder $query) => $query->whereIn('estimate_line_id', $lineIds))
+            ->where(aside('daily_reports.project_id', $byLine), $projectId)->where('daily_reports.status', $status)
+            ->when($lineIds !== null, fn (Builder $query) => $query->whereIntegerInRaw(aside('estimate_line_id', ! $byLine), $lineIds))
             ->when($except, fn (Builder $query) => $query->where('daily_reports.id', '!=', $except));
     }
 
     private static function sum(Builder $works): array
     {
-        return self::added($works->get(['estimate_line_id', 'quantity', 'extra_quantity']));
-    }
-
-    private static function added(iterable $rows): array
-    {
-        $sums = [];
-        foreach ($rows as $row) {
-            $sums[$row->estimate_line_id] = ($sums[$row->estimate_line_id] ?? BigDecimal::zero())->plus(decimal($row->quantity))->plus(decimal($row->extra_quantity));
-        }
-
-        return $sums;
+        return $works->groupBy('estimate_line_id')->get(['estimate_line_id', Exact::sum('quantity + extra_quantity', 'volume')])
+            ->mapWithKeys(fn (object $row) => [$row->estimate_line_id => decimal($row->volume)])->all();
     }
 }

@@ -12,7 +12,6 @@ use App\Models\User;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\ValidationException;
 
 /** What happens to an estimate once it is here: lines typed by hand, purchase and labour prices with their history, earlier versions. */
@@ -147,7 +146,7 @@ class Estimates
             EstimateLine::where('estimate_id', $estimate->id)->delete();
             $estimate->delete();
             Drawings::follow($estimate->project);
-            DB::afterCommit(fn () => Storage::delete($files));
+            Files::remove($files);
             journal("Smeta silindi: {$estimate->number}", $estimate->project);
         });
     }
@@ -180,22 +179,21 @@ class Estimates
             $changed = [];
             foreach ($lines as $line) {
                 $before = $line->replicate();
-                $line->forceFill($prices[$line->id]);
-                if ($line->isDirty()) {
-                    $line->save();
+                if ($line->forceFill($prices[$line->id])->isDirty()) {
                     $changed[] = [$line->id, $before, $line];
                 }
             }
+            rewrite('estimate_lines', array_map(fn (array $change) => $change[2]->getAttributes(), $changed));
             $this->remember($changed, $user);
             if ($changed) {
                 journal("Smeta {$estimate->number}: ".count($changed).' mövqenin alış və ya işçilik qiyməti dəyişdirildi', $estimate->project);
             }
 
             return count($changed);
-        });
+        }, warns: false);
     }
 
-    /** @param array<array{int, EstimateLine, EstimateLine}> $changed line, as it was, as it is */
+    /** @param array<array{int, EstimateLine, object}> $changed line, as it was, as it is */
     private function remember(array $changed, User $user): void
     {
         $rows = [];
@@ -237,7 +235,7 @@ class Estimates
             $this->replace($estimate, $changes, $user);
             $estimate->forceFill([...$about, 'version' => $estimate->version + 1, 'origin' => 'update', 'file' => EstimateImporter::keep($draft)])->save();
             ImportDraft::whereKey($draft->id)->delete();
-            DB::afterCommit(fn () => Storage::delete($draft->file));
+            Files::remove([$draft->file]);
             journal("Smeta {$estimate->number}: versiya {$estimate->version} saxlanıldı. {$changes->summary()}".($about['note'] ? ". {$about['note']}" : ''), $estimate->project);
             Drawings::follow($estimate->project);
 
@@ -245,10 +243,10 @@ class Estimates
         });
     }
 
-    /** What belongs to an estimate changes while the project is open, and in a tender until the customer has answered. */
-    public static function open(Project $project, callable $work): mixed
+    /** What belongs to an estimate changes while the project is open, and in a tender until the customer has answered. @param bool $warns see Project::exclusively() */
+    public static function open(Project $project, callable $work, bool $warns = true): mixed
     {
-        return $project->isTender() ? Tenders::change($project, $work) : $project->exclusively($work);
+        return $project->isTender() ? Tenders::change($project, $work) : $project->exclusively($work, $warns);
     }
 
     private function replace(Estimate $estimate, EstimateChanges $changes, User $user): void
@@ -262,22 +260,21 @@ class Estimates
         // A number can pass from one line to another, so first all of them give up the old ones.
         $numbered = array_filter($changes->pairs(), fn (int $id, int $index) => $changes->line($index)->seq !== $changes->rows[$index]['seq'], ARRAY_FILTER_USE_BOTH);
         $lines->clone()->whereIntegerInRaw('id', $numbered)->update(['seq' => DB::raw("'~' || id")]);
-        $new = $changed = [];
+        $new = $kept = $changed = [];
         foreach ($changes->rows as $index => $row) {
-            $values = [...$changes->after($index), 'seq' => $row['seq'], 'position' => $index + 1, 'removed_in' => null, 'removed_after' => null];
-            if ($line = $changes->line($index)) {
-                $after = (clone $line)->forceFill($values);
-                if ($after->isDirty()) {
-                    $lines->clone()->where('id', $line->id)->update($after->getDirty());
-                    $changed[] = [$line->id, $line, $after];
-                }
-            } else {
-                $new[] = [...$values, 'estimate_id' => $estimate->id, 'site_id' => $sites[$row['site']]];
+            $place = ['seq' => $row['seq'], 'position' => $index + 1, 'removed_in' => null, 'removed_after' => null];
+            $values = [...$changes->after($index), ...$place, 'estimate_id' => $estimate->id];
+            if (! $line = $changes->line($index)) {
+                $new[] = [...$values, 'site_id' => $sites[$row['site']]];
+            } elseif ($changes->differences($index) || $line->only(array_keys($place)) !== $place) {
+                $kept[] = [...$values, 'site_id' => $line->site_id, 'id' => $line->id];
+                $changed[] = [$line->id, $line, (object) $values];
             }
         }
         foreach (array_chunk($new, 200) as $chunk) {
             EstimateLine::insert($chunk);
         }
+        rewrite('estimate_lines', $kept);
         $this->remember($changed, $user);
     }
 
@@ -293,7 +290,8 @@ class Estimates
             match ($table) {
                 'material_request_lines' => $papers->where('status', '!=', 'cancelled'),
                 'schedule_tasks' => $papers->whereNull('removed_in'),
-                'schedule_materials' => $papers->whereIn('task_id', DB::table('schedule_tasks')->whereNull('removed_in')->select('id')),
+                // Two long lists for the two columns of one index would make SQLite try every pair of them.
+                'schedule_materials' => $papers->whereExists(fn (Builder $task) => $task->from('schedule_tasks')->whereColumn('schedule_tasks.id', 'task_id')->whereNull('removed_in')),
                 default => null,
             };
             foreach ($papers->distinct()->pluck('estimate_line_id') as $id) {

@@ -31,7 +31,7 @@ class Preparations
             Notices::preparations($project, $work->responsible, true);
 
             return $work;
-        });
+        }, warns: false);
     }
 
     /**
@@ -57,7 +57,7 @@ class Preparations
             User::findMany($new->pluck('responsible_id')->unique())->each(fn (User $person) => Notices::preparations($project, $person, true));
 
             return $new->count();
-        });
+        }, warns: false);
     }
 
     /** What is ready or not needed does not change until it is opened again. */
@@ -68,7 +68,7 @@ class Preparations
                 throw ValidationException::withMessages(['project' => $work->status === 'done' ? 'Bu iş artıq hazırdır.' : 'Bu işin lazım olmadığı qeyd edilib.']);
             }
             $change();
-        });
+        }, warns: false);
     }
 
     /** @param callable $unchanged refuses if someone else has saved this work in the meantime */
@@ -137,7 +137,7 @@ class Preparations
             Notices::preparations($work->project, $work->responsible, false);
 
             return true;
-        });
+        }, warns: false);
     }
 
     /** @param array<UploadedFile> $files */
@@ -161,7 +161,7 @@ class Preparations
             }
 
             return $added;
-        });
+        }, warns: false);
     }
 
     public function detach(Preparation $work, User $user, Attachment $file): void
@@ -177,7 +177,7 @@ class Preparations
             }
             journal("Hazırlıq işinin faylı silindi: {$work->title}, {$file->original_name}", $work->project);
             $file->delete();
-        });
+        }, warns: false);
     }
 
     /**
@@ -195,7 +195,7 @@ class Preparations
             $work->forceFill(['status' => 'new', 'done_on' => null, 'done_by' => null, 'proof' => null, 'skip_reason' => null])->save();
             journal("Hazırlıq işi yenidən açıldı: {$work->title}. Səbəb: {$reason}", $work->project);
             Notices::preparations($work->project, $work->responsible, true);
-        });
+        }, warns: false);
     }
 
     /**

@@ -20,6 +20,8 @@ trait MakesWorkbook
         $writer = IOFactory::createWriter($book, 'Xlsx');
         $writer->setPreCalculateFormulas(false);
         $writer->save($path);
+        // A book and its sheets hold each other: a hundred of them would stay in memory until the last test.
+        $book->disconnectWorksheets();
 
         return new UploadedFile($path, 'smeta.xlsx', null, null, true);
     }

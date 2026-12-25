@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\QuickRows;
 use App\Support\Text;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -10,6 +11,8 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 /** A material that is not in the estimate. It cannot be handed out until the estimator confirms it. */
 class ExtraMaterial extends Model
 {
+    use QuickRows;
+
     protected $fillable = ['project_id', 'site_id', 'name', 'unit', 'parent_line_id', 'drawing_lines', 'reason', 'user_id'];
 
     protected function casts(): array
@@ -62,10 +65,16 @@ class ExtraMaterial extends Model
     public function scopeVisibleTo(Builder $query, User $user): void
     {
         $query->where(fn (Builder $query) => $query->where('user_id', $user->id)
-            ->orWhereIn('id', MaterialRequestLine::select('extra_material_id')->whereNotNull('extra_material_id')->whereHas('request', fn (Builder $request) => $request->where('status', '!=', 'draft')))
-            ->orWhereIn('id', InvoiceLine::select('extra_material_id')->whereNotNull('extra_material_id')->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', '!=', 'draft')))
-            ->orWhereIn('id', StockMovement::select('extra_material_id')->whereNotNull('extra_material_id'))
-            ->orWhereIn('id', ScheduleMaterial::select('extra_material_id')->whereNotNull('extra_material_id')));
+            ->orWhereExists(self::rows(MaterialRequestLine::class)->whereHas('request', fn (Builder $request) => $request->where('status', '!=', 'draft')))
+            ->orWhereExists(self::rows(InvoiceLine::class)->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', '!=', 'draft')))
+            ->orWhereExists(self::rows(StockMovement::class))
+            ->orWhereExists(self::rows(ScheduleMaterial::class)));
+    }
+
+    /** What that table says about the material in question. There are few of these materials and very many rows there, so each of them is looked up. */
+    private static function rows(string $model): Builder
+    {
+        return $model::query()->selectRaw('1')->whereColumn('extra_material_id', 'extra_materials.id');
     }
 
     /** Waiting for the estimator. Unsent drafts are nobody else's business yet, and what was cancelled needs no check. */
@@ -78,10 +87,10 @@ class ExtraMaterial extends Model
     public function scopeWanted(Builder $query, bool $withDrafts = false): void
     {
         $query->where(fn (Builder $query) => $query
-            ->whereIn('id', MaterialRequestLine::select('extra_material_id')->whereNotNull('extra_material_id')->where('status', '!=', 'cancelled')
+            ->whereExists(self::rows(MaterialRequestLine::class)->where('status', '!=', 'cancelled')
                 ->when(! $withDrafts, fn (Builder $query) => $query->whereHas('request', fn (Builder $request) => $request->where('status', '!=', 'draft'))))
-            ->orWhereIn('id', InvoiceLine::select('extra_material_id')->whereNotNull('extra_material_id')->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', 'posted')))
-            ->orWhereIn('id', StockMovement::select('extra_material_id')->whereNotNull('extra_material_id')->whereNull('reverses_id')->whereDoesntHave('reversal')));
+            ->orWhereExists(self::rows(InvoiceLine::class)->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', 'posted')))
+            ->orWhereExists(self::rows(StockMovement::class)->whereNull('reverses_id')->whereDoesntHave('reversal')));
     }
 
     /** Called when a draft line goes away: the material it introduced must not stay behind. */
@@ -93,5 +102,7 @@ class ExtraMaterial extends Model
             }
         }
         $this->delete();
+        // By its name or by the drawing that it came from, it could say that what stands under several codes is the same.
+        Project::mustWarn();
     }
 }

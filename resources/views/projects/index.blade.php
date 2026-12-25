@@ -17,8 +17,9 @@
     </dl>@endcan
   </a>
 @empty
-  <div class="empty"><h2>Hələ layihə yoxdur</h2>
-  <p>@can('edit-projects')İlk layihəni yaradın, sonra smetanı Excel-dən yükləyin.@else Sizə layihə təyin ediləndə burada görünəcək.@endcan</p></div>
+  @if ($projects->onFirstPage())<div class="empty"><h2>Hələ layihə yoxdur</h2>
+  <p>@can('edit-projects')İlk layihəni yaradın, sonra smetanı Excel-dən yükləyin.@else Sizə layihə təyin ediləndə burada görünəcək.@endcan</p></div>@endif
 @endforelse
 </div>
+@include('partials.pages', ['list' => $projects])
 @endsection

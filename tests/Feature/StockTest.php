@@ -51,6 +51,17 @@ class StockTest extends TestCase
         $this->move($item, 'techizatciya', '1', ['owner' => 'customer', 'receipt_line_id' => 1, 'reason' => 'x'])->assertSessionHasErrors('owner');
     }
 
+    /** The database is asked how much there is first, and then what it has cost. */
+    public function test_what_arrives_while_the_stock_is_counted_does_not_break_the_page(): void
+    {
+        $this->bring($this->line('14', '100'), '40', '9');
+        $new = $this->line('15', '100');
+        $this->meanwhile(fn () => StockMovement::sole()->replicate()->forceFill(['estimate_line_id' => $new->id])->save(), 'select "estimate_line_id", "extra_material_id", "owner"');
+        $this->switchTo('director')->get(route('stock', $this->project->id))->assertOk();
+        $this->assertSame(2, StockMovement::count());
+        $this->assertNumbers(['40', '360'], [$this->stock($new)->onHand(), $this->stock($new)->value()]);
+    }
+
     public function test_own_and_customer_material_are_spent_separately(): void
     {
         $item = $this->line('14', '500');
@@ -92,7 +103,7 @@ class StockTest extends TestCase
             $this->assertSame($item->site_id, StockMovement::where('estimate_line_id', $item->id)->first()->site_id);
         }
         $only = $this->get(route('stock', [$this->project->id, 'bina' => 'B07']))->viewData('items');
-        $this->assertSame(['B07-014'], $only->map->code()->values()->all());
+        $this->assertSame(['B07-014'], $only->getCollection()->map->code()->values()->all());
         $this->get(route('stock', [$this->project->id, 'q' => 'b10-014']))->assertSee('100 m²')->assertDontSee('B01-014');
     }
 

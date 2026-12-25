@@ -102,7 +102,7 @@ class EstimateLinesTest extends TestCase
         $this->switchTo('director')->post($url, $form)->assertNotFound();
         // Both presses are on their way at once.
         $draft = $upload('S-8');
-        $file = "estimates/{$this->project->id}/".basename($draft->file);
+        $file = "estimates/{$this->project->code}/".basename($draft->file);
         $this->meanwhile(fn () => Estimate::forceCreate(['number' => 'S-8', 'vat' => 'ƏDV-siz', 'project_id' => $this->project->id, 'file' => $file, 'user_id' => $this->people['estimator']->id]));
         $this->post(route('estimates.store', $draft->id), [...$form, 'number' => 'S-8', 'form_key' => $this->key()])->assertSessionHasNoErrors()
             ->assertRedirect(route('estimates.show', $this->project->estimates()->where('number', 'S-8')->sole()->id));

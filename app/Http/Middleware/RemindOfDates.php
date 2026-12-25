@@ -13,7 +13,9 @@ class RemindOfDates
     public function handle(Request $request, Closure $next): Response
     {
         $today = today()->format('Y-m-d');
-        foreach ($request->isMethod('get') && $request->user() ? Notices::daily($request->user()) : [] as $mark => $remind) {
+        // A photo is no page, and does not write into the session that this has been done.
+        $isPage = $request->isMethod('get') && ! StartSession::onlyReads($request) && $request->user();
+        foreach ($isPage ? Notices::daily($request->user()) : [] as $mark => $remind) {
             if ($request->session()->get($mark) !== $today) {
                 // A reminder that could not be written must not keep anyone from the page. The next page tries again.
                 rescue(function () use ($request, $mark, $today, $remind) {

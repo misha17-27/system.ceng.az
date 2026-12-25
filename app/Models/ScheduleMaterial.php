@@ -47,7 +47,8 @@ class ScheduleMaterial extends Model
     /** How much is needed for so much of the work. What somebody has written was meant for the volume that the work had then. */
     public function neededFor(BigDecimal|string $volume): BigDecimal
     {
-        return $this->isOwn() ? BigDecimal::of($volume) : BigDecimal::of($this->quantity)->multipliedBy($volume)->dividedBy($this->work_quantity, 4, RoundingMode::HalfUp);
+        // As they are in the database, see EstimateLine::number().
+        return $this->isOwn() ? BigDecimal::of($volume) : decimal($this->attributes['quantity'])->multipliedBy($volume)->dividedBy(decimal($this->attributes['work_quantity']), 4, RoundingMode::HalfUp);
     }
 
     /** The terms as they were written down: "Çatdırılma: 5 iş günü, ehtiyat: 2 iş günü." */

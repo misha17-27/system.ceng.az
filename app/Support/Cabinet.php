@@ -22,7 +22,7 @@ class Cabinet
     {
         return $project->exclusively(function () use ($project, $shown, $ticked) {
             [$opened, $closed, $others] = [0, 0, 0];
-            foreach (Attachment::forCabinet($project)->where('attachable_type', 'report')->whereKey(array_keys($shown))->get() as $photo) {
+            foreach (Attachment::forCabinet($project, 'report')->whereKey(array_keys($shown))->get() as $photo) {
                 $wish = in_array($photo->id, $ticked, true);
                 if ($photo->visible_to_customer === $wish) {
                     continue;
@@ -40,13 +40,13 @@ class Cabinet
             }
 
             return [$opened, $closed, $others];
-        });
+        }, warns: false);
     }
 
     /** @return bool false if the same file is here already */
     public function add(Project $project, User $user, UploadedFile $file): bool
     {
-        return $project->exclusively(fn () => Attachment::keep($file, $project, $user));
+        return $project->exclusively(fn () => Attachment::keep($file, $project, $user), warns: false);
     }
 
     public function show(Project $project, Attachment $file, bool $open): void
@@ -56,7 +56,7 @@ class Cabinet
                 $file->forceFill(['visible_to_customer' => $open])->save();
                 journal("Sənəd sifarişçi üçün ".($open ? 'açıldı' : 'bağlandı').": {$file->original_name}", $project);
             }
-        });
+        }, warns: false);
     }
 
     public function drop(Project $project, Attachment $file): void
@@ -64,6 +64,6 @@ class Cabinet
         $project->exclusively(function () use ($project, $file) {
             $file->delete();
             journal("Layihənin sənədi silindi: {$file->original_name}", $project);
-        });
+        }, warns: false);
     }
 }

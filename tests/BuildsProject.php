@@ -86,6 +86,17 @@ trait BuildsProject
         return $user;
     }
 
+    /** Not every action counts the warnings again, see Project::exclusively(). Whatever has been done today, the people must have been told what would be counted now. */
+    protected function assertWarningsAreTrue(): void
+    {
+        foreach (Project::whereNotIn('status', [...array_keys(Project::TENDERS)])->whereDate('reminded_on', today())->get() as $project) {
+            $told = fn (): array => DB::table('notifications')->where('project_id', $project->id)->whereIn('type', Notices::WARNINGS)->orderBy('type')->orderBy('subject')->orderBy('notifiable_id')->get(['type', 'subject', 'notifiable_id', 'data'])->map(fn (object $row) => (array) $row)->all();
+            $before = $told();
+            Notices::warnings($project);
+            $this->assertSame($before, $told());
+        }
+    }
+
     protected function makeProject(string $name): Project
     {
         $customer = Customer::firstOrCreate(['name' => 'Sifarişçi MMC', 'sector' => 'private']);
@@ -136,7 +147,7 @@ trait BuildsProject
     protected function meanwhile(callable $other, string $after = 'update "projects" set "status" = status'): void
     {
         // The first page of a day writes its reminders in a turn of its own. Here that is over already.
-        Notices::ofToday();
+        array_map(Notices::ofToday(...), $this->people);
         $done = false;
         DB::listen(function (QueryExecuted $query) use (&$done, $other, $after): void {
             if (! $done && str_starts_with($query->sql, $after)) {

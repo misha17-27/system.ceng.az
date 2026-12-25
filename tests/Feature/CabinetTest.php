@@ -119,6 +119,7 @@ class CabinetTest extends TestCase
         $this->switchTo('customer')->get(route('cabinet'))->assertOk()->assertSee('Hələ foto yoxdur')->assertSee('Hələ sənəd yoxdur')->assertDontSee('Müqavilə');
         foreach ($files as $file) {
             $this->get($file)->assertNotFound();
+            $this->get("{$file}/kicik")->assertNotFound();
         }
 
         $this->choose([$this->photo, $this->second], [$this->photo])->assertSessionHas('success', 'Sifarişçi üçün 1 foto açıldı.');
@@ -129,8 +130,16 @@ class CabinetTest extends TestCase
         // The name was given on the site.
         $this->assertStringContainsString("foto-{$this->photo->id}.jpg", $response->headers->get('Content-Disposition'));
         $this->assertStringNotContainsString('Gizli', $response->headers->get('Content-Disposition'));
+        // The browser of a colleague keeps the small copy under the real name, and the customer may sit down at it.
+        $mark = $this->switchTo('manager')->get(route('files.tile', $this->photo->id))->assertOk()->headers->get('ETag');
+        $tile = $this->switchTo('customer')->get(route('files.tile', $this->photo->id), ['If-None-Match' => $mark])->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->assertStringContainsString("foto-{$this->photo->id}.jpg", $tile->headers->get('Content-Disposition'));
+        $page->assertSee('src="'.route('files.tile', $this->photo->id).'"', false);
         $this->get($files[1])->assertNotFound();
+        $this->get(route('files.tile', $this->second->id))->assertNotFound();
         $this->get($files[2])->assertOk();
+        // A paper has no small copy.
+        $this->get(route('files.tile', $document->id))->assertNotFound();
 
         // And closed again.
         $this->choose([$this->photo, $this->second], [$this->second])->assertSessionHas('success', 'Sifarişçi üçün 1 foto açıldı, 1 foto bağlandı.');

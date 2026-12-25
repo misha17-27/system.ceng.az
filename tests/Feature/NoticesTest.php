@@ -169,6 +169,31 @@ class NoticesTest extends TestCase
         $this->assertSame(['cancelled', 0], [$invoice->fresh()->status, Notice::count()]);
     }
 
+    public function test_what_has_to_be_paid_names_the_supplier_as_it_is_called_now(): void
+    {
+        $this->invoice([[$this->line('1', '100'), '10', '10']], ['due_on' => '2026-12-25']);
+        $this->post(route('notices.read'));
+        $this->switchTo('buyer')->put(route('suppliers.update', $this->supplier->id), ['name' => 'Metal və oğulları', 'version' => $this->versionOf(route('suppliers.edit', $this->supplier->id))])->assertSessionHasNoErrors();
+        $this->assertStringContainsString(', Metal və oğulları. ', Notice::sole()->data['text']);
+        // Nobody is told once more because of a name.
+        $this->assertSame([], $this->unread());
+    }
+
+    /** Another person pays from now on. */
+    public function test_a_new_accountant_learns_at_once_what_has_to_be_paid(): void
+    {
+        $this->invoice([[$this->line('1', '100'), '10', '10']], ['due_on' => '2026-12-25']);
+        $this->assertSame(['finance' => ['due']], $this->unread());
+        $this->people['sona'] = $this->person('sona', [Role::Finance]);
+        $save = fn (string $name, array $projects, array $had) => $this->switchTo('admin')->put(route('users.update', $this->people[$name]->id), [
+            'full_name' => $name, 'username' => $name, 'roles' => ['finance'], 'projects' => $projects, 'had' => implode(',', $had), 'is_active' => '1',
+        ])->assertSessionHasNoErrors();
+        $save('sona', [$this->project->id], []);
+        $this->assertSame(['finance' => ['due'], 'sona' => ['due']], $this->unread());
+        $save('finance', [], [$this->project->id]);
+        $this->assertSame(['sona' => ['due']], $this->unread());
+    }
+
     public function test_an_invoice_that_is_already_late_when_it_is_entered(): void
     {
         $this->invoice([[$this->line('1', '100'), '10', '10']], ['dated_on' => '2026-12-01', 'due_on' => '2026-12-20'], post: false);

@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
+use App\Models\StockMovement;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -55,13 +56,22 @@ class Items
         return self::present($project, $also)->whereIn('site_id', $siteIds);
     }
 
-    /** @param array<string> $refs */
+    /** @param array<string> $refs of what this project has had in its stock */
     public static function many(Project $project, array $refs): Collection
     {
         [$extras, $lines] = collect($refs)->map(fn (int|string $ref) => (string) $ref)->partition(fn (string $ref) => str_starts_with($ref, 'e'));
 
-        return self::lines($project)->whereIn('id', $lines->all())->orderBy('estimate_id')->orderBy('position')->get()->toBase()
+        return collect(EstimateLine::ofProject($project, $lines))->values()
             ->concat(ExtraMaterial::with('site')->where('project_id', $project->id)->whereIn('id', $extras->map(fn (string $ref) => (int) substr($ref, 1))->all())->orderBy('id')->get());
+    }
+
+    /** Whatever has been in the store, even if nothing is left of it. */
+    public static function moved(Project $project): Collection
+    {
+        $movement = fn (string $column, string $id) => StockMovement::selectRaw('1')->whereColumn($column, $id);
+
+        return self::lines($project)->whereExists($movement('estimate_line_id', 'estimate_lines.id'))->orderBy('estimate_id')->orderBy('position')->orderBy('id')->get()->toBase()
+            ->concat(ExtraMaterial::with('site')->where('project_id', $project->id)->whereExists($movement('extra_material_id', 'extra_materials.id'))->orderBy('id')->get());
     }
 
     /**

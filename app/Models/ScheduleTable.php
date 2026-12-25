@@ -39,7 +39,8 @@ class ScheduleTable extends Model
     /** @param array<string, array<int, list<mixed>>> $rows by the mark of the table and by work, see PlannedRow::kept() */
     public static function keep(Project $project, User $user, array $rows): void
     {
-        self::where('project_id', $project->id)->where('updated_at', '<', now()->subDays(self::KEPT))->delete();
+        // Those of other projects as well, or they would stay for ever: nobody comes back to a closed one.
+        self::where('updated_at', '<', now()->subDays(self::KEPT))->delete();
         foreach ($rows as $token => $kept) {
             $table = self::firstOrNew(['project_id' => $project->id, 'token' => (string) $token, 'user_id' => $user->id]);
             $table->fill(['rows' => $kept + ($table->rows ?? [])])->save();
