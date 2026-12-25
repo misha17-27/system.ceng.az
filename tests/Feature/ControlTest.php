@@ -255,6 +255,118 @@ class ControlTest extends TestCase
         $this->switchTo('director')->get(route('control.show', $this->people['stranger']->id))->assertOk()->assertSee('Hesabat verib: 0 / 2');
     }
 
+    /** @return array<string, string> what the list of the work that nobody does any more says, by the page behind each row */
+    private function abandoned(string $who = 'director'): array
+    {
+        $page = $this->control($who)->getContent();
+        preg_match_all('/<a class="row" href="([^"]+)">(.*?)<\/a>/s', str($page)->after('Deaktiv əməkdaşlarda qalan işlər</h2>')->before('</section>'), $rows);
+
+        return str_contains($page, 'Deaktiv əməkdaşlarda qalan işlər') ? array_combine($rows[1], array_map($this->said(...), $rows[2])) : [];
+    }
+
+    public function test_work_of_somebody_who_has_left_is_listed_until_it_is_passed_on(): void
+    {
+        [$roof, $wall, $floor, $door] = array_map(fn (string $name) => $this->line($name, '100', more: ['name' => $name]), ['Dam', 'Divar', 'Döşəmə', 'Qapı']);
+        // The foreman has two of each to do. What is done, leaves the schedule or belongs to others waits for nobody.
+        [$task, $second] = [$this->task(), $this->task(more: ['title' => 'Hasarı boya', 'due_on' => '2026-12-24'])];
+        $this->task('buyer', ['title' => 'Kərpici soruş']);
+        $this->switchTo('foreman')->post(route('tasks.move', $this->task(more: ['title' => 'Açarı gətir'])->id), ['action' => 'done'])->assertSessionHasNoErrors();
+        [$fence, $water] = [$this->preparation(), $this->preparation(more: ['title' => 'Su çəkmək', 'area' => 'utilities', 'planned_on' => '2026-12-22'])];
+        $this->finish($this->preparation(more: ['title' => 'İşıq çəkmək']))->assertSessionHasNoErrors();
+        $this->inForce($floor, '10', '2026-12-21', '2026-12-26');
+        $this->approve($this->reported([[$floor, '10']]))->assertSessionHasNoErrors();
+        [$gone, $covering] = [$this->inForce($door, '10', '2027-01-11', '2027-01-16'), $this->inForce($roof, '100', '2026-12-28', '2027-01-09')];
+        $this->post(route('schedule.leave', $gone->id), ['version' => $this->versionOf(route('schedule.show', $gone->id), last: true)])->assertSessionHasNoErrors();
+        $this->assertTrue($gone->fresh()->is_leaving);
+        $masonry = $this->planned($wall, '50', '2027-01-18', '2027-01-23');
+        $this->assertSame([], $this->abandoned());
+
+        $this->people['foreman']->forceFill(['is_active' => false])->save();
+        $of = fn (string $what, string $day): string => "{$what}, son gün: {$day}, {$this->project->title()} Başqasına verin";
+        $all = [
+            route('preparations.edit', $water->id) => $of('Su çəkmək Foreman, hazırlıq işi', '22.12.2026'), route('tasks.edit', $second->id) => $of('Hasarı boya Foreman, tapşırıq', '24.12.2026'),
+            route('tasks.edit', $task->id) => $of('Dam örtüyünü yoxla Foreman, tapşırıq', '26.12.2026'), route('preparations.edit', $fence->id) => $of('Sahənin ətrafına hasar çəkmək Foreman, hazırlıq işi', '26.12.2026'),
+            route('schedule.edit', $covering->id) => $of('Dam Foreman, qrafik işi', '09.01.2027'), route('schedule.edit', $masonry->id) => $of('Divar Foreman, qrafik işi', '23.01.2027'),
+        ];
+        $this->assertSame([$all, $all], [$this->abandoned(), $this->abandoned('manager')]);
+        // Another manager is not asked to pass on what they do not see.
+        $this->people['other'] = $this->person('other', [Role::Manager]);
+        $this->assertSame([], $this->abandoned('other'));
+
+        // Behind each row stands the page where somebody else is chosen.
+        $pass = function (string $url, array $form) use (&$all): void {
+            $version = $this->switchTo('manager')->versionOf($url);
+            $this->put($url, [...$form, 'version' => $version])->assertSessionHasNoErrors()->assertRedirect();
+            unset($all[$url]);
+            $this->assertSame($all, $this->abandoned());
+        };
+        $pass(route('tasks.edit', $second->id), $this->taskForm('buyer'));
+        $pass(route('preparations.edit', $water->id), $this->preparationForm('buyer'));
+        $pass(route('schedule.edit', $covering->id), $this->scheduleForm($roof, '100', '2026-12-28', '2027-01-09', ['responsible_id' => $this->people['buyer']->id]));
+        // Once the building is handed over nothing of the schedule is waited for, and in a closed project nothing at all.
+        $this->project->update(['status' => 'handed']);
+        $this->assertSame([route('tasks.edit', $task->id), route('preparations.edit', $fence->id)], array_keys($this->abandoned()));
+        $this->project->update(['status' => 'closed']);
+        $this->assertSame([], $this->abandoned());
+    }
+
+    /** A foreman may answer for a hundred works, and below them stands what is late. */
+    public function test_more_than_ten_works_of_somebody_who_has_left_are_folded(): void
+    {
+        foreach (range(1, 12) as $number) {
+            $this->task(more: ['title' => sprintf('İş %02d', $number)]);
+        }
+        $this->people['foreman']->forceFill(['is_active' => false])->save();
+        $page = $this->control()->assertSeeInOrder(['Deaktiv əməkdaşlarda qalan işlər', 'İş 10', 'Digər işlər: 2', 'İş 11', 'İş 12', 'Vaxtı keçmiş tapşırıqlar'])->getContent();
+        $this->assertSame([1, 1], [substr_count($page, '<details class="more">'), substr_count(str($page)->after('Digər işlər: 2')->before('Vaxtı keçmiş tapşırıqlar'), '</details>')]);
+        $this->assertCount(12, $this->abandoned());
+    }
+
+    public function test_whoever_takes_somebody_out_is_told_what_is_left_behind(): void
+    {
+        $school = $this->project;
+        $this->task();
+        $this->task(more: ['title' => 'Hasarı boya']);
+        $this->preparation();
+        $this->inForce($this->line('1', '100'), '100', '2026-12-28', '2027-01-09');
+        $bridge = $this->makeProject('Körpü');
+        $bridge->members()->attach([$this->people['manager']->id, $this->people['foreman']->id, $this->people['director']->id]);
+        $this->project = $bridge;
+        $this->task(more: ['title' => 'Çayı ölç']);
+        $this->task('director', ['title' => 'Aktı imzala']);
+        $save = function (string $person, array $more, string $who = 'admin') {
+            $person = $this->people[$person]->fresh();
+            $card = ['full_name' => $person->full_name, 'username' => $person->username, 'roles' => $person->roles->pluck('role')->all(), 'is_active' => 1, 'had' => $person->memberProjects()->pluck('projects.id')->implode(',')];
+
+            return $this->switchTo($who)->put(route('users.update', $person), [...$card, ...$more])->assertSessionHasNoErrors()->assertRedirect(route('users'))->assertSessionHas('success', 'Dəyişikliklər saxlanıldı.');
+        };
+        $pass = 'Şirkət rəhbəri və ya layihə rəhbəri onları';
+
+        // Out of one project: what waits in the others is still done.
+        $save('foreman', ['projects' => [$school->id]])->assertSessionHas('warning', "Foreman layihədən çıxarılıb, amma açıq işlər onun üzərində qalıb: 1 tapşırıq. {$pass} başqa əməkdaşa verməlidir.");
+        $save('foreman', ['projects' => [$school->id], 'phone' => '050 123 45 67'])->assertSessionMissing('warning');
+        // Out of the company: everything waits.
+        $save('foreman', ['projects' => [$school->id], 'is_active' => 0])->assertSessionHas('warning', $left = "Foreman deaktiv edilib, amma açıq işlər onun üzərində qalıb: 3 tapşırıq, 1 hazırlıq işi, 1 qrafik işi. {$pass} “Nəzarət” bölməsində başqa əməkdaşa verməlidir.");
+        $this->get(route('users'))->assertSeeInOrder(['Dəyişikliklər saxlanıldı.', $left]);
+        $this->get(route('control'))->assertForbidden();
+        $save('foreman', ['projects' => [$school->id], 'is_active' => 0, 'phone' => '050 765 43 21'])->assertSessionMissing('warning');
+        // The director sees every project, a member of it or not. Whoever had nothing to do leaves nothing behind.
+        $save('director', ['projects' => []], 'director')->assertSessionMissing('warning');
+        $save('storekeeper', ['is_active' => 0])->assertSessionMissing('warning');
+    }
+
+    public function test_a_late_task_says_that_its_person_has_left(): void
+    {
+        [$task] = [$this->task(more: ['due_on' => '2026-12-24']), $this->task('buyer', ['due_on' => '2026-12-24', 'title' => 'Kərpici soruş'])];
+        $this->travelTo('2026-12-28 10:00');
+        $left = fn (string $page): bool => str_contains($page, 'Foreman, deaktiv');
+        $pages = fn (): array => [$left($this->said($this->control())), $left($this->said($this->get(route('tasks.show', $task->id))))];
+        $this->assertSame([false, false], $pages());
+        $this->people['foreman']->forceFill(['is_active' => false])->save();
+        $this->assertSame([true, true], $pages());
+        $this->control()->assertSee('Foreman, deaktiv, son tarix: 24.12.2026')->assertSee('Buyer, son tarix: 24.12.2026');
+    }
+
     public function test_a_wrong_period_is_explained(): void
     {
         $this->control(period: ['bas' => '2026-12-20', 'son' => '2026-12-10'])->assertSee('Dövrün sonu əvvəlindən tez ola bilməz.')->assertSee('Hesabat verməyənlər');

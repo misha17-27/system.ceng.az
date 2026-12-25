@@ -4,7 +4,7 @@
 @php($mine = $task->assignee_id === auth()->id())
 <p class="crumb"><a href="{{ route('tasks') }}">Tapşırıqlar</a></p>
 <div class="head"><div><h1>{{ $task->title }}</h1><p class="hint"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a>, {{ $task->site->code }} {{ $task->site->name }}</p></div>@include('partials.status', ['status' => $task->state(), 'names' => $task::STATUSES])</div>
-<dl class="sums"><div><dt>Kim edəcək</dt><dd>{{ $task->assignee->full_name }}</dd></div><div><dt>Son tarix</dt><dd class="{{ $task->state() === 'late' ? 'loss' : '' }}">{{ $task->due_on->format('d.m.Y') }}</dd></div>
+<dl class="sums"><div><dt>Kim edəcək</dt><dd>{{ $task->assignee->full_name }}@unless ($task->assignee->is_active), deaktiv @endunless</dd></div><div><dt>Son tarix</dt><dd class="{{ $task->state() === 'late' ? 'loss' : '' }}">{{ $task->due_on->format('d.m.Y') }}</dd></div>
 @if ($task->done_at)<div><dt>Yerinə yetirilib</dt><dd>{{ $task->done_at->format('d.m.Y') }}</dd></div>@endif</dl>
 @if ($task->comment)<p class="lines">{{ $task->comment }}</p>@endif
 <p class="hint">Tapşırığı verib: {{ $task->user->full_name }}, {{ $task->created_at->format('d.m.Y') }}</p>

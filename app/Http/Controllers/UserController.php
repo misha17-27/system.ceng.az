@@ -4,10 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\Project;
 use App\Models\User;
+use App\Support\Control\Control;
 use App\Support\Control\Duties;
 use App\Support\Money\Money;
 use App\Support\Notices;
 use App\Support\Role;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -79,7 +81,10 @@ class UserController extends Controller
         ]);
     }
 
-    /** @return list<string> what has changed of the roles and switches. Later the director asks the journal who has given a right, and when */
+    /**
+     * @return array{list<string>, array<string>} what has changed of the roles and switches, as the journal says it: later the director asks who has given a right, and when.
+     *                                             And the projects that the person has been taken out of
+     */
     private function fill(User $person, array $data, Request $request): array
     {
         $person->fill(['full_name' => $data['full_name'], 'username' => $data['username'], 'phone' => $data['phone'] ?? null]);
@@ -116,7 +121,15 @@ class UserController extends Controller
             DB::afterCommit(fn () => rescue(fn () => Notices::ofToday($person->fresh())));
         }
 
-        return $former === $person->roleNames() ? $said : ['Rollar: '.($former === '' ? '' : "{$former} → ").$person->roleNames(), ...$said];
+        return [$former === $person->roleNames() ? $said : ['Rollar: '.($former === '' ? '' : "{$former} → ").$person->roleNames(), ...$said], $left];
+    }
+
+    /** Whoever is not there any more does nothing, but the work keeps the name. The one who reads this may be an administrator, who can not pass it on. */
+    private static function leftBehind(User $person, Builder $projects): ?string
+    {
+        $work = Control::abandoned(User::whereKey($person->id), $projects)->countBy('kind')->map(fn (int $count, string $kind) => "{$count} {$kind}")->implode(', ');
+
+        return $work === '' ? null : $person->full_name.($person->is_active ? ' layihədən çıxarılıb' : ' deaktiv edilib').", amma açıq işlər onun üzərində qalıb: {$work}. Şirkət rəhbəri və ya layihə rəhbəri onları".($person->is_active ? '' : ' “Nəzarət” bölməsində').' başqa əməkdaşa verməlidir.';
     }
 
     public function store(Request $request)
@@ -125,7 +138,7 @@ class UserController extends Controller
         $data = $this->validated($request, $person);
         $code = $person->giveTemporaryPassword();
         DB::transaction(function () use ($person, $data, $request) {
-            $said = $this->fill($person, $data, $request);
+            [$said] = $this->fill($person, $data, $request);
             journal(implode('. ', ["Əməkdaş yaradıldı: {$person->username}", ...$said]));
         });
 
@@ -135,11 +148,11 @@ class UserController extends Controller
     public function update(Request $request, User $user)
     {
         $data = $this->validated($request, $user);
-        all_or_nothing(function () use ($user, $data, $request) {
+        $projects = all_or_nothing(function () use ($user, $data, $request) {
             // The cards are saved one after another, see Project::exclusively(): each goes on from what the one before has written, and two directors do not switch each other off.
             DB::table('users')->whereRaw('id = (select min(id) from users)')->update(['is_active' => DB::raw('is_active')]);
-            $wasDirector = $user->refresh()->isDirector();
-            $said = $this->fill($user, $data, $request);
+            [$wasDirector, $wasActive] = [$user->refresh()->isDirector(), $user->is_active];
+            [$said, $left] = $this->fill($user, $data, $request);
             if ($wasDirector && User::where('is_active', true)->whereHas('roles', fn ($query) => $query->where('role', Role::Director->value))->doesntExist()) {
                 throw ValidationException::withMessages(['roles' => 'Sistemdə ən azı bir aktiv şirkət rəhbəri qalmalıdır.']);
             }
@@ -147,9 +160,16 @@ class UserController extends Controller
                 $user->dropAssistantKeys();
             }
             journal(implode('. ', ["Əməkdaş dəyişdirildi: {$user->username}", ...$said]));
+
+            // Where this person does nothing from now on. A director goes on in every project, a member of it or not.
+            return match (true) {
+                $wasActive && ! $user->is_active => Project::query(),
+                $user->isDirector() => null,
+                default => $left ? Project::whereKey($left) : null,
+            };
         });
 
-        return redirect()->route('users')->with('success', 'Dəyişikliklər saxlanıldı.');
+        return redirect()->route('users')->with(['success' => 'Dəyişikliklər saxlanıldı.', 'warning' => $projects ? self::leftBehind($user, $projects) : null]);
     }
 
     public function reset(User $user)
