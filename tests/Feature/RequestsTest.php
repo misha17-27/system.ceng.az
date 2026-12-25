@@ -63,16 +63,32 @@ class RequestsTest extends TestCase
 
     public function test_need_example_from_the_specification(): void
     {
-        // Plan 500, used 150, on hand 50, on the way 200: buy 100.
+        // Plan 500, used 150, on hand 50, on the way 200: 350 are left to provide for, buy 100.
         $item = $this->line('14', '500');
         $this->bring($item, '200');
         $this->move($item, 'ver', '150')->assertSessionHasNoErrors();
         $this->useOnSite($item, '150');
         $this->ordered($item, '200');
         $need = $this->need($item);
-        $this->assertNumbers(['500', '150', '50', '200', '100'], [$need->plan, $need->used, $need->onHand, $need->onWay, $need->toBuy()]);
-        $this->switchTo('foreman')->get(route('requests.create', [$this->project->id, 'movqe' => $item->ref()]))->assertOk()
-            ->assertSeeInOrder(['Smeta üzrə', '500 m²', 'İstifadə olunub', '150 m²', 'Mövcuddur', '50 m²', 'Yoldadır', '200 m²', 'Artıq sifarişlərdə', '0 m²', 'Alınmalıdır', '100 m²']);
+        $this->assertNumbers(['500', '150', '350', '50', '200', '100'], [$need->plan, $need->used, $need->left(), $need->onHand, $need->onWay, $need->toBuy()]);
+        foreach (['foreman' => route('requests.create', [$this->project->id, 'movqe' => $item->ref()]), 'buyer' => route('stock.item', [$this->project->id, $item->ref()])] as $role => $url) {
+            $this->switchTo($role)->get($url)->assertOk()
+                ->assertSeeInOrder(['Smeta üzrə', '500 m²', 'İstifadə olunub', '150 m²', 'Qalan ehtiyac', '350 m²', 'Mövcuddur', '50 m²', 'Yoldadır', '200 m²', 'Artıq sifarişlərdə', '0 m²', 'Alınmalıdır', '100 m²']);
+        }
+    }
+
+    public function test_remaining_need_is_never_below_zero(): void
+    {
+        $item = $this->line('14', '100');
+        $this->bring($item, '130');
+        $this->move($item, 'ver', '120')->assertSessionHasNoErrors();
+        $this->useOnSite($item, '120');
+        $this->assertStringContainsString('İstifadə olunub 120 m² Qalan ehtiyac 0 m² Mövcuddur 10 m²', $this->said($this->get(route('stock.item', [$this->project->id, $item->ref()]))));
+        // Of a material outside the estimate nobody has said how much is needed.
+        $extra = ExtraMaterial::create(['project_id' => $this->project->id, 'site_id' => $item->site_id, 'name' => 'Vint', 'unit' => 'ədəd', 'reason' => 'Bərkitmə', 'user_id' => $this->people['pricer']->id]);
+        $this->bring($extra, '10');
+        $this->assertNull($this->need($extra)->left());
+        $this->get(route('stock.item', [$this->project->id, $extra->ref()]))->assertOk()->assertDontSee('Qalan ehtiyac');
     }
 
     public function test_surplus_is_called_a_surplus(): void

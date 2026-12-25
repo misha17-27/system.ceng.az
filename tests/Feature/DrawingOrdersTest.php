@@ -284,6 +284,8 @@ class DrawingOrdersTest extends TestCase
         $this->assertNumbers(['170', '20', '150'], [$this->need($line)->total(), $this->need($line)->toBuy(), $this->need($line)->elsewhere()]);
         $page = $this->page('requests.create', [$this->project->id, 'movqe' => $line->ref()], 'foreman');
         $this->assertStringContainsString('Başqa kodla sifariş olunub və ya alınıb 150 m² Alınmalıdır 20 m²', $page);
+        // How much of those 150 is used up already is not known here, so nothing is said about what is left.
+        $this->assertStringNotContainsString('Qalan ehtiyac', $page);
         $this->post(route('requests.create', $this->project->id), $this->requestForm($line, '170'))->assertSessionHasErrors('excess_reason');
         // The other way round it is the same.
         $material = ExtraMaterial::sole();
