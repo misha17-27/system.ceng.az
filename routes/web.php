@@ -469,6 +469,7 @@ Route::middleware('auth')->group(function () {
         Route::get('layihe/{id}/xerc/setir', [ExpenseController::class, 'pickLine'])->name('expenses.line');
         Route::get('xerc/{id}/odenis', [ExpenseController::class, 'payForm'])->name('expenses.pay');
         Route::post('xerc/{id}/odenis', [ExpenseController::class, 'pay']);
+        Route::post('xerc/{id}/fayl', [ExpenseController::class, 'attach'])->name('expenses.attach');
         Route::post('xerc/{id}/legv', [ExpenseController::class, 'cancel'])->name('expenses.cancel');
         Route::get('kassa/hesab/yeni', [CashController::class, 'createAccount'])->name('cash.account');
         Route::post('kassa/hesab/yeni', [CashController::class, 'storeAccount']);

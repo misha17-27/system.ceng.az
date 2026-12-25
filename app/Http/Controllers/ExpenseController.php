@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\TakesFiles;
 use App\Models\Attachment;
 use App\Models\EstimateLine;
 use App\Models\Expense;
@@ -22,6 +23,8 @@ use Illuminate\Validation\Rule;
 
 class ExpenseController extends Controller
 {
+    use TakesFiles;
+
     /** Address => name in the filter */
     public const FILTERS = ['' => 'Bütün xərclər', 'borc' => 'Ödənilməyib'];
 
@@ -137,6 +140,15 @@ class ExpenseController extends Controller
         $expense = $this->find($request, $id)->load(['user', 'attachments', 'estimateLine.site', 'estimateLine.estimate', 'allocations.operation.fromAccount', 'allocations.operation.reversal']);
 
         return view('expenses.show', $this->state($expense, Debts::paidExpenses(expenseId: $id)[$id] ?? BigDecimal::zero()));
+    }
+
+    /** The paper often comes later, with the payment. In a closed project too, because its debts are still paid. */
+    public function attach(Request $request, int $id)
+    {
+        $expense = $this->find($request, $id);
+        $added = $this->money->attach($expense, $this->paper($request), $request->user());
+
+        return redirect()->route('expenses.show', $id)->with(...$added ? ['success', 'Fayl əlavə edildi.'] : ['warning', 'Bu fayl artıq əlavə edilib.']);
     }
 
     /** An expense that can still be paid, or the way back to its page. */

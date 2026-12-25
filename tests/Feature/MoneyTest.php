@@ -312,6 +312,38 @@ class MoneyTest extends TestCase
         $this->get(route('expenses.show', $expense->id))->assertSee('Ləğv edilib')->assertDontSee('Ödəniş yaz');
     }
 
+    public function test_the_paper_of_an_expense_may_come_later(): void
+    {
+        $expense = $this->spend('300', ['account_id' => $this->account()->id]);
+        [$page, $url] = [route('expenses.show', $expense->id), route('expenses.attach', $expense->id)];
+        $add = fn (string $name, string $who = 'finance') => $this->switchTo($who)->post($url, ['file' => $this->picture($name)]);
+        $this->get($page)->assertOk()->assertSee('Faylı əlavə et');
+        $add('Qəbz.jpg')->assertRedirect($page)->assertSessionHas('success', 'Fayl əlavə edildi.');
+        // The button was pressed twice.
+        $add('Qəbz.jpg')->assertRedirect($page)->assertSessionHas('warning', 'Bu fayl artıq əlavə edilib.');
+        $this->assertStringContainsString("{$expense->title()}: fayl əlavə edildi: Qəbz.jpg", LogEntry::pluck('text')->implode("\n"));
+        foreach ([[null, 'Fayl seçin.'], [$this->upload('qebz.docx', 'x'), 'Yalnız JPG, PNG və ya PDF faylı qəbul edilir.']] as [$file, $text]) {
+            $this->from($page)->followingRedirects()->post($url, ['file' => $file])->assertOk()->assertSee($text);
+        }
+        // What is owed in a closed project is still paid, and its paper comes then.
+        $this->project->update(['status' => 'closed']);
+        $add('Akt.jpg', 'director')->assertRedirect($page)->assertSessionHas('success');
+        $this->get($page)->assertSee('Qəbz.jpg')->assertSee('Akt.jpg');
+        $this->project->update(['status' => 'active']);
+
+        foreach (['manager', 'buyer'] as $who) {
+            $this->switchTo($who)->get($page)->assertOk()->assertDontSee('Faylı əlavə et');
+            $add('Başqa.jpg', $who)->assertForbidden();
+        }
+        // Meanwhile a colleague has cancelled it, and the form is not on the page any more.
+        $this->reverse(MoneyOperation::sole())->assertSessionHasNoErrors();
+        $this->post(route('expenses.cancel', $expense->id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->from($page)->followingRedirects()->post($url, ['file' => $this->picture('Başqa.jpg')])->assertSee('Bu xərc ləğv edilib. Ona fayl əlavə edilmir.')->assertDontSee('Faylı əlavə et');
+        $this->project->members()->detach($this->people['finance']);
+        $add('Başqa.jpg')->assertNotFound();
+        $this->assertSame(['Qəbz.jpg', 'Akt.jpg'], $expense->attachments()->pluck('original_name')->all());
+    }
+
     public function test_an_expense_may_belong_to_a_line_of_its_own_project(): void
     {
         $line = $this->line('1', '1000', more: ['kind' => 'work', 'name' => 'Suvaq']);

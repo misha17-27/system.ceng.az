@@ -267,6 +267,21 @@ class Money
         return $operation;
     }
 
+    /** @return bool false if the same file is there already */
+    public function attach(Expense $expense, UploadedFile $file, User $user): bool
+    {
+        return self::exclusively(function () use ($expense, $file, $user) {
+            if ($expense->refresh()->cancelled_at) {
+                throw ValidationException::withMessages(['project' => 'Bu xərc ləğv edilib. Ona fayl əlavə edilmir.']);
+            }
+            if ($added = Attachment::keep($file, $expense, $user)) {
+                journal("{$expense->title()}: fayl əlavə edildi: {$file->getClientOriginalName()}", $expense->project);
+            }
+
+            return $added;
+        });
+    }
+
     public function cancelExpense(Expense $expense, string $reason): void
     {
         self::exclusively(function () use ($expense, $reason) {
