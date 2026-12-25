@@ -230,6 +230,25 @@ class FirstPartTest extends TestCase
         $this->post(route('users.reset', $this->person('smeta', [Role::Estimator], costs: true)))->assertForbidden();
     }
 
+    public function test_an_empty_first_page_tells_everybody_what_they_can_do_first(): void
+    {
+        $this->project->delete();
+        [$create, $load, $accounts, $wait] = ['İlk layihəni yaradın.', 'İlk layihəni yaradın, sonra smetanı Excel-dən yükləyin.', 'Əməkdaşlara hesab açmaqdan başlayın.', 'Sizə layihə təyin ediləndə burada görünəcək.'];
+        foreach ([
+            [$this->director, $load], [$this->person('boss', [Role::Manager], costs: true), $load],
+            // An estimate is not loaded without the right to the prices in it.
+            [$this->person('menecer', [Role::Manager]), $create],
+            [$this->person('admin', [Role::Admin]), $accounts], [$this->person('usta', [Role::Foreman]), $wait], [$this->person('smetaci', [Role::Estimator], costs: true), $wait],
+        ] as [$user, $first]) {
+            $this->switchTo($user);
+            $page = $this->get(route('home'))->assertOk()->assertSee('Hələ layihə yoxdur')->assertSee($first);
+            foreach (array_diff([$create, $load, $accounts, $wait], [$first]) as $others) {
+                $page->assertDontSee($others);
+            }
+            $this->assertSame($first === $accounts, str_contains($page->getContent(), '<a class="btn" href="'.route('users').'">Əməkdaşlar</a>'));
+        }
+    }
+
     public function test_foreman_cannot_open_management(): void
     {
         $this->switchTo($this->person('prorab', [Role::Foreman], member: true));
