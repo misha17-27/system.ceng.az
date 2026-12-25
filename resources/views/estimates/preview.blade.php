@@ -1,14 +1,13 @@
 @extends('layout')
 @section('title', 'Smetanın yoxlanması')
 @section('content')
-@php(['rows' => $rows, 'errors' => $problems, 'info' => $info, 'new_sites' => $newSites] = $draft->data)
-@php($unpriced = count(array_filter($rows, fn ($row) => $row['sale_price'] === null)))
+@php(['rows' => $rows, 'errors' => $problems, 'info' => $info, 'new_sites' => $newSites] = $data)
 <p class="crumb"><a href="{{ $draft->project->url() }}">{{ $draft->project->title() }}</a></p><h1>Smetanın yoxlanması</h1><p class="hint">{{ $draft->filename }}, {{ count($rows) }} mövqe</p>
 @if ($problems)
 @include('estimates.errors', ['again' => route('estimates.create', $draft->project_id)])
 @else
 <p class="note success">Səhv tapılmadı. Məlumatları yoxlayın və saxlayın.</p>
-@if ($unpriced)<p class="note warning">{{ $unpriced }} mövqenin satış qiyməti yoxdur. Onları sonra qiymət təklifində yazacaqsınız.</p>@endif
+@include('partials.totals')
 @if ($newSites)<p>Yeni binalar yaradılacaq: @foreach ($newSites as $code => $name)<span class="code">{{ $code }}</span> {{ $name }}{{ $loop->last ? '' : ', ' }}@endforeach</p>@endif
 <form method="post" class="narrow left">@csrf @include('partials.once')
 @include('partials.input', ['name' => 'number', 'label' => 'Smetanın nömrəsi', 'value' => $info['number']])

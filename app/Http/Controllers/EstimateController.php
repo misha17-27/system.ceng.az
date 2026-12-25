@@ -120,7 +120,11 @@ class EstimateController extends Controller
 
     public function preview(Request $request, int $id)
     {
-        return view('estimates.preview', ['draft' => $this->draft($request, $id)]);
+        $draft = $this->draft($request, $id);
+        // The whole file is unpacked every time that the draft is asked for it.
+        $data = $draft->data;
+
+        return view('estimates.preview', ['draft' => $draft, 'data' => $data, 'total' => $data['errors'] ? null : Totals::ofRows(array_map(fn (array $row) => (object) $row, $data['rows']))]);
     }
 
     public function store(Request $request, int $id)
