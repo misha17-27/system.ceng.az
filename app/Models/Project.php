@@ -17,7 +17,10 @@ use Illuminate\Validation\ValidationException;
 
 class Project extends Model
 {
-    public const STATUSES = ['preparing' => 'Hazırlıq', 'active' => 'İcrada', 'handed' => 'Təhvil verilib', 'closed' => 'Bağlanıb'];
+    /** What the card offers. To close a project and to open it again are actions of their own, see App\Support\Projects. */
+    public const STAGES = ['preparing' => 'Hazırlıq', 'active' => 'İcrada', 'handed' => 'Təhvil verilib'];
+
+    public const STATUSES = [...self::STAGES, 'closed' => 'Bağlanıb'];
 
     /** Until there is a contract the card belongs to the tenders, and no other page shows it, see User::visibleProjects(). */
     public const TENDERS = ['tender' => 'Tender', 'lost' => 'Tender arxivi'];

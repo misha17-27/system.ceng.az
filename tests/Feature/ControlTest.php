@@ -89,7 +89,7 @@ class ControlTest extends TestCase
         $nobody = 'Həmin gün üçün hesabat gözlənilmirdi.';
         $this->travelTo('2026-12-14 09:00');
         $account = fn (array $more = []) => ['full_name' => 'Elvin', 'username' => 'elvin', 'is_active' => 1, 'roles' => ['foreman'], 'projects' => [], ...$more];
-        $status = fn (string $status) => $this->switchTo('director')->put(route('projects.update', $this->project->id), ['name' => 'Məktəb', 'customer_id' => $this->project->customer_id, 'status' => $status])->assertSessionHasNoErrors();
+        $status = fn (string $status) => $this->saveProject(['status' => $status, 'handed_on' => $status === 'handed' ? today()->format('Y-m-d') : null])->assertSessionHas('success');
         $this->people['foreman']->forceFill(['is_active' => false])->save();
         $status('preparing');
         $this->switchTo('admin')->post(route('users.store'), $account())->assertOk();

@@ -75,6 +75,12 @@ class Notices
         Notice::where('subject', $subject)->when($type, fn ($query) => $query->where('type', $type))->whereNull('read_at')->update(['read_at' => now()]);
     }
 
+    /** Nobody can see to anything in a closed project any more. Only its debts can still be paid. */
+    public static function close(Project $project): void
+    {
+        Notice::where('project_id', $project->id)->whereNotIn('type', self::PAYMENTS)->whereNull('read_at')->update(['read_at' => now()]);
+    }
+
     /** The page it is about is gone. */
     public static function forget(string $subject): void
     {

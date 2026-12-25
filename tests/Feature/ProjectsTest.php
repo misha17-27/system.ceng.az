@@ -3,12 +3,18 @@
 namespace Tests\Feature;
 
 use App\Models\LogEntry;
+use App\Models\Notice;
 use App\Models\Project;
+use App\Models\User;
+use App\Support\Control\Duties;
+use App\Support\Notices;
+use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\BuildsProject;
 use Tests\TestCase;
 
-/** The card of a project. */
+/** The card of a project: from the day it is opened until it is closed, and opened again. */
 class ProjectsTest extends TestCase
 {
     use BuildsProject, RefreshDatabase;
@@ -18,6 +24,27 @@ class ProjectsTest extends TestCase
         parent::setUp();
         $this->travelTo('2026-12-23 10:00');
         $this->buildProject();
+    }
+
+    public function test_a_card_saved_from_an_old_page_does_not_undo_what_a_colleague_has_written(): void
+    {
+        $old = $this->projectForm(['name' => 'Köhnə səhifə'], who: 'manager');
+        $this->saveProject(['address' => 'Nizami küçəsi 5', 'ends_on' => '2027-06-30'])->assertRedirect(route('projects.show', $this->project->id))->assertSessionHas('success');
+
+        // The page says so and keeps what was typed. Saved again, it is the person who decides.
+        $answer = $this->switchTo('manager')->from(route('projects.edit', $this->project->id))->followingRedirects()->put(route('projects.update', $this->project->id), $old);
+        $answer->assertSee('Siz yazarkən başqa əməkdaş bu məlumatı dəyişib')->assertSee('value="Köhnə səhifə"', false);
+        $this->assertSame(['Məktəb', 'Nizami küçəsi 5', '2027-06-30'], [$this->project->refresh()->name, $this->project->address, $this->project->ends_on->format('Y-m-d')]);
+        $this->saveProject(['name' => 'Yeni məktəb'], who: 'manager')->assertSessionHas('success');
+        $this->assertSame(['Yeni məktəb', 'Nizami küçəsi 5'], [$this->project->refresh()->name, $this->project->address]);
+    }
+
+    public function test_the_reminders_of_the_day_do_not_make_a_card_old(): void
+    {
+        $form = $this->projectForm(['name' => 'Yeni məktəb']);
+        DB::table('projects')->where('id', $this->project->id)->update(['reminded_on' => '2026-12-22']);
+        $this->put(route('projects.update', $this->project->id), $form)->assertRedirect(route('projects.show', $this->project->id))->assertSessionHas('success');
+        $this->assertSame('Yeni məktəb', $this->project->refresh()->name);
     }
 
     public function test_a_second_press_makes_one_project(): void
@@ -45,10 +72,188 @@ class ProjectsTest extends TestCase
         $form = ['name' => 'Bağça', 'customer_id' => $this->project->customer_id, 'status' => 'preparing', 'form_key' => $this->key()];
         foreach (['starts_on', 'ends_on'] as $day) {
             $this->switchTo('manager')->post(route('projects.store'), [...$form, $day => '0026-12-30'])->assertSessionHasErrors([$day => 'Tarixi yoxlayın: ili dörd rəqəmlə yazın.']);
-            $this->put(route('projects.update', $this->project->id), [...$form, $day => '0026-12-30'])->assertSessionHasErrors($day);
+            $this->saveProject([$day => '0026-12-30'])->assertSessionHasErrors($day);
         }
         $this->post(route('projects.store'), [...$form, 'starts_on' => '2027-02-01', 'ends_on' => '2027-01-01'])->assertSessionHasErrors(['ends_on' => 'Bitmə tarixi başlanğıcdan əvvəl ola bilməz.']);
         $this->assertSame([1, null, null], [Project::count(), $this->project->refresh()->starts_on, $this->project->ends_on]);
         $this->post(route('projects.store'), [...$form, 'starts_on' => '2026-12-01', 'ends_on' => '2027-06-30'])->assertSessionHas('success');
+    }
+
+    public function test_a_project_is_handed_over_on_a_day_that_everybody_can_read(): void
+    {
+        foreach (['' => 'Obyektin təhvil verildiyi günü yazın.', '2026-12-24' => 'Tarix bugündən sonra ola bilməz.', '0026-12-20' => 'Tarixi yoxlayın: ili dörd rəqəmlə yazın.'] as $day => $refusal) {
+            $this->saveProject(['status' => 'handed', 'handed_on' => $day], who: 'manager')->assertSessionHasErrors(['handed_on' => $refusal]);
+        }
+        $this->assertSame('active', $this->project->refresh()->status);
+
+        $said = fn (): string => LogEntry::latest('id')->value('text');
+        $this->saveProject(['status' => 'handed', 'handed_on' => '2026-12-20'], who: 'manager')->assertSessionHas('success');
+        $this->assertSame('Layihə dəyişdirildi. Status: Təhvil verilib, 20.12.2026. Əvvəl: İcrada', $said());
+        $this->switchTo('foreman')->get(route('projects.show', $this->project->id))->assertSee('Təhvil verilib: 20.12.2026');
+        // The day was wrong, then only a name.
+        $this->saveProject(['handed_on' => '2026-12-21'])->assertSessionHas('success');
+        $this->assertSame('Layihə dəyişdirildi. Status: Təhvil verilib, 21.12.2026. Əvvəl: Təhvil verilib, 20.12.2026', $said());
+        $this->saveProject(['name' => 'Yeni məktəb'])->assertSessionHas('success');
+        $this->assertSame(['Layihə dəyişdirildi', '2026-12-21'], [$said(), $this->project->refresh()->handed_on->format('Y-m-d')]);
+
+        // Work goes on, and the day in the box is still the old one: it goes away by itself.
+        $this->saveProject(['status' => 'active'])->assertSessionHas('success');
+        $this->assertSame(['active', null], [$this->project->refresh()->status, $this->project->handed_on]);
+        $this->assertSame('Layihə dəyişdirildi. Status: İcrada. Əvvəl: Təhvil verilib, 21.12.2026', $said());
+        $this->get(route('projects.show', $this->project->id))->assertDontSee('Təhvil verilib');
+    }
+
+    public function test_a_day_of_the_handover_that_was_just_typed_does_not_disappear_without_a_word(): void
+    {
+        $form = $this->projectForm(['handed_on' => '2026-12-20']);
+        $this->from(route('projects.edit', $this->project->id))->followingRedirects()->put(route('projects.update', $this->project->id), $form)
+            ->assertSee('Obyekt təhvil verilibsə, statusu da “Təhvil verilib” seçin. Verilməyibsə, bu günü silin.')->assertSee('value="2026-12-20"', false);
+        $this->assertSame(['active', null], [$this->project->refresh()->status, $this->project->handed_on]);
+    }
+
+    public function test_the_card_does_not_close_a_project(): void
+    {
+        $refusal = ['status' => 'Siyahıdan seçin. Layihəni bağlamaq üçün onun səhifəsində “Layihəni bağla” düyməsini basın.'];
+        $this->saveProject(['status' => 'closed'], who: 'manager')->assertSessionHasErrors($refusal);
+        $this->get(route('projects.edit', $this->project->id))->assertOk()->assertDontSee('value="closed"', false);
+        $this->post(route('projects.store'), ['name' => 'Bağça', 'customer_id' => $this->project->customer_id, 'status' => 'closed', 'form_key' => $this->key()])->assertSessionHasErrors($refusal);
+        $this->assertSame([1, 'active'], [Project::count(), $this->project->refresh()->status]);
+    }
+
+    public function test_the_question_before_closing_names_what_is_still_open_and_refuses_nothing(): void
+    {
+        [$line, $other] = [$this->line('1', '100'), $this->line('2', '100', more: ['name' => 'Suvaq'])];
+        $open = ['Gəlib, amma invoysu yoxdur: 1 material', 'Təsdiq gözləyir: 1 hesabat', 'Təchizatçıdan hələ tam gəlməyib: 1 sifariş', 'Anbarda və sahədə qalıb: 2 material'];
+        $this->bring($line, '40', '10');
+        $this->bring($other, '5', '3');
+        $this->invoice([[$other, '5', '3']]);
+        $this->ordered($line, '20');
+        $this->reported([[$line, '10']]);
+        $page = route('projects.show', $this->project->id);
+        $question = "{$page}?bagla=1";
+
+        // To find it out takes a while, so the page asks for it only when somebody wants to close the project.
+        $this->switchTo('manager')->get($page)->assertSee("{$question}#bagla", false)->assertDontSee('açıq qalıb')->assertDontSee('Bəli, layihəni bağla');
+        $this->get($question)->assertSeeInOrder(['Bağlanmış layihəyə yalnız baxmaq olar', 'Layihədə hələ açıq qalıb:', ...$open, 'Ödənilməmiş borc var', 'Bəli, layihəni bağla'])->assertDontSee('15,00 AZN');
+        $this->switchTo('director')->get($question)->assertSeeInOrder([...$open, 'Ödənilməmiş borc: 15,00 AZN', 'Bəli, layihəni bağla']);
+
+        $this->closeProject('manager')->assertRedirect($page)->assertSessionHas('success', 'Layihə bağlandı.');
+        $this->closeProject('manager')->assertRedirect($page)->assertSessionHas('warning', Project::CLOSED);
+        $this->assertSame('closed', $this->project->refresh()->status);
+        $this->assertSame(['Layihə bağlandı. Əvvəl: İcrada'], LogEntry::where('text', 'like', 'Layihə bağlandı%')->pluck('text')->all());
+        $this->get($question)->assertOk()->assertDontSee('Bəli, layihəni bağla');
+    }
+
+    public function test_the_question_before_closing_is_short_when_nothing_is_open(): void
+    {
+        $line = $this->line('1', '100');
+        $this->bring($line, '5', '3');
+        $this->invoice([[$line, '5', '3']]);
+        $this->paid($this->account(), '15');
+        $this->useOnSite($line, '5');
+        $this->switchTo('director')->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertSee('Bəli, layihəni bağla')->assertDontSee('açıq qalıb')->assertDontSee('Ödənilməmiş borc');
+    }
+
+    public function test_a_closed_project_is_only_read(): void
+    {
+        [$page, $form] = [route('projects.show', $this->project->id), $this->projectForm(['name' => 'Yeni ad'])];
+        $this->closeProject()->assertSessionHas('success');
+        $shown = $this->get($page)->assertOk();
+        foreach (['Düzəliş et', 'Smeta yüklə', 'Bina əlavə et', 'Layihəni bağla'] as $button) {
+            $shown->assertDontSee($button);
+        }
+        foreach ([
+            fn () => $this->get(route('projects.edit', $this->project->id)), fn () => $this->put(route('projects.update', $this->project->id), $form),
+            fn () => $this->get(route('sites.create', $this->project->id)), fn () => $this->post(route('sites.store', $this->project->id), ['code' => 'B09', 'name' => 'Bina 9']),
+        ] as $write) {
+            $write()->assertRedirect($page)->assertSessionHas('warning', Project::CLOSED);
+        }
+        $this->assertSame(['Məktəb', 'closed', false], [$this->project->refresh()->name, $this->project->status, $this->project->sites()->where('code', 'B09')->exists()]);
+    }
+
+    public function test_a_building_is_added_to_an_open_tender_and_not_to_a_decided_one(): void
+    {
+        $tender = $this->tender();
+        $building = ['code' => 'B09', 'name' => 'Bina 9'];
+        $this->switchTo('manager')->get(route('tenders.show', $tender->id))->assertSee('Bina əlavə et');
+        $this->get(route('sites.create', $tender->id))->assertOk();
+        $this->post(route('sites.store', $tender->id), $building)->assertRedirect(route('tenders.show', $tender->id))->assertSessionHas('success');
+        $this->post(route('tenders.outcome', $tender->id), ['outcome' => 'lost', 'decided_on' => '2026-12-23', 'reason' => 'Qiymət yüksəkdir'])->assertSessionHasNoErrors();
+        foreach ([fn () => $this->get(route('sites.create', $tender->id)), fn () => $this->post(route('sites.store', $tender->id), [...$building, 'code' => 'B10'])] as $write) {
+            $write()->assertRedirect(route('tenders.show', $tender->id))->assertSessionHas('warning', $tender->refresh()->tender->locked());
+        }
+        $this->assertSame(['B09'], $tender->sites()->whereIn('code', ['B09', 'B10'])->pluck('code')->all());
+    }
+
+    public function test_a_closed_project_is_opened_again_with_a_reason(): void
+    {
+        $page = route('projects.show', $this->project->id);
+        // Where the day of the handover is known, the work is over all the same.
+        foreach ([['2026-12-20', 'handed', 'Təhvil verilib, 20.12.2026'], [null, 'active', 'İcrada']] as [$day, $status, $stage]) {
+            $this->project->refresh()->update(['status' => $day ? 'handed' : 'preparing', 'handed_on' => $day]);
+            $this->closeProject()->assertSessionHas('success');
+            $this->get($page)->assertSee('Layihəni yenidən aç');
+            $this->reopenProject('')->assertSessionHasErrorsIn('ac', ['reason' => 'Səbəbi yazın.']);
+            $this->assertTrue($this->project->refresh()->isClosed());
+
+            $this->reopenProject(who: 'manager')->assertRedirect($page)->assertSessionHas('success', 'Layihə yenidən açıldı.');
+            $this->assertSame([$status, $day], [$this->project->refresh()->status, $this->project->handed_on?->format('Y-m-d')]);
+            $this->assertSame("Layihə yenidən açıldı. Status: {$stage}. Səbəb: Zəmanət işi var", $said = LogEntry::latest('id')->value('text'));
+            $this->get($page)->assertDontSee('Layihəni yenidən aç')->assertSee('Düzəliş et');
+            $this->reopenProject()->assertRedirect($page)->assertSessionHas('warning', 'Bu layihə onsuz da açıqdır.');
+            $this->assertSame(1, LogEntry::where('text', $said)->count());
+        }
+    }
+
+    public function test_two_people_who_open_a_project_in_the_same_moment_do_it_once(): void
+    {
+        $this->closeProject();
+        $this->meanwhile(fn () => Project::whereKey($this->project->id)->update(['status' => 'preparing']), after: 'select * from "projects" where');
+        $this->reopenProject()->assertSessionHas('warning', 'Bu layihə onsuz da açıqdır.');
+        $this->assertSame(['preparing', 0], [$this->project->refresh()->status, LogEntry::where('text', 'like', 'Layihə yenidən açıldı%')->count()]);
+    }
+
+    public function test_closing_a_project_puts_its_notices_away_but_not_those_about_payments(): void
+    {
+        $line = $this->line('1', '100');
+        $this->inForce($line, '100', '2026-12-21', '2027-01-09');
+        $this->task();
+        $this->invoice([[$line, '5', '3']], ['due_on' => '2026-12-24']);
+        $other = $this->makeProject('Körpü');
+        Notices::tell('task', 'task:0', $other, [$this->people['foreman']], 'Başqa layihə');
+        $unread = fn (Project $project): array => Notice::where('project_id', $project->id)->whereNull('read_at')->distinct()->orderBy('type')->pluck('type')->all();
+        $this->assertSame(['due', 'purchase', 'task', 'work_late', 'work_material'], $unread($this->project));
+
+        $this->closeProject()->assertSessionHas('success');
+        $this->assertSame([['due'], ['task']], [$unread($this->project), $unread($other)]);
+        // What waits because of the schedule is counted again. What was put away stays so.
+        $this->reopenProject()->assertSessionHas('success');
+        $this->assertSame(['due', 'purchase', 'work_late', 'work_material'], $unread($this->project));
+        $this->assertWarningsAreTrue();
+    }
+
+    public function test_a_foreman_owes_reports_only_while_the_project_is_open(): void
+    {
+        Duties::sync();
+        $owes = fn (): bool => DB::table('report_duties')->where('user_id', $this->people['foreman']->id)->whereNull('ends_on')->exists();
+        $this->assertTrue($owes());
+        $this->closeProject()->assertSessionHas('success');
+        $this->assertFalse($owes());
+        $this->reopenProject()->assertSessionHas('success');
+        $this->assertTrue($owes());
+    }
+
+    public function test_only_a_director_or_a_manager_of_the_project_closes_it_and_opens_it_again(): void
+    {
+        $stranger = $this->person('stranger', [Role::Manager]);
+        foreach (['active' => $this->closeProject(...), 'closed' => fn (User|string $who) => $this->reopenProject(who: $who)] as $status => $press) {
+            $this->project->update(['status' => $status]);
+            foreach (['admin', 'estimator', 'foreman', 'buyer', 'storekeeper', 'finance', 'customer'] as $who) {
+                $press($who)->assertForbidden();
+                $this->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertDontSee('Layihəni bağla')->assertDontSee('layihəni bağla')->assertDontSee('Layihəni yenidən aç');
+            }
+            $press($stranger)->assertNotFound();
+            $this->assertSame($status, $this->project->refresh()->status);
+        }
     }
 }

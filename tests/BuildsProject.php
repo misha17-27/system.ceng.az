@@ -136,6 +136,30 @@ trait BuildsProject
         return $last ? array_pop($found[1]) : $found[1][0] ?? null;
     }
 
+    /** The card of the project as it stands on the page, some of it typed anew. */
+    protected function projectForm(array $typed = [], string $who = 'director'): array
+    {
+        $card = $this->switchTo($who)->project->refresh();
+
+        return [...$card->only(['name', 'customer_id', 'address', 'status']), ...array_map(fn ($day) => $day?->format('Y-m-d'), $card->only(['handed_on', 'starts_on', 'ends_on'])), 'version' => $this->versionOf(route('projects.edit', $card->id)), ...$typed];
+    }
+
+    /** Opens the card first, as a person does. */
+    protected function saveProject(array $typed, string $who = 'director'): TestResponse
+    {
+        return $this->put(route('projects.update', $this->project->id), $this->projectForm($typed, $who));
+    }
+
+    protected function closeProject(User|string $who = 'director'): TestResponse
+    {
+        return $this->switchTo($who)->post(route('projects.close', $this->project->id));
+    }
+
+    protected function reopenProject(string $reason = 'Zəmanət işi var', User|string $who = 'director'): TestResponse
+    {
+        return $this->switchTo($who)->post(route('projects.reopen', $this->project->id), ['reason' => $reason]);
+    }
+
     /** Somebody opens the page of a volume and says that it is not that line of the estimate. */
     protected function unlinkVolume(DrawingLine $line, string $who = 'manager'): TestResponse
     {

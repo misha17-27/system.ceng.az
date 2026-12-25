@@ -156,6 +156,8 @@ Route::middleware('auth')->group(function () {
         Route::post('layihe', [ProjectController::class, 'store'])->name('projects.store');
         Route::get('layihe/{id}/duzelis', [ProjectController::class, 'edit'])->name('projects.edit');
         Route::put('layihe/{id}', [ProjectController::class, 'update'])->name('projects.update');
+        Route::post('layihe/{id}/bagla', [ProjectController::class, 'close'])->name('projects.close');
+        Route::post('layihe/{id}/ac', [ProjectController::class, 'reopen'])->name('projects.reopen');
         Route::get('layihe/{id}/bina', [ProjectController::class, 'createSite'])->name('sites.create');
         Route::post('layihe/{id}/bina', [ProjectController::class, 'storeSite'])->name('sites.store');
     });

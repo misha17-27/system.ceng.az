@@ -315,7 +315,8 @@ class FirstPartTest extends TestCase
 
     public function test_project_code_is_assigned_once(): void
     {
-        $this->put(route('projects.update', $this->project->id), ['name' => 'Yeni ad', 'code' => 'X', 'customer_id' => $this->customer->id, 'status' => 'active'])->assertSessionHasNoErrors();
+        preg_match('/name="version" value="(\w+)"/', $this->get(route('projects.edit', $this->project->id))->getContent(), $seen);
+        $this->put(route('projects.update', $this->project->id), ['name' => 'Yeni ad', 'code' => 'X', 'customer_id' => $this->customer->id, 'status' => 'active', 'version' => $seen[1]])->assertSessionHasNoErrors();
         $this->assertSame(['L-001', 'Yeni ad'], [$this->project->fresh()->code, $this->project->fresh()->name]);
         $this->post(route('projects.store'), ['name' => 'B', 'customer_id' => $this->customer->id, 'status' => 'preparing', 'starts_on' => '2027-02-01', 'ends_on' => '2027-01-01'])->assertSessionHasErrors('ends_on');
         $this->post(route('projects.store'), ['name' => 'B', 'customer_id' => $this->customer->id, 'status' => 'preparing'])->assertSessionHasNoErrors();
