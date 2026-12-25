@@ -59,7 +59,8 @@ class ProjectController extends Controller
             'visited' => $request->user()->seesPreparations() ? SiteVisit::where('project_id', $id)->orderByDesc('dated_on')->first() : null,
             'schedule' => $request->user()->seesSchedule() && ScheduleTask::present()->where('project_id', $id)->exists() ? new Schedule($project) : null,
             'approvals' => $request->user()->seesApprovals() ? ['waiting' => Approval::where('project_id', $id)->where('status', 'sent')->count(), 'lacking' => $request->user()->editsApprovals() && ! $project->isClosed() ? Clearance::lacking($project)->count() : 0] : null,
-            'check' => $request->user()->checksDrawings() ? DrawingCheck::of($project) : null,
+            // Whoever sees the profit is told what it does not have.
+            'check' => $request->user()->checksDrawings() || $request->user()->seesCosts() ? DrawingCheck::of($project) : null,
             'waiting' => $request->user()->approvesReports() ? DailyReport::where('project_id', $id)->where('status', 'sent')->count() : 0,
             'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => Totals::sum($parts->where('estimate_id', $estimate->id))]),
             'sites' => $project->sites->map(fn ($site) => ['site' => $site, 'total' => Totals::sum($parts->where('site_id', $site->id))]),

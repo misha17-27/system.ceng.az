@@ -540,7 +540,23 @@ class DrawingCheck
      */
     public function risk(): array
     {
-        $costs = $this->open()->map(fn (Gap $gap) => $gap->cost());
+        return self::costs($this->open());
+    }
+
+    /**
+     * The same for what the company gives without a price of its own. Nobody asks about it any more, and the estimate does not have it.
+     *
+     * @return array{BigDecimal, int}
+     */
+    public function included(): array
+    {
+        return self::costs($this->decided()->filter(fn (Gap $gap) => $gap->last()->decision === 'included'));
+    }
+
+    /** @param  Collection<string, Gap>  $gaps */
+    private static function costs(Collection $gaps): array
+    {
+        $costs = $gaps->map(fn (Gap $gap) => $gap->cost());
         $known = $costs->filter(fn (?BigDecimal $cost) => $cost?->isPositive() ?? false);
 
         return [$known->reduce(fn (BigDecimal $sum, BigDecimal $cost) => $sum->plus($cost), BigDecimal::zero()), $costs->filter(fn (?BigDecimal $cost) => $cost === null)->count()];

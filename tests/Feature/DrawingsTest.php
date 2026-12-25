@@ -450,6 +450,49 @@ class DrawingsTest extends TestCase
         $this->assertStringNotContainsString('Material sifariş et', $this->said($this->switchTo('manager')->get(route('gaps.show', [$tender->id, "s{$line->id}"]))));
     }
 
+    /** The question is answered, but the money is still to be spent, and no total of the estimate has it. */
+    public function test_a_cost_that_the_price_includes_stays_next_to_the_profit(): void
+    {
+        $tender = $this->tender([], ['name' => 'Dam örtüyü']);
+        $offer = $this->draftOffer($tender);
+        $drawing = $this->drawing('AR-12 Dam planı', $tender);
+        $film = $this->volume($drawing, 'Hidroizolyasiya', '100');
+        $tape = $this->volume($drawing, 'Künc lenti', '40', ['unit' => 'm']);
+        $sums = 'Plan maya dəyəri 1 700,00 AZN Plan mənfəəti 500,00 AZN';
+        $known = 'Mövcud qiymətə daxil edilən, smetada olmayan xərc: 1 200,00 AZN. Maya dəyərinə daxil deyil. Onunla birlikdə plan mənfəəti: -700,00 AZN.';
+        $unknown = 'Mövcud qiymətə daxil edilən 1 fərqin xərci məlum deyil';
+        $this->decideGap($this->gap($film, $tender), 'included', ['cost' => '1200'], 'estimator', $tender)->assertSessionHasNoErrors();
+        $page = $this->page('offers.show', $offer->id, 'director');
+        $this->assertStringContainsString($sums, $page);
+        $this->assertStringContainsString($known, $page);
+        $this->assertStringNotContainsString($unknown, $page);
+        // The manager does not see what it costs and cannot write it.
+        $this->decideGap($this->gap($tape, $tender), 'included', project: $tender)->assertSessionHasNoErrors();
+        $page = $this->page('offers.show', $offer->id, 'director');
+        $this->assertStringContainsString($sums, $page);
+        $this->assertStringContainsString("{$known} {$unknown}", $page);
+        $this->assertStringNotContainsString('Mövcud qiymətə daxil edilən', $this->page('offers.show', $offer->id, 'manager'));
+        // The customer pays for it separately: then it is no loss.
+        $this->decideGap($this->gap($film, $tender), 'extra', ['cost' => '1200'], 'estimator', $tender)->assertSessionHasNoErrors();
+        $page = $this->page('offers.show', $offer->id, 'director');
+        $this->assertStringNotContainsString('1 200,00', $page);
+        $this->assertStringContainsString($unknown, $page);
+
+        // The same on the page of a project, for everyone who sees the profit there: 40 m² for 12 + 5.
+        $this->volume($this->drawing(), $this->plaster, '520');
+        $this->decideGap($this->gap($this->plaster), 'included')->assertSessionHasNoErrors();
+        $this->people['finance']->forceFill(['can_view_costs' => true])->save();
+        $link = '<a href="'.route('check', $this->project->id).'#qerar">';
+        foreach (['director' => true, 'estimator' => true, 'finance' => false, 'pricer' => false] as $who => $mayOpen) {
+            $page = $this->switchTo($who)->get(route('projects.show', $this->project->id))->assertOk();
+            $this->assertStringContainsString('Plan mənfəəti 2 400,00 AZN Mövcud qiymətə daxil edilən, smetada olmayan xərc: 680,00 AZN. Maya dəyərinə daxil deyil. Onunla birlikdə plan mənfəəti: 1 720,00 AZN.', $this->said($page), $who);
+            $this->assertSame($mayOpen, str_contains($page->getContent(), $link), $who);
+        }
+        foreach (['manager', 'buyer', 'foreman', 'storekeeper'] as $who) {
+            $this->assertStringNotContainsString('Mövcud qiymətə daxil edilən', $this->page('projects.show', $this->project->id, $who), $who);
+        }
+    }
+
     /** What is over is only looked at: a closed project, and a tender that the customer has answered. */
     public function test_a_closed_project_and_a_decided_tender_are_only_read(): void
     {

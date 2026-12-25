@@ -7,6 +7,8 @@
 @can('edit-projects')<a class="btn quiet" href="{{ route('projects.edit', $project->id) }}">Düzəliş et</a>@endcan</div>
 @can('see-estimates')
 @can('see-sale')@include('partials.totals')@endcan
+@if ($check && auth()->user()->seesCosts())@include('check.included')@endif
+
 @php($asks = auth()->user()->editsRequests() && ! $project->isClosed())
 @php($writes = auth()->user()->writesReports() && ! $project->isClosed())
 @php($first = match (true) { $writes && ! auth()->user()->editsProjects() => 'report', $asks && ($estimates->isNotEmpty() || auth()->user()->cannot('import-estimates')) => 'request', $estimates->isEmpty() && auth()->user()->can('import-estimates') => 'estimate', default => 'money' })
