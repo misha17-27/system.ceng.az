@@ -9,6 +9,8 @@ use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
 use App\Support\Role;
 use App\Support\Schedule\Schedule;
+use App\Support\Schedule\Warning;
+use App\Support\Schedule\Warnings;
 use App\Support\Schedule\Workdays;
 use Brick\Math\BigDecimal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -587,6 +589,79 @@ class ScheduleTest extends TestCase
             $this->assertStringNotContainsString('İş 4 01.03.2027', $list);
         }
         $this->assertStringContainsString('Uyğun iş tapılmadı.', $this->schedule(more: ['q' => 'yoxdur']));
+    }
+
+    /** Every building has its foundation, and the concrete is one for all of them. */
+    public function test_the_same_work_of_several_buildings_is_told_apart(): void
+    {
+        $concrete = $this->line('1', '1000', 'UM', ['kind' => 'material', 'name' => 'Beton', 'unit' => 'm³']);
+        [$base, $walls] = [[], []];
+        foreach (['B01', 'B02'] as $site) {
+            $base[$site] = $this->planned($this->line('2', '100', $site, ['name' => 'Bünövrə']), '100', '2027-03-01', '2027-03-06', ['delivery_days' => '3']);
+            $walls[$site] = $this->planned($this->work('3', '100', $site, ['name' => 'Divar']), '100', '2027-03-08', '2027-03-13');
+            $this->after($walls[$site], $base[$site])->assertSessionHasNoErrors();
+        }
+        // Somebody has made the walls of the first building wait for the other one as well.
+        $this->after($walls['B01'], $base['B02'])->assertSessionHasNoErrors();
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        foreach (['B01' => '60', 'B02' => '40'] as $site => $volume) {
+            $this->putMaterial($base[$site], $concrete, ['quantity' => $volume, 'delivery_days' => '3'])->assertSessionHasNoErrors();
+        }
+
+        $this->assertSays(['01 .03, bazar ertəsi B01 Bünövrə B02 Bünövrə', '08 .03, bazar ertəsi B01 Divar B02 Divar'], $this->schedule('teqvim'));
+        // Beside a material of its own building the name is enough: the code of the material names the building.
+        $this->assertSays(['UM-001 Beton Bünövrə (B01-002) 01.03.2027 tarixinə', 'UM-001 Beton Bünövrə (B02-002) 01.03.2027 tarixinə', 'B01-002 Bünövrə Bünövrə 01.03.2027 tarixinə'], $this->schedule('materiallar'));
+        $this->assertSays(['Əvvəlki iş əlavə et Bünövrə bitməlidir: 06.03.2027', 'Bünövrə (B02-002) bitməlidir: 06.03.2027'], $this->page('schedule.show', $walls['B01']->id));
+        $this->assertSays(['Bu işi gözləyən işlər Divar (B01-003) plan: 08.03.2027 – 13.03.2027', 'Divar plan: 08.03.2027 – 13.03.2027'], $this->page('schedule.show', $base['B02']->id));
+
+        $this->travelTo('2027-02-25 09:00');
+        $this->assertSame([
+            'Bünövrə (B01-002): 100 m² alınmalıdır, son alış günü bu gün. İş: Bünövrə, 01.03.2027', 'Bünövrə (B02-002): 100 m² alınmalıdır, son alış günü bu gün. İş: Bünövrə, 01.03.2027',
+            'Beton (UM-001): 60 m³ alınmalıdır, son alış günü bu gün. İş: Bünövrə (B01-002), 01.03.2027', 'Beton (UM-001): 40 m³ alınmalıdır, son alış günü bu gün. İş: Bünövrə (B02-002), 01.03.2027',
+        ], Warnings::of($this->project)->purchases()->map(fn (Warning $warning) => str_replace("\u{00A0}", ' ', "{$warning->title}: {$warning->risk}"))->all());
+        $this->switchTo('foreman')->get(route('requests.create', [$this->project->id, 'qrafik' => ScheduleMaterial::where('task_id', $base['B02']->id)->max('id'), 'movqe' => $concrete->ref()]))->assertOk()->assertSee('İş qrafiki: Bünövrə (B02-002), 01.03.2027');
+        $asked = $this->ask($concrete, '100', ['needed_on' => '2027-03-01']);
+        $this->assertSays(['Bünövrə (B01-002), işin başlaması: 01.03.2027'], $this->page('purchases', [], 'buyer'));
+        $this->decide($asked, '0')->assertSessionHasNoErrors();
+        $this->assertSays(['Bünövrə (B01-002), son alış günü: 25.02.2027'], $this->page('purchases', [], 'buyer'));
+
+        $this->travelTo('2027-03-08 09:00');
+        $told = implode("\n", $this->told('foreman'));
+        $this->assertSays(['Divar (B01-003): bu gün başlamalıdır. Hazır deyil: “Bünövrə” bitməyib; “Bünövrə (B02-002)” bitməyib', 'Divar (B02-003): bu gün başlamalıdır. Hazır deyil: “Bünövrə” bitməyib'], $told);
+    }
+
+    /** What is about one building is not looked for among all of them. */
+    public function test_the_calendar_and_the_materials_of_one_building(): void
+    {
+        [$one, $two] = [$this->line('14', '500'), $this->line('15', '420', 'B02')];
+        $this->planned($one, '500', '2027-03-01', '2027-03-06', ['delivery_days' => '5']);
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        // Where only one building has a plan there is nothing to choose, and its code would only be repeated.
+        $choice = fn (string $view) => str_contains($this->switchTo('manager')->get(route('schedule', [$this->project->id, 'gorunus' => $view]))->assertOk()->getContent(), 'name="bina"');
+        $this->assertSame([false, false], [$choice('teqvim'), $choice('materiallar')]);
+        $this->assertSays(['01 .03, bazar ertəsi Dam örtüyü 02'], $this->schedule('teqvim'));
+
+        $this->inForce($two, '420', '2027-04-05', '2027-04-10', ['delivery_days' => '5']);
+        $this->putMaterial(ScheduleTask::where('estimate_line_id', $two->id)->sole(), $this->line('1', '9', 'UM', ['kind' => 'material', 'name' => 'Vida']), ['quantity' => '9'])->assertSessionHasNoErrors();
+        $this->assertSame([true, true], [$choice('teqvim'), $choice('materiallar')]);
+        $this->assertSays(['B01-014', 'B02-015', 'UM-001 Vida'], $this->schedule('materiallar'));
+        $page = $this->schedule('materiallar', more: ['bina' => 'B02']);
+        $this->assertSays(['B02-015', 'UM-001 Vida'], $page);
+        $this->assertStringNotContainsString('B01-014', $page);
+
+        // The calendar opens where this building has something, and stays with it from month to month and from day to day.
+        $this->assertSays(['Mart 2027'], $this->schedule('teqvim'));
+        $page = $this->switchTo('manager')->get(route('schedule', [$this->project->id, 'gorunus' => 'teqvim', 'bina' => 'B02']))->assertOk();
+        $this->assertSays(['Aprel 2027', '05 .04, bazar ertəsi Dam örtüyü 06', '05.04.2027, 1 iş'], $this->said($page));
+        $page->assertSee('ay=2027-03&amp;bina=B02', false)->assertSee('ay=2027-05&amp;bina=B02', false)->assertSee('<input type="hidden" name="bina" value="B02">', false);
+        // The choice of a building carries a month along only if somebody has gone to that month.
+        $months = fn (array $more) => substr_count($this->get(route('schedule', [$this->project->id, 'gorunus' => 'teqvim', ...$more]))->assertOk()->getContent(), '<input type="hidden" name="ay"');
+        $this->assertSame([1, 2], [$months([]), $months(['ay' => '2027-03'])]);
+        $this->assertSays(['Bu ay plan üzrə iş yoxdur.'], $this->schedule('teqvim', more: ['bina' => 'B02', 'ay' => '2027-03']));
+        $day = $this->schedule('teqvim', more: ['bina' => 'B01', 'ay' => '2027-03', 'gun' => '2027-03-01']);
+        $this->assertStringContainsString('01.03.2027 B01-014 Dam örtüyü Bu günün planı', $day);
+        // One that has nothing in the plan is no choice.
+        $this->assertSays(['B01-014', 'B02-015'], $this->schedule('materiallar', more: ['bina' => 'B77']));
     }
 
     /** Others see how the works go: the director on the panel, whoever gives out tasks in the control, and everyone on the page of the project. */

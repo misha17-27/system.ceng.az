@@ -113,7 +113,7 @@ class Warnings
     private function lacks(PlannedWork $work): array
     {
         $isToday = $work->task->starts_on->isToday();
-        $previous = collect($work->previous)->filter(fn (PlannedWork $before) => $before->isOpen() && ($isToday || $before->ends >= $work->start))->map(fn (PlannedWork $before) => "“{$before->task->title}” bitməyib");
+        $previous = collect($work->previous)->filter(fn (PlannedWork $before) => $before->isOpen() && ($isToday || $before->ends >= $work->start))->map(fn (PlannedWork $before) => "“{$before->task->titleBeside($work->task->line->site_id)}” bitməyib");
         $materials = $this->schedule->materials()->filter(fn (WorkMaterial $need) => $need->work === $work && ! in_array($need->state(), $isToday ? ['ready'] : ['ready', 'coming'], true))
             ->map(fn (WorkMaterial $need) => "{$need->item()->name} ".qty($need->needed->minus($need->here))." {$need->item()->unit} sahədə yoxdur");
 
@@ -147,7 +147,7 @@ class Warnings
 
     private static function about(WorkMaterial $need, string $key, string $risk, CarbonInterface $day, string $mark, bool $isProblem): Warning
     {
-        return new Warning("{$key}{$need->row->id}", "{$need->item()->name} ({$need->item()->code()})", "{$risk}. İş: {$need->work->task->title}, {$need->work->task->starts_on->format('d.m.Y')}", $day, $mark, $isProblem, $need->work, $need);
+        return new Warning("{$key}{$need->row->id}", "{$need->item()->name} ({$need->item()->code()})", "{$risk}. İş: {$need->work->task->titleBeside($need->item()->site_id)}, {$need->work->task->starts_on->format('d.m.Y')}", $day, $mark, $isProblem, $need->work, $need);
     }
 
     /** @return Collection<int, Warning> orders that will come soon or should have come, the first day first */
@@ -258,7 +258,7 @@ class Warnings
             $order->expected_on === null => 'çatdırılma tarixi yazılmayıb',
             $order->expected_on->isBefore(today()) => "{$order->expected_on->format('d.m.Y')} tarixində gəlməli idi",
             default => self::when($order->expected_on).' gəlməlidir',
-        }.($need && ($isLate || $order->expected_on === null) ? ". “{$need->work->task->title}” işi üçün {$need->arriveBy()->format('d.m.Y')} tarixinə qədər lazımdır" : '');
+        }.($need && ($isLate || $order->expected_on === null) ? ". “{$need->work->task->titleBeside($need->item()->site_id)}” işi üçün {$need->arriveBy()->format('d.m.Y')} tarixinə qədər lazımdır" : '');
 
         return new Warning("order{$order->id}", "Sifariş № {$order->number}, {$order->supplier->name}", $risk, $day, $mark, $isLate, $need?->work, $need, $order);
     }

@@ -4,15 +4,19 @@ namespace App\Http\Controllers;
 
 use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
+use App\Models\Site;
 use App\Support\Notices;
 use App\Support\Schedule\Gantt;
+use App\Support\Schedule\PlannedWork;
 use App\Support\Schedule\Planning;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\Warnings;
 use App\Support\Schedule\Workdays;
+use App\Support\Schedule\WorkMaterial;
 use App\Support\Text;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 /** The schedule of a project: a list, a calendar, a chart, what has to be bought for it, and its approval. */
@@ -37,16 +41,24 @@ class ScheduleController extends Controller
         Notices::seen($request->user(), $view === 'materiallar' ? "materials:{$id}" : "schedule:{$id}");
         $schedule = new Schedule($project);
         $edits = $request->user()->editsSchedule() && ! $project->isClosed();
+        // The buildings that the plan is about, and the one that is asked for.
+        $sites = $schedule->works->map(fn (PlannedWork $work) => $work->task->line->site)->unique('id')->sortBy('code');
+        $site = $sites->firstWhere('code', $this->word($request, 'bina'));
 
         return view('schedule.index', [
-            'project' => $project, 'schedule' => $schedule, 'view' => $view, 'edits' => $edits, 'changed' => $schedule->changed()->count(), 'problems' => $edits ? Planning::problems($schedule) : [],
+            'project' => $project, 'schedule' => $schedule, 'view' => $view, 'edits' => $edits, 'changed' => $schedule->changed()->count(), 'problems' => $edits ? Planning::problems($schedule) : [], 'sites' => $sites, 'site' => $site,
             ...$schedule->tasks->isEmpty() ? [] : match ($view) {
                 'siyahi' => $this->list($request, $schedule),
-                'teqvim' => $this->calendar($request, $schedule),
+                'teqvim' => $this->calendar($request, $schedule->works->filter(fn (PlannedWork $work) => self::isIn($site, $work))),
                 'diaqram' => ['chart' => new Gantt($schedule), 'works' => $this->paged($schedule->works->values(), size: self::SHOWN)],
-                'materiallar' => ['needs' => $this->paged($schedule->materials(), size: self::SHOWN), 'asks' => $request->user()->editsRequests() && ! $project->isClosed()],
+                'materiallar' => ['needs' => $this->paged($schedule->materials()->filter(fn (WorkMaterial $need) => self::isIn($site, $need->work)), size: self::SHOWN), 'asks' => $request->user()->editsRequests() && ! $project->isClosed()],
             },
         ]);
+    }
+
+    private static function isIn(?Site $site, PlannedWork $work): bool
+    {
+        return $site === null || $work->task->line->site_id === $site->id;
     }
 
     private function list(Request $request, Schedule $schedule): array
@@ -73,12 +85,16 @@ class ScheduleController extends Controller
         return collect($words)->every(fn (string $word) => str_contains($text, $word));
     }
 
-    /** One month: what goes on on each of its days by the plan in force. */
-    private function calendar(Request $request, Schedule $schedule): array
+    /**
+     * One month: what goes on on each of its days by the plan in force.
+     *
+     * @param  Collection<int, PlannedWork>  $works
+     */
+    private function calendar(Request $request, Collection $works): array
     {
-        $month = preg_match('/^20\d\d-(0[1-9]|1[0-2])$/', $this->word($request, 'ay')) ? Carbon::parse($this->word($request, 'ay').'-01') : $this->nearest($schedule);
+        $month = preg_match('/^20\d\d-(0[1-9]|1[0-2])$/', $this->word($request, 'ay')) ? Carbon::parse($this->word($request, 'ay').'-01') : $this->nearest($works);
         [$from, $to] = [Workdays::from($month), Workdays::number($month->copy()->endOfMonth())];
-        $works = $schedule->works->filter(fn ($work) => ! $work->isGone() && $work->start <= $to && $work->end >= $from);
+        $works = $works->filter(fn (PlannedWork $work) => ! $work->isGone() && $work->start <= $to && $work->end >= $from);
         $days = [];
         for ($day = $month->copy(); $day->isSameMonth($month); $day->addDay()) {
             $number = Workdays::number($day);
@@ -89,11 +105,11 @@ class ScheduleController extends Controller
     }
 
     /** This month, or the nearest one in which there is some work. */
-    private function nearest(Schedule $schedule): Carbon
+    private function nearest(Collection $works): Carbon
     {
-        [$first, $last] = [$schedule->works->min('start'), $schedule->works->max('end')];
+        [$first, $last] = [$works->min('start'), $works->max('end')];
 
-        return ($first === null ? today() : Workdays::day(max($first, min($last, $schedule->now))))->startOfMonth();
+        return ($first === null ? today() : Workdays::day(max($first, min($last, Workdays::from(today())))))->startOfMonth();
     }
 
     /** New days for what is late and for what waits for it. They are only written down here. */
