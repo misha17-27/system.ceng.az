@@ -132,7 +132,7 @@ class Warnings
         if ($work->previous) {
             return [];
         }
-        $this->unprepared ??= Preparation::open()->with('responsible')->where('project_id', $this->project->id)->where('planned_on', '<', day_after(today()->format('Y-m-d')))->orderBy('planned_on')->orderBy('id')->get()->toBase();
+        $this->unprepared ??= Preparation::open()->with('responsible')->where('project_id', $this->project->id)->where('planned_on', '<', day_after(today()->format('Y-m-d')))->orderBy('planned_on')->orderBy('id')->get();
         $open = $this->unprepared->filter(fn (Preparation $one) => $work->task->starts_on->isToday() || $one->state() === 'late');
         $said = $open->take(3)->map(fn (Preparation $one) => "{$one->title} ({$one->responsible->full_name})")->implode(', ');
 
