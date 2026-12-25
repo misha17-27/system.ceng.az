@@ -335,6 +335,20 @@ class PurchasesTest extends TestCase
         $this->assertSame($day(5), $late->fresh()->expected_on->format('Y-m-d'));
     }
 
+    /** Whoever has placed the order alone and has no button to receive it must not be left standing there. */
+    public function test_open_order_says_who_receives_the_goods(): void
+    {
+        $order = $this->ordered($this->line('14', '100'), '100');
+        $url = route('orders.show', $order->id);
+        [$text, $button] = ['Gələn materialı anbardar qəbul edir. Anbardar yoxdursa, şirkət rəhbəri “Əməkdaşlar” bölməsində bu rolu verir.', 'Material gəlib, qəbul et'];
+        foreach (['director', 'manager', 'buyer', 'finance'] as $role) {
+            $this->switchTo($role)->get($url)->assertOk()->assertSee($text)->assertDontSee($button);
+        }
+        $this->switchTo('storekeeper')->get($url)->assertOk()->assertSee($button)->assertDontSee($text);
+        $this->receive($order, '100');
+        $this->switchTo('director')->get($url)->assertOk()->assertDontSee($text);
+    }
+
     public function test_wrong_order_is_refused_and_nothing_is_lost(): void
     {
         $line = $this->ask($this->line('14', '500'), '100');
