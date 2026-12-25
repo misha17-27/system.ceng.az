@@ -181,6 +181,17 @@ class RequestController extends Controller
         return redirect()->route('requests.show', $id)->with('success', 'Sətir silindi.');
     }
 
+    public function destroy(Request $request, int $id, int $draft)
+    {
+        $this->openProject($request, $id);
+        // A second press finds nothing, and that is just what was asked for.
+        if (MaterialRequest::where('project_id', $id)->whereKey($draft)->exists()) {
+            $this->purchasing->dropDraft($this->find($request, $draft, draft: true));
+        }
+
+        return redirect()->route('requests', $id)->with('success', 'Qaralama silindi.');
+    }
+
     public function send(Request $request, int $id)
     {
         $found = $this->find($request, $id, draft: true);

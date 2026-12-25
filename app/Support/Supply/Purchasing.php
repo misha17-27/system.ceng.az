@@ -72,7 +72,7 @@ class Purchasing
             if ($known = MaterialRequestLine::firstWhere('form_key', $data['form_key'])) {
                 return $known;
             }
-            if ($request && $request->fresh()->status !== 'draft') {
+            if ($request && $request->refresh()->status !== 'draft') {
                 throw ValidationException::withMessages(['quantity' => 'Bu sifariş artıq göndərilib. Yeni sifariş yaradın.']);
             }
             // What the drawings have has been compared with the estimate already, see missing().
@@ -145,12 +145,28 @@ class Purchasing
     public function removeLine(MaterialRequest $request, MaterialRequestLine $line): void
     {
         $request->project->exclusively(function () use ($request, $line) {
-            if ($request->fresh()->status !== 'draft') {
+            if ($request->refresh()->status !== 'draft') {
                 throw ValidationException::withMessages(['project' => 'Göndərilmiş sifarişdən sətir silinmir. Onu səbəb yazaraq ləğv edin.']);
             }
             $line->attachments->each->delete();
             $line->delete();
             $line->extraMaterial?->dropIfUnused();
+        }, warns: false);
+    }
+
+    public function dropDraft(MaterialRequest $request): void
+    {
+        $request->project->exclusively(function () use ($request) {
+            if (MaterialRequest::whereKey($request->id)->doesntExist()) {
+                return;
+            }
+            if ($request->refresh()->status !== 'draft') {
+                throw ValidationException::withMessages(['project' => 'Bu sifariş artıq göndərilib. Onu səbəb yazaraq ləğv edin.']);
+            }
+            $lines = $request->lines()->with(['attachments', 'extraMaterial'])->get();
+            $lines->pluck('attachments')->flatten()->each->delete();
+            $request->delete();
+            $lines->pluck('extraMaterial')->filter()->each->dropIfUnused();
         }, warns: false);
     }
 

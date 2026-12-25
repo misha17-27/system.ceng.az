@@ -6,6 +6,7 @@ use App\Models\DailyReport;
 use App\Models\ExtraMaterial;
 use App\Models\LogEntry;
 use App\Models\MaterialRequest;
+use App\Models\MaterialRequestLine;
 use App\Models\PurchaseOrder;
 use App\Models\Receipt;
 use App\Models\StockMovement;
@@ -213,6 +214,25 @@ class OldPageTest extends TestCase
             $this->delete(route('receipts.drop', [$this->project->id, $receipt->id]))->assertRedirect(route('stock', $this->project->id))->assertSessionHas('success');
         }
         $this->assertSame([0, 0], [Receipt::count(), $line->request->lines()->count()]);
+    }
+
+    /** Two windows of one person: the draft goes away in one of them while the other is still writing in it. */
+    public function test_draft_that_has_just_been_thrown_away_is_a_missing_page(): void
+    {
+        [$item, $other] = [$this->line('14', '100'), $this->line('15', '100')];
+        $away = function (MaterialRequestLine $line): void {
+            $this->meanwhile(fn () => MaterialRequest::whereKey($line->request_id)->delete());
+        };
+        $line = $this->ask($item, '10', send: false);
+        $away($line);
+        $this->post(route('requests.line', $line->request_id), $this->requestForm($other, '5'))->assertNotFound();
+        $line = $this->ask($item, '10', send: false);
+        $away($line);
+        $this->delete(route('requests.remove', [$line->request_id, $line->id]))->assertNotFound();
+        $line = $this->ask($item, '10', send: false);
+        $away($line);
+        $this->delete(route('requests.drop', [$this->project->id, $line->request_id]))->assertRedirect(route('requests', $this->project->id))->assertSessionHas('success');
+        $this->assertModelMissing($line);
     }
 
     public function test_same_file_is_not_kept_twice(): void

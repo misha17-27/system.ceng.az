@@ -342,6 +342,36 @@ class RequestsTest extends TestCase
         $this->assertSame(1, MaterialRequestLine::count());
     }
 
+    /** Until it is sent, nobody but its author knows of it. Empty or not, it does not stand in the list for ever. */
+    public function test_draft_is_thrown_away_as_a_whole(): void
+    {
+        $item = $this->line('14', '100');
+        $line = $this->ask($item, '10', ['photo' => $this->picture()], send: false);
+        [$page, $list] = [route('requests.show', $line->request_id), route('requests', $this->project->id)];
+        $lamp = ['esas' => 'yox', 'name' => 'Lampa', 'unit' => 'ədəd', 'site_id' => $item->site_id, 'extra_reason' => 'x'];
+        $this->post(route('requests.line', $line->request_id), [...$this->requestForm($item, '2'), 'movqe' => null, ...$lamp])->assertSessionHasNoErrors();
+        $this->assertSame([2, 1, 1], [MaterialRequestLine::count(), ExtraMaterial::count(), Attachment::count()]);
+        $drop = fn (MaterialRequestLine $line) => $this->delete(route('requests.drop', [$this->project->id, $line->request_id]));
+        $this->switchTo('manager');
+        $drop($line)->assertNotFound();
+        $this->switchTo('foreman')->get($page)->assertSee('Qaralamanı sil')->assertSee('Bəli, sil');
+        // A second press finds nothing, and that is just what was asked for.
+        foreach (range(1, 2) as $press) {
+            $drop($line)->assertRedirect($list)->assertSessionHas('success', 'Qaralama silindi.');
+            $this->assertSame([0, 0, 0, 0, []], [MaterialRequest::count(), MaterialRequestLine::count(), ExtraMaterial::count(), Attachment::count(), Storage::disk('local')->allFiles()]);
+        }
+        // Without its last line a draft can still go away.
+        $line = $this->ask($item, '10', send: false);
+        $this->delete(route('requests.remove', [$line->request_id, $line->id]));
+        $this->get(route('requests.show', $line->request_id))->assertSee('Sifariş boşdur.')->assertSee('Qaralamanı sil');
+        $drop($line)->assertSessionHas('success');
+        // What others have read is cancelled with a reason.
+        $sent = $this->ask($item, '10');
+        $this->get(route('requests.show', $sent->request_id))->assertDontSee('Qaralamanı sil');
+        $drop($sent)->assertSessionHasErrors(['project' => 'Bu sifariş artıq göndərilib. Onu səbəb yazaraq ləğv edin.']);
+        $this->assertSame([1, 1], [MaterialRequest::count(), MaterialRequestLine::count()]);
+    }
+
     public function test_photo_is_judged_by_its_content(): void
     {
         $item = $this->line('14', '100');
