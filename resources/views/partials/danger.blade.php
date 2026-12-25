@@ -1,3 +1,4 @@
+{{-- Asks before something that is hard to take back, and as a rule for the reason: "noReason" leaves that out. "points" are listed under the question, and "isAsked" shows it open from the start. --}}
 @php($open = $errors->getBag($bag)->has('reason'))
 <details class="danger" id="{{ $bag }}" @if ($open || ($isAsked ?? false)) open @endif><summary class="btn quiet">{{ $text }}</summary>
 <form method="post" action="{{ $action }}">@csrf @isset($mark)<input type="hidden" name="version" value="{{ $mark }}">@endisset

@@ -8,6 +8,7 @@ use App\Models\PurchaseOrder;
 use App\Models\Site;
 use App\Models\User;
 use App\Support\Control\Duties;
+use App\Support\Estimate\Estimates;
 use App\Support\Money\Coverage;
 use App\Support\Money\ProjectMoney;
 use App\Support\Supply\ItemStock;
@@ -70,7 +71,7 @@ class Projects
      */
     public function renameSite(Project $project, Site $site, string $name, callable $unchanged): void
     {
-        $project->exclusively(function () use ($project, $site, $name, $unchanged) {
+        Estimates::open($project, function () use ($project, $site, $name, $unchanged) {
             // The second press finds it done.
             if (($former = $site->refresh()->name) === $name) {
                 return;

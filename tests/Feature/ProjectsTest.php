@@ -6,6 +6,7 @@ use App\Models\LogEntry;
 use App\Models\Notice;
 use App\Models\Project;
 use App\Models\Site;
+use App\Models\Tender;
 use App\Models\User;
 use App\Support\Control\Duties;
 use App\Support\Notices;
@@ -185,6 +186,10 @@ class ProjectsTest extends TestCase
         $page = route('sites.edit', [$tender->id, $tender->sites()->where('code', 'B09')->sole()->id]);
         $this->get($show)->assertSeeInOrder(['Bina əlavə et', 'Bnia 9', $page]);
         $this->renameSite('B09', 'Bina 9', $tender)->assertRedirect($show)->assertSessionHas('success');
+        // The customer's answer is written down in the same moment.
+        $this->meanwhile(fn () => Tender::where('project_id', $tender->id)->update(['outcome' => 'accepted']));
+        $this->renameSite('B09', 'Yeni ad', $tender)->assertSessionHasErrors('project');
+        Tender::where('project_id', $tender->id)->update(['outcome' => null]);
 
         $this->post(route('tenders.outcome', $tender->id), ['outcome' => 'lost', 'decided_on' => '2026-12-23', 'reason' => 'Qiymət yüksəkdir'])->assertSessionHasNoErrors();
         $this->get($show)->assertSee('Bina 9')->assertDontSee('Bina əlavə et')->assertDontSee('Adını dəyiş');
