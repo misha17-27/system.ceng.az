@@ -11,6 +11,7 @@
 @include('partials.input', ['name' => 'section', 'label' => 'Bölmə', 'value' => $line->section, 'extra' => ['maxlength' => 200, 'placeholder' => 'Məsələn: Dam işləri']])
 @include('partials.input', ['name' => 'unit', 'label' => 'Vahid', 'value' => $line->unit, 'extra' => ['maxlength' => 20, 'placeholder' => 'm², m³, ədəd']])
 @include('partials.input', ['name' => 'quantity', 'label' => 'Miqdar', 'value' => box($line->quantity), 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
+@include('partials.input', ['name' => 'note', 'label' => 'Qeyd', 'value' => $line->note, 'optional' => true, 'extra' => ['maxlength' => 300], 'hint' => 'Bu qeydi yalnız alış qiymətlərini görən əməkdaşlar oxuyur.'])
 <h2 style="margin-top:32px">1 vahidin qiyməti, AZN</h2><p class="hint">Qiymət məlum deyilsə, xananı boş saxlayın. Sıfır yazsanız, pulsuz sayılacaq.</p>
 @include('partials.input', ['name' => 'purchase_price', 'label' => 'Alış', 'value' => box($line->purchase_price), 'optional' => true, 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
 @include('partials.input', ['name' => 'labor_price', 'label' => 'İşçilik', 'value' => box($line->labor_price), 'optional' => true, 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])

@@ -26,7 +26,7 @@
 <table class="grid"><thead><tr><th>Kod</th><th>Ad</th><th class="n">Miqdar</th>@if ($sale)<th class="n">Satış</th>@endif @if ($costs)<th class="n">Alış</th><th class="n">İşçilik</th>@endif @if ($sale)<th class="n">Məbləğ</th>@endif @if ($costs)<th class="n">Mənfəət</th>@endif @if ($work)<th></th>@endif</tr></thead><tbody>
 @foreach ($lines as $line)<tr>
 <td class="code">{{ $line->code() }}</td>
-<td class="what"><strong>{{ $line->name }}</strong><span class="hint">{{ collect([$line->section, $line->spec])->filter()->implode(', ') }}</span></td>
+<td class="what"><strong>{{ $line->name }}</strong><span class="hint">{{ collect([$line->section, $line->spec])->filter()->implode(', ') }}</span>@if ($costs && $line->note)<span class="hint">Qeyd: {{ $line->note }}</span>@endif</td>
 <td class="n" data-l="Miqdar">{{ qty($line->quantity) }} {{ $line->unit }}</td>
 @if ($sale)<td class="n" data-l="Satış">@if ($line->sale_price === null)<span class="unknown">yazılmayıb</span>@else{{ price($line->sale_price) }}@endif</td>@endif
 @if ($costs)<td class="n" data-l="Alış">@if ($line->purchase_price === null)<span class="unknown">{{ $line->kind === 'work' ? '–' : 'məlum deyil' }}</span>@else{{ price($line->purchase_price) }}@endif</td>

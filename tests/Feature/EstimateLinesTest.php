@@ -206,6 +206,36 @@ class EstimateLinesTest extends TestCase
         $this->assertSame(0, $estimate->lines()->count());
     }
 
+    public function test_a_note_is_typed_with_the_line_and_says_who_reads_it(): void
+    {
+        $estimate = $this->handmade();
+        [$add, $page] = [route('estimates.line', $estimate->id), route('estimates.show', $estimate->id)];
+        $this->get($add)->assertOk()->assertSee('Qeyd')->assertSee('Bu qeydi yalnız alış qiymətlərini görən əməkdaşlar oxuyur.');
+        $this->post($add, $form = $this->lineForm($estimate, ['note' => ' Yalnız gecə  işləmək olar ']))->assertRedirect($page)->assertSessionHas('success', 'UM-001 əlavə edildi.');
+        $this->post($add, [...$form, 'name' => 'Məftil', 'note' => ''])->assertSessionHas('success', 'UM-002 əlavə edildi.');
+        $this->assertSame(['Yalnız gecə işləmək olar', null], $estimate->lines()->pluck('note')->all());
+        $this->assertSame(1, substr_count($this->get($page)->assertOk()->assertSee('Qeyd: Yalnız gecə işləmək olar')->getContent(), 'Qeyd: '));
+        $edit = route('estimates.line.edit', [$estimate->id, $estimate->lines()->first()->id]);
+        $version = $this->versionOf($edit);
+        $this->get($edit)->assertSee('value="Yalnız gecə işləmək olar"', false);
+        // What is too long stays in its box.
+        $this->from($edit)->followingRedirects()->put($edit, [...$form, 'note' => $long = str_repeat('ə', 301), 'version' => $version])->assertOk()->assertSee('Ən çox 300 simvol ola bilər.')->assertSee($long);
+        $this->put($edit, [...$form, 'note' => 'Gündüz də olar', 'version' => $version])->assertSessionHasNoErrors()->assertRedirect($page);
+        $this->get($page)->assertSee('Qeyd: Gündüz də olar')->assertDontSee('Yalnız gecə');
+    }
+
+    /** What was written into the file for oneself may speak of purchase prices. */
+    public function test_only_those_who_see_purchase_prices_read_the_notes_of_an_estimate(): void
+    {
+        $this->renewEstimate([$this->row('14', 'Dam örtüyü', '500', ['note' => 'Bizə 9 manata verirlər']), $this->row('15', 'Novça', '40')]);
+        $page = route('estimates.show', $this->project->estimates()->sole()->id);
+        foreach (['director' => true, 'estimator' => true, 'pricer' => true, 'manager' => false, 'foreman' => false, 'buyer' => false, 'storekeeper' => false, 'finance' => false] as $who => $reads) {
+            $seen = $this->switchTo($who)->get($page)->assertOk()->assertSee('Dam örtüyü')->getContent();
+            $this->assertSame($reads, str_contains($seen, 'Qeyd: Bizə 9 manata verirlər'), $who);
+            $this->assertSame($reads, str_contains($seen, 'manata'), $who);
+        }
+    }
+
     public function test_a_loaded_file_never_changes_and_a_project_takes_no_typed_lines(): void
     {
         $tender = $this->tender();

@@ -62,13 +62,14 @@ class EstimateLineController extends Controller
             'kind' => ['required', Rule::in(array_keys(EstimateLine::KINDS))],
             'unit' => 'required|string|max:20',
             'quantity' => ['required', new Amount],
+            'note' => 'nullable|string|max:300',
             'sale_price' => $price, 'purchase_price' => $price, 'labor_price' => $price,
         ]);
         foreach (['quantity', 'sale_price', 'purchase_price', 'labor_price'] as $field) {
             $data[$field] = isset($data[$field]) ? (string) Amount::parse($data[$field]) : null;
         }
         // A text pasted from elsewhere brings its double spaces along. The estimate goes to Excel and back, and there they are lost.
-        foreach (['section', 'name', 'spec', 'unit'] as $field) {
+        foreach (['section', 'name', 'spec', 'unit', 'note'] as $field) {
             $data[$field] = isset($data[$field]) ? Text::clean($data[$field]) : null;
         }
         // Once there is an offer, the sale price is written there. In two places it would soon be two prices.
