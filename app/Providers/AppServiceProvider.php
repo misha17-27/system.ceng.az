@@ -14,15 +14,31 @@ use App\Models\Receipt;
 use App\Models\SiteVisit;
 use App\Models\Tender;
 use App\Models\User;
+use Illuminate\Contracts\Database\ConcurrencyErrorDetector;
+use Illuminate\Database\ConcurrencyErrorDetector as KnownWords;
+use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
 use Illuminate\Validation\Rules\Password;
+use Throwable;
 
 class AppServiceProvider extends ServiceProvider
 {
+    public function register(): void
+    {
+        // That PostgreSQL has broken off one of two people, Laravel sees only by the English words, and the server may speak another language.
+        $this->app->singleton(ConcurrencyErrorDetector::class, fn () => new class extends KnownWords
+        {
+            public function causedByConcurrencyError(Throwable $e): bool
+            {
+                return $e instanceof DeadlockException || $e->getCode() === '40P01' || parent::causedByConcurrencyError($e);
+            }
+        });
+    }
+
     public function boot(): void
     {
         Gate::define('manage-users', fn (User $user) => $user->managesUsers());

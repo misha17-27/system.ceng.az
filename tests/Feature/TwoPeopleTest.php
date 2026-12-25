@@ -21,6 +21,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use PDOException;
+use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\Process\Process;
 use Tests\BuildsProject;
 use Tests\TestCase;
@@ -309,17 +310,28 @@ class TwoPeopleTest extends TestCase
         $this->assertSame(self::ROUNDS, ImportDraft::count());
     }
 
+    /** PostgreSQL says it in the language of its server, and PDO puts a few English words before it. */
+    private function brokenOff(string $words): PDOException
+    {
+        return new class("SQLSTATE[40P01]: Deadlock detected: 7 {$words}") extends PDOException
+        {
+            protected $code = '40P01';
+        };
+    }
+
     /** Of two actions that wait for each other the database breaks one off. Done once more with the same objects it would only look as if it had been done. */
-    public function test_an_action_that_was_broken_off_is_not_said_to_be_done(): void
+    #[TestWith(['ERROR:  deadlock detected'])]
+    #[TestWith(['ОШИБКА:  обнаружена взаимоблокировка'])]
+    public function test_an_action_that_was_broken_off_is_not_said_to_be_done(string $words): void
     {
         $form = ['esas' => 'yox', 'name' => 'Lampa', 'unit' => 'ədəd', 'site_id' => $this->line('1', '100')->site_id, 'extra_reason' => 'x', 'quantity' => '2', 'needed_on' => today()->format('Y-m-d'), 'form_key' => $this->key()];
         $this->switchTo('foreman')->post(route('requests.create', $this->project->id), $form)->assertSessionHasNoErrors();
         $line = MaterialRequestLine::sole();
         $step = 0;
-        DB::connection()->beforeExecuting(function (string $sql) use (&$step) {
+        DB::connection()->beforeExecuting(function (string $sql) use (&$step, $words) {
             if ($step === 1) {
                 $step = 2;
-                throw new PDOException('deadlock detected');
+                throw $this->brokenOff($words);
             }
             if ($step === 0 && str_starts_with($sql, 'delete from "material_request_lines"')) {
                 $step = 1;
@@ -333,14 +345,16 @@ class TwoPeopleTest extends TestCase
     }
 
     /** The reminders of a project are counted while somebody marks theirs as read, and the database breaks one of the two off. To mark them once more does no harm. */
-    public function test_marking_everything_as_read_is_tried_again(): void
+    #[TestWith(['ERROR:  deadlock detected'])]
+    #[TestWith(['ОШИБКА:  обнаружена взаимоблокировка'])]
+    public function test_marking_everything_as_read_is_tried_again(string $words): void
     {
         $this->task();
         $isBrokenOff = false;
-        DB::connection()->beforeExecuting(function (string $sql) use (&$isBrokenOff) {
+        DB::connection()->beforeExecuting(function (string $sql) use (&$isBrokenOff, $words) {
             if (! $isBrokenOff && str_starts_with($sql, 'update "notifications" set "read_at"')) {
                 $isBrokenOff = true;
-                throw new PDOException('deadlock detected');
+                throw $this->brokenOff($words);
             }
         });
         $this->switchTo('foreman')->post(route('notices.read'))->assertRedirect(route('notices'))->assertSessionHasNoErrors();
