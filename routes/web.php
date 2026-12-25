@@ -339,6 +339,7 @@ Route::middleware('auth')->group(function () {
         Route::get('layihe/{id}/satinalma/yeni', [PurchaseController::class, 'create'])->name('orders.create');
         Route::post('layihe/{id}/satinalma', [PurchaseController::class, 'store'])->name('orders.store');
         Route::put('satinalma/{id}', [PurchaseController::class, 'update'])->name('orders.update');
+        Route::post('satinalma/{id}/tarix', [PurchaseController::class, 'expect'])->name('orders.expect');
         Route::post('satinalma/{id}/legv', [PurchaseController::class, 'cancel'])->name('orders.cancel');
     });
 

@@ -82,7 +82,7 @@ class PurchaseController extends Controller
         Notices::seen($request->user(), "order:{$id}");
         $warning = $order->isOpen() && ! $order->project->isClosed() ? Warnings::ofOrder($order) : null;
 
-        return view('purchases.show', ['order' => $order, 'receipts' => $order->receipts()->get(), 'clearance' => $order->isOpen() ? Clearance::ofRequests($order->lines->pluck('requestLine')->toBase()) : null, 'received' => Supply::received($order->lines->pluck('id')->all()), 'warning' => $warning?->isProblem ? $warning : null]);
+        return view('purchases.show', ['order' => $order, 'receipts' => $order->receipts()->get(), 'clearance' => $order->isOpen() ? Clearance::ofRequests($order->lines->pluck('requestLine')->toBase()) : null, 'received' => Supply::received($order->lines->pluck('id')->all()), 'warning' => $warning?->isProblem ? $warning : null, 'version' => self::version($order->withoutRelations())]);
     }
 
     public function create(Request $request, int $id)
@@ -182,6 +182,17 @@ class PurchaseController extends Controller
         }
 
         return $lines;
+    }
+
+    /** Whoever is late names another day. */
+    public function expect(Request $request, int $id)
+    {
+        $order = $this->order($request, $id);
+        $this->mustBeOpen($order->project);
+        $day = $request->validate(['expected_on' => 'required|'.self::DAY.'|after_or_equal:today'], ['expected_on.after_or_equal' => 'Bu tarix keçib. Bugünkü və ya sonrakı tarixi seçin.'])['expected_on'];
+        $this->purchasing->expect($order, $day, fn () => $this->guardVersion($request, $order->withoutRelations()));
+
+        return redirect()->route('orders.show', $id)->with('success', 'Yeni gəlmə tarixi saxlanıldı.');
     }
 
     public function cancel(Request $request, int $id)

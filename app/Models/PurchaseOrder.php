@@ -15,7 +15,7 @@ class PurchaseOrder extends Model
     /** Goods may still arrive. */
     public const OPEN = ['ordered', 'partial'];
 
-    public const FIXED = 'Bu sifariş artıq təchizatçıya verilib və ya ləğv edilib. Onu dəyişmək olmur.';
+    public const FIXED = 'Bu sifariş artıq təchizatçıya verilib və ya ləğv edilib. Onun materialları və qiymətləri daha dəyişmir.';
 
     /** @var array<string, string> why it has just stayed a draft although somebody wanted to place it, by the field of the form. See App\Support\Approval\Clearance::objections() */
     public array $objections = [];

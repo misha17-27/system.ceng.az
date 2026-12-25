@@ -306,6 +306,24 @@ class Purchasing
         }, warns: $place);
     }
 
+    /** The supplier has named another day. Nothing else of a placed order changes, and the schedule and the reminders follow the new day. */
+    public function expect(PurchaseOrder $order, string $day, callable $unchanged): void
+    {
+        $order->project->exclusively(function () use ($order, $day, $unchanged) {
+            if (! $order->refresh()->isOpen()) {
+                throw ValidationException::withMessages(['project' => 'Bu sifariş artıq bağlanıb.']);
+            }
+            // Pressed twice, or a colleague has written the same.
+            if ($order->expected_on?->format('Y-m-d') === $day) {
+                return;
+            }
+            $unchanged();
+            $before = $order->expected_on?->format('d.m.Y') ?? 'yazılmayıb';
+            $order->update(['expected_on' => $day]);
+            journal("{$order->title()}: gəlmə tarixi {$before}, yeni tarix {$order->expected_on->format('d.m.Y')}", $order->project);
+        });
+    }
+
     public function cancelOrder(PurchaseOrder $order, string $reason): void
     {
         $order->project->exclusively(function () use ($order, $reason) {

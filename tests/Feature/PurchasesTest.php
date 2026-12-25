@@ -281,6 +281,42 @@ class PurchasesTest extends TestCase
         $this->assertSame('100.0000', $order->lines()->sole()->quantity);
     }
 
+    /** Materials and prices of a placed order do not change any more, but a supplier who is late names another day. */
+    public function test_day_of_a_placed_order_can_be_moved(): void
+    {
+        $item = $this->line('14', '500');
+        $day = fn (int $later, string $format = 'Y-m-d') => today()->addDays($later)->format($format);
+        $order = $this->buy([[$this->decided($item, '100'), '100', '10']], ['expected_on' => $day(1)]);
+        $url = route('orders.show', $order->id);
+        $move = fn (?string $day, ?string $version) => $this->from($url)->post(route('orders.expect', $order->id), ['expected_on' => $day, 'version' => $version]);
+        $seen = $this->switchTo('buyer')->versionOf($url);
+        $this->get($url)->assertSee('Təchizatçı başqa tarix deyib?')->assertSee('Yeni tarixi saxla');
+        $move(null, $seen)->assertSessionHasErrors('expected_on');
+        $move($day(-1), $seen)->assertSessionHasErrors(['expected_on' => 'Bu tarix keçib. Bugünkü və ya sonrakı tarixi seçin.']);
+        $move($day(20), $seen)->assertRedirect($url)->assertSessionHas('success', 'Yeni gəlmə tarixi saxlanıldı.');
+        $this->assertDatabaseHas('log_entries', ['text' => "Təchizatçıya sifariş № 1: gəlmə tarixi {$day(1, 'd.m.Y')}, yeni tarix {$day(20, 'd.m.Y')}", 'project_id' => $this->project->id]);
+        // The second press changes nothing, and a colleague with the old page does not overwrite the new day unseen.
+        $move($day(20), $seen)->assertSessionHas('success');
+        $this->assertSame(1, LogEntry::where('text', 'like', '%yeni tarix%')->count());
+        $this->switchTo('director');
+        $this->followingRedirects()->from($url)->post(route('orders.expect', $order->id), ['expected_on' => $day(30), 'version' => $seen])->assertSee('Siz yazarkən başqa əməkdaş bu məlumatı dəyişib.')->assertSee("value=\"{$day(30)}\"", false);
+        $this->assertSame($day(20), $order->fresh()->expected_on->format('Y-m-d'));
+        // An order without a day gets one.
+        $late = $this->ordered($item, '50');
+        $url = route('orders.show', $late->id);
+        $this->get($url)->assertSee('Nə vaxt gələcək?')->assertDontSee('Təchizatçı başqa tarix deyib?');
+        $this->post(route('orders.expect', $late->id), ['expected_on' => $day(5), 'version' => $version = $this->versionOf($url)])->assertSessionHas('success');
+        $this->assertDatabaseHas('log_entries', ['text' => "Təchizatçıya sifariş № 2: gəlmə tarixi yazılmayıb, yeni tarix {$day(5, 'd.m.Y')}"]);
+        // Those who only see the order have no such form, and nobody has it when everything is here.
+        foreach (['manager', 'storekeeper', 'finance'] as $role) {
+            $this->switchTo($role)->get($url)->assertOk()->assertDontSee('Yeni tarixi saxla');
+        }
+        $this->receive($late, '50');
+        $this->switchTo('buyer')->get($url)->assertDontSee('Yeni tarixi saxla');
+        $this->post(route('orders.expect', $late->id), ['expected_on' => $day(9), 'version' => $version])->assertSessionHasErrors(['project' => 'Bu sifariş artıq bağlanıb.']);
+        $this->assertSame($day(5), $late->fresh()->expected_on->format('Y-m-d'));
+    }
+
     public function test_wrong_order_is_refused_and_nothing_is_lost(): void
     {
         $line = $this->ask($this->line('14', '500'), '100');

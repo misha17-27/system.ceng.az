@@ -93,7 +93,7 @@ class SupplyRightsTest extends TestCase
         $actions = [
             ['post', route('suppliers.store'), $buys], ['put', route('suppliers.update', $this->supplier->id), $buys],
             ['post', route('purchases.decide', $line), $buys], ['post', route('orders.store', $id), $buys],
-            ['put', route('orders.update', $this->order->id), $buys], ['post', route('orders.cancel', $this->order->id), $buys],
+            ['put', route('orders.update', $this->order->id), $buys], ['post', route('orders.cancel', $this->order->id), $buys], ['post', route('orders.expect', $this->order->id), $buys],
             ['post', route('requests.create', $id), $asks], ['post', route('requests.line', $request), $asks], ['delete', route('requests.remove', [$request, $line]), $asks],
             ['post', route('requests.send', $request), $asks], ['post', route('requests.cancel', $request), $asks],
             ['post', route('stock.move', [$id, $item, 'ver']), $keeps], ['post', route('stock.reverse', StockMovement::first()->id), $keeps],
@@ -119,7 +119,7 @@ class SupplyRightsTest extends TestCase
         $this->get($this->pages['purchases'])->assertOk()->assertDontSee('B01-014')->assertDontSee('Məktəb');
         [$id, $request, $item] = [$this->project->id, $this->asked->request_id, $this->asked->ref()];
         foreach ([
-            ['post', route('purchases.decide', $this->asked->id)], ['post', route('orders.store', $id)], ['put', route('orders.update', $this->order->id)], ['post', route('orders.cancel', $this->order->id)],
+            ['post', route('purchases.decide', $this->asked->id)], ['post', route('orders.store', $id)], ['put', route('orders.update', $this->order->id)], ['post', route('orders.cancel', $this->order->id)], ['post', route('orders.expect', $this->order->id)],
             ['post', route('requests.create', $id)], ['post', route('requests.send', $request)], ['post', route('requests.cancel', $request)], ['post', route('requests.line', $request)],
             ['post', route('stock.move', [$id, $item, 'ver'])], ['post', route('stock.reverse', StockMovement::first()->id)], ['post', route('receipts.create', $id)], ['post', route('receipts.save', $this->receipt->id)],
             ['post', route('receipts.attach', $this->receipt->id)], ['post', route('receipts.cancel', $this->receipt->id)], ['post', route('extras.approve', ExtraMaterial::first()->id)],
@@ -214,7 +214,7 @@ class SupplyRightsTest extends TestCase
             }
         }
         $refused = [
-            'buyer' => [['get', $this->pages['requests.create']], ['get', $this->pages['orders.create']], ['post', route('orders.store', $id)], ['post', route('orders.cancel', $this->order->id)], ['post', route('purchases.decide', $this->asked->id)], ['post', route('requests.cancel', $this->asked->request_id)]],
+            'buyer' => [['get', $this->pages['requests.create']], ['get', $this->pages['orders.create']], ['post', route('orders.store', $id)], ['post', route('orders.cancel', $this->order->id)], ['post', route('orders.expect', $this->order->id)], ['post', route('purchases.decide', $this->asked->id)], ['post', route('requests.cancel', $this->asked->request_id)]],
             'foreman' => [['post', route('requests.create', $id)], ['post', route('requests.send', $request->id)], ['post', route('requests.line', $request->id)], ['delete', route('requests.remove', [$request->id, $request->lines()->first()->id])]],
             'storekeeper' => [['get', $this->pages['receipts.create']], ['get', $this->pages['stock.move']], ['post', route('stock.move', [$id, $this->asked->ref(), 'ver'])], ['post', route('stock.reverse', StockMovement::first()->id)], ['post', route('receipts.create', $id)], ['post', route('receipts.save', $draft->id)], ['post', route('receipts.line', $draft->id)], ['delete', route('receipts.drop', [$id, $draft->id])], ['post', route('receipts.attach', $this->receipt->id)], ['post', route('receipts.cancel', $this->receipt->id)]],
             'estimator' => [['post', route('extras.approve', $extra->id)]],
