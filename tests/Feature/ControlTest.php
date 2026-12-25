@@ -282,7 +282,7 @@ class ControlTest extends TestCase
         $this->assertSame([], $this->abandoned());
 
         $this->people['foreman']->forceFill(['is_active' => false])->save();
-        $of = fn (string $what, string $day): string => "{$what}, son gün: {$day}, {$this->project->title()} Başqasına verin";
+        $of = fn (string $what, string $day): string => "{$what}, son tarix: {$day}, {$this->project->title()} Başqasına verin";
         $all = [
             route('preparations.edit', $water->id) => $of('Su çəkmək Foreman, hazırlıq işi', '22.12.2026'), route('tasks.edit', $second->id) => $of('Hasarı boya Foreman, tapşırıq', '24.12.2026'),
             route('tasks.edit', $task->id) => $of('Dam örtüyünü yoxla Foreman, tapşırıq', '26.12.2026'), route('preparations.edit', $fence->id) => $of('Sahənin ətrafına hasar çəkmək Foreman, hazırlıq işi', '26.12.2026'),
