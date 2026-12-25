@@ -184,7 +184,7 @@ class Warehouse
             $clearance = Clearance::in($receipt->project, $receipt->source === 'company' ? $lines->map(fn (ReceiptLine $line) => $line->item()) : []);
             $this->mustBeCompared($lines->each(fn (ReceiptLine $line) => $line->approval_id = $clearance->ofReceipt($line)?->id));
             if (! $overConfirmed) {
-                $this->warnAboutExcess($lines);
+                $this->warnAboutExcess($receipt, $lines);
             }
             foreach ($empty as $line) {
                 $line->delete();
@@ -288,7 +288,8 @@ class Warehouse
         }
     }
 
-    private function warnAboutExcess(iterable $lines): void
+    /** Whether so much has really come or a digit has slipped in, only the storekeeper knows. */
+    private function warnAboutExcess(Receipt $receipt, Collection $lines): void
     {
         $received = Supply::received($lines->pluck('order_line_id')->filter()->all());
         $problems = [];
@@ -300,9 +301,39 @@ class Warehouse
                 }
             }
         }
-        if ($problems) {
-            throw ValidationException::withMessages([...$problems, 'over' => 'Sifariş ediləndən çox yazılıb. Miqdarı düzəldin və ya aşağıda təsdiq edin.']);
+        $than = $problems ? 'Sifariş ediləndən' : 'Lazım olandan';
+        if ($problems += $this->beyondTheEstimate($receipt, $lines)) {
+            throw ValidationException::withMessages([...$problems, 'over' => "{$than} çox yazılıb. Miqdarı düzəldin və ya aşağıda təsdiq edin."]);
         }
+    }
+
+    /**
+     * What was ordered was compared with the estimate when it was asked for. What comes without an order is compared now, added up by material:
+     * two lines may be right one by one and too much together.
+     *
+     * @return array<string, string> texts by the box of the last such line
+     */
+    private function beyondTheEstimate(Receipt $receipt, Collection $lines): array
+    {
+        $loose = $lines->whereNull('order_line_id')->keyBy(fn (ReceiptLine $line) => $line->ref());
+        if ($loose->isEmpty()) {
+            return [];
+        }
+        $needs = Supply::needs($receipt->project, $loose->map(fn (ReceiptLine $line) => $line->item())->values());
+        $awaited = self::awaited($receipt, $loose->keys()->all());
+        $sum = fn (Rows $rows, string $ref, string $what) => $rows->filter(fn (object $row) => Supply::ref($row) === $ref)->reduce(fn (BigDecimal $sum, object $row) => $sum->plus($row->$what), BigDecimal::zero());
+        $problems = [];
+        foreach ($loose as $line) {
+            [$need, $unit] = [$needs[$line->ref()], $line->item()->unit];
+            // What the orders of this supplier wait for is on its way no more: here it is.
+            [$came, $ordered] = [$sum($lines, $line->ref(), 'quantity'), $sum($awaited, $line->ref(), 'left')];
+            if ($need->toBuy() && $came->minus($ordered)->isGreaterThan(BigDecimal::max($need->toBuy(), 0))) {
+                $onWay = $need->onWay->minus($ordered);
+                $problems["lines.{$line->id}.quantity"] = 'Smeta üzrə daha '.qty(BigDecimal::max($need->toBuy()->plus($ordered), 0))." {$unit} lazımdır".($onWay->isPositive() ? ' ('.qty($onWay)." {$unit} yoldadır)" : '').', siz '.qty($came).' yazmısınız.';
+            }
+        }
+
+        return $problems;
     }
 
     /**

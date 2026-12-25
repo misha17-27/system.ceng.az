@@ -104,7 +104,13 @@ class ReceiptController extends Controller
             return redirect()->route('receipts.show', $id)->with('warning', Receipt::FIXED);
         }
 
-        return $this->pick($request, $receipt->project, ['title' => 'Material əlavə et', 'back' => route('receipts.show', $id), 'backText' => $receipt->title(), 'fields' => 'receipts.fields', 'priced' => $this->entersPrice($request, $receipt), 'also' => Items::leftBehind($receipt->project)]);
+        $ref = $this->word($request, 'movqe');
+        $item = $ref === '' ? null : Items::find($receipt->project, $ref, $request->user());
+
+        return $this->pick($request, $receipt->project, [
+            'title' => 'Material əlavə et', 'back' => route('receipts.show', $id), 'backText' => $receipt->title(), 'fields' => 'receipts.fields', 'also' => Items::leftBehind($receipt->project),
+            'priced' => $this->entersPrice($request, $receipt), 'need' => $item ? Supply::needs($receipt->project, [$item])[$item->ref()] : null,
+        ]);
     }
 
     /** A price is typed only by someone allowed to see prices, and only when no order has set it. */

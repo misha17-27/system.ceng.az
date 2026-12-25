@@ -22,7 +22,7 @@
 @if ($priced)@if ($line->order_line_id)<td class="n" data-l="Qiymət, AZN">@if ($line->price === null)<span class="unknown">məlum deyil</span>@else{{ price($line->price) }}@endif</td>@else<td class="n edit">@include('partials.cell', ['key' => "lines.{$line->id}.price", 'label' => "1 {$item->unit} üçün qiymət, AZN", 'value' => str_replace("\u{00A0}", '', qty($line->price))])</td>@endif @endif
 <td>@unless ($line->orderLine && $line->orderLine->order_id === $receipt->order_id)<button class="btn quiet" name="action" value="remove-{{ $line->id }}">Sil</button>@endunless</td>
 </tr>@endforeach</tbody></table>
-@error('over')<label class="check"><input type="checkbox" name="confirm_over" value="1"> <span>Bəli, miqdar düzdür, sifarişdən çox gəlib</span></label>@enderror
+@error('over')<label class="check"><input type="checkbox" name="confirm_over" value="1"> <span>Bəli, miqdar düzdür, bu qədər gəlib</span></label>@enderror
 <div class="actions" style="margin-top:20px"><button class="btn" name="action" value="post">Qəbulu təsdiqlə</button><button class="btn quiet" name="action" value="add">Material əlavə et</button></div></form>@endif
 <hr>@include('partials.danger', ['bag' => 'drop', 'action' => route('receipts.drop', [$project->id, $receipt->id]), 'text' => 'Qaralamanı sil', 'question' => 'Yazdıqlarınız və əlavə etdiyiniz fayllar silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])
 @endsection

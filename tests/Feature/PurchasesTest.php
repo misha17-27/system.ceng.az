@@ -512,6 +512,56 @@ class PurchasesTest extends TestCase
         $this->assertNumbers(['100', '30'], [$this->stock($one)->onHand(), $this->stock($two)->onHand()]);
     }
 
+    /** What was ordered has been compared with the estimate already. What comes without an order has not. */
+    public function test_more_than_the_estimate_needs_must_be_confirmed(): void
+    {
+        $item = $this->line('14', '100');
+        $receipt = $this->startReceipt(null);
+        $form = $this->said($this->get(route('receipts.line', [$receipt->id, 'movqe' => $item->ref()]))->assertOk());
+        $this->assertStringContainsString('Smeta üzrə 100 m² İstifadə olunub 0 m² Qalan ehtiyac 100 m² Mövcuddur 0 m² Yoldadır 0 m² Artıq sifarişlərdə 0 m² Alınmalıdır 100 m²', $form);
+        $this->assertStringNotContainsString('AZN', $form);
+        $this->addTo($receipt, $item, '60');
+        $this->addTo($receipt, $item, '60');
+        $page = route('receipts.show', $receipt->id);
+        $this->get($page)->assertDontSee('confirm_over', false);
+        // Each of the two lines alone would be right.
+        [$first, $last] = $receipt->lines()->pluck('id')->all();
+        $this->postReceipt($receipt, ['60', '60'])->assertSessionHasErrors(["lines.{$last}.quantity" => 'Smeta üzrə daha 100 m² lazımdır, siz 120 yazmısınız.', 'over' => 'Lazım olandan çox yazılıb. Miqdarı düzəldin və ya aşağıda təsdiq edin.'])->assertSessionDoesntHaveErrors("lines.{$first}.quantity");
+        $this->assertNull($receipt->fresh()->posted_at);
+        $this->from($page)->followingRedirects()->postReceipt($receipt, ['60', '61'])->assertSee('name="confirm_over"', false)->assertSee('Bəli, miqdar düzdür, bu qədər gəlib')->assertSee('value="61"', false);
+        $this->postReceipt($receipt, ['60', '40'])->assertSessionHas('success');
+        // What the customer brings is in the way just the same.
+        $gift = $this->startReceipt(null, 'customer');
+        $this->addTo($gift, $item, '5');
+        $this->postReceipt($gift, ['5'])->assertSessionHasErrors(['over', 'lines.'.$gift->lines()->sole()->id.'.quantity' => 'Smeta üzrə daha 0 m² lazımdır, siz 5 yazmısınız.']);
+        $this->postReceipt($gift, ['5'], ['confirm_over' => 1])->assertSessionHas('success');
+        $this->assertNumbers(['105', '-5'], [$this->need($item)->onHand, $this->need($item)->toBuy()]);
+    }
+
+    public function test_question_names_what_is_still_on_its_way(): void
+    {
+        $item = $this->line('14', '100');
+        $this->ordered($item, '100');
+        $this->supplier = Supplier::create(['name' => 'Başqa MMC']);
+        $receipt = $this->startReceipt(null);
+        $this->addTo($receipt, $item, '100');
+        $line = $receipt->lines()->sole();
+        $this->postReceipt($receipt, ['100'])->assertSessionHasErrors(["lines.{$line->id}.quantity" => 'Smeta üzrə daha 0 m² lazımdır (100 m² yoldadır), siz 100 yazmısınız.']);
+        // The same goods from the supplier who has promised them are no surplus, even when his waybill has them in two rows.
+        $this->supplier = Supplier::where('name', 'Metal MMC')->sole();
+        $receipt = $this->startReceipt(null);
+        $this->addTo($receipt, $item, '60');
+        $this->addTo($receipt, $item, '40');
+        $last = $receipt->lines()->pluck('id')->last();
+        $this->postReceipt($receipt, ['60', '41'])->assertSessionHasErrors(["lines.{$last}.quantity" => 'Smeta üzrə daha 100 m² lazımdır, siz 101 yazmısınız.']);
+        $this->postReceipt($receipt, ['60', '40'])->assertSessionHas('success');
+        $this->assertSame('received', PurchaseOrder::sole()->status);
+        // Of a material outside the estimate nobody has said how much is needed, so there is nothing to ask.
+        $extra = ExtraMaterial::create(['project_id' => $this->project->id, 'site_id' => $item->site_id, 'name' => 'Vint', 'unit' => 'ədəd', 'reason' => 'Bərkitmə', 'user_id' => $this->people['pricer']->id]);
+        $this->bring($extra, '1000');
+        $this->assertNumbers(['1000'], [$this->stock($extra)->onHand()]);
+    }
+
     /** Two suppliers, two materials, orders and receipts as they come, some of them turned back. */
     public function test_no_order_waits_for_what_its_supplier_has_brought(): void
     {
