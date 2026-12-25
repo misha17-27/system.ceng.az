@@ -15,6 +15,13 @@ use Illuminate\Validation\ValidationException;
 
 class UserController extends Controller
 {
+    /** What the journal says of a switch that is turned on, and of one that is turned off. */
+    private const SWITCHES = [
+        'is_active' => ['Hesab aktiv edildi', 'Hesab deaktiv edildi'],
+        'can_view_costs' => ['Alış qiymətlərini və mənfəəti görür', 'Alış qiymətlərini və mənfəəti artıq görmür'],
+        'can_use_assistant' => ['Səsli köməkçidən istifadə edir', 'Səsli köməkçidən artıq istifadə etmir'],
+    ];
+
     public function index()
     {
         return view('users.index', ['people' => User::with('roles')->orderByDesc('is_active')->orderBy('full_name')->get()]);
@@ -72,7 +79,8 @@ class UserController extends Controller
         ]);
     }
 
-    private function fill(User $person, array $data, Request $request): void
+    /** @return list<string> what has changed of the roles and switches. Later the director asks the journal who has given a right, and when */
+    private function fill(User $person, array $data, Request $request): array
     {
         $person->fill(['full_name' => $data['full_name'], 'username' => $data['username'], 'phone' => $data['phone'] ?? null]);
         // Only the ticks that were changed on this page count, here and in the projects. While it was open, others may have switched this person off, given a role or taken one away.
@@ -84,8 +92,12 @@ class UserController extends Controller
         if (! $roles) {
             throw ValidationException::withMessages(['roles' => 'Siz yazarkən başqa əməkdaş rolları dəyişib. Səhifəni yeniləyin və rolları yenidən seçin.']);
         }
+        [$former, $said] = [$person->roleNames(), []];
         foreach ($switches as $switch) {
             $person->$switch = in_array($switch, $ticks, true);
+            if ($person->$switch !== in_array($switch, $now, true)) {
+                $said[] = self::SWITCHES[$switch][$person->$switch ? 0 : 1];
+            }
         }
         // Whoever is new, switched on or off or has another role is another one in all projects.
         $isAnother = ! $person->exists || $person->isDirty('is_active') || array_diff($roles, $now) || array_diff($now, $switches, $roles);
@@ -103,6 +115,8 @@ class UserController extends Controller
             // What concerns this person is counted at once, they may have opened the first page of the day already. Each project by itself: nobody else has to wait for all of them.
             DB::afterCommit(fn () => rescue(fn () => Notices::ofToday($person->fresh())));
         }
+
+        return $former === $person->roleNames() ? $said : ['Rollar: '.($former === '' ? '' : "{$former} → ").$person->roleNames(), ...$said];
     }
 
     public function store(Request $request)
@@ -111,8 +125,8 @@ class UserController extends Controller
         $data = $this->validated($request, $person);
         $code = $person->giveTemporaryPassword();
         DB::transaction(function () use ($person, $data, $request) {
-            $this->fill($person, $data, $request);
-            journal("Əməkdaş yaradıldı: {$person->username}");
+            $said = $this->fill($person, $data, $request);
+            journal(implode('. ', ["Əməkdaş yaradıldı: {$person->username}", ...$said]));
         });
 
         return $this->issued($person, $code);
@@ -125,14 +139,14 @@ class UserController extends Controller
             // The cards are saved one after another, see Project::exclusively(): each goes on from what the one before has written, and two directors do not switch each other off.
             DB::table('users')->whereRaw('id = (select min(id) from users)')->update(['is_active' => DB::raw('is_active')]);
             $wasDirector = $user->refresh()->isDirector();
-            $this->fill($user, $data, $request);
+            $said = $this->fill($user, $data, $request);
             if ($wasDirector && User::where('is_active', true)->whereHas('roles', fn ($query) => $query->where('role', Role::Director->value))->doesntExist()) {
                 throw ValidationException::withMessages(['roles' => 'Sistemdə ən azı bir aktiv şirkət rəhbəri qalmalıdır.']);
             }
             if (! $user->is_active || ! $user->usesAssistant()) {
                 $user->dropAssistantKeys();
             }
-            journal("Əməkdaş dəyişdirildi: {$user->username}");
+            journal(implode('. ', ["Əməkdaş dəyişdirildi: {$user->username}", ...$said]));
         });
 
         return redirect()->route('users')->with('success', 'Dəyişikliklər saxlanıldı.');

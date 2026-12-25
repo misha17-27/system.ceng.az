@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Customer;
 use App\Models\Estimate;
 use App\Models\ImportDraft;
+use App\Models\LogEntry;
 use App\Models\Project;
 use App\Models\User;
 use App\Support\Estimate\Totals;
@@ -305,6 +306,30 @@ class FirstPartTest extends TestCase
         $this->assertSame(2, User::count());
         // On the card of somebody else nobody has just made an account.
         $this->put(route('users.update', $this->person('orxan', [Role::Foreman])), [...$person, 'is_active' => 1])->assertSessionHasErrors(['username' => 'Bu istifadəçi adı artıq var. Başqa ad yazın.']);
+    }
+
+    public function test_the_journal_says_what_has_changed_on_a_staff_card(): void
+    {
+        $card = ['full_name' => 'Elvin Məmmədov', 'username' => 'elvin', 'roles' => ['storekeeper', 'foreman'], 'can_view_costs' => 1];
+        $this->post(route('users.store'), $card)->assertOk();
+        $this->assertSame('Əməkdaş yaradıldı: elvin. Rollar: İş icraçısı, Anbardar. Alış qiymətlərini və mənfəəti görür', LogEntry::latest('id')->value('text'));
+        $elvin = User::firstWhere('username', 'elvin');
+        $said = function (array $more) use ($card, $elvin): string {
+            $this->put(route('users.update', $elvin), [...$card, 'is_active' => 1, ...$more])->assertSessionHasNoErrors()->assertRedirect(route('users'));
+
+            return LogEntry::latest('id')->value('text');
+        };
+        $this->assertSame('Əməkdaş dəyişdirildi: elvin', $said(['phone' => '050 123 45 67']));
+        $finance = ['roles' => ['finance'], 'can_view_costs' => null];
+        $this->assertSame('Əməkdaş dəyişdirildi: elvin. Rollar: İş icraçısı, Anbardar → Maliyyə əməkdaşı. Alış qiymətlərini və mənfəəti artıq görmür. Səsli köməkçidən istifadə edir', $said([...$finance, 'can_use_assistant' => 1]));
+        $this->assertSame('Əməkdaş dəyişdirildi: elvin. Hesab deaktiv edildi. Səsli köməkçidən artıq istifadə etmir', $said([...$finance, 'is_active' => null]));
+        // The administrator gives a role to an account of their own, and the director reads it.
+        $admin = $this->person('admin', [Role::Admin]);
+        $this->switchTo($admin);
+        $this->assertSame('Əməkdaş dəyişdirildi: elvin. Hesab aktiv edildi', $said($finance));
+        $this->put(route('users.update', $admin), ['full_name' => 'Admin', 'username' => 'admin', 'is_active' => 1, 'roles' => ['admin', 'finance']])->assertSessionHasNoErrors();
+        $this->switchTo($this->director);
+        $this->get(route('journal'))->assertOk()->assertSee('Əməkdaş dəyişdirildi: admin. Rollar: Administrator → Administrator, Maliyyə əməkdaşı');
     }
 
     public function test_setup_works_once(): void
