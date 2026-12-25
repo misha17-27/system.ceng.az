@@ -164,7 +164,7 @@ class Supply
      * What the suppliers still have to bring, line by line.
      *
      * @param  ?array<string>  $refs  null for the whole project
-     * @return Collection<int, object{order_id: int, expected_on: ?string, estimate_line_id: ?int, extra_material_id: ?int, left: BigDecimal}>
+     * @return Collection<int, object{id: int, order_id: int, supplier_id: int, expected_on: ?string, estimate_line_id: ?int, extra_material_id: ?int, price: int|float|string|null, approval_id: ?int, left: BigDecimal}>
      */
     public static function arriving(int $projectId, ?array $refs): Collection
     {
@@ -172,7 +172,7 @@ class Supply
             ->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_lines.order_id')
             ->join('material_request_lines', 'material_request_lines.id', '=', 'purchase_order_lines.request_line_id')
             ->where(aside('purchase_orders.project_id', $refs !== null), $projectId)->whereIn('purchase_orders.status', PurchaseOrder::OPEN)
-            ->select('purchase_order_lines.id', 'purchase_order_lines.quantity', 'estimate_line_id', 'extra_material_id', 'order_id', 'expected_on');
+            ->select('purchase_order_lines.id', 'purchase_order_lines.quantity', 'purchase_order_lines.price', 'purchase_order_lines.approval_id', 'estimate_line_id', 'extra_material_id', 'order_id', 'supplier_id', 'expected_on');
         $rows = self::only($query, 'material_request_lines', $refs)->get();
         $received = self::received($rows->pluck('id')->all());
 

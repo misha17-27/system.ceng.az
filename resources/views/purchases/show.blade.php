@@ -24,5 +24,5 @@
 @if ($open && $order->isOpen())<div class="actions" style="margin-top:20px">
 @can('keep-stock')<a class="btn" href="{{ route('receipts.create', [$order->project_id, 'sifaris' => $order->id]) }}">Material gəlib, qəbul et</a>@endcan
 @can('edit-purchases')@include('partials.danger', ['bag' => 'cancel', 'action' => route('orders.cancel', $order->id), 'text' => 'Sifarişi ləğv et', 'question' => 'Hələ gəlməyən material artıq gözlənilməyəcək. Qəbul edilənlər anbarda qalır.', 'yes' => 'Bəli, ləğv et'])@endcan</div>@endif
-@if ($order->receipts->isNotEmpty())<section><h2>Qəbullar</h2>@foreach ($order->receipts as $receipt)<a class="row" href="{{ route('receipts.show', $receipt->id) }}"><strong>{{ $receipt->title() }}</strong><span class="hint">{{ $receipt->received_on->format('d.m.Y') }}</span></a>@endforeach</section>@endif
+@if ($receipts->isNotEmpty())<section><h2>Qəbullar</h2>@foreach ($receipts as $receipt)<a class="row" href="{{ route('receipts.show', $receipt->id) }}"><strong>{{ $receipt->title() }}</strong><span class="hint">{{ $receipt->received_on->format('d.m.Y') }}</span></a>@endforeach</section>@endif
 @endsection

@@ -79,7 +79,7 @@ class ReceiptController extends Controller
 
     public function show(Request $request, int $id)
     {
-        $receipt = $this->find($request, $id)->load(['user', 'attachments', 'lines.orderLine.approval', 'lines.approval.options', 'lines.movement.reversal', ...array_map(fn ($name) => "lines.{$name}", ReceiptLine::ITEM)]);
+        $receipt = $this->find($request, $id)->load(['user', 'attachments', 'lines.orderLine.approval', 'lines.orderLine.order', 'lines.approval.options', 'lines.movement.reversal', ...array_map(fn ($name) => "lines.{$name}", ReceiptLine::ITEM)]);
         Notices::seen($request->user(), "receipt:{$id}");
         if ($receipt->posted_at) {
             $unknown = $receipt->lines->whereNull('price')->map->ref()->unique()->values()->all();

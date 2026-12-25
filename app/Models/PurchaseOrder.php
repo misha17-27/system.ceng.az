@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -46,9 +47,10 @@ class PurchaseOrder extends Model
         return $this->hasMany(PurchaseOrderLine::class, 'order_id')->orderBy('id');
     }
 
-    public function receipts(): HasMany
+    /** One waybill may be about several orders, so what has come is found by its lines. */
+    public function receipts(): Builder
     {
-        return $this->hasMany(Receipt::class, 'order_id')->whereNotNull('posted_at')->orderBy('id');
+        return Receipt::whereNotNull('posted_at')->whereIn('id', ReceiptLine::whereIn('order_line_id', $this->lines->modelKeys())->select('receipt_id'))->orderBy('id');
     }
 
     public function isOpen(): bool
