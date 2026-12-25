@@ -488,7 +488,7 @@ class PurchasesTest extends TestCase
         $this->addTo($receipt, $two, '40');
         [$page, $line] = [route('receipts.show', $receipt->id), $receipt->lines()->get()->last()];
         $draft = $this->said($this->get($page));
-        $this->assertStringContainsString('30 m² sifariş № 2', $draft);
+        $this->assertStringContainsString('Dam işləri Təchizatçıya sifariş № 2 30 m²', $draft);
         $this->assertStringNotContainsString('13,57', $draft);
         $this->postReceipt($receipt, ['100', '40'])->assertSessionHasErrors(["lines.{$line->id}.quantity" => 'Sifarişdə 30 m² qalıb, siz 40 yazmısınız.', 'over']);
         $this->postReceipt($receipt, ['60', '30'])->assertSessionHas('success');
@@ -496,7 +496,8 @@ class PurchasesTest extends TestCase
         // Plan 300, and 30 are here: 270 are left to buy, not 240.
         $this->assertNumbers(['30', '0', '270', '407.1'], [$this->need($two)->onHand, $this->need($two)->onWay, $this->need($two)->toBuy(), $this->stock($two)->value()]);
         $this->assertSame(['partial', 'received', 'done'], [...$status(), $second->lines->sole()->requestLine->status]);
-        $this->get($page)->assertSee(route('orders.show', $first->id))->assertSee(route('orders.show', $second->id));
+        $posted = $this->get($page)->assertSee(route('orders.show', $first->id))->assertSee(route('orders.show', $second->id));
+        $this->assertStringContainsString('Dam işləri Təchizatçıya sifariş № 2 30 m²', $this->said($posted));
         foreach ([$first, $second] as $order) {
             $this->get(route('orders.show', $order->id))->assertSee($page);
         }
