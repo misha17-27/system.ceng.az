@@ -66,6 +66,9 @@ class UserController extends Controller
             'projects' => 'array',
             'projects.*' => 'integer|exists:projects,id',
             'had' => 'nullable|string|regex:/^\d{1,15}(,\d{1,15})*$/',
+        ], [
+            // A second press on the button takes the page with the password away, and nothing else would say how to get another one.
+            'username.unique' => 'Bu istifadəçi adı artıq var. '.($person->exists ? 'Başqa ad yazın.' : 'Hesabı indicə yaratmısınızsa, əməkdaşın səhifəsində “Yeni parol yarat” düyməsini basın. Əks halda başqa ad yazın.'),
         ]);
     }
 

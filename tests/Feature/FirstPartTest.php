@@ -296,6 +296,17 @@ class FirstPartTest extends TestCase
         }
     }
 
+    public function test_a_login_that_exists_already_says_what_to_do(): void
+    {
+        // A second press takes the page with the password away.
+        $person = ['full_name' => 'Elvin Məmmədov', 'username' => 'elvin', 'roles' => ['foreman']];
+        $this->post(route('users.store'), $person)->assertOk();
+        $this->from(route('users.create'))->followingRedirects()->post(route('users.store'), $person)->assertSee('Bu istifadəçi adı artıq var. Hesabı indicə yaratmısınızsa, əməkdaşın səhifəsində “Yeni parol yarat” düyməsini basın. Əks halda başqa ad yazın.');
+        $this->assertSame(2, User::count());
+        // On the card of somebody else nobody has just made an account.
+        $this->put(route('users.update', $this->person('orxan', [Role::Foreman])), [...$person, 'is_active' => 1])->assertSessionHasErrors(['username' => 'Bu istifadəçi adı artıq var. Başqa ad yazın.']);
+    }
+
     public function test_setup_works_once(): void
     {
         auth()->logout();
