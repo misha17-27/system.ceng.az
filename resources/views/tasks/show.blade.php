@@ -9,7 +9,8 @@
 @if ($task->comment)<p class="lines">{{ $task->comment }}</p>@endif
 <p class="hint">Tapşırığı verib: {{ $task->user->full_name }}, {{ $task->created_at->format('d.m.Y') }}</p>
 @if ($task->answer)<p class="note lines">{{ $task->answer }}</p>@endif
-@if ($task->status === 'cancelled')<p class="note warning">Ləğv edilib. Səbəb: {{ $task->cancel_reason }}</p>@endif
+@if ($task->status === 'cancelled')<p class="note warning">Ləğv edilib. Səbəb: {{ $task->cancel_reason }}</p>
+@elseif ($task->isOpen() && $task->cancel_reason)<p class="note warning">Yenidən açılıb. Səbəb: {{ $task->cancel_reason }}</p>@endif
 @if ($moves)<form class="narrow left" style="margin-top:24px" method="post" action="{{ route('tasks.move', $task->id) }}">@csrf
 @include('partials.input', ['name' => 'answer', 'label' => 'İş necə getdi?', 'textRows' => 3, 'optional' => true, 'extra' => ['maxlength' => 1000]])
 <div class="actions"><button class="btn" name="action" value="done">{{ $mine ? 'İşi bitirdim' : 'İş görülüb' }}</button>@if ($mine && $task->status === 'new')<button class="btn quiet" name="action" value="start" formnovalidate>İşə başladım</button>@endif</div></form>@endif

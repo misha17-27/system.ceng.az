@@ -132,7 +132,8 @@ class Tasks
                 throw ValidationException::withMessages(['project' => 'Yalnız yerinə yetirilmiş tapşırığı yenidən açmaq olar.']);
             }
             $unchanged();
-            $task->forceFill(['status' => 'new', 'done_at' => null, 'answer' => null])->save();
+            // Nobody has cancelled a task that is open, so the reason of a cancelling has room for this one.
+            $task->forceFill(['status' => 'new', 'done_at' => null, 'answer' => null, 'cancel_reason' => $reason])->save();
             journal("Tapşırıq yenidən açıldı: {$task->title}. Səbəb: {$reason}", $task->project);
             Notices::tell('task', "task:{$task->id}", $task->project, [$task->assignee], "{$task->title}. Yenidən açılıb: {$reason}");
         }, warns: false);
