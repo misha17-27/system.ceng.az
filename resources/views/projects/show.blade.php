@@ -42,7 +42,8 @@
 @empty<p class="empty">Bu layihədə hələ smeta yoxdur.</p>@endforelse</section>
 @include('check.section')
 <section><div class="head"><h2>Binalar və sahələr</h2>@can('edit-projects')<a class="btn quiet" href="{{ route('sites.create', $project->id) }}">Bina əlavə et</a>@endcan</div>
-@foreach ($sites as ['site' => $site, 'total' => $sum])<div class="row"><strong><span class="code">{{ $site->code }}</span> {{ $site->name }}</strong><span class="hint">{{ $sum->count }} mövqe</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</div>@endforeach</section>
+@php($lateIn = $schedule?->late()->countBy(fn ($work) => $work->task->line->site_id))
+@foreach ($sites as ['site' => $site, 'total' => $sum])@php($part = $progress->percentOf($site->id, $sum))<div class="row"><strong><span class="code">{{ $site->code }}</span> {{ $site->name }}</strong><span class="hint">{{ $sum->count }} mövqe{{ $part === null ? '' : ', icra faizi '.qty($part).'%' }}@if ($lateIn?->has($site->id))<br><a class="loss" href="{{ route('schedule', [$project->id, 'bina' => $site->code, 'natamam' => 1]) }}">{{ $lateIn[$site->id] }} iş geri qalır</a>@endif</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</div>@endforeach</section>
 <section><h2>Komanda</h2>
 @forelse ($project->members->sortBy('id') as $person)<div class="row"><strong>{{ $person->full_name }}</strong><span class="hint">{{ $person->roleNames() }}</span></div>@empty<p class="empty">Bu layihəyə hələ əməkdaş təyin edilməyib.</p>@endforelse</section>
 @else
