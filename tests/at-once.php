@@ -5,10 +5,11 @@
  * Usage: php at-once.php <folder for signals> <own number> <project> <user> issue <quantity>:<position>[:<form key>] ...
  *        php at-once.php <folder for signals> <own number> <project> <user> approve <report> ...
  *        ... pay <amount>:<account>[:<form key>], settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
- *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>
+ *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>, card <staff member>:<tick>
  *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
  */
 
+use App\Http\Controllers\UserController;
 use App\Models\AssistantKey;
 use App\Models\DailyReport;
 use App\Models\Estimate;
@@ -36,6 +37,7 @@ use App\Support\Tender\Offers;
 use App\Support\Tender\Tenders;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -130,6 +132,17 @@ $prepare = [
         });
     },
     'key' => fn (string $what) => fn () => AssistantKey::issue($user, ['form_key' => $what, 'name' => 'x', 'months' => 1]),
+    // The tick is put where it is missing and taken away where it stands.
+    'card' => function (string $what) use ($user): Closure {
+        [$id, $tick] = explode(':', $what);
+        $person = User::findOrFail($id);
+        $had = [...$person->roles()->pluck('role'), 'is_active'];
+        $has = in_array($tick, $had, true) ? array_diff($had, [$tick]) : [...$had, $tick];
+        $card = Request::create('/', 'PUT', ['full_name' => $person->full_name, 'username' => $person->username, 'roles' => array_values(array_diff($has, ['is_active'])), 'is_active' => in_array('is_active', $has, true), 'had_ticks' => implode(',', $had)]);
+        $card->setUserResolver(fn () => $user);
+
+        return fn () => app(UserController::class)->update($card, $person);
+    },
     'plan' => function (string $what) use ($project, $user): Closure {
         [$quantity, $id] = explode(':', $what);
         $line = EstimateLine::findOrFail($id);
@@ -153,7 +166,7 @@ $prepare = [
 // without a lock both people then read the same 40. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments)"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|user_roles)"/', $query->sql)) {
         usleep($pause);
     }
 });

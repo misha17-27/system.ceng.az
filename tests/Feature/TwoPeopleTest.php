@@ -16,6 +16,7 @@ use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
 use App\Models\StockMovement;
 use App\Support\Estimate\Estimates;
+use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -286,6 +287,21 @@ class TwoPeopleTest extends TestCase
         $answers = array_column($this->together('director', 'key', [$forms[0], $this->key()], [$forms[0], $this->key()]), 1);
         $this->assertEqualsCanonicalizing(['passed', 'refused'], $answers);
         $this->assertSame(5, AssistantKey::count());
+    }
+
+    /** In the last round two directors switch each other off. */
+    public function test_staff_cards_saved_by_two_at_once_lose_nothing_and_leave_a_director(): void
+    {
+        $this->people['second'] = $this->person('second', [Role::Director]);
+        $people = array_map(fn (int $round) => $this->person("foreman{$round}", [Role::Foreman]), range(1, self::ROUNDS - 1));
+        $cards = fn (string $tick, string $other) => [...array_map(fn ($person) => "{$person->id}:{$tick}", $people), "{$this->people[$other]->id}:is_active"];
+        [1 => $first, 2 => $second] = $this->together(['director', 'second'], 'card', $cards('buyer', 'second'), $cards('storekeeper', 'director'));
+        foreach ($people as $round => $person) {
+            $this->assertSame(['passed', 'passed'], [$first[$round], $second[$round]]);
+            $this->assertEqualsCanonicalizing(['foreman', 'buyer', 'storekeeper'], $person->roles()->pluck('role')->all());
+        }
+        $this->assertEqualsCanonicalizing(['passed', 'refused'], [end($first), end($second)]);
+        $this->assertSame(1, $this->people['director']->fresh()->is_active + $this->people['second']->fresh()->is_active);
     }
 
     public function test_of_two_new_versions_saved_at_once_the_second_has_to_be_looked_at_again(): void
