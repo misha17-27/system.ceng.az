@@ -76,6 +76,22 @@ class ScheduleTest extends TestCase
         $this->assertSame([0, 'working'], [(new Schedule($this->project))->delay(), $this->going($first)->state()]);
     }
 
+    /** An order may hold many things. Whoever calls the supplier has to know what the work waits for, and how much of it. */
+    public function test_a_delivery_names_what_the_work_waits_for(): void
+    {
+        $task = $this->inForce($this->work('5', '100'), '100', '2027-03-08', '2027-03-13');
+        [$nails, $wood] = [$this->line('6', '5', more: ['kind' => 'material', 'name' => 'Mismar', 'unit' => 'kq']), $this->line('7', '10', more: ['kind' => 'material', 'name' => 'Taxta', 'unit' => 'm³'])];
+        $this->putMaterial($task, $wood, ['quantity' => '8', 'delivery_days' => '3'])->assertSessionHasNoErrors();
+        $order = $this->buy([[$this->decided($nails, '5'), '5', '1'], [$this->decided($wood, '10'), '10', '100']], ['expected_on' => '']);
+        $says = fn (string $risk) => $this->assertContains("delivery: Sifariş № {$order->number}, Metal MMC: {$risk} 08.03.2027 tarixinə qədər lazımdır", $this->told('storekeeper'));
+        // Nobody has said when it comes, so nobody knows how much of it will be late.
+        $this->travelTo('2027-03-02 09:00');
+        $says('çatdırılma tarixi yazılmayıb. “Dam örtüyü” işi üçün Taxta');
+        $order->forceFill(['expected_on' => '2027-03-10'])->save();
+        $this->travelTo('2027-03-03 09:00');
+        $says('10.03.2027 tarixində gəlməlidir. “Dam örtüyü” işi üçün Taxta 8 m³');
+    }
+
     /** A supplier who has not come is a matter for the buyer, the storekeeper and the one who answers for the work. */
     public function test_an_order_that_is_late_warns_everyone_whom_it_concerns(): void
     {
@@ -86,12 +102,12 @@ class ScheduleTest extends TestCase
         $this->assertSame(["delivery: Sifariş № {$order->number}, Metal MMC: bu gün gəlməlidir"], $this->told('storekeeper'));
         $this->assertSame([], array_filter($this->told('foreman'), fn (string $text) => str_contains($text, 'gecikir')));
         $this->travelTo('2027-03-03 09:00');
-        $late = "Sifariş № {$order->number}, Metal MMC: 02.03.2027 tarixində gəlməli idi. “Dam örtüyü” işi üçün 08.03.2027 tarixinə qədər lazımdır";
+        $late = "Sifariş № {$order->number}, Metal MMC: 02.03.2027 tarixində gəlməli idi. “Dam örtüyü” işi üçün Dam örtüyü 100 m² 08.03.2027 tarixinə qədər lazımdır";
         foreach (['buyer', 'storekeeper', 'manager'] as $who) {
             $this->assertContains("delivery: {$late}", $this->told($who));
         }
         $this->assertContains('work_material: Dam örtüyü (B01-005): 100 m² gecikir, 08.03.2027 tarixinə qədər sahədə olmalıdır. İş: Dam örtüyü, 08.03.2027', $this->told('foreman'));
-        $this->switchTo('storekeeper')->get(route('orders.show', $order->id))->assertSee('02.03.2027 tarixində gəlməli idi. “Dam örtüyü” işi üçün 08.03.2027 tarixinə qədər lazımdır.');
+        $this->switchTo('storekeeper')->get(route('orders.show', $order->id))->assertSee('02.03.2027 tarixində gəlməli idi. “Dam örtüyü” işi üçün Dam örtüyü 100 m² 08.03.2027 tarixinə qədər lazımdır.');
         $this->assertContains("delivery (oxunub): {$late}", $this->told('storekeeper'));
         // Tomorrow it is still not here, and everyone hears of it once more.
         $this->travelTo('2027-03-04 09:00');

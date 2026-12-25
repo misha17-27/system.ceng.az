@@ -287,7 +287,10 @@ class Warnings
             $order->expected_on === null => 'çatdırılma tarixi yazılmayıb',
             $order->expected_on->isBefore(today()) => "{$order->expected_on->format('d.m.Y')} tarixində gəlməli idi",
             default => self::when($order->expected_on).' gəlməlidir',
-        }.($need && ($isLate || $order->expected_on === null) ? ". “{$need->work->task->titleBeside($need->item()->site_id)}” işi üçün {$need->arriveBy()->format('d.m.Y')} tarixinə qədər lazımdır" : '');
+        };
+        if ($need && ($isLate || $order->expected_on === null)) {
+            $risk .= ". “{$need->work->task->titleBeside($need->item()->site_id)}” işi üçün {$need->item()->name} ".($need->delayed->isPositive() ? qty($need->delayed)." {$need->item()->unit} " : '')."{$need->arriveBy()->format('d.m.Y')} tarixinə qədər lazımdır";
+        }
 
         return new Warning("order{$order->id}", "Sifariş № {$order->number}, {$order->supplier->name}", $risk, $day, $mark, $isLate, $need?->work, $need, $order);
     }
