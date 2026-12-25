@@ -198,6 +198,24 @@ class EstimateImporter
         return [$row, $problems];
     }
 
+    /**
+     * Estimates of the project that have rows of this file already: then it may be one of them, corrected.
+     * The building and the number alone do not say so, because every estimate begins at 1.
+     *
+     * @param  list<array{site: string, seq: string, name: string}>  $rows
+     * @return list<array{estimate: Estimate, count: int}>
+     */
+    public function repeated(Project $project, array $rows): array
+    {
+        $said = fn (string $site, string $seq, string $name) => Text::key(EstimateLine::codeOf($site, $seq), $name);
+        $known = array_fill_keys(array_map(fn (array $row) => $said($row['site'], $row['seq'], $row['name']), $rows), true);
+        $sites = $project->sites()->pluck('code', 'id');
+        $lines = EstimateLine::whereIn('estimate_id', $project->estimates->modelKeys())->whereNull('removed_in')->toBase()->get(['estimate_id', 'site_id', 'seq', 'name'])
+            ->filter(fn (object $line) => isset($known[$said($sites[$line->site_id], $line->seq, $line->name)]))->countBy('estimate_id');
+
+        return $project->estimates->whereIn('id', $lines->keys())->map(fn (Estimate $estimate) => ['estimate' => $estimate, 'count' => $lines[$estimate->id]])->values()->all();
+    }
+
     private static function place(ImportDraft $draft): string
     {
         return "estimates/{$draft->project->code}/".basename($draft->file);

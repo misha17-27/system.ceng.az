@@ -749,6 +749,43 @@ class EstimateUpdateTest extends TestCase
         $this->assertSame([['B01-001' => '130'], ['B01-001' => '5']], $this->project->estimates()->get()->map(fn (Estimate $estimate) => $this->present($estimate))->all());
     }
 
+    public function test_to_load_an_estimate_is_the_main_thing_only_where_there_is_none(): void
+    {
+        $empty = Project::create(['name' => 'Bağça', 'customer_id' => $this->project->customer_id, 'status' => 'active']);
+        $empty->members()->attach($this->people['estimator']);
+        $button = fn (Project $project, string $look) => '<a class="btn '.$look.'" href="'.route('estimates.create', $project->id).'">Smeta yüklə</a>';
+        $this->switchTo('estimator')->get(route('projects.show', $empty->id))->assertOk()->assertSee($button($empty, ''), false);
+        $this->get(route('projects.show', $this->project->id))->assertOk()->assertSee($button($this->project, 'quiet'), false);
+    }
+
+    /** Loaded as one more estimate, a corrected one stands twice in the sums, in the percent and in what is to be bought. */
+    public function test_a_corrected_file_loaded_as_one_more_estimate_is_shown_the_way_to_the_new_version(): void
+    {
+        [$upload, $renew] = [route('estimates.create', $this->project->id), route('estimates.renew', $this->estimate->id)];
+        // There is nothing to correct yet.
+        $this->switchTo('estimator')->get($upload)->assertOk()->assertDontSee('artıq smeta var');
+        $this->line('1', '500');
+        $this->line('2', '200', more: ['name' => 'Suvaq']);
+        $this->line('4', '9', more: ['name' => 'Köhnə qapı', 'removed_in' => 2]);
+        $this->get($upload)->assertOk()->assertSee('Bu layihədə artıq smeta var.')->assertSee('<a href="'.$renew.'">Smeta S-1</a>', false);
+
+        $checked = function (array $rows, string $number): string {
+            $this->post(route('estimates.upload', $this->project->id), ['file' => $this->workbook($rows, $number)])->assertSessionHasNoErrors();
+
+            return $this->said($this->get(route('estimates.preview', ImportDraft::sole()->id))->assertOk()->assertSee('Səhv tapılmadı'));
+        };
+        // Another estimate begins at 1 too, and what S-1 does not have any more is counted once.
+        $other = [$this->row('1', '300', ['name' => 'Kabel', 'unit' => 'm']), $this->row('4', '9', ['name' => 'Köhnə qapı']), $this->row('2', '200', ['name' => 'Suvaq'], 'B02')];
+        $this->assertStringNotContainsString('artıq var', $checked($other, 'E-1'));
+        // The number and the name are the same, however they are written.
+        $page = $checked([$this->row('001', '520', ['name' => 'DAM ÖRTÜYÜ']), $this->row('2', '200', ['name' => 'Suvaq']), $this->row('3', '5', ['name' => 'Qapı', 'unit' => 'ədəd'])], 'S-1 düzəliş');
+        $this->assertStringContainsString('2 mövqe S-1 smetasında artıq var. Bu fayl onun düzəlişidirsə, onu “Yeni versiya” ilə yükləyin', $page);
+        $this->get(route('estimates.preview', ImportDraft::sole()->id))->assertSee('<a href="'.$renew.'">“Yeni versiya” ilə yükləyin</a>: yoxsa həmin mövqelər iki dəfə hesablanacaq.', false);
+        // A person knows better: the button is still there.
+        $this->post(route('estimates.store', ImportDraft::sole()->id), ['number' => 'S-1 düzəliş', 'vat' => 'ƏDV-siz'])->assertSessionHas('success', 'Smeta saxlanıldı.');
+        $this->assertSame(2, $this->project->estimates()->count());
+    }
+
     public function test_new_buildings_come_with_the_file(): void
     {
         $this->line('1', '100');

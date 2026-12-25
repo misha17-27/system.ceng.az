@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Estimate;
 use App\Models\ImportDraft;
+use App\Support\Drawing\DrawingCheck;
 use App\Support\Estimate\EstimateChanges;
 use App\Support\Estimate\EstimateImporter;
 use App\Support\Estimate\Estimates;
@@ -112,6 +113,6 @@ class EstimateUpdateController extends Controller
             }
         });
 
-        return redirect()->route('estimates.show', $id)->with(...$saved ? ['success', "Versiya {$estimate->version} saxlanıldı. {$saved->summary()}."] : ['warning', 'Bu fayl artıq saxlanılıb, təkrar yazılmadı.']);
+        return redirect()->route('estimates.show', $id)->with(...$saved ? ['success', "Versiya {$estimate->version} saxlanıldı. {$saved->summary()}.".DrawingCheck::again($estimate->project)] : ['warning', 'Bu fayl artıq saxlanılıb, təkrar yazılmadı.']);
     }
 }

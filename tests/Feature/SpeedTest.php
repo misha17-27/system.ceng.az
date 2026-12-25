@@ -110,6 +110,7 @@ class SpeedTest extends TestCase
         $volume = $this->volume($drawing, $line, '120');
         $outside = $this->volume($drawing, "Ventil {$number}", '4');
         $gap = $this->gap($line, $project);
+        $this->decideGap($this->gap($outside, $project), 'included', ['cost' => '50'], 'estimator')->assertSessionHasNoErrors();
 
         $work = $this->inForce($line, '50', $day(-2), $day(9));
         $next = $this->planned($other, '30', $day(12), $day(20));

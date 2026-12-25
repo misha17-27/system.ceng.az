@@ -134,6 +134,27 @@ class FirstPartTest extends TestCase
         $this->assertDatabaseCount('estimates', 0);
     }
 
+    /** Whoever loads a file compares its sums with the original while nothing is saved yet. */
+    public function test_the_sums_of_a_file_are_shown_before_it_is_saved(): void
+    {
+        $sums = function (string $url): string {
+            preg_match('/<dl class="sums">.*?<\/dl>/s', $this->get($url)->assertOk()->assertSee('Natamam hesab: 1 mövqenin alış və ya işçilik qiyməti məlum deyil.')->getContent(), $found);
+
+            return $found[0] ?? '';
+        };
+        $this->upload($this->workbook(self::GOOD));
+        $draft = ImportDraft::sole();
+        $before = $sums(route('estimates.preview', $draft->id));
+        foreach (['Satış dəyəri' => '120860', 'Maya dəyəri' => '12495', 'Plan mənfəəti' => '3365'] as $name => $sum) {
+            $this->assertStringContainsString("<dt>{$name}</dt><dd>".azn($sum).' AZN</dd>', $before);
+        }
+        $this->post(route('estimates.store', $draft->id), $draft->data['info'])->assertSessionHasNoErrors();
+        $this->assertSame($before, $sums(route('estimates.show', Estimate::sole()->id)));
+        // What cannot be read is not added up.
+        $this->upload($this->workbook([[1, 'B01', 'x', 'a', null, 'İş', 'm', '10 m', 5]]));
+        $this->get(route('estimates.preview', ImportDraft::sole()->id))->assertOk()->assertSee('1 səhv tapıldı')->assertDontSee('Satış dəyəri');
+    }
+
     public function test_wrong_files_are_refused(): void
     {
         $this->upload(UploadedFile::fake()->createWithContent('smeta.pdf', '%PDF'))->assertSessionHasErrors('file');

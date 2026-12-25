@@ -53,7 +53,7 @@ class ContractsTest extends TestCase
         $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
         $this->switchTo('estimator')->post(route('estimates.upload', $tender->id), ['file' => $file])->assertSessionHasNoErrors();
         $draft = ImportDraft::sole();
-        $this->get(route('estimates.preview', $draft->id))->assertOk()->assertSee('1 mövqenin satış qiyməti yoxdur')->assertSee('yazılmayıb');
+        $this->get(route('estimates.preview', $draft->id))->assertOk()->assertSee('1 mövqenin satış qiyməti hələ yoxdur')->assertSee('yazılmayıb');
         $this->post(route('estimates.store', $draft->id), $draft->data['info'])->assertSessionHasNoErrors();
         $estimate = $tender->estimates()->sole();
         $this->get(route('estimates.show', $estimate->id))->assertOk()->assertSee('1 mövqenin satış qiyməti hələ yoxdur')->assertSee('qiymət yoxdur');
