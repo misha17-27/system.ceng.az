@@ -46,7 +46,10 @@ class EstimateController extends Controller
 
     public function create(Request $request, int $id)
     {
-        return view('estimates.upload', ['project' => $this->taking($request, $id)]);
+        $project = $this->taking($request, $id);
+
+        // In one that has no lines yet there is nothing to correct.
+        return view('estimates.upload', ['project' => $project, 'estimates' => $project->estimates()->has('lines')->get()]);
     }
 
     /** A private customer often has no estimate. Then the work is typed in here, line by line. */
@@ -124,7 +127,9 @@ class EstimateController extends Controller
         // The whole file is unpacked every time that the draft is asked for it.
         $data = $draft->data;
 
-        return view('estimates.preview', ['draft' => $draft, 'data' => $data, 'total' => $data['errors'] ? null : Totals::ofRows(array_map(fn (array $row) => (object) $row, $data['rows']))]);
+        return view('estimates.preview', ['draft' => $draft, 'data' => $data, ...$data['errors'] ? [] : [
+            'total' => Totals::ofRows(array_map(fn (array $row) => (object) $row, $data['rows'])), 'repeated' => $this->importer->repeated($draft->project, $data['rows']),
+        ]]);
     }
 
     public function store(Request $request, int $id)

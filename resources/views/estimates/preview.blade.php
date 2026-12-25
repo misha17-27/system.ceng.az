@@ -7,6 +7,8 @@
 @include('estimates.errors', ['again' => route('estimates.create', $draft->project_id)])
 @else
 <p class="note success">Səhv tapılmadı. Məlumatları yoxlayın və saxlayın.</p>
+@foreach ($repeated as ['estimate' => $estimate, 'count' => $count])<p class="note warning">{{ $count }} mövqe {{ $estimate->number }} smetasında artıq var. Bu fayl onun düzəlişidirsə, onu <a href="{{ route('estimates.renew', $estimate->id) }}">“Yeni versiya” ilə yükləyin</a>: yoxsa həmin mövqelər iki dəfə hesablanacaq.</p>@endforeach
+
 @include('partials.totals')
 @if ($newSites)<p>Yeni binalar yaradılacaq: @foreach ($newSites as $code => $name)<span class="code">{{ $code }}</span> {{ $name }}{{ $loop->last ? '' : ', ' }}@endforeach</p>@endif
 <form method="post" class="narrow left">@csrf @include('partials.once')
