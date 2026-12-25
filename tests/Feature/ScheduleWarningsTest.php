@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
+use App\Models\InvoiceLine;
 use App\Models\LogEntry;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
@@ -656,6 +657,19 @@ class ScheduleWarningsTest extends TestCase
         $this->glueWrittenByHand(
             fn (array $form) => $this->post(route('receipts.line', $this->startReceipt(null)->id), $form),
             fn () => $this->switchTo('storekeeper')->delete(route('receipts.drop', [$this->project->id, Receipt::max('id')])),
+        );
+    }
+
+    /** The draft of an invoice locks the money and not the project. */
+    public function test_a_new_material_in_an_invoice_counts_with_whatever_happens_next(): void
+    {
+        $this->glueWrittenByHand(
+            fn (array $form) => $this->post(route('invoices.line', [$this->invoice([], ['total' => '5'], post: false)->id, $this->project->id]), ['price' => '5'] + $form),
+            function () {
+                $line = InvoiceLine::sole();
+
+                return $this->switchTo('finance')->post(route('invoices.save', $line->invoice_id), ['action' => "remove-{$line->id}", 'lines' => [$line->id => ['quantity' => $line->quantity, 'price' => $line->price]]]);
+            },
         );
     }
 

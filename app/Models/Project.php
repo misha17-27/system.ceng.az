@@ -179,10 +179,18 @@ class Project extends Model
         });
     }
 
-    /** What has just been done inside exclusively() may change the warnings of the project after all. */
-    public static function mustWarn(): void
+    /**
+     * What has just been done inside exclusively() may change the warnings of the project after all.
+     *
+     * @param  ?int  $ofProject  where only the money is locked, as in the draft of an invoice: whatever happens in this project next counts them again.
+     *                           It is told so after the end, because whoever has locked the project may be waiting for the money
+     */
+    public static function mustWarn(?int $ofProject = null): void
     {
         self::$warns = true;
+        if (self::$depth === 0 && $ofProject !== null) {
+            DB::afterCommit(fn () => DB::table('projects')->where('id', $ofProject)->update(['reminded_on' => null]));
+        }
     }
 
     public function title(): string

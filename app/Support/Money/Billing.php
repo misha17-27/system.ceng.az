@@ -79,7 +79,11 @@ class Billing
                 return false;
             }
             $this->mustBeDraft($invoice);
-            $item = is_array($item) ? ExtraMaterial::create([...$item, 'project_id' => $project->id, 'user_id' => $user->id]) : $item;
+            if (is_array($item)) {
+                $item = ExtraMaterial::create([...$item, 'project_id' => $project->id, 'user_id' => $user->id]);
+                // See ExtraMaterial::dropIfUnused().
+                Project::mustWarn($project->id);
+            }
             $this->put($invoice, $project->id, $item, $data);
 
             return true;

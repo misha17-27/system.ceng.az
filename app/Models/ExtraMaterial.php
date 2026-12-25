@@ -103,6 +103,6 @@ class ExtraMaterial extends Model
         }
         $this->delete();
         // By its name or by the drawing that it came from, it could say that what stands under several codes is the same.
-        Project::mustWarn();
+        Project::mustWarn($this->project_id);
     }
 }
