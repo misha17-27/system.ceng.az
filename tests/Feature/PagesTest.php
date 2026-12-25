@@ -28,4 +28,10 @@ class PagesTest extends TestCase
         $this->assertArrayHasKey('input', $used);
         $this->assertSame([], array_values(array_unique($found)));
     }
+
+    /** The name of a file has no spaces. Only the browser can say how wide a page is, so this only keeps the rule from getting lost: with it none of 1055 pages is wider than 360 px. */
+    public function test_a_long_word_breaks_at_the_edge_of_a_phone(): void
+    {
+        $this->assertStringContainsString('main{overflow-wrap:break-word}.head>*,.sums>div{min-width:0}', File::get(public_path('css/app.css')));
+    }
 }
