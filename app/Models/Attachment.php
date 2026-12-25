@@ -199,7 +199,8 @@ class Attachment extends Model
         $kind = self::kind($file->getRealPath());
         $owner->attachments()->create([
             ...$about, 'mime' => self::OFFICE[$kind] ?? array_search($kind, self::TYPES, true), 'user_id' => $user->id,
-            'path' => Files::keep($file, self::folder($owner), $kind),
+            // The manager may open it to the customer, and a phone writes into every picture where it was taken.
+            'path' => Files::keep($kind === 'jpg' ? Photo::withoutPlace($file->getContent()) : $file, self::folder($owner), $kind),
         ]);
 
         return true;

@@ -6,6 +6,7 @@ use App\Models\Attachment;
 use App\Models\Estimate;
 use App\Models\ImportDraft;
 use App\Support\Files;
+use App\Support\Photo;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
@@ -186,6 +187,57 @@ class FilesTest extends TestCase
         DB::table('attachments')->delete();
         $this->assertNull($photo->tile());
         $this->assertSame([$photo->path], Storage::disk('local')->allFiles());
+    }
+
+    /**
+     * A picture as a phone keeps it: next to it stands how to turn it and where it was taken.
+     *
+     * @param  string  $order  phones write their numbers from the one end ("II") or from the other ("MM")
+     * @return array{string, string} the picture, and what stands in it about the place
+     */
+    private function fromPhone(string $order): array
+    {
+        [$short, $long] = $order === 'II' ? ['v', 'V'] : ['n', 'N'];
+        $entry = fn (int $tag, int $type, int $count, string $value) => pack("{$short}2{$long}", $tag, $type, $count).str_pad($value, 4, "\0");
+        // The list with the place begins at 38. Latitude and longitude do not fit into it and stand behind it, at 92 and 116.
+        $exif = $order.pack("{$short}{$long}{$short}", 42, 8, 2).$entry(0x0112, 3, 1, pack($short, 6)).$entry(0x8825, 4, 1, pack($long, 38)).pack($long, 0)
+            .($place = pack($short, 4).$entry(1, 2, 2, 'N').$entry(2, 5, 3, pack($long, 92)).$entry(3, 2, 2, 'E').$entry(4, 5, 3, pack($long, 116)).pack("{$long}*", 0, 40, 1, 24, 1, 3348, 100, 49, 1, 52, 1, 156, 100));
+        ob_start();
+        imagejpeg(imagecreatetruecolor(60, 40));
+
+        return [substr_replace(ob_get_clean(), "\xFF\xE1".pack('n', strlen($exif) + 8)."Exif\0\0{$exif}", 2, 0), $place];
+    }
+
+    /** Papers are photographed with a phone too, and the manager may open one to the customer. */
+    public function test_a_photographed_paper_does_not_say_where_it_was_taken(): void
+    {
+        foreach (['II', 'MM'] as $order) {
+            [$photo, $place] = $this->fromPhone($order);
+            $send = fn () => $this->switchTo('manager')->post(route('cabinet.upload', $this->project->id), ['file' => $this->upload("{$order}.jpg", $photo)])->assertRedirect();
+            $send()->assertSessionHas('success');
+            $file = Attachment::where('original_name', "{$order}.jpg")->sole();
+            // Nothing else has changed: neither the picture nor how it is turned.
+            $this->assertSame(str_replace($place, str_repeat("\0", strlen($place)), $photo), $kept = Storage::disk('local')->get($file->path));
+            $this->assertSame([40, 60], array_slice(getimagesizefromstring(Photo::shrink(Storage::disk('local')->path($file->path))), 0, 2));
+            // The same file sent once more is still known by its name and its length.
+            $send();
+            $this->assertSame([1, strlen($photo)], [Attachment::where('original_name', "{$order}.jpg")->count(), $file->size]);
+        }
+        // A picture that says nothing about a place stays as it is, and one that is cut off breaks nothing.
+        $this->assertSame($plain = $this->picture()->getContent(), Photo::withoutPlace($plain));
+        foreach ([...array_map(fn (int $length) => substr($photo, 0, $length), range(0, strpos($photo, $place) + strlen($place))), "\xFF\xD8\xFF\xE1\x00\x04Exif\0\0"] as $broken) {
+            $this->assertSame(strlen($broken), strlen(Photo::withoutPlace($broken)));
+        }
+    }
+
+    /** Albums hold only small photos, but a paper may be any picture, and whoever types its address asks for a small copy of it. */
+    public function test_a_picture_that_does_not_fit_into_memory_gets_no_small_copy(): void
+    {
+        $picture = $this->picture()->getContent();
+        // Only its head says how large it is: 8 001 × 8 000.
+        $large = substr_replace($picture, pack('n2', 8000, 8001), strpos($picture, "\xFF\xC0") + 5, 4);
+        $this->assertSame([[8001, 8000], null], [array_slice(getimagesizefromstring($large), 0, 2), Photo::tile($large)]);
+        $this->assertNotNull(Photo::tile($picture));
     }
 
     /** An album asks for twenty photos at once. Written by each of them, the session would bring back what has been closed meanwhile, and lose what is to be said. */
