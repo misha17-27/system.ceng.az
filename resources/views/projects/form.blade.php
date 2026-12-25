@@ -2,7 +2,7 @@
 @section('title', 'Layihə')
 @section('content')
 <div class="narrow"><h1>{{ $project->exists ? $project->title() : 'Yeni layihə' }}</h1>
-<form method="post" action="{{ $project->exists ? route('projects.update', $project->id) : route('projects.store') }}">@csrf @if ($project->exists) @method('put') @endif
+<form method="post" action="{{ $project->exists ? route('projects.update', $project->id) : route('projects.store') }}">@csrf @if ($project->exists) @method('put') @else @include('partials.once') @endif
 @include('partials.input', ['name' => 'name', 'label' => 'Layihənin adı', 'value' => $project->name])
 @include('partials.input', ['name' => 'customer_id', 'label' => 'Sifarişçi', 'value' => $project->customer_id, 'options' => ['' => 'Seçin'] + $customers->all()])
 @include('partials.input', ['name' => 'address', 'label' => 'Obyektin ünvanı', 'value' => $project->address, 'optional' => true])

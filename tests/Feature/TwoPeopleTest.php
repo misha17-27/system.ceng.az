@@ -12,6 +12,7 @@ use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Notice;
 use App\Models\Offer;
+use App\Models\Project;
 use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
 use App\Models\StockMovement;
@@ -275,6 +276,17 @@ class TwoPeopleTest extends TestCase
             $this->assertNotSame($answer, $second[$round]);
         }
         $this->assertSame([self::ROUNDS, self::ROUNDS, 2], [Contract::count(), DB::table('estimate_versions')->count(), (int) DB::table('estimates')->max('version')]);
+    }
+
+    public function test_projects_opened_at_once_have_codes_of_their_own_and_a_second_press_opens_none(): void
+    {
+        // In the first rounds it is one form that was sent twice, in the others each of them has one of their own.
+        $keys = array_map(fn () => $this->key(), range(1, self::ROUNDS));
+        $others = array_map(fn (int $round) => $round > self::ROUNDS / 2 ? $this->key() : $keys[$round - 1], range(1, self::ROUNDS));
+        $passed = array_fill(0, self::ROUNDS, 'passed');
+        $this->assertSame([1 => $passed, 2 => $passed], $this->together(['manager', 'director'], 'open', $keys, $others));
+        $codes = array_map(fn (int $number) => sprintf('L-%03d', $number), range(1, 1 + self::ROUNDS * 3 / 2));
+        $this->assertSame($codes, Project::orderBy('code')->pluck('code')->all());
     }
 
     public function test_a_key_of_the_assistant_made_twice_at_once_is_one_key_and_nobody_gets_a_sixth(): void

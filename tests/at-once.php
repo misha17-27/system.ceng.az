@@ -6,7 +6,7 @@
  *        php at-once.php <folder for signals> <own number> <project> <user> approve <report> ...
  *        ... pay <amount>:<account>[:<form key>], settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
  *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>
- *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
+ *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals), open <form key> (a new project)
  */
 
 use App\Models\AssistantKey;
@@ -27,6 +27,7 @@ use App\Support\Estimate\EstimateChanges;
 use App\Support\Estimate\Estimates;
 use App\Support\Money\Billing;
 use App\Support\Money\Money;
+use App\Support\Projects;
 use App\Support\Report\Reporting;
 use App\Support\Schedule\Planning;
 use App\Support\Schedule\Schedule;
@@ -129,6 +130,7 @@ $prepare = [
             }
         });
     },
+    'open' => fn (string $what) => fn () => app(Projects::class)->open($user, ['name' => 'x', 'customer_id' => $project->customer_id, 'status' => 'preparing', 'form_key' => $what]),
     'key' => fn (string $what) => fn () => AssistantKey::issue($user, ['form_key' => $what, 'name' => 'x', 'months' => 1]),
     'plan' => function (string $what) use ($project, $user): Closure {
         [$quantity, $id] = explode(':', $what);
@@ -150,10 +152,10 @@ $prepare = [
     },
 ][$action];
 // Every second round has a pause between reading the balance and writing the movement:
-// without a lock both people then read the same 40. Rounds without it catch a database that is busy.
+// without a lock both people then read the same 40, or the same last code of a project. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments)"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments)"|"code" from "projects"/', $query->sql)) {
         usleep($pause);
     }
 });

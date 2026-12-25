@@ -25,7 +25,7 @@ class Project extends Model
     public const CLOSED = 'Layihə bağlanıb. Məlumatlara yalnız baxmaq olar.';
 
     // The code is given once by the system and is never editable.
-    protected $fillable = ['name', 'customer_id', 'address', 'status', 'starts_on', 'ends_on'];
+    protected $fillable = ['name', 'customer_id', 'address', 'status', 'starts_on', 'ends_on', 'handed_on', 'form_key'];
 
     protected $attributes = ['status' => 'preparing'];
 
@@ -37,7 +37,7 @@ class Project extends Model
 
     protected function casts(): array
     {
-        return ['starts_on' => 'date', 'ends_on' => 'date'];
+        return ['starts_on' => 'date', 'ends_on' => 'date', 'handed_on' => 'date'];
     }
 
     protected static function booted(): void

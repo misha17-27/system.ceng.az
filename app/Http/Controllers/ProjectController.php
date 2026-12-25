@@ -17,6 +17,7 @@ use App\Support\Drawing\DrawingCheck;
 use App\Support\Estimate\Totals;
 use App\Support\Money\ProjectMoney;
 use App\Support\Notices;
+use App\Support\Projects;
 use App\Support\Report\Progress;
 use App\Support\Schedule\Schedule;
 use Illuminate\Http\Request;
@@ -25,6 +26,8 @@ use Illuminate\Validation\Rule;
 
 class ProjectController extends Controller
 {
+    public function __construct(private Projects $projects) {}
+
     public function index(Request $request)
     {
         if ($request->user()->isOutsider()) {
@@ -92,24 +95,16 @@ class ProjectController extends Controller
             'customer_id' => 'required|integer|exists:customers,id',
             'address' => 'nullable|string|max:250',
             'status' => ['required', Rule::in(array_keys(Project::STATUSES))],
-            'starts_on' => 'nullable|date_format:Y-m-d',
-            'ends_on' => ['nullable', 'date_format:Y-m-d', $request->filled('starts_on') ? 'after_or_equal:starts_on' : ''],
+            'starts_on' => 'nullable|'.self::DAY,
+            'ends_on' => 'nullable|'.self::DAY.($request->filled('starts_on') ? '|after_or_equal:starts_on' : ''),
         ]);
     }
 
     public function store(Request $request)
     {
-        $data = $this->validated($request);
-        $project = DB::transaction(function () use ($data, $request) {
-            $project = Project::create($data);
-            $project->members()->attach($request->user());
-            Duties::sync();
-            journal('Layihə yaradıldı', $project);
+        $project = $this->projects->open($request->user(), [...$this->validated($request), ...$request->validate(['form_key' => 'nullable|uuid'])]);
 
-            return $project;
-        });
-
-        return redirect()->route('projects.show', $project->id)->with('success', 'Layihə yaradıldı.');
+        return redirect()->route('projects.show', $project->id)->with(...$project->wasRecentlyCreated ? ['success', 'Layihə yaradıldı.'] : ['warning', 'Bu layihə artıq yaradılıb, təkrar yazılmadı.']);
     }
 
     public function update(Request $request, int $id)
