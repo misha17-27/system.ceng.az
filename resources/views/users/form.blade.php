@@ -5,7 +5,7 @@
 @php($had = old('had', $person->exists ? $person->memberProjects()->pluck('projects.id')->implode(',') : ''))
 @php($chosenProjects = array_map(intval(...), old('_token') ? old('projects', []) : explode(',', $had)))
 <div class="narrow"><p class="crumb"><a href="{{ route('users') }}">Əməkdaşlar</a></p><h1>{{ $person->full_name ?? 'Yeni əməkdaş' }}</h1>
-<form method="post" action="{{ $person->exists ? route('users.update', $person) : route('users.store') }}">@csrf @if ($person->exists) @method('put') @endif
+<form method="post" action="{{ $person->exists ? route('users.update', $person) : route('users.store') }}">@csrf @if ($person->exists) @method('put')<input type="hidden" name="had_ticks" value="{{ old('had_ticks', $ticks) }}">@endif
 @include('partials.input', ['name' => 'full_name', 'label' => 'Ad və soyad', 'value' => $person->full_name])
 @include('partials.input', ['name' => 'username', 'label' => 'İstifadəçi adı', 'value' => $person->username, 'hint' => 'Giriş üçün, latın hərfləri ilə. Məsələn: elvin.m', 'extra' => ['autocapitalize' => 'none', 'autocomplete' => 'off']])
 @include('partials.input', ['name' => 'phone', 'label' => 'Telefon', 'type' => 'tel', 'value' => $person->phone, 'optional' => true])

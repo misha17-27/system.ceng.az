@@ -10,10 +10,13 @@ use App\Models\PurchaseOrder;
 use App\Models\Receipt;
 use App\Models\StockMovement;
 use App\Models\Supplier;
+use App\Models\User;
 use App\Support\Report\Reporting;
+use App\Support\Role;
 use App\Support\Supply\Purchasing;
 use App\Support\Supply\Warehouse;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Arr;
 use Tests\BuildsProject;
 use Tests\TestCase;
 
@@ -196,6 +199,79 @@ class OldPageTest extends TestCase
         $this->post(route('suppliers.store'), [...$form, 'phone' => '050'])->assertRedirect(route('suppliers.show', $made->id))->assertSessionHas('warning');
         $this->assertSame([2, null], [Supplier::count(), $made->fresh()->phone]);
         $this->post(route('suppliers.store'), ['name' => 'Beton MMC'])->assertSessionHasErrors('form_key');
+    }
+
+    /** What the browser sends from the card of this person as it looks now. */
+    private function staffCard(string $who, User $person): array
+    {
+        $page = $this->switchTo($who)->get(route('users.edit', $person))->assertOk()->getContent();
+        preg_match_all('/<input type="hidden" name="(had\w*)" value="([^"]*)">/', $page, $hidden);
+        preg_match_all('/<input type="checkbox" name="(\w+)" value="1" checked>/', $page, $ticks);
+        preg_match_all('/name="roles\[\]" value="(\w+)" checked>/', $page, $roles);
+        preg_match_all('/name="projects\[\]" value="(\d+)" checked>/', $page, $projects);
+
+        return ['full_name' => $person->full_name, 'username' => $person->username, ...array_combine($hidden[1], $hidden[2]), ...array_fill_keys($ticks[1], '1'), 'roles' => $roles[1], 'projects' => $projects[1]];
+    }
+
+    /** @return array{list<string>, bool, bool, bool} the roles, whether the account is on, and the two rights */
+    private function rightsOf(User $person): array
+    {
+        $person = User::find($person->id);
+
+        return [$person->roles->pluck('role')->sort()->values()->all(), $person->is_active, $person->can_view_costs, $person->can_use_assistant];
+    }
+
+    /** Open since the morning. The director has dismissed this person meanwhile, and here somebody only writes down a telephone number. */
+    public function test_an_old_staff_card_gives_back_neither_the_access_nor_a_right(): void
+    {
+        $this->people['rena'] = $this->person('rena', [Role::Director]);
+        $person = $this->people['foreman'];
+        $person->setRoles(['foreman', 'finance']);
+        $person->forceFill(['can_view_costs' => true, 'can_use_assistant' => true])->save();
+        $save = fn (string $who, array $card) => $this->switchTo($who)->put(route('users.update', $person), $card)->assertSessionHasNoErrors()->assertRedirect(route('users'));
+        $old = $this->staffCard('rena', $person);
+        $save('rena', $old);
+        $this->assertSame([['finance', 'foreman'], true, true, true], $this->rightsOf($person));
+
+        $save('director', ['roles' => ['foreman'], ...Arr::except($old, ['roles', 'is_active', 'can_view_costs', 'can_use_assistant'])]);
+        $save('rena', [...$old, 'phone' => '+994 50 123 45 67']);
+        $this->assertSame([['foreman'], false, false, false], $this->rightsOf($person));
+        $this->assertSame('+994 50 123 45 67', $person->fresh()->phone);
+        // What is ticked or cleared on the old page itself counts, and nothing else.
+        $save('rena', [...$old, 'roles' => ['finance', 'buyer']]);
+        $this->assertSame([['buyer'], false, false, false], $this->rightsOf($person));
+
+        // The colleague is faster by a moment: both pages were opened before.
+        $old = $this->staffCard('rena', $person);
+        $this->meanwhile(fn () => User::whereKey($person->id)->update(['can_use_assistant' => true]), 'update "users" set "is_active" = is_active');
+        $save('rena', [...$old, 'is_active' => '1']);
+        $this->assertSame([['buyer'], true, false, true], $this->rightsOf($person));
+        // The administrator is not told of a right that is not theirs to give, and does not take it away.
+        $old = $this->staffCard('admin', $person);
+        $this->get(route('users.edit', $person))->assertDontSee('can_use_assistant');
+        $save('admin', Arr::except($old, 'is_active'));
+        $this->assertSame([['buyer'], false, false, true], $this->rightsOf($person));
+    }
+
+    public function test_what_two_people_have_done_to_a_staff_card_is_checked_together(): void
+    {
+        $person = $this->people['foreman'];
+        $person->setRoles(['foreman', 'buyer']);
+        $url = route('users.update', $person);
+        $old = $this->staffCard('admin', $person);
+        $this->switchTo('director')->put($url, [...$old, 'roles' => ['buyer']])->assertSessionHasNoErrors();
+        // Each of the two has left one role, and together they would leave none.
+        $this->switchTo('admin')->put($url, [...$old, 'roles' => ['foreman']])->assertSessionHasErrors(['roles' => 'Siz yazarkən başqa əməkdaş rolları dəyişib. Səhifəni yeniləyin və rolları yenidən seçin.']);
+        $this->assertSame(['buyer'], $this->rightsOf($person)[0]);
+        // A wrong name must not make the form forget what stood there at first.
+        $this->from(route('users.edit', $person))->followingRedirects()->put($url, [...$old, 'full_name' => ''])->assertOk()->assertSee('name="had_ticks" value="'.$old['had_ticks'].'"', false);
+
+        // The only director stays, whichever page it is.
+        $own = $this->staffCard('director', $this->people['director']);
+        foreach ([Arr::except($own, 'is_active'), [...$own, 'roles' => ['foreman']]] as $card) {
+            $this->put(route('users.update', $this->people['director']), $card)->assertSessionHasErrors(['roles' => 'Sistemdə ən azı bir aktiv şirkət rəhbəri qalmalıdır.']);
+        }
+        $this->assertSame([['director'], true], array_slice($this->rightsOf($this->people['director']), 0, 2));
     }
 
     public function test_second_press_on_delete_is_not_a_missing_page(): void
