@@ -139,7 +139,7 @@ class PurchaseController extends Controller
         ]);
         unset($head['lines']);
         $head['delivery_cost'] = isset($head['delivery_cost']) ? (string) Amount::parse($head['delivery_cost']) : null;
-        $lines = $this->orderLines($request->input('lines', []));
+        $lines = $this->orderLines($request->input('lines', []), $order);
         if ($order) {
             unset($head['form_key']);
         }
@@ -160,15 +160,24 @@ class PurchaseController extends Controller
         });
     }
 
-    /** Only the ticked lines count. */
-    private function orderLines(array $input): array
+    /** Only the ticked lines count. A price in another one says that its tick was forgotten. */
+    private function orderLines(array $input, ?PurchaseOrder $order): array
     {
         $lines = $problems = [];
+        $saved = $order?->lines->keyBy('request_line_id');
         foreach ($input as $id => $line) {
-            if (! is_int($id) || ! is_array($line) || empty($line['on'])) {
+            if (! is_int($id) || ! is_array($line)) {
                 continue;
             }
             $price = is_string($line['price'] ?? null) && trim($line['price']) !== '' ? $line['price'] : null;
+            if (empty($line['on'])) {
+                // A line that is taken out of a draft still has the price that it was saved with.
+                if ($price !== null && $price !== box($saved?->get($id)?->price)) {
+                    $problems["lines.{$id}.price"] = 'Qiymət yazmısınız, amma materialı seçməmisiniz. Onu seçin və ya qiyməti silin.';
+                }
+
+                continue;
+            }
             $problems["lines.{$id}.quantity"] = (new Amount)->problem($line['quantity'] ?? null);
             $problems["lines.{$id}.price"] = $price === null ? null : (new Amount(allowZero: true))->problem($price);
             $reason = is_string($line['excess_reason'] ?? null) ? trim(mb_substr($line['excess_reason'], 0, 300)) : null;

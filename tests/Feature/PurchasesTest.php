@@ -281,6 +281,24 @@ class PurchasesTest extends TestCase
         $this->assertSame('100.0000', $order->lines()->sole()->quantity);
     }
 
+    public function test_price_in_a_line_without_a_tick_does_not_disappear(): void
+    {
+        [$one, $two] = [$this->decided($this->line('14', '100'), '10'), $this->decided($this->line('15', '100'), '20')];
+        $form = fn (string $price, string $action) => $this->orderForm([[$one, '10', '12']], ['lines' => [$two->id => ['quantity' => '20', 'price' => $price]], 'action' => $action]);
+        $text = 'Qiymət yazmısınız, amma materialı seçməmisiniz. Onu seçin və ya qiyməti silin.';
+        $this->switchTo('buyer')->followingRedirects()->from(route('orders.create', $this->project->id))->post(route('orders.store', $this->project->id), $form('7,5', 'place'))->assertSee($text)->assertSee('value="7,5"', false);
+        $this->assertSame(0, PurchaseOrder::count());
+        // A line leaves a draft without its tick. The price that it was saved with stands in the box then, and nobody has typed it now.
+        $order = $this->buy([[$one, '10', '12'], [$two, '20', '7,5']], ['action' => 'draft']);
+        $save = fn (string $price, string $action) => $this->put(route('orders.update', $order->id), [...$form($price, $action), 'version' => $this->versionOf(route('orders.show', $order->id))]);
+        $save('8', 'draft')->assertSessionHasErrors(["lines.{$two->id}.price" => $text]);
+        $this->assertSame(2, $order->lines()->count());
+        $save('7,5', 'draft')->assertSessionHas('success');
+        $this->assertSame([$one->id], $order->lines()->pluck('request_line_id')->all());
+        // Without a price nothing is said: the quantity is there from the beginning.
+        $save('', 'place')->assertSessionHas('success', 'Təchizatçıya sifariş verildi.');
+    }
+
     /** Materials and prices of a placed order do not change any more, but a supplier who is late names another day. */
     public function test_day_of_a_placed_order_can_be_moved(): void
     {
