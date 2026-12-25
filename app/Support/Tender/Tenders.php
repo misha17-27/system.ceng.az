@@ -38,6 +38,8 @@ class Tenders
     {
         // Two cards made at the same moment would get the same code, so the second one tries again.
         return retry(3, fn () => DB::transaction(function () use ($user, $data) {
+            // First a write that changes nothing: SQLite refuses one that comes after reading if somebody else has written since.
+            DB::table('users')->where('id', $user->id)->update(['username' => DB::raw('username')]);
             if ($known = Tender::with('project')->firstWhere('form_key', $data['form_key'])) {
                 return $known->project;
             }
