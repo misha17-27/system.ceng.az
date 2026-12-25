@@ -14,5 +14,9 @@
 @if ($customer->exists)<section><h2>Tenderlər, layihələr və müqavilələr</h2>
 @forelse ($projects as $project)<a class="row" href="{{ $project->url() }}"><strong><span class="code">{{ $project->code }}</span> {{ $project->name }}</strong><span class="hint">@if ($project->contract){{ $project->contract->title() }}, {{ $project->contract->dated_on->format('d.m.Y') }}, {{ azn($project->contract->amount) }} AZN @else{{ $project->isTender() ? collect(['Tender', $project->tender->number ? "№ {$project->tender->number}" : null])->filter()->implode(' ') : 'Müqavilə yazılmayıb' }}@endif</span>
 @if ($project->isTender())@include('partials.status', ['status' => $project->tender->state(), 'names' => App\Models\Tender::STATUSES])@else<span class="tag {{ $project->status }}">{{ $project::STATUSES[$project->status] }}</span>@endif</a>
-@empty<p class="empty">Bu sifarişçi üçün hələ tender və ya layihə yoxdur.</p>@endforelse</section>@endif
+@empty<p class="empty">Bu sifarişçi üçün hələ tender və ya layihə yoxdur.</p>@endforelse</section>
+<section><h2>Sistemə giriş</h2>
+@forelse ($guests as $guest)<div class="row"><strong>{{ $guest->full_name }}</strong><span class="hint">{{ $guest->memberProjects->map->title()->implode(', ') }}</span>@unless ($guest->is_active)<span class="tag closed">Deaktiv</span>@endunless</div>
+@empty<p class="empty">Sifarişçidən hələ heç kimə giriş verilməyib.</p>@endforelse
+<p class="hint">@can('manage-users')Giriş vermək üçün <a href="{{ route('users') }}">“Əməkdaşlar” bölməsində</a> hesab yaradın: “Sifarişçi” rolunu və layihəni seçin.@else Girişi rəhbər və ya administrator “Əməkdaşlar” bölməsində verir (rol: Sifarişçi).@endcan</p></section>@endif
 @endsection

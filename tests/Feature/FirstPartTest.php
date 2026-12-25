@@ -257,6 +257,44 @@ class FirstPartTest extends TestCase
         }
     }
 
+    public function test_the_project_says_who_adds_people_to_it(): void
+    {
+        [$manager, $foreman] = [$this->person('menecer', [Role::Manager], member: true), $this->person('usta', [Role::Foreman], member: true)];
+        $sees = function (User $user): string {
+            $this->switchTo($user);
+            $page = $this->get(route('projects.show', $this->project->id))->assertOk()->assertSeeInOrder(['Komanda', 'Menecer', 'Usta'])->getContent();
+
+            return str_replace(' href="'.route('users').'"', '', preg_match('/<p class="hint">(Əməkdaş.*?)<\/p>/u', $page, $found) ? $found[1] : '');
+        };
+        $this->assertSame([
+            'Əməkdaşı layihəyə əlavə etmək üçün onu <a>“Əməkdaşlar” bölməsində</a> açın və bu layihəni seçin.', 'Əməkdaşları rəhbər və ya administrator “Əməkdaşlar” bölməsində əlavə edir.', '',
+        ], array_map($sees, [$this->director, $manager, $foreman]));
+        // Nobody joins a project that is over.
+        $this->project->update(['status' => 'closed']);
+        $this->assertSame(['', ''], array_map($sees, [$this->director, $manager]));
+    }
+
+    public function test_the_card_of_a_customer_says_who_signs_in_and_who_gives_access(): void
+    {
+        $manager = $this->person('menecer', [Role::Manager], member: true);
+        $this->person('leyla', [Role::Customer], member: true);
+        [$hidden, $foreign] = [Project::create(['name' => 'Bağça', 'customer_id' => $this->customer->id]), Project::create(['name' => 'Zavod', 'customer_id' => Customer::create(['name' => 'Başqası', 'sector' => 'state'])->id])];
+        $hidden->members()->attach(($rashad = $this->person('rashad', [Role::Customer]))->id);
+        $rashad->forceFill(['is_active' => false])->save();
+        $foreign->members()->attach([$rashad->id, $this->person('kamran', [Role::Customer])->id]);
+
+        $card = route('customers.edit', $this->customer);
+        $this->get($card)->assertOk()->assertSeeInOrder(['Sistemə giriş', 'Leyla', 'L-001 Məktəb', 'Rashad', 'L-002 Bağça', 'Deaktiv', 'Giriş vermək üçün', 'bölməsində</a> hesab yaradın: “Sifarişçi” rolunu və layihəni seçin.'], false)
+            ->assertSee('<a href="'.route('users').'">“Əməkdaşlar” bölməsində</a>', false)
+            // The staff is not counted here, nor are the projects of another customer.
+            ->assertDontSee('Menecer')->assertDontSee('Kamran')->assertDontSee('Zavod');
+        $this->switchTo($manager);
+        $this->get($card)->assertOk()->assertSee('Leyla')->assertDontSee('Rashad')->assertDontSee('Bağça')->assertSee('Girişi rəhbər və ya administrator “Əməkdaşlar” bölməsində verir (rol: Sifarişçi).')->assertDontSee(route('users'));
+        $this->project->members()->detach(User::firstWhere('username', 'leyla'));
+        $this->get($card)->assertSee('Sifarişçidən hələ heç kimə giriş verilməyib.');
+        $this->get(route('customers.create'))->assertOk()->assertDontSee('Sistemə giriş');
+    }
+
     public function test_everything_needs_a_login(): void
     {
         auth()->logout();

@@ -4,7 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Customer;
 use App\Models\Project;
+use App\Models\User;
+use App\Support\Role;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -30,8 +33,12 @@ class CustomerController extends Controller
     public function edit(Request $request, Customer $customer)
     {
         $projects = $request->user()->visibleProjects(tenders: true)->where('customer_id', $customer->id)->with(['tender', 'contract', 'offers', 'estimates'])->orderByDesc('id')->get();
+        $here = fn (Builder|BelongsToMany $query) => $query->whereKey($projects->modelKeys());
 
-        return view('customers.form', ['customer' => $customer, 'projects' => $projects, 'version' => self::version($this->card($customer))]);
+        return view('customers.form', [
+            'customer' => $customer, 'projects' => $projects, 'version' => self::version($this->card($customer)),
+            'guests' => User::whereHas('roles', fn (Builder $query) => $query->where('role', Role::Customer->value))->whereHas('memberProjects', $here)->with(['memberProjects' => $here])->orderBy('full_name')->get(),
+        ]);
     }
 
     /** Only what stands in the form. Whatever else changes in the row is no reason to refuse. */
