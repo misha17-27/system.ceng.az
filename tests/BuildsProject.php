@@ -160,6 +160,15 @@ trait BuildsProject
         return $this->switchTo($who)->post(route('projects.reopen', $this->project->id), ['reason' => $reason]);
     }
 
+    /** Opens the page of the building first, as a person does. */
+    protected function renameSite(string $code, string $name, ?Project $project = null, User|string $who = 'manager'): TestResponse
+    {
+        $project ??= $this->project;
+        $page = [$project->id, $project->sites()->where('code', $code)->sole()->id];
+
+        return $this->switchTo($who)->put(route('sites.edit', $page), ['name' => $name, 'version' => $this->versionOf(route('sites.edit', $page))]);
+    }
+
     /** Somebody opens the page of a volume and says that it is not that line of the estimate. */
     protected function unlinkVolume(DrawingLine $line, string $who = 'manager'): TestResponse
     {

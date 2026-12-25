@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\DailyReport;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
+use App\Models\Site;
 use App\Models\User;
 use App\Support\Control\Duties;
 use App\Support\Money\Coverage;
@@ -60,6 +61,24 @@ class Projects
     private static function stage(Project $project): string
     {
         return Project::STATUSES[$project->status].($project->handed_on ? ", {$project->handed_on->format('d.m.Y')}" : '');
+    }
+
+    /**
+     * The code stands in the number of every line and stays. The former name is in the journal, because older papers still say it.
+     *
+     * @param  callable(): void  $unchanged  refuses if someone else has renamed it in the meantime
+     */
+    public function renameSite(Project $project, Site $site, string $name, callable $unchanged): void
+    {
+        $project->exclusively(function () use ($project, $site, $name, $unchanged) {
+            // The second press finds it done.
+            if (($former = $site->refresh()->name) === $name) {
+                return;
+            }
+            $unchanged();
+            $site->update(['name' => $name]);
+            journal("Binanın adı dəyişdirildi: {$site->code} {$former} → {$name}", $project);
+        }, warns: false);
     }
 
     /**

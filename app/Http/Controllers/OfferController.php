@@ -46,14 +46,13 @@ class OfferController extends Controller
         Notices::seen($user, "offer:{$id}");
         $offer = $this->find($request, $id);
         $rows = Offers::rows($offer)->get();
-        $sites = $offer->project->sites->whereIn('id', $rows->pluck('site_id')->unique())->keyBy('id');
+        $sites = Offers::sites($offer, $rows);
         $filter = $this->filter($request);
         $found = $rows->filter($this->offered($offer, $filter))->values();
         $page = $this->paged($found, size: self::LINES);
         $shown = Offers::mark($page->getCollection());
         $page->setCollection(EstimateLine::hydrate($page->items())->each(fn (EstimateLine $line) => $line->setRelation('site', $sites[$line->site_id]))->toBase());
         $total = Totals::ofRows($rows);
-        $heading = Offers::heading($offer);
         $versions = $offer->project->offers()->get();
         $previous = $versions->firstWhere('version', '<', $offer->version);
         $open = $offer->project->tender->outcome === null;
@@ -61,8 +60,8 @@ class OfferController extends Controller
         return view('offers.show', [
             'offer' => $offer, 'project' => $offer->project, 'total' => $total, 'sites' => $sites, 'filter' => $filter, 'found' => $found->count(), 'lines' => $page,
             'previous' => $previous, 'change' => $previous ? $total->sale->minus($previous->amount) : null,
-            'heading' => $heading, 'estimates' => $rows->unique('estimate_id')->map(fn (object $row) => "Smeta {$row->estimate_number}, {$row->estimate_vat}"),
-            'open' => $open, 'edits' => $open && $offer->isOpen() && $user->editsOffers(), 'shown' => $shown, 'whole' => Offers::mark($rows, $heading),
+            'heading' => Offers::heading($offer), 'estimates' => $rows->unique('estimate_id')->map(fn (object $row) => "Smeta {$row->estimate_number}, {$row->estimate_vat}"),
+            'open' => $open, 'edits' => $open && $offer->isOpen() && $user->editsOffers(), 'shown' => $shown, 'whole' => Offers::mark($rows, $offer),
             'check' => $open ? DrawingCheck::of($offer->project) : null,
             'outdated' => $open && $offer->isApproved() && $offer->is($versions->first()) && ! Offers::matches($offer),
         ]);
@@ -133,7 +132,7 @@ class OfferController extends Controller
     {
         $offer = $this->find($request, $id);
         $this->offers->approve($offer, $request->user(), function (Collection $rows) use ($request, $offer) {
-            if ($request->input('version') !== Offers::mark($rows, Offers::heading($offer))) {
+            if ($request->input('version') !== Offers::mark($rows, $offer)) {
                 throw ValidationException::withMessages(['project' => 'Siz baxarkən smeta və ya qiymətlər dəyişib. Yeni rəqəmləri yoxlayın və yenidən təsdiqləyin.']);
             }
         });

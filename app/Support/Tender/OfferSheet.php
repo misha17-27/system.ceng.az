@@ -4,7 +4,6 @@ namespace App\Support\Tender;
 
 use App\Models\EstimateLine;
 use App\Models\Offer;
-use App\Models\Site;
 use App\Support\LongTable;
 use App\Support\Workbook;
 use Brick\Math\BigDecimal;
@@ -35,8 +34,7 @@ class OfferSheet
         $rows = DB::table('offer_lines')->where('offer_id', $this->offer->id)->orderBy('estimate_id')->orderBy('position')
             ->get(['estimate_id', 'estimate_number', 'estimate_vat', 'site_id', 'seq', 'section', 'name', 'spec', 'kind', 'unit', 'quantity', 'sale_price']);
         $lines = EstimateLine::hydrate($rows->all());
-        $sites = Site::findMany($lines->pluck('site_id')->unique())->keyBy('id');
-        relate($lines, 'site', 'site_id', $sites);
+        relate($lines, 'site', 'site_id', $sites = Offers::sites($this->offer, $lines));
 
         return $lines->toBase()->groupBy('estimate_id')->map(function (Collection $lines) use ($sites) {
             $places = $lines->groupBy('site_id')->sortBy(fn (Collection $lines, int $id) => $sites[$id]->code)->map(function (Collection $lines, int $id) use ($sites) {

@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\LogEntry;
 use App\Models\Notice;
 use App\Models\Project;
+use App\Models\Site;
 use App\Models\User;
 use App\Support\Control\Duties;
 use App\Support\Notices;
@@ -157,32 +158,81 @@ class ProjectsTest extends TestCase
     public function test_a_closed_project_is_only_read(): void
     {
         [$page, $form] = [route('projects.show', $this->project->id), $this->projectForm(['name' => 'Yeni ad'])];
+        $site = route('sites.edit', [$this->project->id, $this->project->sites()->create(['code' => 'B01', 'name' => 'Bina 1'])->id]);
+        $buttons = ['Düzəliş et', 'Smeta yüklə', 'Bina əlavə et', 'Adını dəyiş', 'Layihəni bağla'];
+        $this->switchTo('director')->get($page)->assertSeeInOrder($buttons);
         $this->closeProject()->assertSessionHas('success');
         $shown = $this->get($page)->assertOk();
-        foreach (['Düzəliş et', 'Smeta yüklə', 'Bina əlavə et', 'Layihəni bağla'] as $button) {
+        foreach ($buttons as $button) {
             $shown->assertDontSee($button);
         }
         foreach ([
             fn () => $this->get(route('projects.edit', $this->project->id)), fn () => $this->put(route('projects.update', $this->project->id), $form),
             fn () => $this->get(route('sites.create', $this->project->id)), fn () => $this->post(route('sites.store', $this->project->id), ['code' => 'B09', 'name' => 'Bina 9']),
+            fn () => $this->get($site), fn () => $this->put($site, ['name' => 'Yeni ad']),
         ] as $write) {
             $write()->assertRedirect($page)->assertSessionHas('warning', Project::CLOSED);
         }
-        $this->assertSame(['Məktəb', 'closed', false], [$this->project->refresh()->name, $this->project->status, $this->project->sites()->where('code', 'B09')->exists()]);
+        $this->assertSame(['Məktəb', 'closed', ['B01' => 'Bina 1']], [$this->project->refresh()->name, $this->project->status, $this->project->sites()->where('code', '!=', 'UM')->pluck('name', 'code')->all()]);
     }
 
-    public function test_a_building_is_added_to_an_open_tender_and_not_to_a_decided_one(): void
+    public function test_a_building_is_added_and_renamed_in_an_open_tender_and_not_in_a_decided_one(): void
     {
         $tender = $this->tender();
-        $building = ['code' => 'B09', 'name' => 'Bina 9'];
-        $this->switchTo('manager')->get(route('tenders.show', $tender->id))->assertSee('Bina əlavə et');
-        $this->get(route('sites.create', $tender->id))->assertOk();
-        $this->post(route('sites.store', $tender->id), $building)->assertRedirect(route('tenders.show', $tender->id))->assertSessionHas('success');
+        [$show, $building] = [route('tenders.show', $tender->id), ['code' => 'B09', 'name' => 'Bnia 9']];
+        $this->switchTo('manager')->get(route('sites.create', $tender->id))->assertOk();
+        $this->post(route('sites.store', $tender->id), $building)->assertRedirect($show)->assertSessionHas('success');
+        $page = route('sites.edit', [$tender->id, $tender->sites()->where('code', 'B09')->sole()->id]);
+        $this->get($show)->assertSeeInOrder(['Bina əlavə et', 'Bnia 9', $page]);
+        $this->renameSite('B09', 'Bina 9', $tender)->assertRedirect($show)->assertSessionHas('success');
+
         $this->post(route('tenders.outcome', $tender->id), ['outcome' => 'lost', 'decided_on' => '2026-12-23', 'reason' => 'Qiymət yüksəkdir'])->assertSessionHasNoErrors();
-        foreach ([fn () => $this->get(route('sites.create', $tender->id)), fn () => $this->post(route('sites.store', $tender->id), [...$building, 'code' => 'B10'])] as $write) {
-            $write()->assertRedirect(route('tenders.show', $tender->id))->assertSessionHas('warning', $tender->refresh()->tender->locked());
+        $this->get($show)->assertSee('Bina 9')->assertDontSee('Bina əlavə et')->assertDontSee('Adını dəyiş');
+        foreach ([
+            fn () => $this->get(route('sites.create', $tender->id)), fn () => $this->post(route('sites.store', $tender->id), [...$building, 'code' => 'B10']),
+            fn () => $this->get($page), fn () => $this->put($page, ['name' => 'Yeni ad']),
+        ] as $write) {
+            $write()->assertRedirect($show)->assertSessionHas('warning', $tender->refresh()->tender->locked());
         }
-        $this->assertSame(['B09'], $tender->sites()->whereIn('code', ['B09', 'B10'])->pluck('code')->all());
+        $this->assertSame(['B01' => 'Bina B01', 'B09' => 'Bina 9'], $tender->sites()->where('code', '!=', 'UM')->pluck('name', 'code')->all());
+    }
+
+    public function test_the_name_of_a_building_is_corrected_and_its_code_stays(): void
+    {
+        $this->project->sites()->createMany([['code' => 'B01', 'name' => 'Bina 1'], ['code' => 'B02', 'name' => 'Bnia 2']]);
+        [$show, $page] = [route('projects.show', $this->project->id), route('sites.edit', [$this->project->id, $this->project->sites()->where('code', 'B02')->sole()->id])];
+        $this->switchTo('manager')->get($show)->assertSeeInOrder(['Bnia 2', $page]);
+        $this->get($page)->assertOk()->assertSee('B02')->assertSee('value="Bnia 2"', false)->assertDontSee('name="code"', false);
+        $form = ['name' => 'Bina 2', 'version' => $this->versionOf($page)];
+        // The button was pressed twice.
+        foreach ([1, 2] as $press) {
+            $this->put($page, $form)->assertRedirect($show)->assertSessionHas('success', 'B02: ad saxlanıldı.');
+        }
+        $this->assertSame(['Binanın adı dəyişdirildi: B02 Bnia 2 → Bina 2'], LogEntry::where('text', 'like', 'Binanın adı%')->pluck('text')->all());
+        $this->get($show)->assertSee('Bina 2')->assertDontSee('Bnia 2');
+
+        $this->renameSite('B02', '')->assertSessionHasErrors('name');
+        $this->from($page)->followingRedirects()->put($page, [...$form, 'name' => 'Köhnə səhifə'])->assertSee('Siz yazarkən başqa əməkdaş bu məlumatı dəyişib')->assertSee('value="Köhnə səhifə"', false);
+        $this->assertSame(['B01' => 'Bina 1', 'B02' => 'Bina 2', 'UM' => 'Ümumi (bütün layihə üçün)'], $this->project->sites()->pluck('name', 'code')->all());
+    }
+
+    public function test_the_general_area_and_a_building_of_another_project_are_not_renamed_here(): void
+    {
+        $this->project->sites()->create(['code' => 'B01', 'name' => 'Bina 1']);
+        $foreign = $this->makeProject('Körpü')->sites()->create(['code' => 'B07', 'name' => 'Bina 7']);
+        foreach ([$this->project->sites()->where('code', 'UM')->sole(), $foreign] as $site) {
+            $page = route('sites.edit', [$this->project->id, $site->id]);
+            $this->switchTo('director')->get(route('projects.show', $this->project->id))->assertDontSee($page);
+            $this->get($page)->assertNotFound();
+            $this->put($page, ['name' => 'Yeni ad'])->assertNotFound();
+        }
+        // Whoever cannot write the card of the project does not name its buildings either.
+        foreach (['admin', 'estimator', 'foreman', 'buyer', 'storekeeper', 'finance', 'customer'] as $who) {
+            $this->renameSite('B01', 'Yeni ad', who: $who)->assertForbidden();
+            $this->get(route('projects.show', $this->project->id))->assertDontSee('Adını dəyiş');
+        }
+        $this->renameSite('B01', 'Yeni ad', who: $this->person('stranger', [Role::Manager]))->assertNotFound();
+        $this->assertSame(0, Site::where('name', 'Yeni ad')->count());
     }
 
     public function test_a_closed_project_is_opened_again_with_a_reason(): void

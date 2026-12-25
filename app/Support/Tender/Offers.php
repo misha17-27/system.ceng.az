@@ -6,6 +6,7 @@ use App\Models\EstimateLine;
 use App\Models\Notice;
 use App\Models\Offer;
 use App\Models\Project;
+use App\Models\Site;
 use App\Models\User;
 use App\Rules\Amount;
 use App\Support\Estimate\Totals;
@@ -57,10 +58,20 @@ class Offers
         return $offer->isApproved() ? $offer->only(self::HEADING) : array_combine(self::HEADING, [$project->customer->name, $project->name, $project->address, $project->tender->number]);
     }
 
-    /** A mark of what the person saw: everything that the lines say, with all their prices. */
-    public static function mark(Collection $rows, array $heading = []): string
+    /** The buildings of these lines by their number. A name may be corrected, but an approved version goes on saying what it said. @return Collection<int, Site> */
+    public static function sites(Offer $offer, Collection $rows): Collection
     {
-        return seen([$heading, $rows->values()]);
+        return $offer->project->sites->whereIn('id', $rows->pluck('site_id')->unique())->keyBy('id')->each(fn (Site $site) => $site->name = $offer->site_names[$site->id] ?? $site->name);
+    }
+
+    /**
+     * A mark of what the person saw: everything that the lines say, with all their prices.
+     *
+     * @param  ?Offer  $whole  the director looks at the whole version: also for whom it is and what its buildings are called
+     */
+    public static function mark(Collection $rows, ?Offer $whole = null): string
+    {
+        return seen([$whole ? [self::heading($whole), self::sites($whole, $rows)->pluck('name', 'id')] : [], $rows->values()]);
     }
 
     /** One version is in work at a time: the button opens it if there is one already. */
@@ -204,7 +215,7 @@ class Offers
             $this->mustBeComplete($total);
             DB::table('offer_lines')->insertUsing(['estimate_line_id', 'estimate_number', 'estimate_vat', ...self::COPIED, 'sale_price', 'offer_id'], self::rows($offer)->reorder()->selectRaw("{$offer->id} as offer_id"));
             DB::table('offer_prices')->where('offer_id', $offer->id)->delete();
-            $offer->forceFill([...self::heading($offer), 'status' => 'approved', 'amount' => (string) $total->sale, 'approved_by' => $user->id, 'approved_at' => now(), 'return_reason' => null])->save();
+            $offer->forceFill([...self::heading($offer), 'site_names' => self::sites($offer, $rows)->pluck('name', 'id'), 'status' => 'approved', 'amount' => (string) $total->sale, 'approved_by' => $user->id, 'approved_at' => now(), 'return_reason' => null])->save();
             journal("{$offer->title()} təsdiqləndi", $offer->project);
             Notices::settle("offer:{$offer->id}");
             Notices::tell('offer_ok', "offer:{$offer->id}", $offer->project, [$offer->user], "{$offer->project->title()}. {$offer->title()}");

@@ -9,6 +9,7 @@ use App\Models\LogEntry;
 use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\ScheduleTask;
+use App\Models\Site;
 use App\Models\SiteVisit;
 use App\Models\Task;
 use App\Support\Approval\Clearance;
@@ -151,7 +152,7 @@ class ProjectController extends Controller
 
     public function createSite(Request $request, int $id)
     {
-        return view('projects.site', ['project' => $this->mustBeInWork($this->project($request, $id, tenders: true))]);
+        return view('projects.site', ['project' => $this->mustBeInWork($this->project($request, $id, tenders: true)), 'site' => new Site]);
     }
 
     public function storeSite(Request $request, int $id)
@@ -165,6 +166,29 @@ class ProjectController extends Controller
         journal("Bina əlavə edildi: {$site->code}", $project);
 
         return redirect()->to($project->url())->with('success', "{$site->code} əlavə edildi.");
+    }
+
+    /** The general area is called the same in every project. */
+    private static function building(Project $project, int $id): Site
+    {
+        return $project->sites()->where('code', '!=', Site::GENERAL)->findOrFail($id);
+    }
+
+    public function editSite(Request $request, int $id, int $line)
+    {
+        $project = $this->mustBeInWork($this->project($request, $id, tenders: true));
+        $site = self::building($project, $line);
+
+        return view('projects.site', ['project' => $project, 'site' => $site, 'version' => self::version($site)]);
+    }
+
+    public function updateSite(Request $request, int $id, int $line)
+    {
+        $project = $this->mustBeInWork($this->project($request, $id, tenders: true));
+        $site = self::building($project, $line);
+        $this->projects->renameSite($project, $site, $request->validate(['name' => 'required|string|max:150'])['name'], fn () => $this->guardVersion($request, $site));
+
+        return redirect()->to($project->url())->with('success', "{$site->code}: ad saxlanıldı.");
     }
 
     public function journal()

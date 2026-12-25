@@ -160,6 +160,8 @@ Route::middleware('auth')->group(function () {
         Route::post('layihe/{id}/ac', [ProjectController::class, 'reopen'])->name('projects.reopen');
         Route::get('layihe/{id}/bina', [ProjectController::class, 'createSite'])->name('sites.create');
         Route::post('layihe/{id}/bina', [ProjectController::class, 'storeSite'])->name('sites.store');
+        Route::get('layihe/{id}/bina/{line}', [ProjectController::class, 'editSite'])->name('sites.edit');
+        Route::put('layihe/{id}/bina/{line}', [ProjectController::class, 'updateSite']);
     });
 
     // Tenders, offers, contracts
