@@ -414,6 +414,18 @@ class PurchasesTest extends TestCase
         $this->assertTrue(LogEntry::where('text', 'Təchizatçıya sifariş № 1 ləğv edildi: Təchizatçı gecikir')->exists());
     }
 
+    /** The order is closed to the foreman and only shown to the manager: telling them to cancel it leads nowhere. */
+    public function test_who_may_not_cancel_the_order_is_told_who_may(): void
+    {
+        $this->ordered($this->line('14', '100'), '100');
+        $url = route('requests.cancel', MaterialRequestLine::sole()->request_id);
+        $says = fn (string $role, string $text) => $this->switchTo($role)->post($url, ['reason' => 'x'])->assertSessionHasErrorsIn('cancel', ['reason' => "Material artıq təchizatçıya sifariş olunub (№ 1). {$text}"]);
+        $says('foreman', 'Həmin sifarişi yalnız satınalma mütəxəssisi və ya şirkət rəhbəri ləğv edə bilər, ona müraciət edin.');
+        $says('manager', 'Həmin sifarişi yalnız satınalma mütəxəssisi və ya şirkət rəhbəri ləğv edə bilər, ona müraciət edin.');
+        $says('buyer', 'Əvvəlcə həmin sifarişi ləğv edin.');
+        $says('director', 'Əvvəlcə həmin sifarişi ləğv edin.');
+    }
+
     public function test_ordered_material_is_not_cancelled_in_the_request(): void
     {
         $order = $this->ordered($this->line('14', '100'), '100');

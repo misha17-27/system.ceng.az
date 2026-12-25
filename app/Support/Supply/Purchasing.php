@@ -194,9 +194,9 @@ class Purchasing
     }
 
     /** @param ?MaterialRequestLine $only null cancels the whole request */
-    public function cancel(MaterialRequest $request, ?MaterialRequestLine $only, string $reason): void
+    public function cancel(MaterialRequest $request, ?MaterialRequestLine $only, User $user, string $reason): void
     {
-        $request->project->exclusively(function () use ($request, $only, $reason) {
+        $request->project->exclusively(function () use ($request, $only, $user, $reason) {
             $request->refresh();
             $lines = $request->lines()->when($only, fn ($query) => $query->whereKey($only->id))->whereNotIn('status', ['cancelled', 'done'])->get();
             if (! in_array($request->status, MaterialRequest::OPEN, true) || $lines->isEmpty()) {
@@ -204,7 +204,8 @@ class Purchasing
             }
             $busy = PurchaseOrder::whereIn('status', ['draft', ...PurchaseOrder::OPEN])->whereHas('lines', fn ($query) => $query->whereIn('request_line_id', $lines->pluck('id')));
             if ($number = $busy->value('number')) {
-                throw ValidationException::withMessages(['reason' => "Material artıq təchizatçıya sifariş olunub (№ {$number}). Əvvəlcə həmin sifarişi ləğv edin."]);
+                $advice = $user->editsPurchases() ? 'Əvvəlcə həmin sifarişi ləğv edin.' : 'Həmin sifarişi yalnız satınalma mütəxəssisi və ya şirkət rəhbəri ləğv edə bilər, ona müraciət edin.';
+                throw ValidationException::withMessages(['reason' => "Material artıq təchizatçıya sifariş olunub (№ {$number}). {$advice}"]);
             }
             foreach ($lines as $line) {
                 $line->status = 'cancelled';

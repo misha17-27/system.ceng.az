@@ -198,7 +198,7 @@ class RequestController extends Controller
         $only = $line ? $found->lines()->findOrFail($line) : null;
         $bag = 'cancel'.$line;
         $reason = $this->reason($request, $bag);
-        $this->inBag($bag, fn () => $this->purchasing->cancel($found, $only, $reason));
+        $this->inBag($bag, fn () => $this->purchasing->cancel($found, $only, $request->user(), $reason));
 
         return redirect()->route('requests.show', $id)->with('success', $only ? 'Sətir ləğv edildi.' : 'Sifariş ləğv edildi.');
     }
