@@ -75,6 +75,10 @@ class Purchasing
             if ($request && $request->fresh()->status !== 'draft') {
                 throw ValidationException::withMessages(['quantity' => 'Bu sifariş artıq göndərilib. Yeni sifariş yaradın.']);
             }
+            // What the drawings have has been compared with the estimate already, see missing().
+            if (is_array($item) && $drawn === []) {
+                Items::mustBeNew($project, $user, $item);
+            }
             $need = match (true) {
                 ! is_array($item) => Supply::needs($project, [$item])[$item->ref()],
                 $drawn !== [] => $this->missing($project, $drawn[0], $item['unit']),

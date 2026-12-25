@@ -226,6 +226,65 @@ class RequestsTest extends TestCase
         $this->assertNull(ExtraMaterial::latest('id')->first()->parent_line_id);
     }
 
+    /** Under two codes one material is counted twice, bought twice and lies in two places, so every form that can describe a new one asks the same. */
+    public function test_material_of_the_estimate_is_not_written_as_a_new_one(): void
+    {
+        $cable = $this->line('14', '500', more: ['name' => 'Kabel', 'spec' => 'VVG 3x2.5', 'unit' => 'm', 'kind' => 'material']);
+        $this->line('15', '500', more: ['name' => 'Kabelin çəkilməsi', 'unit' => 'm', 'kind' => 'work']);
+        $elsewhere = $this->line('14', '500', 'B02')->site_id;
+        $doors = $this->doorsOfNewMaterial();
+        foreach ($doors as $role => $url) {
+            foreach (['KABEL', 'kabel vvg 3x2.5'] as $name) {
+                $this->switchTo($role)->post($url, $this->newMaterial($name, 'm', $cable->site_id))->assertSessionHasErrors(['name' => 'Smetada belə material var: B01-014 Kabel VVG 3x2.5. Onu siyahıdan seçin. Bu başqa markadırsa, markasını da adında yazın.']);
+            }
+        }
+        $this->assertSame(0, ExtraMaterial::count());
+        // Another mark, another unit, another building and the name of a work are something else.
+        foreach ([['Kabel VVG 3x6', 'm', $cable->site_id], ['Kabel', 'kq', $cable->site_id], ['Kabel', 'm', $elsewhere], ['Kabelin çəkilməsi', 'm', $cable->site_id]] as $new) {
+            $this->switchTo('storekeeper')->post($doors['storekeeper'], $this->newMaterial(...$new))->assertSessionHas('success');
+        }
+        $this->assertSame(4, ExtraMaterial::count());
+    }
+
+    public function test_material_that_somebody_has_written_already_is_not_written_again(): void
+    {
+        $site = $this->line('14', '500')->site_id;
+        $doors = $this->doorsOfNewMaterial();
+        $this->switchTo('foreman')->post($doors['foreman'], $form = $this->newMaterial('Taxta', 'm³', $site))->assertSessionHas('success');
+        $request = MaterialRequest::sole();
+        $code = ExtraMaterial::sole()->code();
+        // The second press is no second material, and says so.
+        $this->post($doors['foreman'], $form)->assertSessionHas('success', 'Bu material artıq əlavə edilib, təkrar yazılmadı.');
+        $this->post($doors['foreman'], $this->newMaterial('taxta', 'm3', $site))->assertSessionHasErrors(['name' => "Bu material siyahıda artıq var: {$code} Taxta, m³. Onu siyahıdan seçin."]);
+        $this->post(route('requests.send', $request->id))->assertSessionHas('success');
+        foreach ($doors as $role => $url) {
+            $this->switchTo($role)->post($url, $this->newMaterial('TAXTA', 'm³', $site))->assertSessionHasErrors(['name' => "Bu material siyahıda artıq var: {$code} Taxta, m³. Onu siyahıdan seçin."]);
+        }
+        $this->assertSame(1, ExtraMaterial::count());
+        $this->switchTo('buyer')->post($doors['foreman'], $this->newMaterial('Taxta', 'ədəd', $site))->assertSessionHas('success');
+        // What was taken back is over.
+        $this->switchTo('foreman')->post(route('requests.cancel', $request->id), ['reason' => 'Səhv yazmışam'])->assertSessionHas('success');
+        $this->switchTo('storekeeper')->post($doors['storekeeper'], $this->newMaterial('Taxta', 'm³', $site))->assertSessionHas('success');
+        // A draft counts for its author, and nobody else hears of it.
+        $this->post($doors['storekeeper'], $this->newMaterial('Taxta', 'm³', $site))->assertSessionHasErrors('name');
+        $this->switchTo('foreman')->post($doors['foreman'], $this->newMaterial('Taxta', 'm³', $site))->assertSessionHas('success');
+        $this->assertSame(4, ExtraMaterial::count());
+    }
+
+    /** @return array<string, string> by role, where it can describe a material that the estimate does not have */
+    private function doorsOfNewMaterial(): array
+    {
+        return [
+            'foreman' => route('requests.create', $this->project->id), 'storekeeper' => route('receipts.line', $this->startReceipt(null)->id),
+            'finance' => route('invoices.line', [$this->invoice([], ['total' => '50'], post: false)->id, $this->project->id]), 'buyer' => route('approvals.create', $this->project->id),
+        ];
+    }
+
+    private function newMaterial(string $name, string $unit, int $site): array
+    {
+        return ['esas' => 'yox', 'name' => $name, 'unit' => $unit, 'site_id' => $site, 'extra_reason' => 'Nasos üçün', 'quantity' => '40', 'price' => '1', 'needed_on' => today()->format('Y-m-d'), 'decide_by' => today()->addDays(7)->format('Y-m-d'), 'form_key' => $this->key()];
+    }
+
     /** Whoever has to decide about it reads first why it is needed and what it belongs to, and the answer stays there after the estimator has confirmed it. */
     public function test_reason_of_a_material_outside_the_estimate_stays_in_sight(): void
     {

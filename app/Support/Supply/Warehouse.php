@@ -81,6 +81,9 @@ class Warehouse
                 return false;
             }
             $this->mustBeDraft($receipt);
+            if (is_array($item)) {
+                Items::mustBeNew($receipt->project, $user, $item);
+            }
             $item = is_array($item) ? ExtraMaterial::create([...$item, 'project_id' => $receipt->project_id, 'user_id' => $user->id]) : $item;
             $line = new ReceiptLine($data);
             $line->receipt_id = $receipt->id;

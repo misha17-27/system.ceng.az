@@ -94,6 +94,16 @@ class ExtraMaterial extends Model
             ->orWhereExists(self::rows(StockMovement::class)->whereNull('reverses_id')->whereDoesntHave('reversal')));
     }
 
+    /** Some paper speaks of it, be it a draft. What was cancelled or turned back does not count. */
+    public function scopeStanding(Builder $query): void
+    {
+        $query->where(fn (Builder $query) => $query->wanted(withDrafts: true)
+            ->orWhereExists(self::rows(ReceiptLine::class)->whereHas('receipt', fn (Builder $receipt) => $receipt->whereNull('posted_at')))
+            ->orWhereExists(self::rows(InvoiceLine::class)->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', 'draft')))
+            ->orWhereExists(self::rows(ScheduleMaterial::class))
+            ->orWhereExists(self::rows(ApprovalItem::class)));
+    }
+
     /** Called when a draft line goes away: the material it introduced must not stay behind. */
     public function dropIfUnused(): void
     {
