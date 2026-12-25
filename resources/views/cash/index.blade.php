@@ -9,6 +9,10 @@
 @if ($writes)<div class="actions" style="margin-top:20px"><a class="btn" href="{{ route('cash.create', 'daxilolma') }}">Daxilolma yaz</a><a class="btn quiet" href="{{ route('cash.create', 'qaytarma') }}">Təchizatçı pul qaytarıb</a><a class="btn quiet" href="{{ route('cash.create', 'kocurme') }}">Köçürmə</a><a class="btn quiet" href="{{ route('cash.create', 'duzelis') }}">Qalığı düzəlt</a><a class="btn quiet" href="{{ route('cash.account') }}">Yeni hesab</a></div>@endif
 <section id="emeliyyatlar"><div class="head"><h2>Əməliyyatlar{{ $chosen ? ": {$chosen->name}" : '' }}</h2>@if ($chosen)<a href="{{ route('cash') }}#emeliyyatlar">Bütün hesablar</a>@endif</div>
 @include('partials.said', ['at' => 'emeliyyatlar'])
+@if ($chosen && $writes)<details class="more" style="margin:0 0 18px" @error('name') open @enderror><summary class="btn quiet">Hesabın adını dəyiş</summary>
+<form class="narrow left" method="post" action="{{ route('cash.rename', $chosen->id) }}">@csrf @method('put')
+@include('partials.input', ['name' => 'name', 'label' => 'Yeni adı', 'value' => $chosen->name, 'hint' => 'Əvvəlki əməliyyatlar da bu adla görünəcək. Bank hesabının nömrəsini yazmayın.', 'extra' => ['maxlength' => 100]])<button class="btn quiet">Yadda saxla</button></form></details>@endif
+
 @if ($operations->isEmpty())<p class="empty">Hələ əməliyyat yoxdur.</p>@else
 <table class="grid"><thead><tr><th>Tarix</th><th>Əməliyyat</th><th>Hesab</th><th class="n">Məbləğ, AZN</th>@if ($writes)<th></th>@endif</tr></thead><tbody>
 @foreach ($operations as $operation)@php($first = $operation->reverses ?? $operation)@php($open = $first->isWithin($mine))<tr>

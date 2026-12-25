@@ -66,6 +66,15 @@ class CashController extends Controller
         return redirect()->route('cash')->with(...$account->wasRecentlyCreated ? ['success', "«{$account->name}» hesabı açıldı."] : ['warning', "«{$account->name}» hesabı artıq açılıb, təkrar yazılmadı."]);
     }
 
+    public function renameAccount(Request $request, int $id)
+    {
+        $account = Account::findOrFail($id);
+        $name = $request->validate(['name' => ['required', 'string', 'max:100', Rule::unique('accounts')->ignore($account)]], ['name.unique' => 'Belə adlı hesab artıq var.'])['name'];
+        $this->money->rename($account, $name);
+
+        return $this->toPart(route('cash', ['hesab' => $id]), 'emeliyyatlar')->with('success', "«{$name}» adı yadda saxlanıldı.");
+    }
+
     public function create(Request $request, string $form)
     {
         $accounts = Cash::choices();

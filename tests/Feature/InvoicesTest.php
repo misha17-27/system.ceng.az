@@ -447,6 +447,41 @@ class InvoicesTest extends TestCase
         $this->assertSame('Başqa şirkətindir', $invoice->refresh()->cancel_reason);
     }
 
+    public function test_a_posted_invoice_takes_one_more_paper_and_gives_none_away(): void
+    {
+        $other = $this->secondProject();
+        $invoice = $this->invoice([[$this->line('1', '1000'), '10', '30'], [$this->line('1', '1000', project: $other), '10', '70']]);
+        [$page, $url] = [route('invoices.show', $invoice->id), route('invoices.attach', $invoice->id)];
+        $add = fn (string $name, string $who = 'finance') => $this->switchTo($who)->from($page)->post($url, ['file' => $this->picture($name)]);
+        $this->get($page)->assertOk()->assertSee('Faylı əlavə et');
+        $add('Səhifə 2.jpg')->assertRedirect($page)->assertSessionHas('success', 'Fayl əlavə edildi.');
+        // The button was pressed twice.
+        $add('Səhifə 2.jpg')->assertRedirect($page)->assertSessionHas('warning', 'Bu fayl artıq əlavə edilib.');
+        $this->assertSame("{$invoice->title()}: fayl əlavə edildi: Səhifə 2.jpg", LogEntry::latest('id')->value('text'));
+        $this->from($page)->followingRedirects()->post($url, [])->assertOk()->assertSee('Fayl seçin.');
+        $this->project->update(['status' => 'closed']);
+        $add('Səhifə 3.jpg', 'director')->assertRedirect($page)->assertSessionHas('success');
+        $this->assertSame(['invoys.jpg', 'Səhifə 2.jpg', 'Səhifə 3.jpg'], $invoice->attachments()->pluck('original_name')->all());
+        $this->get($page)->assertSee('Səhifə 2.jpg')->assertSee('Səhifə 3.jpg');
+
+        foreach (['manager', 'buyer'] as $who) {
+            $this->switchTo($who)->get($page)->assertOk()->assertDontSee('Faylı əlavə et');
+            $add('Başqa.jpg', $who)->assertForbidden();
+        }
+        // Whoever does not see all of it neither opens the paper nor adds one, and a draft has a form of its own.
+        $other->members()->detach($this->people['finance']);
+        $this->switchTo('finance')->get($page)->assertOk()->assertDontSee('Faylı əlavə et');
+        $add('Başqa.jpg')->assertNotFound();
+        $other->members()->attach($this->people['finance']);
+        $this->project->update(['status' => 'active']);
+        $draft = $this->invoice([], ['total' => '1'], post: false);
+        $this->post(route('invoices.attach', $draft->id), ['file' => $this->picture('Başqa.jpg')])->assertNotFound();
+        // Meanwhile a colleague has cancelled it.
+        $this->post(route('invoices.cancel', $invoice->id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->from($page)->followingRedirects()->post($url, ['file' => $this->picture('Başqa.jpg')])->assertSee('Bu invoys ləğv edilib. Ona fayl əlavə edilmir.')->assertDontSee('Faylı əlavə et');
+        $this->assertSame([3, 1], [$invoice->attachments()->count(), $draft->attachments()->count()]);
+    }
+
     public function test_the_second_press_makes_nothing_twice(): void
     {
         $line = $this->line('1', '1000');

@@ -38,7 +38,7 @@ class ExpenseController extends Controller
         $projects = $request->user()->visibleProjects()->get(['projects.id', 'code', 'name'])->keyBy('id');
         $list = Expense::visibleTo($request->user())->orderByDesc('spent_on')->orderByDesc('id');
         $words = array_filter(explode(' ', Text::fold($query)));
-        $categories = $words ? ExpenseCategory::pluck('name', 'id')->all() : [];
+        $categories = $words || $request->user()->can('direct') ? ExpenseCategory::orderBy('id')->pluck('name', 'id')->all() : [];
         foreach ($words as $word) {
             $list->where(fn (Builder $query) => $query->whereRaw(...Words::in('payee', $word))->orWhereRaw(...Words::in(Words::day('spent_on'), $word))
                 ->orWhereIntegerInRaw('category_id', Words::named($categories, $word))->orWhereIntegerInRaw('project_id', Words::named($projects->map->title()->all(), $word)));
@@ -50,7 +50,7 @@ class ExpenseController extends Controller
         $page = $list->with(['project', 'category'])->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString();
         $paid = Debts::paidExpenses($projects->modelKeys(), $page->getCollection()->modelKeys());
 
-        return view('expenses.index', ['expenses' => $page->through(fn (Expense $expense) => $this->state($expense, $paid[$expense->id] ?? BigDecimal::zero())), 'query' => $query, 'chosen' => $state]);
+        return view('expenses.index', ['expenses' => $page->through(fn (Expense $expense) => $this->state($expense, $paid[$expense->id] ?? BigDecimal::zero())), 'query' => $query, 'chosen' => $state, 'categories' => $categories]);
     }
 
     /** @return array{expense: Expense, paid: BigDecimal, left: BigDecimal, state: string} */
@@ -200,5 +200,16 @@ class ExpenseController extends Controller
         journal("Xərc kateqoriyası əlavə edildi: {$name}");
 
         return $this->toPart(route('expenses'), 'kateqoriya')->with('success', "«{$name}» kateqoriyası əlavə edildi.");
+    }
+
+    public function renameCategory(Request $request)
+    {
+        $data = $request->validate([
+            'category_id' => 'required|integer|exists:expense_categories,id',
+            'new_name' => ['required', 'string', 'max:100', Rule::unique('expense_categories', 'name')->ignore($request->integer('category_id'))],
+        ], ['new_name.unique' => 'Bu kateqoriya artıq var.']);
+        $this->money->rename(ExpenseCategory::findOrFail($data['category_id']), $data['new_name']);
+
+        return $this->toPart(route('expenses'), 'kateqoriya')->with('success', "«{$data['new_name']}» adı yadda saxlanıldı.");
     }
 }

@@ -5,6 +5,7 @@ namespace App\Support\Money;
 use App\Models\Account;
 use App\Models\Attachment;
 use App\Models\Expense;
+use App\Models\ExpenseCategory;
 use App\Models\MoneyOperation;
 use App\Models\Project;
 use App\Models\Supplier;
@@ -44,6 +45,18 @@ class Money
             journal("Hesab açıldı: {$account->name}");
 
             return $account;
+        });
+    }
+
+    /** The former name stays in the journal, because older papers and entries say it. */
+    public function rename(Account|ExpenseCategory $what, string $name): void
+    {
+        self::exclusively(function () use ($what, $name) {
+            $former = $what->refresh()->name;
+            if ($former !== $name) {
+                $what->update(['name' => $name]);
+                journal(($what instanceof Account ? 'Hesabın' : 'Xərc kateqoriyasının')." adı dəyişdirildi: {$former} → {$name}");
+            }
         });
     }
 

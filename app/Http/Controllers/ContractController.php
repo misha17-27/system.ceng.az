@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Controllers\Concerns\TakesFiles;
 use App\Models\Attachment;
 use App\Models\Contract;
 use App\Models\Estimate;
@@ -21,7 +22,9 @@ use Illuminate\Validation\ValidationException;
 
 class ContractController extends Controller
 {
-    private const FILE = ['file.max' => 'Fayl 10 MB-dan böyükdür.', 'file.uploaded' => 'Fayl yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.', 'file.required' => 'Fayl seçin.'];
+    use TakesFiles;
+
+    private const FILE = ['file.max' => 'Fayl 10 MB-dan böyükdür.', 'file.uploaded' => 'Fayl yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.'];
 
     public function __construct(private Contracts $contracts) {}
 
@@ -131,9 +134,18 @@ class ContractController extends Controller
     {
         $contract = $this->contract($request, $id);
         $this->mustBeOpen($contract->project);
-        $request->validate(['file' => ['required', ...array_slice(Attachment::RULES, 1)]], self::FILE);
-        $added = $this->contracts->attach($contract, $request->file('file'), $request->user());
+        $added = $this->contracts->attach($contract, $this->paper($request), $request->user());
 
         return redirect()->route('contracts.show', $id)->with(...$added ? ['success', 'Fayl əlavə edildi.'] : ['warning', 'Bu fayl artıq əlavə edilib.']);
+    }
+
+    /** The scan of another contract, or a page too many. */
+    public function detach(Request $request, int $id, int $line)
+    {
+        $contract = $this->contract($request, $id);
+        $this->mustBeOpen($contract->project);
+        $this->contracts->detach($contract, $line, $this->reason($request, "sil{$line}"));
+
+        return redirect()->route('contracts.show', $id)->with('success', 'Fayl silindi.');
     }
 }

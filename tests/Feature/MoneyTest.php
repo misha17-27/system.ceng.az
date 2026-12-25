@@ -368,6 +368,26 @@ class MoneyTest extends TestCase
         $this->get(route('expenses.create', ['layihe' => $this->project->id]))->assertSee('Sığorta');
     }
 
+    public function test_the_name_of_a_category_is_corrected_by_the_director(): void
+    {
+        $expense = $this->spend('10', ['category_id' => 8]);
+        $rename = fn (string $name, string $who = 'director', string $id = '8') => $this->switchTo($who)->from(route('expenses'))->put(route('expenses.category'), ['category_id' => $id, 'new_name' => $name]);
+        $this->switchTo('finance')->get(route('expenses'))->assertOk()->assertDontSee('Kateqoriyanın adını dəyiş');
+        $rename('Podratçı', 'finance')->assertForbidden();
+        $this->switchTo('director')->get(route('expenses'))->assertOk()->assertSee('Kateqoriyanın adını dəyiş');
+        foreach ([['', '8', 'Bu xananı doldurun.'], ['Nəqliyyat', '8', 'Bu kateqoriya artıq var.'], ['Podratçı', '', 'Bu xananı doldurun.'], ['Podratçı', '999', 'Siyahıdan seçin.']] as [$name, $id, $text]) {
+            $this->followingRedirects()->from(route('expenses'))->put(route('expenses.category'), ['category_id' => $id, 'new_name' => $name])->assertOk()->assertSee($text);
+        }
+        $this->assertSame(['Subpodrat', 0], [ExpenseCategory::find(8)->name, LogEntry::where('text', 'like', '%adı dəyişdirildi%')->count()]);
+
+        $this->assertSaidIn('kateqoriya', '«Subpodratçı» adı yadda saxlanıldı.', $rename('Subpodratçı')->assertSessionHasNoErrors());
+        // The second press changes nothing more.
+        $rename('Subpodratçı')->assertSessionHasNoErrors();
+        $this->assertSame(['Xərc kateqoriyasının adı dəyişdirildi: Subpodrat → Subpodratçı'], LogEntry::where('text', 'like', '%adı dəyişdirildi%')->pluck('text')->all());
+        $this->get(route('expenses.show', $expense->id))->assertSee('Subpodratçı, Usta Əli');
+        $this->assertSame(9, ExpenseCategory::count());
+    }
+
     public function test_an_expense_of_a_foreign_project_does_not_exist(): void
     {
         $other = $this->makeProject('Gizli');
@@ -512,6 +532,32 @@ class MoneyTest extends TestCase
         $this->income(Account::sole(), '100', ['form_key' => $key])->assertSessionHas('warning');
         $this->assertSame('100.00', $this->balance(Account::sole()));
         $this->income(Account::sole(), '100', ['project_id' => $this->makeProject('Gizli')->id])->assertSessionHasErrors('project_id');
+    }
+
+    public function test_the_name_of_an_account_is_corrected(): void
+    {
+        [$bank, $other] = [$this->account('Kapitl', '100'), $this->account('Rabitə')];
+        $this->income($bank, '10')->assertSessionHasNoErrors();
+        [$page, $url] = [route('cash', ['hesab' => $bank->id]), route('cash.rename', $bank->id)];
+        $rename = fn (string $name, string $who = 'finance') => $this->switchTo($who)->from($page)->put($url, ['name' => $name]);
+        $this->switchTo('finance')->get($page)->assertOk()->assertSee('Hesabın adını dəyiş');
+        $this->get(route('cash'))->assertOk()->assertDontSee('Hesabın adını dəyiş');
+        foreach (['' => 'Bu xananı doldurun.', 'Rabitə' => 'Belə adlı hesab artıq var.'] as $name => $text) {
+            $this->from($page)->followingRedirects()->put($url, ['name' => $name])->assertOk()->assertSee($text);
+        }
+        foreach (['buyer' => 200, 'manager' => 403] as $who => $status) {
+            $this->switchTo($who)->get($page)->assertStatus($status)->assertDontSee('Hesabın adını dəyiş');
+            $rename('Kapital', $who)->assertForbidden();
+        }
+        $this->assertSame('Kapitl', $bank->refresh()->name);
+
+        $this->assertSaidIn('emeliyyatlar', '«Kapital» adı yadda saxlanıldı.', $rename('Kapital')->assertSessionHasNoErrors());
+        $rename('Kapital', 'director')->assertSessionHasNoErrors();
+        $this->assertSame(['Hesabın adı dəyişdirildi: Kapitl → Kapital'], LogEntry::where('text', 'like', '%adı dəyişdirildi%')->pluck('text')->all());
+        // Nothing else about it has moved, and the operations written before call it by its new name.
+        $this->assertSame(['110.00', 'Rabitə'], [$this->balance($bank), $other->refresh()->name]);
+        $this->get($page)->assertSee('Əməliyyatlar: Kapital')->assertDontSee('Kapitl');
+        $this->put(route('cash.rename', 0), ['name' => 'Yox'])->assertNotFound();
     }
 
     public function test_who_sees_and_who_writes_the_cash(): void

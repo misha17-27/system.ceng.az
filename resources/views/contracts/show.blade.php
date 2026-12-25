@@ -22,7 +22,8 @@
 @if ($contract->representative)<div class="row"><strong>Sifarişçinin nümayəndəsi</strong><span class="hint">{{ $contract->representative }}</span></div>@endif
 <div class="row"><strong>Layihə rəhbəri</strong><span class="hint">{{ $contract->manager->full_name }}</span></div></section>
 <section><h2>İmzalanmış müqavilə</h2>
-@foreach ($contract->attachments as $file)<div class="row"><strong><a href="{{ route('files.show', $file->id) }}" target="_blank" rel="noopener">{{ $file->original_name }}</a></strong><span class="hint">{{ $file->user->full_name }}, {{ $file->created_at->format('d.m.Y') }}</span></div>@endforeach
+@foreach ($contract->attachments as $file)<div class="row"><strong><a href="{{ route('files.show', $file->id) }}" target="_blank" rel="noopener">{{ $file->original_name }}</a></strong><span class="hint">{{ $file->user->full_name }}, {{ $file->created_at->format('d.m.Y') }}</span>
+@if ($edits)<div class="actions">@include('partials.danger', ['bag' => "sil{$file->id}", 'action' => route('contracts.detach', [$project->id, $file->id]), 'text' => 'Sil', 'question' => 'Fayl sistemdən silinəcək.', 'yes' => 'Bəli, sil'])</div>@endif</div>@endforeach
 @if ($edits)<form class="narrow left" style="margin-top:20px" method="post" action="{{ route('contracts.attach', $project->id) }}" enctype="multipart/form-data">@csrf
 @include('partials.input', ['name' => 'file', 'label' => 'Fayl seçin', 'type' => 'file', 'hint' => 'JPG, PNG və ya PDF, ən çox 10 MB.', 'extra' => ['accept' => 'image/jpeg,image/png,application/pdf']])
 <button class="btn {{ $contract->attachments->isEmpty() ? '' : 'quiet' }}">Faylı əlavə et</button></form>@endif</section>

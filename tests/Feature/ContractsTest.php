@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\Controller;
+use App\Models\Attachment;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\Estimate;
@@ -16,6 +17,7 @@ use App\Support\Role;
 use App\Support\Tender\Contracts;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
 use Tests\MakesWorkbook;
@@ -322,6 +324,43 @@ class ContractsTest extends TestCase
         $this->project->members()->detach($this->people['finance']);
         $this->switchTo('finance')->get($page)->assertNotFound();
         $this->get($url)->assertNotFound();
+    }
+
+    public function test_a_wrong_file_of_the_contract_is_taken_away_with_a_reason(): void
+    {
+        $this->line('1', '100');
+        $this->sign($this->project)->assertSessionHasNoErrors();
+        $attach = fn (string $name) => $this->switchTo('manager')->post(route('contracts.attach', $this->project->id), ['file' => $this->picture($name)])->assertSessionHas('success');
+        $attach('Başqa müqavilə.jpg');
+        $attach('İmzalı.jpg');
+        [$wrong, $right] = Contract::sole()->attachments()->get()->all();
+        $page = route('contracts.show', $this->project->id);
+        $drop = fn (string $reason, string $who = 'manager', int $line = 0) => $this->switchTo($who)->from($page)->post(route('contracts.detach', [$this->project->id, $line ?: $wrong->id]), ['reason' => $reason]);
+        $this->assertSame(2, substr_count($this->get($page)->assertOk()->getContent(), 'Bəli, sil'));
+        $drop('')->assertRedirect("{$page}#sil{$wrong->id}")->assertSessionHasErrorsIn("sil{$wrong->id}", ['reason' => 'Səbəbi yazın.']);
+        foreach (['estimator', 'finance'] as $who) {
+            $this->switchTo($who)->get($page)->assertOk()->assertSee('İmzalı.jpg')->assertDontSee('Bəli, sil');
+            $drop('Səhvdir', $who)->assertForbidden();
+        }
+        $this->assertSame(2, Contract::sole()->attachments()->count());
+
+        $drop('Başqa layihənindir')->assertRedirect($page)->assertSessionHas('success', 'Fayl silindi.');
+        $this->assertSame([[$right->id], false, true], [Contract::sole()->attachments()->pluck('id')->all(), Storage::disk('local')->exists($wrong->path), Storage::disk('local')->exists($right->path)]);
+        $said = 'Müqavilə № M-15: fayl silindi: Başqa müqavilə.jpg. Səbəb: Başqa layihənindir';
+        $this->assertSame($said, LogEntry::latest('id')->value('text'));
+        // The button was pressed twice.
+        $drop('Başqa layihənindir')->assertRedirect($page)->assertSessionHas('success');
+        $this->assertSame(1, LogEntry::where('text', $said)->count());
+
+        // The file of something else is not taken away here, and neither is one of a closed project.
+        $photo = $this->spend('5', ['photo' => $this->picture()])->attachments()->sole();
+        $drop('Səhvdir', line: $photo->id);
+        $this->project->update(['status' => 'closed']);
+        $drop('Səhvdir', line: $right->id)->assertRedirect(route('projects.show', $this->project->id));
+        $this->get($page)->assertOk()->assertDontSee('Bəli, sil');
+        $this->project->members()->detach($this->people['manager']);
+        $drop('Səhvdir', line: $right->id)->assertNotFound();
+        $this->assertSame([$right->id, $photo->id], Attachment::orderBy('id')->pluck('id')->all());
     }
 
     public function test_the_planned_cost_is_seen_only_by_those_who_see_costs(): void
