@@ -95,6 +95,27 @@ class ReportsTest extends TestCase
         $this->assertSame('39.7', $this->percent());
     }
 
+    /** One building is half done and behind the plan, the next one has not begun: the percent of the project says neither. */
+    public function test_every_building_shows_its_own_percent_and_late_works(): void
+    {
+        [$one, $two] = [$this->line('14', '500'), $this->line('15', '420', 'B02')];
+        $this->line('1', '9', 'UM', ['kind' => 'material', 'name' => 'Vida', 'sale_price' => '0']);
+        $from = now()->next('Monday');
+        [$day, $page] = [fn (int $more) => $from->copy()->addDays($more)->format('Y-m-d'), fn (string $who) => $this->said($this->switchTo($who)->get(route('projects.show', $this->project->id))->assertOk())];
+        $this->planned($one, '500', $day(0), $day(5));
+        $this->planned($two, '420', $day(14), $day(19));
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        $this->travelTo($from->copy()->addDays(7)->setTime(9, 0));
+        $this->approve($this->reported([[$one, '250']], daysAgo: 1))->assertSessionHasNoErrors();
+
+        // 5 500,00 of 11 000,00 and nothing of 9 240,00: together 27,17 %.
+        $said = $page('manager');
+        $this->assertStringContainsString('27,2%', $said);
+        $this->assertStringContainsString('B01 Bina B01 1 mövqe, icra faizi 50% 1 iş geri qalır 11 000,00 AZN B02 Bina B02 1 mövqe, icra faizi 0% 9 240,00 AZN UM Ümumi (bütün layihə üçün) 1 mövqe 0,00 AZN', $said);
+        $this->get(route('projects.show', $this->project->id))->assertSee(e(route('schedule', [$this->project->id, 'bina' => 'B01', 'natamam' => 1])), false);
+        $this->assertStringContainsString('B01 Bina B01 1 mövqe, icra faizi 50% 1 iş geri qalır B02 Bina B02 1 mövqe, icra faizi 0% UM Ümumi (bütün layihə üçün) 1 mövqe Komanda', $page('foreman'));
+    }
+
     public function test_100_percent_only_when_everything_is_done(): void
     {
         [$big, $small] = [$this->line('14', '100000'), $this->line('15', '1')];

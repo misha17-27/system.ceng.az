@@ -5,6 +5,7 @@ namespace App\Support\Money;
 use App\Models\Account;
 use App\Models\Attachment;
 use App\Models\Expense;
+use App\Models\ExpenseCategory;
 use App\Models\MoneyOperation;
 use App\Models\Project;
 use App\Models\Supplier;
@@ -44,6 +45,18 @@ class Money
             journal("Hesab açıldı: {$account->name}");
 
             return $account;
+        });
+    }
+
+    /** The former name stays in the journal, because older papers and entries say it. */
+    public function rename(Account|ExpenseCategory $what, string $name): void
+    {
+        self::exclusively(function () use ($what, $name) {
+            $former = $what->refresh()->name;
+            if ($former !== $name) {
+                $what->update(['name' => $name]);
+                journal(($what instanceof Account ? 'Hesabın' : 'Xərc kateqoriyasının')." adı dəyişdirildi: {$former} → {$name}");
+            }
         });
     }
 
@@ -150,6 +163,28 @@ class Money
         });
     }
 
+    /**
+     * Money that a supplier gives back: for goods that were returned, or what had been paid too much. It comes out of the advance.
+     *
+     * @param  array{to_account_id: int, amount: string, happened_on: string, document: ?string, form_key: string}  $data
+     */
+    public function takeBack(Supplier $supplier, Project $project, User $user, array $data): MoneyOperation
+    {
+        return self::exclusively(function () use ($supplier, $project, $user, $data) {
+            if ($known = MoneyOperation::firstWhere('form_key', $data['form_key'])) {
+                return $known;
+            }
+            $advance = Debts::sum(array_column(Debts::totals([$project->id], $supplier->id), 'advance'));
+            if ($advance->isLessThan($data['amount'])) {
+                throw ValidationException::withMessages(['amount' => 'Bu təchizatçıda həmin layihə üzrə cəmi '.azn($advance).' AZN avans var. Bundan çox qaytarıla bilməz.']);
+            }
+            $operation = $this->write($user, [...$data, 'kind' => 'supplier_refund', 'supplier_id' => $supplier->id], [['project_id' => $project->id, 'amount' => $data['amount']]]);
+            journal("{$operation->title()} yazıldı: {$supplier->name}", $project);
+
+            return $operation;
+        });
+    }
+
     /** @return array<string, BigDecimal> what is still to be paid by "invoice-project", the oldest first */
     public static function payable(int $supplierId, array $projectIds): array
     {
@@ -245,6 +280,21 @@ class Money
         return $operation;
     }
 
+    /** @return bool false if the same file is there already */
+    public function attach(Expense $expense, UploadedFile $file, User $user): bool
+    {
+        return self::exclusively(function () use ($expense, $file, $user) {
+            if ($expense->refresh()->cancelled_at) {
+                throw ValidationException::withMessages(['project' => 'Bu xərc ləğv edilib. Ona fayl əlavə edilmir.']);
+            }
+            if ($added = Attachment::keep($file, $expense, $user)) {
+                journal("{$expense->title()}: fayl əlavə edildi: {$file->getClientOriginalName()}", $expense->project);
+            }
+
+            return $added;
+        });
+    }
+
     public function cancelExpense(Expense $expense, string $reason): void
     {
         self::exclusively(function () use ($expense, $reason) {
@@ -278,6 +328,10 @@ class Money
             } catch (ValidationException $refusal) {
                 // The form has nothing but the reason to show the text at.
                 throw ValidationException::withMessages(['reason' => collect($refusal->errors())->flatten()->all()]);
+            }
+            $paid = $operation->kind === 'supplier_payment' ? array_column(Debts::totals($operation->allocations->pluck('project_id')->unique()->all(), $operation->supplier_id), 'paid') : [];
+            if (array_filter($paid, fn (BigDecimal $sum) => $sum->isNegative())) {
+                throw ValidationException::withMessages(['reason' => 'Təchizatçı bu pulun bir hissəsini artıq qaytarıb. Əvvəlcə qaytarılan pulu geri alın.']);
             }
             if ($operation->supplier_id) {
                 Notices::payments($operation->supplier_id);

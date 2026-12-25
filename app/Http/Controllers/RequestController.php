@@ -81,7 +81,7 @@ class RequestController extends Controller
 
         return [
             'quantity' => $left->isPositive() ? box($left) : '', 'needed_on' => max(today()->format('Y-m-d'), $need->arriveBy()->format('Y-m-d')),
-            'note' => mb_substr("İş qrafiki: {$need->work->task->title}, {$need->work->task->starts_on->format('d.m.Y')}", 0, 300),
+            'note' => mb_substr("İş qrafiki: {$need->work->task->titleBeside($need->item()->site_id)}, {$need->work->task->starts_on->format('d.m.Y')}", 0, 300),
         ];
     }
 

@@ -96,7 +96,7 @@ class Cash
 
             return [
                 'name' => $account->name, 'start' => $start,
-                'income' => $sum($of('customer_income')), 'paid' => $sum($of(...MoneyOperation::PAYMENTS))->negated(),
+                'income' => $sum($of('customer_income', 'supplier_refund')), 'paid' => $sum($of(...MoneyOperation::PAYMENTS))->negated(),
                 'in' => $sum($of('transfer')->filter($came)), 'out' => $sum($of('transfer')->reject($came))->negated(),
                 'corrected' => $sum($of('correction')), 'end' => $start->plus($sum($new)),
             ];

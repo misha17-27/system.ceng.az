@@ -13,5 +13,10 @@
 <section><h2>Ödənişlər</h2>
 @forelse ($expense->allocations as $part)<a class="row" href="{{ route('payments.show', $part->operation_id) }}"><strong>{{ $part->operation->title() }}</strong><span class="hint">{{ $part->operation->happened_on->format('d.m.Y') }}, {{ $part->operation->fromAccount->name }}</span>@if ($part->operation->reversal)<span class="tag loss">Geri alınıb</span>@elseif ($priced)<b>{{ azn($part->amount) }} AZN</b>@endif</a>
 @empty<p class="empty">Hələ ödəniş yoxdur.</p>@endforelse</section>
-@if ($expense->attachments->isNotEmpty())<section><h2>Fayl</h2>@if ($priced)@include('partials.files', ['files' => $expense->attachments])@else<p class="hint">Fayl var. Orada məbləğ göründüyü üçün o, hamıya açıq deyil.</p>@endif</section>@endif
+@php($adds = $user->editsMoney() && ! $expense->cancelled_at)
+@if ($adds || $expense->attachments->isNotEmpty())<section><h2>Fayl</h2>@if ($priced)@include('partials.files', ['files' => $expense->attachments])@else<p class="hint">Fayl var. Orada məbləğ göründüyü üçün o, hamıya açıq deyil.</p>@endif
+
+@if ($adds)<form class="narrow left" style="margin-top:14px" method="post" action="{{ route('expenses.attach', $expense->id) }}" enctype="multipart/form-data">@csrf
+@include('partials.input', ['name' => 'file', 'label' => 'Fayl seçin', 'type' => 'file', 'hint' => 'Qəbz, akt və ya hesab. JPG, PNG və ya PDF, ən çox 10 MB.', 'extra' => ['accept' => 'image/jpeg,image/png,application/pdf']])
+<button class="btn quiet">Faylı əlavə et</button></form>@endif</section>@endif
 @endsection

@@ -52,7 +52,7 @@
 <section id="fayllar"><h2>Fayllar</h2>
 @include('partials.said', ['at' => 'fayllar'])
 @forelse ($tender->attachments as $file)<div class="row"><strong><a href="{{ route('files.show', $file->id) }}" target="_blank" rel="noopener">{{ $file->original_name }}</a></strong><span class="hint">{{ $file->user->full_name }}, {{ $file->created_at->format('d.m.Y') }}</span>
-@if ($open)<div class="actions">@include('partials.danger', ['bag' => "sil{$file->id}", 'action' => route('tenders.detach', [$project->id, $file->id]), 'text' => 'Sil', 'question' => 'Fayl sistemdən silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])</div>@endif</div>
+@if ($open)@include('partials.danger', ['bag' => "sil{$file->id}", 'action' => route('tenders.detach', [$project->id, $file->id]), 'text' => 'Sil', 'question' => 'Fayl sistemdən silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])@endif</div>
 @empty<p class="empty">Sifarişçinin göndərdiyi faylları burada saxlayın: tender sənədləri, smeta, yazışma. Cizgilərin yeri “Cizgi ilə yoxlama” bölməsidir.</p>@endforelse
 @if (! $project->isClosed())@php($wrong = collect($errors->getBag('fayllar')->all())->unique())
 <form class="narrow left" style="margin-top:20px" method="post" action="{{ route('tenders.attach', $project->id) }}" enctype="multipart/form-data">@csrf

@@ -189,6 +189,19 @@ class TwoPeopleTest extends TestCase
         $this->assertSame([self::ROUNDS, '640.00'], [MoneyOperation::count(), $this->balance($bank)]);
     }
 
+    public function test_one_advance_written_as_given_back_by_two_at_once_comes_back_once(): void
+    {
+        $bank = $this->account(balance: '63');
+        $this->paid($bank, '63', more: ['advance_project_id' => $this->project->id]);
+        // Every round takes more than a half of what is left: 32 of 63, 16 of 31 and so on.
+        [1 => $first, 2 => $second] = $this->together('finance', 'refund', array_map(fn (int $round) => 2 ** (self::ROUNDS - $round).":{$bank->id}", range(1, self::ROUNDS)));
+        foreach ($first as $round => $answer) {
+            $this->assertNotSame($answer, $second[$round]);
+        }
+        $this->assertSame([1 + self::ROUNDS, '63.00'], [MoneyOperation::count(), $this->balance($bank)]);
+        $this->assertNumbers(['0', '0'], [$this->debt()->advance, $this->debt()->paid]);
+    }
+
     public function test_one_expense_paid_by_two_at_once_is_paid_once(): void
     {
         $bank = $this->account(balance: '1000');

@@ -71,14 +71,15 @@ class Debts
         }
         $paid = $only(self::payments(), 'payment_allocations.project_id', 'money_operations.supplier_id')->whereNotNull('money_operations.supplier_id')
             ->groupBy('money_operations.supplier_id', 'payment_allocations.project_id', ...$invoice);
-        foreach ($paid->get(['money_operations.supplier_id', 'payment_allocations.project_id', ...$invoice, Exact::sum('payment_allocations.amount', 'amount')]) as $row) {
+        $amount = "case when money_operations.kind = 'supplier_refund' then -payment_allocations.amount else payment_allocations.amount end";
+        foreach ($paid->get(['money_operations.supplier_id', 'payment_allocations.project_id', ...$invoice, Exact::sum($amount, 'amount')]) as $row) {
             $of($row)->pay($row);
         }
 
         return array_map(fn (SupplierDebt $debt) => $debt->settle(), $debts);
     }
 
-    /** What has been paid and not turned back. */
+    /** What has been paid or given back and not turned back. */
     private static function payments(): Builder
     {
         return DB::table('payment_allocations')->join('money_operations', 'money_operations.id', '=', 'payment_allocations.operation_id')

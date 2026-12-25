@@ -24,6 +24,9 @@ class Photo
     /** More than this does not fit into memory. Phones stay far below it. */
     private const PIXELS = 64_000_000;
 
+    /** How long a value in the EXIF part is, by the number of its type. */
+    private const BYTES = [1 => 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8];
+
     /**
      * JPEG turned the right way up, without the hidden data of the phone (the place among them).
      * Null if the file is not a photo that can be opened.
@@ -56,7 +59,8 @@ class Photo
     /** The same photo for an album, more than ten times lighter. Null if it cannot be opened. */
     public static function tile(string $content): ?string
     {
-        $photo = @imagecreatefromstring($content);
+        [$width, $height] = @getimagesizefromstring($content) ?: [0, 0];
+        $photo = $width * $height > self::PIXELS ? null : @imagecreatefromstring($content);
         if (! $photo) {
             return null;
         }
@@ -114,36 +118,77 @@ class Photo
         return $photo;
     }
 
-    /** Reads one number from the EXIF part of a JPEG. The exif extension is not everywhere, so it is done by hand. */
     private static function orientation(string $path): int
     {
-        $data = (string) file_get_contents($path, length: 256 * 1024);
-        for ($at = 2; $at + 4 <= strlen($data) && $data[$at] === "\xFF"; $at += 2 + $size) {
-            $marker = ord($data[$at + 1]);
-            $size = unpack('n', $data, $at + 2)[1];
-            if ($marker === 0xDA) {
-                break;
+        [, $exif, $short, $long] = self::exif((string) file_get_contents($path, length: 256 * 1024));
+        foreach (self::entries($exif, 4, $short, $long) as $entry => $tag) {
+            if ($tag === 0x0112) {
+                return unpack($short, $exif, $entry + 8)[1];
             }
-            if ($marker !== 0xE1 || substr($data, $at + 4, 6) !== "Exif\0\0") {
-                continue;
-            }
-            $tiff = substr($data, $at + 10, $size - 8);
-            if (strlen($tiff) < 14) {
-                break;
-            }
-            [$short, $long] = str_starts_with($tiff, 'II') ? ['v', 'V'] : ['n', 'N'];
-            $start = unpack($long, $tiff, 4)[1];
-            if ($start + 2 > strlen($tiff)) {
-                break;
-            }
-            for ($entry = $start + 2, $left = unpack($short, $tiff, $start)[1]; $left > 0 && $entry + 12 <= strlen($tiff); $left--, $entry += 12) {
-                if (unpack($short, $tiff, $entry)[1] === 0x0112) {
-                    return unpack($short, $tiff, $entry + 8)[1];
-                }
-            }
-            break;
         }
 
         return 1;
+    }
+
+    /** The same file, but it does not say any more where it was taken. Zeros stand there instead: the picture stays as it is, and so does the length, by which a file that is sent twice is known. */
+    public static function withoutPlace(string $content): string
+    {
+        [$start, $exif, $short, $long] = self::exif($content);
+        $clean = $exif;
+        $wipe = function (int $from, int $length) use (&$clean): void {
+            $length = max(0, min($length, strlen($clean) - $from));
+            $clean = substr_replace($clean, str_repeat("\0", $length), $from, $length);
+        };
+        foreach (self::entries($exif, 4, $short, $long) as $pointer => $tag) {
+            if ($tag !== 0x8825) {
+                continue;
+            }
+            $wipe(unpack($long, $exif, $pointer + 8)[1], 2);
+            foreach (self::entries($exif, $pointer + 8, $short, $long) as $entry => $tag) {
+                $value = unpack("{$short}type/{$long}count/{$long}place", $exif, $entry + 2);
+                $length = $value['count'] * (self::BYTES[$value['type']] ?? 8);
+                // What does not fit into four bytes stands elsewhere, and the entry says where.
+                if ($length > 4) {
+                    $wipe($value['place'], $length);
+                }
+                $wipe($entry, 12);
+            }
+        }
+
+        return substr_replace($content, $clean, $start, strlen($clean));
+    }
+
+    /**
+     * What a phone writes into a JPEG besides the picture. The exif extension is not everywhere, so it is read by hand.
+     *
+     * @return array{int, string, string, string} where it begins, what stands there, and how its numbers of two and of four bytes are written
+     */
+    private static function exif(string $data): array
+    {
+        for ($at = 2; $at + 4 <= strlen($data) && $data[$at] === "\xFF" && $data[$at + 1] !== "\xDA"; $at += 2 + $size) {
+            $size = unpack('n', $data, $at + 2)[1];
+            if ($data[$at + 1] === "\xE1" && substr($data, $at + 4, 6) === "Exif\0\0") {
+                $exif = substr($data, $at + 10, max(0, $size - 8));
+
+                return [$at + 10, $exif, ...str_starts_with($exif, 'II') ? ['v', 'V'] : ['n', 'N']];
+            }
+        }
+
+        return [0, '', 'n', 'N'];
+    }
+
+    /**
+     * One list of what stands there.
+     *
+     * @param  int  $pointer  the place that says where this list begins
+     * @return iterable<int, int> the number of every entry, by the place where the entry begins
+     */
+    private static function entries(string $exif, int $pointer, string $short, string $long): iterable
+    {
+        $start = $pointer + 4 <= strlen($exif) ? unpack($long, $exif, $pointer)[1] : strlen($exif);
+        $left = $start + 2 <= strlen($exif) ? unpack($short, $exif, $start)[1] : 0;
+        for ($entry = $start + 2; $left > 0 && $entry + 12 <= strlen($exif); $left--, $entry += 12) {
+            yield $entry => unpack($short, $exif, $entry)[1];
+        }
     }
 }

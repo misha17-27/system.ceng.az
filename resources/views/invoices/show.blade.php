@@ -24,5 +24,9 @@
 <section><h2>Ödənişlər</h2>
 @forelse ($payments as $payment)<a class="row" href="{{ route('payments.show', $payment->operation_id) }}"><strong>{{ $payment->operation->title() }}</strong><span class="hint">{{ $payment->operation->happened_on->format('d.m.Y') }}, {{ $payment->project->title() }}@if ($priced), {{ azn($payment->amount) }} AZN @endif</span>@if ($payment->operation->reversal)<span class="tag loss">Geri alınıb</span>@endif</a>
 @empty<p class="empty">{{ $state === 'paid' ? 'Bu invoys avansla və ya qaytarılan materialla bağlanıb.' : 'Hələ ödəniş yoxdur.' }}</p>@endforelse</section>
-<section><h2>Fayl</h2>@if ($priced && $whole)@include('partials.files', ['files' => $invoice->attachments])@else<p class="hint">Fayl var. Orada {{ $whole ? 'qiymətlər' : 'başqa layihələrin məlumatı' }} göründüyü üçün o, hamıya açıq deyil.</p>@endif</section>
+<section><h2>Fayl</h2>@if ($priced && $whole)@include('partials.files', ['files' => $invoice->attachments])@else<p class="hint">Fayl var. Orada {{ $whole ? 'qiymətlər' : 'başqa layihələrin məlumatı' }} göründüyü üçün o, hamıya açıq deyil.</p>@endif
+
+@if ($user->editsMoney() && $posted && $whole)<form class="narrow left" style="margin-top:14px" method="post" action="{{ route('invoices.attach', $invoice->id) }}" enctype="multipart/form-data">@csrf
+@include('partials.input', ['name' => 'file', 'label' => 'Daha bir fayl', 'type' => 'file', 'hint' => 'İnvoysun başqa səhifəsi və ya düzgün surəti. JPG, PNG və ya PDF, ən çox 10 MB.', 'extra' => ['accept' => 'image/jpeg,image/png,application/pdf']])
+<button class="btn quiet">Faylı əlavə et</button></form>@endif</section>
 @endsection
