@@ -107,7 +107,8 @@ class DrawingController extends Controller
         $done = $request->validate(['done' => 'required|in:0,1'])['done'] === '1';
         $this->drawings->read($drawing, $request->user(), $done);
 
-        return redirect()->route('drawings.show', $id)->with('success', $done ? 'Sənəd yoxlanılmış kimi qeyd edildi.' : 'Qeyd silindi: sənəd hələ yoxlanılır.');
+        // A new version begins with the volumes of the former one: what they have become is known when all of them are corrected.
+        return redirect()->route('drawings.show', $id)->with('success', $done ? 'Sənəd yoxlanılmış kimi qeyd edildi.'.DrawingCheck::again($drawing->project) : 'Qeyd silindi: sənəd hələ yoxlanılır.');
     }
 
     public function renew(Request $request, int $id)

@@ -247,6 +247,37 @@ class DrawingsTest extends TestCase
         $this->assertSame(['missing', 'changed', 1], [$gap->kind, $gap->state(), $gap->history->count()]);
     }
 
+    /** The page of the check is not open then, and until somebody decides once more, nothing is bought because of the former decision. */
+    public function test_whoever_saves_a_new_version_hears_how_many_decisions_must_be_checked_again(): void
+    {
+        $paint = $this->line('2', '480', more: ['name' => 'Fasad boyası']);
+        $drawing = $this->drawing();
+        $volumes = [$this->volume($drawing, $this->plaster, '520'), $this->volume($drawing, $paint, '500'), $this->volume($drawing, 'Hidroizolyasiya', '150')];
+        $decide = function () use ($volumes, $paint): void {
+            foreach ([$this->plaster, $paint, $volumes[2]] as $line) {
+                $this->decideGap($this->gap($line), 'extra');
+            }
+            $this->assertSame(0, $this->check()->open()->count());
+        };
+        $decide();
+        $renewed = function (string $plaster, string $paint, string $door): string {
+            $this->renewEstimate([$this->row('1', 'Fasad suvağı', $plaster), $this->row('2', 'Fasad boyası', $paint), $this->row('3', 'Qapı', $door)]);
+
+            return session('success');
+        };
+        // What nobody has decided about, or what stays as it was, is no news.
+        $this->assertSame('Versiya 2 saxlanıldı. Dəyişən: 0, nömrəsi dəyişən: 0, yeni: 1, çıxarılan: 0.', $renewed('480', '480', '5'));
+        $this->assertSame('Versiya 3 saxlanıldı. Dəyişən: 3, nömrəsi dəyişən: 0, yeni: 0, çıxarılan: 0. Cizgi ilə yoxlamada 2 qərar yenidən yoxlanmalıdır.', $renewed('450', '460', '6'));
+
+        // A new version of a drawing begins with the former volumes. When they are corrected, it is marked as checked.
+        $decide();
+        $second = $this->newVersion($drawing);
+        $read = fn () => $this->post(route('drawings.read', $second->id), ['done' => '1'])->assertRedirect(route('drawings.show', $second->id));
+        $read()->assertSessionHas('success', 'Sənəd yoxlanılmış kimi qeyd edildi.');
+        $this->correctVolume($second->lines()->where('estimate_line_id', $paint->id)->sole(), ['quantity' => '530'])->assertSessionHasNoErrors();
+        $read()->assertSessionHas('success', 'Sənəd yoxlanılmış kimi qeyd edildi. Cizgi ilə yoxlamada 1 qərar yenidən yoxlanmalıdır.');
+    }
+
     /** Lines of the estimate that no drawing speaks of are listed, and zero says that the drawing does not have it. */
     public function test_what_the_drawings_do_not_mention_is_listed(): void
     {

@@ -160,6 +160,14 @@ class DrawingCheck
         return $project->drawings()->where(fn (Builder $query) => $query->where('kind', '!=', Drawing::VISIT)->orWhereHas('lines'))->exists() ? self::questions($project) : null;
     }
 
+    /** One more sentence for whoever has saved a new version: how many decisions were about other numbers. Until somebody looks at them again, nothing is bought because of them. */
+    public static function again(Project $project): string
+    {
+        $count = self::of($project)?->open()->filter(fn (Gap $gap) => $gap->isChanged())->count();
+
+        return $count ? " Cizgi ilə yoxlamada {$count} qərar yenidən yoxlanmalıdır." : '';
+    }
+
     /**
      * Null if the drawings cannot say anything about the need for these positions: mostly nothing has to be compared.
      *
