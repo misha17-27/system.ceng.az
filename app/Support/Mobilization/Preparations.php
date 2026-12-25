@@ -8,6 +8,7 @@ use App\Models\PreparationTemplate;
 use App\Models\Project;
 use App\Models\User;
 use App\Support\Notices;
+use App\Support\Schedule\Warnings;
 use App\Support\Text;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\UploadedFile;
@@ -30,6 +31,7 @@ class Preparations
             }
             $work = Preparation::create([...$data, 'project_id' => $project->id, 'user_id' => $user->id]);
             journal("Hazırlıq işi yazıldı: {$work->said()}", $project);
+            Warnings::siteChanged($project);
             Notices::preparations($project, $work->responsible, true);
 
             return $work;
@@ -56,6 +58,7 @@ class Preparations
                 Preparation::create([...$work, 'project_id' => $project->id, 'user_id' => $user->id, 'form_key' => $key]);
             }
             journal("“{$template->name}” siyahısından {$new->count()} hazırlıq işi götürüldü", $project);
+            Warnings::siteChanged($project);
             User::findMany($new->pluck('responsible_id')->unique())->each(fn (User $person) => Notices::preparations($project, $person, true));
 
             return $new->count();
@@ -90,6 +93,7 @@ class Preparations
             }
             $work->save();
             journal("Hazırlıq işi dəyişdirildi: {$work->said()}", $project);
+            Warnings::siteChanged($project);
             if ($isPassedOn) {
                 Notices::preparations($project, $before, false);
             }
@@ -136,6 +140,7 @@ class Preparations
             $work->forceFill([...$data, 'status' => 'done', 'done_by' => $user->id])->save();
             $this->keep($work, $user, $files);
             journal("Hazırlıq işi hazırdır: {$work->title}, {$work->done_on->format('d.m.Y')}".($work->proof === null ? '' : ". Sübut: {$work->proof}"), $work->project);
+            Warnings::siteChanged($work->project);
             Notices::preparations($work->project, $work->responsible, false);
 
             return true;
@@ -196,6 +201,7 @@ class Preparations
             $unchanged();
             $work->forceFill(['status' => 'new', 'done_on' => null, 'done_by' => null, 'proof' => null, 'skip_reason' => null])->save();
             journal("Hazırlıq işi yenidən açıldı: {$work->title}. Səbəb: {$reason}", $work->project);
+            Warnings::siteChanged($work->project);
             Notices::preparations($work->project, $work->responsible, true);
         }, warns: false);
     }
@@ -211,6 +217,7 @@ class Preparations
             $unchanged();
             $work->forceFill(['status' => 'skipped', 'skip_reason' => $reason])->save();
             journal("Hazırlıq işi lazım deyil: {$work->title}. Səbəb: {$reason}", $work->project);
+            Warnings::siteChanged($work->project);
             Notices::preparations($work->project, $work->responsible, false);
         });
     }

@@ -5,13 +5,16 @@ namespace App\Support\Schedule;
 use App\Models\Approval;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
+use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
+use App\Models\ScheduleTask;
 use App\Models\User;
 use App\Support\Approval\Clearance;
 use App\Support\Supply\Supply;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
@@ -23,6 +26,9 @@ class Warnings
 {
     /** Everyone is reminded this many days before. Each of these days makes the reminder new again, and once the last day has passed, every day does. */
     private const DAYS = [0, 1, 3, 7];
+
+    /** @var ?Collection<int, Preparation> what should be ready on the site by today and is not, the longest late first */
+    private ?Collection $unprepared = null;
 
     /** @param ?Schedule $schedule null for a project whose works do not matter any more: only what was ordered may still come */
     private function __construct(private readonly Project $project, private readonly ?Schedule $schedule) {}
@@ -117,7 +123,30 @@ class Warnings
         $materials = $this->schedule->materials()->filter(fn (WorkMaterial $need) => $need->work === $work && ! in_array($need->state(), $isToday ? ['ready'] : ['ready', 'coming'], true))
             ->map(fn (WorkMaterial $need) => "{$need->item()->name} ".qty($need->needed->minus($need->here))." {$need->item()->unit} sahədə yoxdur");
 
-        return [...$previous->values(), ...$materials->values()];
+        return [...$this->siteLacks($work), ...$previous->values(), ...$materials->values()];
+    }
+
+    /** @return list<string> what holds back a work that nothing goes before: it waits for the site itself. A long list would hide everything else, so those that wait longest stand for it. */
+    private function siteLacks(PlannedWork $work): array
+    {
+        if ($work->previous) {
+            return [];
+        }
+        $this->unprepared ??= Preparation::open()->with('responsible')->where('project_id', $this->project->id)->where('planned_on', '<', day_after(today()->format('Y-m-d')))->orderBy('planned_on')->orderBy('id')->get()->toBase();
+        $open = $this->unprepared->filter(fn (Preparation $one) => $work->task->starts_on->isToday() || $one->state() === 'late');
+        $said = $open->take(3)->map(fn (Preparation $one) => "{$one->title} ({$one->responsible->full_name})")->implode(', ');
+
+        return $open->isEmpty() ? [] : ["hazırlıq işləri bitməyib: {$said}".($open->count() > 3 ? ' və daha '.($open->count() - 3).' iş' : '')];
+    }
+
+    /** Something is ready on the site, or has to be made ready. The schedule is read again only while a work that waits for the site begins soon, see siteLacks(). */
+    public static function siteChanged(Project $project): void
+    {
+        $last = today()->addDays(max(self::DAYS))->format('Y-m-d');
+        if (ScheduleTask::present()->where('project_id', $project->id)->where('starts_on', '>=', today()->format('Y-m-d'))->where('starts_on', '<', day_after($last))
+            ->whereDoesntHave('previous', fn (Builder $query) => $query->whereNotNull('quantity'))->exists()) {
+            Project::mustWarn();
+        }
     }
 
     /** @return Collection<int, Warning> what nobody has ordered and what has to be bought soon, the last day first */

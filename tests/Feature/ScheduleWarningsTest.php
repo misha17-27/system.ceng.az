@@ -9,6 +9,7 @@ use App\Models\LogEntry;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
 use App\Models\Notice;
+use App\Models\PreparationTemplate;
 use App\Models\Receipt;
 use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
@@ -348,6 +349,49 @@ class ScheduleWarningsTest extends TestCase
         $this->approve($this->reported([[$first->line, '100']]));
         $this->assertSame(['work_start: Suvaq (B01-002): 08.03.2027 tarixində başlamalıdır'], $this->told('storekeeper'));
         $this->assertSame([], $this->told('manager'));
+    }
+
+    /** No other work holds back the first one, but the site may. What is late there is named, and on the day itself all that should be ready by then. */
+    public function test_a_work_that_nothing_goes_before_waits_for_the_site(): void
+    {
+        $power = $this->preparation('storekeeper', ['title' => 'Müvəqqəti elektrik və su', 'area' => 'utilities', 'planned_on' => '2027-02-24']);
+        $this->preparation('buyer', ['title' => 'Hasar', 'planned_on' => '2027-03-01']);
+        $this->preparation('buyer', ['title' => 'Kamera', 'planned_on' => '2027-03-02']);
+        [$first, $second] = [$this->planned($this->work('1', '300', more: ['name' => 'Hörgü']), '300', '2027-03-01', '2027-03-06'), $this->planned($this->work('2', '300', more: ['name' => 'Suvaq']), '300', '2027-03-08', '2027-03-13')];
+        $this->after($second, $first)->assertSessionHasNoErrors();
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        $begins = fn (string $lacks) => "work_start: Hörgü (B01-001): 01.03.2027 tarixində başlamalıdır. Hazır deyil: hazırlıq işləri bitməyib: {$lacks}";
+        $asPlanned = [['work_start: Hörgü (B01-001): 01.03.2027 tarixində başlamalıdır'], []];
+        $told = fn () => [$this->told('foreman'), $this->told('manager')];
+
+        // On its last day the preparation still goes by its plan.
+        $this->travelTo('2027-02-24 09:00');
+        $this->assertSame($asPlanned, $told());
+        $this->travelTo('2027-02-27 09:00');
+        $this->assertSame([[$begins('Müvəqqəti elektrik və su (Storekeeper)')], [$begins('Müvəqqəti elektrik və su (Storekeeper)')]], $told());
+
+        // Whatever is said about the preparation changes it at once, and not only on the next day.
+        $this->finish($power)->assertSessionHasNoErrors();
+        $this->assertSame($asPlanned, $told());
+        $send = fn (string $route, array $data) => $this->switchTo('manager')->post(route($route, $power->id), ['version' => $this->versionOf(route('preparations.show', $power->id)), ...$data])->assertSessionHasNoErrors();
+        $send('preparations.reopen', ['reason' => 'Su yoxdur']);
+        $this->assertSame([[$begins('Müvəqqəti elektrik və su (Storekeeper)')], [$begins('Müvəqqəti elektrik və su (Storekeeper)')]], $told());
+        $this->put($url = route('preparations.edit', $power->id), [...$this->preparationForm('buyer', ['title' => 'Su xətti', 'area' => 'utilities', 'planned_on' => '2027-02-25']), 'version' => $this->switchTo('manager')->versionOf($url)])->assertSessionHasNoErrors();
+        $this->assertSame([$begins('Su xətti (Buyer)')], $this->told('foreman'));
+        $send('preparations.skip', ['reason' => 'Sifarişçi verir']);
+        $this->assertSame($asPlanned, $told());
+
+        // The next work waits for this one, and not for the site.
+        $this->travelTo('2027-03-01 08:00');
+        $this->assertSame(['work_start: Cəmi 2. Hörgü (B01-001): bu gün başlamalıdır. Hazır deyil: hazırlıq işləri bitməyib: Hasar (Buyer); Suvaq (B01-002): 08.03.2027 tarixində başlamalıdır'], $this->told('foreman'));
+        // A long list would hide everything else, so those that wait longest stand for it.
+        foreach (['Yol' => '2027-02-26', 'Anbar yeri' => '2027-02-25', 'Növbə otağı' => '2027-02-27'] as $title => $day) {
+            $this->preparation('buyer', ['title' => $title, 'planned_on' => $day]);
+        }
+        $this->assertStringContainsString('hazırlıq işləri bitməyib: Anbar yeri (Buyer), Yol (Buyer), Növbə otağı (Buyer) və daha 1 iş; Suvaq', $this->told('foreman')[0]);
+        $taken = ['siyahi' => PreparationTemplate::sole()->id, 'form_key' => $this->key(), 'ticked' => ['0'], 'lines' => ['site' => ['responsible_id' => $this->people['buyer']->id, 'planned_on' => '2027-03-01']]];
+        $this->post(route('preparations.pick', $this->project->id), [...$this->marksOf(PreparationTemplate::sole()), ...$taken])->assertSessionHas('success');
+        $this->assertStringContainsString('və daha 2 iş', $this->told('foreman')[0]);
     }
 
     /** Whoever answers for a work and is not in the project any more cannot see to it. */
