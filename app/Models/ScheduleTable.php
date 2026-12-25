@@ -2,10 +2,10 @@
 
 namespace App\Models;
 
-use App\Support\PlannedRow;
+use App\Support\Schedule\PlannedRow;
 use Illuminate\Database\Eloquent\Model;
 
-/** What one person has loaded from one Excel table of the schedule: what each row said then, and which work it is. See App\Support\PlannedRow::recall(). */
+/** What one person has loaded from one Excel table of the schedule: what each row said then, and which work it is. See App\Support\Schedule\PlannedRow::recall(). */
 class ScheduleTable extends Model
 {
     /** Nobody goes on filling in a table for longer than this many days. */

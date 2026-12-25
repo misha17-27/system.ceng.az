@@ -8,8 +8,8 @@ use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\ImportDraft;
 use App\Models\Project;
-use App\Support\DrawingCheck;
-use App\Support\Gap;
+use App\Support\Drawing\DrawingCheck;
+use App\Support\Drawing\Gap;
 use Illuminate\Testing\TestResponse;
 
 /** A project with 480 m² of plaster in the estimate, and what is done with its drawings. */

@@ -1,8 +1,8 @@
 @extends('layout')
-@section('title', App\Support\Panel::FIGURES[$what])
+@section('title', App\Support\Control\Panel::FIGURES[$what])
 @section('content')
 <p class="crumb"><a href="{{ route('panel', $project->isClosed() ? ['hal' => 'bagli'] : []) }}">Rəhbər paneli</a></p>
-<h1>{{ App\Support\Panel::FIGURES[$what] }}</h1><p class="hint"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p>
+<h1>{{ App\Support\Control\Panel::FIGURES[$what] }}</h1><p class="hint"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p>
 <dl class="sums"><div><dt>{{ $what === 'gecikme' ? 'Say' : ($what === 'icra' ? 'Faiz' : 'Cəmi, AZN') }}</dt><dd>@include('panel.figure')</dd></div>
 @if ($what === 'icra')<div><dt>Görülən iş, AZN</dt><dd>{{ azn($panel->progress()->done) }}</dd></div><div><dt>Smetalar üzrə, AZN</dt><dd>{{ azn($panel->progress()->plan) }}</dd></div>@endif
 @if ($what === 'maya')<div><dt>İşlədilən material, AZN</dt><dd>{{ azn($panel->money()->used()) }}</dd></div><div><dt>Əlavə xərclər, AZN</dt><dd>{{ azn($panel->money()->expenses) }}</dd></div>@endif</dl>

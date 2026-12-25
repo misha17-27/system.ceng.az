@@ -15,7 +15,7 @@ use App\Models\Offer;
 use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
 use App\Models\StockMovement;
-use App\Support\Estimates;
+use App\Support\Estimate\Estimates;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;

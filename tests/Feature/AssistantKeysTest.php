@@ -4,7 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\AssistantKey;
 use App\Models\LogEntry;
-use App\Support\Mcp;
+use App\Support\Assistant\Mcp;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\AsksAssistant;

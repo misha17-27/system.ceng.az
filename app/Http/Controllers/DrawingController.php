@@ -4,8 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\TakesFiles;
 use App\Models\Drawing;
-use App\Support\DrawingCheck;
-use App\Support\Drawings;
+use App\Support\Drawing\DrawingCheck;
+use App\Support\Drawing\Drawings;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Validation\Rule;

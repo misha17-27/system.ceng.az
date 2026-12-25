@@ -9,7 +9,7 @@
 <div class="head"><div><h1>{{ $payment->title() }}</h1><p class="hint">@if ($payment->supplier)<a href="{{ route('suppliers.show', $payment->supplier_id) }}">{{ $payment->supplier->name }}</a>, @endif{{ $payment->happened_on->format('d.m.Y') }}. Yazdı: {{ $payment->user->full_name }}</p></div><span class="tag {{ $payment->reversal ? 'loss' : 'active' }}">{{ $payment->reversal ? 'Geri alınıb' : 'Ödənilib' }}</span></div>
 @if ($payment->reversal)<p class="note warning">{{ $payment->reversal->happened_on->format('d.m.Y') }} tarixində geri alınıb: {{ $payment->reversal->user->full_name }}. Səbəb: {{ $payment->reversal->reason }}</p>@endif
 @unless ($whole)<p class="note">Bu ödənişdə başqa layihələrin də payı var. Burada yalnız sizin layihələriniz göstərilir.</p>@endunless
-<dl class="sums">@if ($priced)<div><dt>Məbləğ</dt><dd>{{ azn(App\Support\Debts::sum($parts->pluck('amount'))) }} AZN</dd></div>@endif
+<dl class="sums">@if ($priced)<div><dt>Məbləğ</dt><dd>{{ azn(App\Support\Money\Debts::sum($parts->pluck('amount'))) }} AZN</dd></div>@endif
 <div><dt>Hesab</dt><dd>{{ $payment->fromAccount->name }}</dd></div>@if ($payment->document)<div><dt>Sənəd</dt><dd>{{ $payment->document }}</dd></div>@endif</dl>
 <section><h2>Nə üçün ödənilib</h2>
 @foreach ($parts as $part)

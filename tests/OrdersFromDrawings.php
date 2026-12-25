@@ -4,7 +4,7 @@ namespace Tests;
 
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
-use App\Support\Gap;
+use App\Support\Drawing\Gap;
 use Illuminate\Testing\TestResponse;
 
 /** Material is ordered from the page of a difference between the drawings and the estimate, and bought. */

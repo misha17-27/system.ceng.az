@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use App\Support\Debts;
+use App\Support\Money\Debts;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;

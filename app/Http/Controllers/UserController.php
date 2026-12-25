@@ -4,8 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Project;
 use App\Models\User;
-use App\Support\Duties;
-use App\Support\Money;
+use App\Support\Control\Duties;
+use App\Support\Money\Money;
 use App\Support\Notices;
 use App\Support\Role;
 use Illuminate\Http\Request;

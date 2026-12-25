@@ -4,11 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\DailyReport;
 use App\Models\ImportDraft;
+use App\Support\Control\Tasks;
 use App\Support\ImportProblem;
-use App\Support\Planning;
-use App\Support\Schedule;
-use App\Support\ScheduleSheet;
-use App\Support\Tasks;
+use App\Support\Schedule\Planning;
+use App\Support\Schedule\Schedule;
+use App\Support\Schedule\ScheduleSheet;
 use Illuminate\Http\Request;
 
 /** The schedule in Excel: taken from here with every line of the estimate, filled in with days and people, and loaded back. */

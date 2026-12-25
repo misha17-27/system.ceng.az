@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Project;
-use App\Support\Panel;
+use App\Support\Control\Panel;
 use Illuminate\Http\Request;
 
 class PanelController extends Controller

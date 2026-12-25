@@ -4,7 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Preparation;
 use App\Models\PreparationTemplate;
-use App\Support\Preparations;
+use App\Support\Mobilization\Preparations;
 use App\Support\Text;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Http\Request;

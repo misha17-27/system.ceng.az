@@ -4,13 +4,13 @@ namespace App\Http\Controllers;
 
 use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
-use App\Support\Gantt;
 use App\Support\Notices;
-use App\Support\Planning;
-use App\Support\Schedule;
+use App\Support\Schedule\Gantt;
+use App\Support\Schedule\Planning;
+use App\Support\Schedule\Schedule;
+use App\Support\Schedule\Warnings;
+use App\Support\Schedule\Workdays;
 use App\Support\Text;
-use App\Support\Warnings;
-use App\Support\Workdays;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;

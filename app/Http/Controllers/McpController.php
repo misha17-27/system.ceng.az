@@ -3,8 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\AssistantKey;
-use App\Support\Assistant;
-use App\Support\Mcp;
+use App\Support\Assistant\Assistant;
+use App\Support\Assistant\Mcp;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\RateLimiter;

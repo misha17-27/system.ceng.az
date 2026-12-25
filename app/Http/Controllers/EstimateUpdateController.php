@@ -4,10 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Estimate;
 use App\Models\ImportDraft;
-use App\Support\EstimateChanges;
-use App\Support\EstimateImporter;
-use App\Support\Estimates;
-use App\Support\EstimateSheet;
+use App\Support\Estimate\EstimateChanges;
+use App\Support\Estimate\EstimateImporter;
+use App\Support\Estimate\Estimates;
+use App\Support\Estimate\EstimateSheet;
 use App\Support\ImportProblem;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;

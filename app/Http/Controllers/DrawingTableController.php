@@ -4,8 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Drawing;
 use App\Models\ImportDraft;
-use App\Support\Drawings;
-use App\Support\DrawingSheet;
+use App\Support\Drawing\Drawings;
+use App\Support\Drawing\DrawingSheet;
 use App\Support\ImportProblem;
 use App\Support\Text;
 use Illuminate\Http\Request;

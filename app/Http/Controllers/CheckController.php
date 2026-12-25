@@ -3,8 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\EstimateLine;
-use App\Support\DrawingCheck;
-use App\Support\Gap;
+use App\Support\Drawing\DrawingCheck;
+use App\Support\Drawing\Gap;
 use Illuminate\Http\Request;
 
 /** What the drawings say against what the estimate says. */

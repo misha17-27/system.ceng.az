@@ -8,7 +8,7 @@ use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-/** What was decided about a difference between the drawings and the estimate, and what it looked like then. A new decision is a new record. Which difference it belongs to now, see App\Support\DrawingCheck. */
+/** What was decided about a difference between the drawings and the estimate, and what it looked like then. A new decision is a new record. Which difference it belongs to now, see App\Support\Drawing\DrawingCheck. */
 class Difference extends Model
 {
     use QuickRows;
@@ -60,7 +60,7 @@ class Difference extends Model
         return $this->belongsTo(EstimateLine::class);
     }
 
-    /** It was about something that is no line of the estimate, see App\Support\Gap. */
+    /** It was about something that is no line of the estimate, see App\Support\Drawing\Gap. */
     public function isOutside(): bool
     {
         return in_array($this->kind, ['missing', 'part'], true);

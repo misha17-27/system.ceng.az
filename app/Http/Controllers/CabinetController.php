@@ -4,8 +4,8 @@ namespace App\Http\Controllers;
 
 use App\Models\Attachment;
 use App\Models\Project;
-use App\Support\Cabinet;
-use App\Support\Progress;
+use App\Support\Control\Cabinet;
+use App\Support\Report\Progress;
 use Illuminate\Http\Request;
 
 /** The customer's page. The director and the manager open the very same page and see exactly what the customer does. */

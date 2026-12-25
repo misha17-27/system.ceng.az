@@ -1,0 +1,92 @@
+<?php
+
+namespace App\Support\Money;
+
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
+
+/**
+ * One supplier in one project: what was invoiced, returned and paid, and what is left of every invoice.
+ * The invoices' remainders always add up to the debt. Where all invoices are taken together, they are one here, and its number is 0. See Debts::totals().
+ */
+class SupplierDebt
+{
+    public BigDecimal $invoiced;
+
+    public BigDecimal $returned;
+
+    public BigDecimal $paid;
+
+    /** Paid and not needed by any invoice yet. */
+    public BigDecimal $advance;
+
+    /** @var array<int, BigDecimal> by invoice, the oldest first */
+    public array $amounts = [];
+
+    /** @var array<int, BigDecimal> what the returned goods took off, by invoice */
+    public array $credits = [];
+
+    /** @var array<int, BigDecimal> what is still to be paid, by invoice */
+    public array $left = [];
+
+    /** @var array<int, BigDecimal> by invoice, 0 for an advance */
+    private array $payments = [];
+
+    public function __construct(public readonly int $supplierId, public readonly int $projectId)
+    {
+        $this->invoiced = $this->returned = $this->paid = $this->advance = BigDecimal::zero()->toScale(2);
+    }
+
+    /** The lines of a posted invoice, added up. Invoices come from the oldest to the newest. */
+    public function bill(object $row): void
+    {
+        $this->amounts[$row->invoice_id ?? 0] = $amount = self::money($row->goods)->minus(self::money($row->discount))->plus(self::money($row->delivery));
+        $this->invoiced = $this->invoiced->plus($amount);
+    }
+
+    /** Goods of this line went back and take off what was to be paid for them, their share of the discount included. The delivery was made and stays. */
+    public function credit(object $line, BigDecimal $quantity): void
+    {
+        $net = decimal($line->quantity)->multipliedBy(decimal($line->price))->toScale(2, RoundingMode::HalfUp)->minus(self::money($line->discount));
+        $sum = $net->multipliedBy($quantity)->dividedBy(decimal($line->quantity), 2, RoundingMode::HalfUp);
+        $this->credits[$line->invoice_id ?? 0] = $sum->plus($this->credits[$line->invoice_id ?? 0] ?? 0);
+        $this->returned = $this->returned->plus($sum);
+    }
+
+    /** Payments for one invoice, or advances, added up. */
+    public function pay(object $row): void
+    {
+        $this->payments[$row->invoice_id ?? 0] = $amount = self::money($row->amount);
+        $this->paid = $this->paid->plus($amount);
+    }
+
+    private static function money(mixed $value): BigDecimal
+    {
+        return decimal($value)->toScale(2, RoundingMode::HalfUp);
+    }
+
+    /** Counts what is left, once every row is here. */
+    public function settle(): static
+    {
+        // An advance, and what was paid for an invoice that has been cancelled since.
+        $free = array_reduce(array_diff_key($this->payments, $this->amounts), fn (BigDecimal $sum, BigDecimal $amount) => $sum->plus($amount), BigDecimal::zero());
+        foreach ($this->amounts as $invoice => $amount) {
+            $left = $amount->minus($this->credits[$invoice] ?? 0)->minus($this->payments[$invoice] ?? 0);
+            $free = $free->plus(BigDecimal::max($left->negated(), 0));
+            $this->left[$invoice] = BigDecimal::max($left, 0);
+        }
+        foreach ($this->left as $invoice => $left) {
+            $part = BigDecimal::min($left, $free);
+            $this->left[$invoice] = $left->minus($part)->toScale(2);
+            $free = $free->minus($part);
+        }
+        $this->advance = $free->toScale(2);
+
+        return $this;
+    }
+
+    public function debt(): BigDecimal
+    {
+        return BigDecimal::max($this->invoiced->minus($this->returned)->minus($this->paid), 0)->toScale(2);
+    }
+}

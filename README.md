@@ -91,15 +91,15 @@ location ~ \.php$ { return 404; }
 ## Для разработчика
 
 - Права: `app/Models/User.php` и `app/Providers/AppServiceProvider.php`
-- Загрузка сметы: `app/Support/EstimateImporter.php`
-- Тендеры: `app/Support/Tenders.php`, предложения: `app/Support/Offers.php`, договоры: `app/Support/Contracts.php`, цены и версии сметы: `app/Support/Estimates.php`, чем новая версия отличается: `app/Support/EstimateChanges.php`
-- Чертежи: `app/Support/Drawings.php`, их сверка со сметой: `app/Support/DrawingCheck.php`
-- Осмотры объекта: `app/Support/Visits.php`, подготовка к работам: `app/Support/Preparations.php`
-- График работ: `app/Support/Schedule.php`, его изменение и утверждение: `app/Support/Planning.php`, предупреждения: `app/Support/Warnings.php`, таблица Excel: `app/Support/ScheduleSheet.php`
-- Заявки и заказы: `app/Support/Purchasing.php`, приёмка и движения: `app/Support/Warehouse.php`, остатки: `app/Support/Supply.php`
-- Ежедневный отчёт: `app/Support/Reporting.php`, процент выполнения: `app/Support/Progress.php`
-- Инвойсы: `app/Support/Billing.php`, оплаты, расходы и касса: `app/Support/Money.php`, долги: `app/Support/Debts.php`
-- Задачи: `app/Support/Tasks.php`, контроль: `app/Support/Control.php`, панель: `app/Support/Panel.php`, кабинет заказчика: `app/Support/Cabinet.php`, уведомления: `app/Support/Notices.php`
+- Загрузка сметы: `app/Support/Estimate/EstimateImporter.php`
+- Тендеры: `app/Support/Tender/Tenders.php`, предложения: `app/Support/Tender/Offers.php`, договоры: `app/Support/Tender/Contracts.php`, цены и версии сметы: `app/Support/Estimate/Estimates.php`, чем новая версия отличается: `app/Support/Estimate/EstimateChanges.php`
+- Чертежи: `app/Support/Drawing/Drawings.php`, их сверка со сметой: `app/Support/Drawing/DrawingCheck.php`
+- Осмотры объекта: `app/Support/Mobilization/Visits.php`, подготовка к работам: `app/Support/Mobilization/Preparations.php`
+- График работ: `app/Support/Schedule/Schedule.php`, его изменение и утверждение: `app/Support/Schedule/Planning.php`, предупреждения: `app/Support/Schedule/Warnings.php`, таблица Excel: `app/Support/Schedule/ScheduleSheet.php`
+- Заявки и заказы: `app/Support/Supply/Purchasing.php`, приёмка и движения: `app/Support/Supply/Warehouse.php`, остатки: `app/Support/Supply/Supply.php`
+- Ежедневный отчёт: `app/Support/Report/Reporting.php`, процент выполнения: `app/Support/Report/Progress.php`
+- Инвойсы: `app/Support/Money/Billing.php`, оплаты, расходы и касса: `app/Support/Money/Money.php`, долги: `app/Support/Money/Debts.php`
+- Задачи: `app/Support/Control/Tasks.php`, контроль: `app/Support/Control/Control.php`, панель: `app/Support/Control/Panel.php`, кабинет заказчика: `app/Support/Control/Cabinet.php`, уведомления: `app/Support/Notices.php`
 - Поиск: `app/Support/Search.php`, слово в самой базе: `app/Support/Words.php`, речь в текст: `app/Support/Voice.php`, микрофон: `public/js/ses.js`
-- Голосовой помощник: вопросы и права `app/Support/Assistant.php`, ответы `app/Support/Answers.php`, протокол `app/Support/Mcp.php`, файл для Claude `app/Support/AssistantProgram.php`
+- Голосовой помощник: вопросы и права `app/Support/Assistant/Assistant.php`, ответы `app/Support/Assistant/Answers.php`, протокол `app/Support/Assistant/Mcp.php`, файл для Claude `app/Support/Assistant/AssistantProgram.php`
 - Тесты: `composer install`, затем `vendor/bin/phpunit`

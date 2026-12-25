@@ -18,7 +18,7 @@
 <td class="code">{{ $item->code() }}</td><td class="what">@include('partials.item')<span class="hint">{{ $line->project->title() }}</span>@if ($posted)@include('invoices.compare')@endif</td>
 <td class="n" data-l="Miqdar">{{ qty($line->quantity) }} {{ $item->unit }}</td>
 @if ($priced)<td class="n" data-l="Qiymət, AZN">{{ price($line->price) }}</td><td class="n" data-l="Məbləğ, AZN">{{ azn($line->total()) }}</td>@endif</tr>@endforeach</tbody></table>
-@if ($priced)@php($shares = collect(['Endirim' => $lines->pluck('discount'), 'Çatdırılma' => $lines->pluck('delivery')])->map(fn ($parts) => App\Support\Debts::sum($parts))->filter->isPositive())
+@if ($priced)@php($shares = collect(['Endirim' => $lines->pluck('discount'), 'Çatdırılma' => $lines->pluck('delivery')])->map(fn ($parts) => App\Support\Money\Debts::sum($parts))->filter->isPositive())
 @if ($shares->isNotEmpty())<p class="hint" style="margin-top:12px">{{ $shares->map(fn ($part, $name) => "{$name}: ".azn($part).' AZN')->implode(', ') }}. Bu məbləğ materiallar arasında dəyərinə görə bölünüb.</p>@endif
 @if ($parts->count() > 1)<section><h2>Layihələr üzrə</h2>@foreach ($parts as $part)<div class="row"><strong>{{ $lines->firstWhere('project_id', $part['project'])->project->title() }}</strong><span class="hint">Qalıb: {{ azn($part['left']) }} AZN</span><b>{{ azn($part['amount']) }} AZN</b></div>@endforeach</section>@endif @endif
 <section><h2>Ödənişlər</h2>

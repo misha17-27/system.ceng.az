@@ -3,7 +3,7 @@
 namespace Tests;
 
 use App\Models\AssistantKey;
-use App\Support\Mcp;
+use App\Support\Assistant\Mcp;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 

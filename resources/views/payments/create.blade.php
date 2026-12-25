@@ -6,7 +6,7 @@
 <dl class="sums small"><div><dt>Borc</dt><dd>{{ azn($debt) }} AZN</dd></div>@if ($advance->isPositive())<div><dt>Avans</dt><dd>{{ azn($advance) }} AZN</dd></div>@endif</dl>
 @if (! $accounts)<p class="note warning">Ödəniş yazmaq üçün əvvəlcə kassa və ya bank hesabı açın.</p><a class="btn wide" href="{{ route('cash.account') }}">Hesab aç</a>@else
 <form method="post" action="{{ route('payments.create') }}">@csrf @include('partials.once')<input type="hidden" name="supplier_id" value="{{ $supplier->id }}">
-@include('partials.input', ['name' => 'amount', 'label' => 'Nə qədər ödənilib, AZN?', 'value' => $chosen->isEmpty() ? '' : $plain(App\Support\Debts::sum($chosen)), 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
+@include('partials.input', ['name' => 'amount', 'label' => 'Nə qədər ödənilib, AZN?', 'value' => $chosen->isEmpty() ? '' : $plain(App\Support\Money\Debts::sum($chosen)), 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
 @include('partials.input', ['name' => 'happened_on', 'label' => 'Nə vaxt ödənilib?', 'type' => 'date', 'value' => today()->format('Y-m-d'), 'extra' => ['max' => today()->format('Y-m-d')]])
 @include('partials.input', ['name' => 'account_id', 'label' => 'Hansı hesabdan?', 'value' => count($accounts) === 1 ? array_key_first($accounts) : '', 'options' => ['' => 'Seçin'] + $accounts])
 @include('partials.input', ['name' => 'document', 'label' => 'Sənədin nömrəsi', 'optional' => true, 'hint' => 'Məsələn: ödəniş tapşırığı № 12', 'extra' => ['maxlength' => 100]])

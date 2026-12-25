@@ -2,8 +2,8 @@
 
 namespace App\Http\Controllers;
 
-use App\Support\Control;
-use App\Support\Duties;
+use App\Support\Control\Control;
+use App\Support\Control\Duties;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 

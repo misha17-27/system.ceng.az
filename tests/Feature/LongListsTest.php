@@ -10,7 +10,7 @@ use App\Models\MaterialRequest;
 use App\Models\Project;
 use App\Models\StockMovement;
 use App\Models\Supplier;
-use App\Support\Panel;
+use App\Support\Control\Panel;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\BuildsProject;

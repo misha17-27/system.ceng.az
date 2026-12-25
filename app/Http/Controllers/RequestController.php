@@ -9,14 +9,14 @@ use App\Models\MaterialRequestLine;
 use App\Models\Project;
 use App\Models\ScheduleMaterial;
 use App\Rules\Amount;
-use App\Support\DrawingCheck;
-use App\Support\Gap;
-use App\Support\Items;
+use App\Support\Drawing\DrawingCheck;
+use App\Support\Drawing\Gap;
 use App\Support\Notices;
-use App\Support\Purchasing;
-use App\Support\Schedule;
-use App\Support\Supply;
-use App\Support\WorkMaterial;
+use App\Support\Schedule\Schedule;
+use App\Support\Schedule\WorkMaterial;
+use App\Support\Supply\Items;
+use App\Support\Supply\Purchasing;
+use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
@@ -85,7 +85,7 @@ class RequestController extends Controller
     }
 
     /**
-     * What the drawings need more than the estimate has, see App\Support\Gap. By the time it is asked for, the decision may be another one, or the estimate may have the material.
+     * What the drawings need more than the estimate has, see App\Support\Drawing\Gap. By the time it is asked for, the decision may be another one, or the estimate may have the material.
      *
      * @return array{?Gap, ?DrawingCheck}
      */

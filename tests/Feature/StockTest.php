@@ -4,7 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\LogEntry;
 use App\Models\StockMovement;
-use App\Support\Supply;
+use App\Support\Supply\Supply;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use LogicException;

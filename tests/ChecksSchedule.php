@@ -10,10 +10,10 @@ use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
-use App\Support\Schedule;
-use App\Support\Warning;
-use App\Support\Warnings;
-use App\Support\WorkMaterial;
+use App\Support\Schedule\Schedule;
+use App\Support\Schedule\Warning;
+use App\Support\Schedule\Warnings;
+use App\Support\Schedule\WorkMaterial;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Testing\TestResponse;
 

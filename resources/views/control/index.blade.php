@@ -16,7 +16,7 @@
 @if ($schedules->isNotEmpty())<section><h2>Plandan geri qalan işlər</h2>
 @foreach ($schedules as $schedule)<a class="row" href="{{ route('schedule', [$schedule->project->id, 'natamam' => 1]) }}"><strong>{{ $schedule->project->title() }}</strong><span class="hint">Plan üzrə son gün: {{ $schedule->endsOn()->format('d.m.Y') }}@if ($schedule->delay()), gözlənilən: {{ $schedule->expectedOn()->format('d.m.Y') }}@endif<br>{{ $schedule->late()->map(fn ($work) => $work->task->responsible->full_name)->unique()->sort()->take(5)->implode(', ') }}</span><span class="tag loss">{{ $schedule->late()->count() }} iş geri qalır</span></a>
 @endforeach</section>@endif
-<section><h2>{{ App\Support\Control::WAITING }} gündən çox gözləyən material sifarişləri</h2>
+<section><h2>{{ App\Support\Control\Control::WAITING }} gündən çox gözləyən material sifarişləri</h2>
 @forelse ($waiting as $asked)<a class="row" href="{{ route('requests.show', $asked->id) }}"><strong>{{ $asked->title() }}</strong><span class="hint">{{ $asked->user->full_name }}, göndərib: {{ $asked->sent_at->format('d.m.Y H:i') }}, {{ $asked->project->title() }}</span><span class="tag loss">{{ $days($asked->sent_at) }} gün gözləyir</span></a>
 @empty<p class="empty">Çox gözləyən sifariş yoxdur.</p>@endforelse</section>
 <section><h2>Geri qaytarılmış hesabatlar</h2>

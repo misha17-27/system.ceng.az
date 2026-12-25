@@ -4,7 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
 
-/** A cash box or a bank account. Its balance is counted from the operations, see App\Support\Cash. */
+/** A cash box or a bank account. Its balance is counted from the operations, see App\Support\Money\Cash. */
 class Account extends Model
 {
     public const KINDS = ['cash' => 'Kassa', 'bank' => 'Bank'];

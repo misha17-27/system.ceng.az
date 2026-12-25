@@ -1,0 +1,290 @@
+<?php
+
+namespace App\Support\Money;
+
+use App\Models\Account;
+use App\Models\Attachment;
+use App\Models\Expense;
+use App\Models\MoneyOperation;
+use App\Models\Project;
+use App\Models\Supplier;
+use App\Models\User;
+use App\Support\Notices;
+use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/** Accounts, payments, income, transfers and expenses. A written operation is only ever turned back by the opposite one. */
+class Money
+{
+    /**
+     * Everybody who writes about money waits for each other, so the same cash cannot be paid out twice.
+     * The first step is a write that changes nothing, see Project::exclusively(). The row of the first
+     * category is the lock, because it is always there.
+     */
+    public static function exclusively(callable $work): mixed
+    {
+        return all_or_nothing(function () use ($work) {
+            DB::table('expense_categories')->whereRaw('id = (select min(id) from expense_categories)')->update(['name' => DB::raw('name')]);
+
+            return $work();
+        });
+    }
+
+    /** @param array{name: string, kind: string, opening_balance: string, opened_on: string, form_key: string} $data */
+    public function openAccount(User $user, array $data): Account
+    {
+        return self::exclusively(function () use ($user, $data) {
+            if ($known = Account::firstWhere('form_key', $data['form_key'])) {
+                return $known;
+            }
+            $account = Account::create([...$data, 'user_id' => $user->id]);
+            journal("Hesab açıldı: {$account->name}");
+
+            return $account;
+        });
+    }
+
+    /**
+     * Income from a customer, a transfer or a correction of a balance.
+     *
+     * @param  array{kind: string, from_account_id?: ?int, to_account_id?: ?int, project_id?: int, amount: string, happened_on: string, document?: ?string, reason?: string, form_key: string}  $data
+     */
+    public function operate(User $user, array $data): MoneyOperation
+    {
+        return self::exclusively(function () use ($user, $data) {
+            if ($known = MoneyOperation::firstWhere('form_key', $data['form_key'])) {
+                return $known;
+            }
+            if (($data['from_account_id'] ?? 0) === ($data['to_account_id'] ?? null)) {
+                throw ValidationException::withMessages(['to_account_id' => 'Pul eyni hesaba köçürülə bilməz. Başqa hesab seçin.']);
+            }
+            $operation = $this->write($user, $data);
+            $accounts = collect([$operation->fromAccount?->name, $operation->toAccount?->name])->filter()->implode(' → ');
+            journal(MoneyOperation::KINDS[$operation->kind].": {$accounts}".($operation->reason ? ". Səbəb: {$operation->reason}" : ''), $operation->project);
+
+            return $operation;
+        });
+    }
+
+    /**
+     * @param  list<array{invoice_id?: int, expense_id?: int, project_id: int, amount: string}>  $allocations
+     * @param  string  $dayField  how the form calls the day, so that a refusal is shown at it
+     */
+    private function write(User $user, array $data, array $allocations = [], string $dayField = 'happened_on'): MoneyOperation
+    {
+        $accounts = Account::find(array_filter([$data['from_account_id'] ?? null, $data['to_account_id'] ?? null]))->keyBy('id');
+        foreach ($accounts as $account) {
+            if ($account->opened_on->format('Y-m-d') > $data['happened_on']) {
+                throw ValidationException::withMessages([$dayField => "«{$account->name}» hesabı {$account->opened_on->format('d.m.Y')} tarixindən aparılır. Daha əvvəlki tarix yazmaq olmaz."]);
+            }
+        }
+        $from = $accounts->get($data['from_account_id'] ?? 0);
+        if ($from?->isCash()) {
+            $here = Cash::lowest($from, $data['happened_on']);
+            if ($here->isLessThan($data['amount'])) {
+                throw ValidationException::withMessages(['amount' => "«{$from->name}» hesabında cəmi ".azn(BigDecimal::max($here, 0)).' AZN var. Bundan çox çıxmaq olmaz.']);
+            }
+        }
+        $operation = MoneyOperation::create([...$data, 'user_id' => $user->id]);
+        foreach ($allocations as $allocation) {
+            $operation->allocations()->create($allocation);
+        }
+
+        return $operation;
+    }
+
+    /** The bank may lend, so a balance below zero is only told about, on whatever day it happens. */
+    public function warning(MoneyOperation $operation): ?string
+    {
+        $account = $operation->fromAccount;
+        if ($account === null || $account->isCash()) {
+            return null;
+        }
+        $lowest = Cash::lowest($account, $operation->happened_on->format('Y-m-d'));
+
+        return $lowest->isNegative() ? "«{$account->name}» hesabında qalıq mənfiyə düşür: ".azn($lowest).' AZN. Məbləği və tarixi yoxlayın.' : null;
+    }
+
+    /**
+     * A payment to a supplier. Every part of it belongs to a project: to one of its invoices, or to it as an advance.
+     *
+     * @param  array{from_account_id: int, amount: string, happened_on: string, document: ?string, form_key: string}  $data
+     * @param  array<string, string>  $rows  typed amounts by "invoice-project"; none: from the oldest invoice on
+     * @param  Collection<int, Project>  $projects  the ones this person sees
+     */
+    public function paySupplier(Supplier $supplier, User $user, array $data, array $rows, ?int $advanceProject, Collection $projects): MoneyOperation
+    {
+        return self::exclusively(function () use ($supplier, $user, $data, $rows, $advanceProject, $projects) {
+            if ($known = MoneyOperation::firstWhere('form_key', $data['form_key'])) {
+                return $known;
+            }
+            $open = self::payable($supplier->id, $projects->modelKeys());
+            $rest = BigDecimal::of($data['amount']);
+            $this->mustFit($rows, $open, $rest);
+            $allocations = [];
+            foreach ($rows ?: $open as $key => $amount) {
+                $part = BigDecimal::min($amount, $rest);
+                if ($part->isPositive()) {
+                    [$invoice, $project] = explode('-', $key);
+                    $allocations[] = ['invoice_id' => (int) $invoice, 'project_id' => (int) $project, 'amount' => (string) $part];
+                    $rest = $rest->minus($part);
+                }
+            }
+            if ($rest->isPositive()) {
+                if (! $projects->contains($advanceProject)) {
+                    throw ValidationException::withMessages(['advance_project_id' => azn($rest).' AZN heç bir invoysa aid deyil və avans kimi qalacaq. Avansın layihəsini seçin və ya məbləği düzəldin.']);
+                }
+                if (Project::findOrFail($advanceProject)->isClosed()) {
+                    throw ValidationException::withMessages(['advance_project_id' => 'Bu layihə bağlanıb və ona yeni invoys yazılmayacaq. Avans üçün başqa layihə seçin və ya məbləği düzəldin.']);
+                }
+                $allocations[] = ['project_id' => $advanceProject, 'amount' => (string) $rest];
+            }
+            $operation = $this->write($user, [...$data, 'kind' => 'supplier_payment', 'supplier_id' => $supplier->id], $allocations);
+            Notices::payments($supplier->id);
+            journal("{$operation->title()} yazıldı: {$supplier->name}", $this->onlyProject($allocations));
+
+            return $operation;
+        });
+    }
+
+    /** @return array<string, BigDecimal> what is still to be paid by "invoice-project", the oldest first */
+    public static function payable(int $supplierId, array $projectIds): array
+    {
+        $open = [];
+        foreach (Debts::open(Debts::totals($projectIds, $supplierId)) as $debt) {
+            foreach ($debt->left as $invoice => $left) {
+                if ($left->isPositive()) {
+                    $open["{$invoice}-{$debt->projectId}"] = $left;
+                }
+            }
+        }
+        $order = DB::table('invoices')->whereIn('id', array_map(intval(...), array_keys($open)))->orderBy('dated_on')->orderBy('id')->pluck('id')->flip();
+        uksort($open, fn (string $a, string $b) => [$order[(int) $a], $a] <=> [$order[(int) $b], $b]);
+
+        return $open;
+    }
+
+    private function mustFit(array $rows, array $open, BigDecimal $amount): void
+    {
+        if (array_diff_key($rows, $open)) {
+            throw ValidationException::withMessages(['project' => 'Seçdiyiniz invoyslardan biri artıq ödənilib və ya ləğv edilib. Siyahını yoxlayın və yenidən yazın.']);
+        }
+        $problems = [];
+        foreach ($rows as $key => $part) {
+            if ($open[$key]->isLessThan($part)) {
+                $problems["rows.{$key}"] = 'Bu invoys üzrə cəmi '.azn($open[$key]).' AZN qalıb.';
+            }
+        }
+        $sum = Debts::sum($rows);
+        if ($sum->isGreaterThan($amount)) {
+            $problems['amount'] = 'Aşağıda invoyslara cəmi '.azn($sum).' AZN yazılıb. Bu, ödənişin məbləğindən çoxdur.';
+        }
+        if ($problems) {
+            throw ValidationException::withMessages($problems);
+        }
+    }
+
+    private function onlyProject(array $allocations): ?Project
+    {
+        $ids = array_unique(array_column($allocations, 'project_id'));
+
+        return count($ids) === 1 ? Project::find($ids[0]) : null;
+    }
+
+    /**
+     * @param  array{project_id: int, estimate_line_id: ?int, category_id: int, payee: string, amount: string, spent_on: string, form_key: string}  $data
+     * @param  ?int  $accountId  what it was paid from, null while it is not paid
+     */
+    public function addExpense(Project $project, User $user, array $data, ?int $accountId, ?UploadedFile $file): Expense
+    {
+        return self::exclusively(function () use ($project, $user, $data, $accountId, $file) {
+            if ($known = Expense::firstWhere('form_key', $data['form_key'])) {
+                return $known;
+            }
+            if ($project->refresh()->isClosed()) {
+                throw ValidationException::withMessages(['project' => Project::CLOSED]);
+            }
+            $expense = Expense::create([...$data, 'project_id' => $project->id, 'user_id' => $user->id]);
+            journal("{$expense->title()} yazıldı: {$expense->category->name}, {$expense->payee}", $project);
+            if ($accountId !== null) {
+                $this->settle($expense, $user, ['from_account_id' => $accountId, 'amount' => $data['amount'], 'happened_on' => $data['spent_on']], dayField: 'spent_on');
+            }
+            Attachment::keep($file, $expense, $user);
+
+            return $expense;
+        });
+    }
+
+    /** @param array{from_account_id: int, amount: string, happened_on: string, document: ?string, form_key: string} $data */
+    public function payExpense(Expense $expense, User $user, array $data): MoneyOperation
+    {
+        return self::exclusively(function () use ($expense, $user, $data) {
+            if ($known = MoneyOperation::firstWhere('form_key', $data['form_key'])) {
+                return $known;
+            }
+            if ($expense->refresh()->cancelled_at) {
+                throw ValidationException::withMessages(['project' => 'Bu xərc ləğv edilib. Onu ödəmək olmaz.']);
+            }
+            $left = BigDecimal::of($expense->amount)->minus(Debts::paidExpenses(expenseId: $expense->id)[$expense->id] ?? 0);
+            if ($left->isLessThan($data['amount'])) {
+                throw ValidationException::withMessages(['amount' => $left->isZero() ? 'Bu xərc artıq tam ödənilib.' : 'Bu xərc üzrə cəmi '.azn($left).' AZN borc qalıb.']);
+            }
+
+            return $this->settle($expense, $user, $data);
+        });
+    }
+
+    private function settle(Expense $expense, User $user, array $data, string $dayField = 'happened_on'): MoneyOperation
+    {
+        $operation = $this->write($user, [...$data, 'kind' => 'expense_payment', 'project_id' => $expense->project_id], [['expense_id' => $expense->id, 'project_id' => $expense->project_id, 'amount' => $data['amount']]], $dayField);
+        journal("{$operation->title()} yazıldı: {$expense->title()}, {$expense->payee}", $expense->project);
+
+        return $operation;
+    }
+
+    public function cancelExpense(Expense $expense, string $reason): void
+    {
+        self::exclusively(function () use ($expense, $reason) {
+            $refuse = fn (string $key, string $text) => throw ValidationException::withMessages([$key => $text]);
+            if ($expense->refresh()->cancelled_at) {
+                $refuse('project', 'Bu xərc artıq ləğv edilib.');
+            }
+            if ($expense->project->isClosed()) {
+                $refuse('project', Project::CLOSED);
+            }
+            if (isset(Debts::paidExpenses(expenseId: $expense->id)[$expense->id])) {
+                $refuse('project', 'Bu xərc ödənilib. Əvvəlcə ödənişi geri alın, sonra xərci ləğv edin.');
+            }
+            $expense->forceFill(['cancelled_at' => now(), 'cancel_reason' => $reason])->save();
+            journal("{$expense->title()} ləğv edildi: {$reason}", $expense->project);
+        });
+    }
+
+    /** The first operation stays as it is. The money goes back today, and what it paid for is owed again. */
+    public function reverse(MoneyOperation $operation, string $reason, User $user): MoneyOperation
+    {
+        return self::exclusively(function () use ($operation, $reason, $user) {
+            if ($operation->reverses_id !== null || $operation->reversal()->exists()) {
+                throw ValidationException::withMessages(['project' => 'Bu əməliyyat artıq geri alınıb.']);
+            }
+            try {
+                $back = $this->write($user, [
+                    ...$operation->only(['kind', 'project_id', 'supplier_id', 'amount']), 'from_account_id' => $operation->to_account_id, 'to_account_id' => $operation->from_account_id,
+                    'happened_on' => today()->format('Y-m-d'), 'reason' => $reason, 'reverses_id' => $operation->id,
+                ]);
+            } catch (ValidationException $refusal) {
+                // The form has nothing but the reason to show the text at.
+                throw ValidationException::withMessages(['reason' => collect($refusal->errors())->flatten()->all()]);
+            }
+            if ($operation->supplier_id) {
+                Notices::payments($operation->supplier_id);
+            }
+            journal("{$operation->title()} geri alındı: {$reason}", $operation->project ?? $this->onlyProject($operation->allocations->toArray()));
+
+            return $back;
+        });
+    }
+}

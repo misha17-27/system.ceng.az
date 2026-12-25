@@ -3,7 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AssistantKey;
-use App\Support\AssistantProgram;
+use App\Support\Assistant\AssistantProgram;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 

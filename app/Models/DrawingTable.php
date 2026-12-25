@@ -2,10 +2,10 @@
 
 namespace App\Models;
 
-use App\Support\DrawnRow;
+use App\Support\Drawing\DrawnRow;
 use Illuminate\Database\Eloquent\Model;
 
-/** What one person has loaded from one Excel table of volumes: what each row said then, and which volume it is. See App\Support\DrawnRow::recall(). */
+/** What one person has loaded from one Excel table of volumes: what each row said then, and which volume it is. See App\Support\Drawing\DrawnRow::recall(). */
 class DrawingTable extends Model
 {
     /** Nobody goes on filling in a table for longer than this many days. */

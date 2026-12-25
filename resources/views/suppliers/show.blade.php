@@ -10,7 +10,7 @@
 <section id="hesablasma"><div class="head"><h2>Hesablaşma</h2></div>
 @if ($debts->isNotEmpty())
 <table class="grid"><thead><tr><th>Layihə</th><th class="n">İnvoyslar, AZN</th><th class="n">Qaytarılan material</th><th class="n">Ödənilib</th><th class="n">Borc</th><th class="n">Avans</th></tr></thead><tbody>
-@php($all = fn (callable $of) => App\Support\Debts::sum($debts->map($of)))
+@php($all = fn (callable $of) => App\Support\Money\Debts::sum($debts->map($of)))
 @foreach ($debts as $title => $debt)<tr><td class="what"><strong>{{ $title }}</strong></td><td class="n" data-l="İnvoyslar, AZN">{{ azn($debt->invoiced) }}</td><td class="n" data-l="Qaytarılan material">{{ azn($debt->returned) }}</td><td class="n" data-l="Ödənilib">{{ azn($debt->paid) }}</td><td class="n" data-l="Borc"><strong>{{ azn($debt->debt()) }}</strong></td><td class="n" data-l="Avans">{{ azn($debt->advance) }}</td></tr>@endforeach
 @if ($debts->count() > 1)<tr><td class="what"><strong>Cəmi</strong></td><td class="n" data-l="İnvoyslar, AZN">{{ azn($all(fn ($debt) => $debt->invoiced)) }}</td><td class="n" data-l="Qaytarılan material">{{ azn($all(fn ($debt) => $debt->returned)) }}</td><td class="n" data-l="Ödənilib">{{ azn($all(fn ($debt) => $debt->paid)) }}</td><td class="n" data-l="Borc"><strong>{{ azn($all(fn ($debt) => $debt->debt())) }}</strong></td><td class="n" data-l="Avans">{{ azn($all(fn ($debt) => $debt->advance)) }}</td></tr>@endif</tbody></table>
 @elsecan('see-order-prices')<p class="empty">Bu təchizatçı ilə hələ hesablaşma yoxdur.</p>

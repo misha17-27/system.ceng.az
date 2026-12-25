@@ -11,7 +11,7 @@ use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\StockMovement;
 use App\Models\Supplier;
-use App\Support\Supply;
+use App\Support\Supply\Supply;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Tests\BuildsProject;

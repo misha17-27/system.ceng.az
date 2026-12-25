@@ -7,7 +7,7 @@ use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\PriceChange;
 use App\Rules\Amount;
-use App\Support\Estimates;
+use App\Support\Estimate\Estimates;
 use App\Support\Text;
 use Closure;
 use Illuminate\Database\Eloquent\ModelNotFoundException;

@@ -3,7 +3,7 @@
 namespace App\Models;
 
 use App\Models\Concerns\QuickRows;
-use App\Support\Workdays;
+use App\Support\Schedule\Workdays;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
@@ -20,7 +20,7 @@ class ScheduleTask extends Model
 {
     use QuickRows;
 
-    /** How it goes is counted from the reports and never stored, see App\Support\PlannedWork. */
+    /** How it goes is counted from the reports and never stored, see App\Support\Schedule\PlannedWork. */
     public const STATES = [
         'draft' => 'Təsdiq gözləyir', 'new' => 'Başlanmayıb', 'unbegun' => 'Başlamalı idi', 'working' => 'İcrada', 'behind' => 'Geri qalır',
         'late' => 'Vaxtı keçib', 'done' => 'Bitib', 'gone' => 'Smetadan çıxarılıb', 'left' => 'Tamamlanmayıb',

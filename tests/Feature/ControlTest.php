@@ -5,7 +5,7 @@ namespace Tests\Feature;
 use App\Models\DailyReport;
 use App\Models\MaterialRequestLine;
 use App\Models\User;
-use App\Support\Duties;
+use App\Support\Control\Duties;
 use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\BuildsProject;

@@ -8,7 +8,7 @@ use App\Models\ImportDraft;
 use App\Models\LogEntry;
 use App\Models\PriceChange;
 use App\Models\Project;
-use App\Support\Totals;
+use App\Support\Estimate\Totals;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;

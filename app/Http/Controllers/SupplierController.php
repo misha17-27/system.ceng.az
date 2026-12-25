@@ -6,10 +6,10 @@ use App\Models\MoneyOperation;
 use App\Models\PurchaseOrder;
 use App\Models\Receipt;
 use App\Models\Supplier;
-use App\Support\InvoiceRows;
-use App\Support\Money;
+use App\Support\Money\InvoiceRows;
+use App\Support\Money\Money;
+use App\Support\Money\SupplierDebt;
 use App\Support\Notices;
-use App\Support\SupplierDebt;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 

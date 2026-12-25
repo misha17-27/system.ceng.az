@@ -3,9 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\ScheduleTask;
-use App\Support\LineProgress;
-use App\Support\Schedule;
-use App\Support\Workdays;
+use App\Support\Schedule\LineProgress;
+use App\Support\Schedule\Schedule;
+use App\Support\Schedule\Workdays;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\ChecksSchedule;
