@@ -2,6 +2,8 @@
 
 namespace Tests\Feature;
 
+use App\Models\EstimateLine;
+use App\Models\ExtraMaterial;
 use App\Models\LogEntry;
 use App\Models\StockMovement;
 use App\Support\Supply\Supply;
@@ -122,6 +124,29 @@ class StockTest extends TestCase
         $this->bring($unknown, '10');
         $this->assertNumbers(['unknown', 'unknown'], [$this->stock($unknown)->averagePrice(), $this->stock($unknown)->value()]);
         $this->switchTo('director')->get(route('stock', $this->project->id))->assertSee(azn('2200').' AZN')->assertSee('Natamam hesab: 1 materialın alış qiyməti məlum deyil');
+    }
+
+    /** That a material is bought dearer than it was planned is seen only where both prices stand together. */
+    public function test_planned_purchase_price_stands_beside_the_average_one(): void
+    {
+        [$item, $unknown] = [$this->line('14', '100', more: ['purchase_price' => '11.1155']), $this->line('15', '100', more: ['purchase_price' => null])];
+        $extra = ExtraMaterial::create(['project_id' => $this->project->id, 'site_id' => $item->site_id, 'name' => 'Vint', 'unit' => 'ədəd', 'reason' => 'Bərkitmə', 'user_id' => $this->people['pricer']->id]);
+        $this->bring($extra, '10', '2');
+        $this->receive($this->ordered($item, '60', '13.33'), '60');
+        $page = fn (EstimateLine|ExtraMaterial $item) => $this->said($this->get(route('stock.item', [$this->project->id, $item->ref()]))->assertOk());
+        foreach (['director', 'pricer'] as $role) {
+            $this->switchTo($role);
+            $this->assertStringContainsString('Orta alış qiyməti 13,33 AZN Planda alış qiyməti 11,1155 AZN', $page($item));
+            $this->assertStringContainsString('Orta alış qiyməti məlum deyil Planda alış qiyməti məlum deyil', $page($unknown));
+            // Nobody has planned what the estimate does not have.
+            $this->assertStringContainsString('Orta alış qiyməti 2,00 AZN', $page($extra));
+            $this->assertStringNotContainsString('Planda', $page($extra));
+        }
+        foreach (['manager', 'estimator', 'foreman', 'buyer', 'storekeeper', 'finance'] as $role) {
+            $this->switchTo($role);
+            $this->assertStringNotContainsString('Planda', $page($item));
+            $this->assertStringNotContainsString('11,1155', $page($item));
+        }
     }
 
     public function test_partly_known_price_is_said_on_the_stock_page(): void
