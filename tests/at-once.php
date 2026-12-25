@@ -6,7 +6,8 @@
  *        php at-once.php <folder for signals> <own number> <project> <user> approve <report> ...
  *        ... pay <amount>:<account>[:<form key>], settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
  *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>
- *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals), open <form key> (a new project), card <form key> (a new tender)
+ *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
+ *        ... open <form key> (a new project), tender <form key>
  */
 
 use App\Models\AssistantKey;
@@ -130,8 +131,8 @@ $prepare = [
             }
         });
     },
-    'card' => fn (string $what) => fn () => app(Tenders::class)->open($user, ['name' => 'x', 'customer_id' => $project->customer_id, 'responsible_id' => $user->id, 'form_key' => $what]),
     'open' => fn (string $what) => fn () => app(Projects::class)->open($user, ['name' => 'x', 'customer_id' => $project->customer_id, 'status' => 'preparing', 'form_key' => $what]),
+    'tender' => fn (string $what) => fn () => app(Tenders::class)->open($user, ['name' => 'x', 'customer_id' => $project->customer_id, 'responsible_id' => $user->id, 'form_key' => $what]),
     'key' => fn (string $what) => fn () => AssistantKey::issue($user, ['form_key' => $what, 'name' => 'x', 'months' => 1]),
     'plan' => function (string $what) use ($project, $user): Closure {
         [$quantity, $id] = explode(':', $what);

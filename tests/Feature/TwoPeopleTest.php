@@ -279,7 +279,7 @@ class TwoPeopleTest extends TestCase
     }
 
     #[TestWith(['open'])]
-    #[TestWith(['card'])]
+    #[TestWith(['tender'])]
     public function test_projects_and_tenders_opened_at_once_have_codes_of_their_own_and_a_second_press_opens_none(string $action): void
     {
         // In the first rounds it is one form that was sent twice, in the others each of them has one of their own.
