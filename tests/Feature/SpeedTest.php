@@ -24,7 +24,7 @@ class SpeedTest extends TestCase
     use BuildsProject, FillsTables, MakesWorkbook, RefreshDatabase;
 
     /** These count project by project, the panel ten projects at a time. So many times each further project may ask. */
-    private const PER_PROJECT = ['panel' => 64, 'control' => 9, 'purchases' => 27];
+    private const PER_PROJECT = ['panel' => 55, 'control' => 9, 'purchases' => 27];
 
     /** Every day of work adds to these tables, and after some years most of them have a hundred thousand rows. */
     private const ENDLESS = ['stock_movements', 'notifications', 'attachments', 'report_works', 'report_materials', 'receipt_lines', 'material_request_lines', 'purchase_order_lines', 'daily_reports'];
@@ -126,6 +126,10 @@ class SpeedTest extends TestCase
         $this->post(route('estimates.blank', $tender->id), ['number' => "Ə-{$number}", 'dated_on' => $day(0), 'vat' => 'ƏDV-siz', 'form_key' => $this->key()])->assertSessionHasNoErrors();
         $written = $tender->estimates()->where('number', "Ə-{$number}")->sole();
         $this->post(route('estimates.line', $written->id), ['site_id' => $tender->sites()->value('id'), 'section' => 'Hasar', 'name' => 'Dirək', 'kind' => 'both', 'unit' => 'ədəd', 'quantity' => '40', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->represent('customer');
+        $question = $this->sendToCustomer($this->askCustomer($other, '80'));
+        $draftQuestion = $this->askCustomer($line, '100');
+        $this->switchTo('manager')->post(route('approvals.rule', $project->id), ['movqe' => $third->ref()])->assertSessionHasNoErrors();
         $this->places = [
             '' => [], 'layihe/{id}' => [$project->id], 'panel/{project}' => [$project->id, 'maya'], 'kabinet/{id}' => [$project->id],
             'layihe/{id}/anbar/{item}' => [$project->id, $line->ref(), 'ver'], 'layihe/{id}/ferq' => [$project->id, $gap->ref], 'layihe/{id}/ferq/{ref}/movqe' => [$project->id, "c{$outside->root()}"], 'layihe/{id}/muqavile' => [$signed->id], 'layihe/{id}/muqavile/yeni' => [$won->id],
@@ -135,6 +139,7 @@ class SpeedTest extends TestCase
             'tapsiriq/{id}' => [$task->id], 'bildiris/{notice}' => [Notice::where('notifiable_id', $this->people['foreman']->id)->value('id')], 'emekdaslar' => [$this->people['foreman']->id], 'sifarisciler' => [$project->customer_id], 'techizatci' => [$this->supplier->id],
             'baxis/{id}' => [$visit->id], 'hazirliq/{id}' => [$preparation->id], 'hazirliq/sablonlar' => [PreparationTemplate::value('id')],
             'cizgi/{id}' => [$drawing->id, $volume->id], 'qrafik/{id}' => [$next->id], 'tender/{id}' => [$tender->id], 'teklif/{id}' => [$offer->id],
+            'tesdiq/{id}' => [$question->id], 'tesdiq/{id}/duzelis' => [$draftQuestion->id], 'tesdiq/{id}/variant' => [$draftQuestion->id, $draftQuestion->options->sole()->id], 'kabinet/{id}/tesdiq/{line}' => [$project->id, $question->id],
             'smeta/{id}' => [$estimate->id, 1], 'layihe/{id}/smeta/yeni' => [$tender->id], 'smeta/{id}/duzelis' => [$written->id], 'smeta/{id}/setir' => [$written->id, $written->lines()->sole()->id], 'smeta/yoxlama' => [$draftEstimate->id],
         ];
     }

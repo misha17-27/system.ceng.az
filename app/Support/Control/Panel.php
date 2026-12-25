@@ -45,8 +45,17 @@ class Panel
     /** @var ?Collection<int, array{title: string, hint: string, url: string}> */
     private ?Collection $late = null;
 
-    /** Everything is counted when it is asked for: whoever opens one figure does not wait for the other six. */
-    public function __construct(public readonly Project $project) {}
+    private readonly Overdue $overdue;
+
+    /**
+     * Everything is counted when it is asked for: whoever opens one figure does not wait for the other six.
+     *
+     * @param  ?Overdue  $overdue  if there are other projects on the page, too
+     */
+    public function __construct(public readonly Project $project, ?Overdue $overdue = null)
+    {
+        $this->overdue = $overdue ?? new Overdue([$project->id]);
+    }
 
     private function parts(): Collection
     {
@@ -207,15 +216,13 @@ class Panel
         $warnings = Warnings::of($this->project);
 
         return collect($ends?->isBefore(today()) && $this->project->status !== 'handed' ? [$row('Layihənin bitmə tarixi keçib', 'Bitməli idi', $ends, route('projects.show', $this->project->id))] : [])
-            ->concat(Task::where('project_id', $this->project->id)->late()->with('assignee')->orderBy('due_on')->orderBy('id')->get()->map(fn (Task $task) => $row("Tapşırıq: {$task->title}, {$task->assignee->full_name}", 'Son tarix', $task->due_on, route('tasks.show', $task->id))))
-            ->concat(Preparation::where('project_id', $this->project->id)->late()->with('responsible')->orderBy('planned_on')->orderBy('id')->get()->map(fn (Preparation $work) => $row("Hazırlıq: {$work->title}, {$work->responsible->full_name}", 'Hazır olmalı idi', $work->planned_on, route('preparations.show', $work->id))))
+            ->concat($this->overdue->tasks($this->project)->map(fn (Task $task) => $row("Tapşırıq: {$task->title}, {$task->assignee->full_name}", 'Son tarix', $task->due_on, route('tasks.show', $task->id))))
+            ->concat($this->overdue->preparations($this->project)->map(fn (Preparation $work) => $row("Hazırlıq: {$work->title}, {$work->responsible->full_name}", 'Hazır olmalı idi', $work->planned_on, route('preparations.show', $work->id))))
             ->concat($warnings->late()->map(fn (Warning $warning) => ['title' => "İş: {$warning->title}, {$warning->work->task->responsible->full_name}", 'hint' => $warning->risk, 'url' => route('schedule.show', $warning->work->task->id)]))
             ->concat($warnings->purchases()->where('isProblem', true)->map(fn (Warning $warning) => ['title' => "Material: {$warning->title}", 'hint' => $warning->risk, 'url' => route('schedule', [$this->project->id, 'gorunus' => 'materiallar'])]))
             ->concat($invoices)
-            ->concat(Approval::where('project_id', $this->project->id)->where('status', 'sent')->where('decide_by', '<', today())->with('options')->orderBy('decide_by')->orderBy('id')->get()
-                ->map(fn (Approval $approval) => $row("{$approval->title()}: {$approval->name()}", 'Sifarişçi cavab verməli idi', $approval->decide_by, route('approvals.show', $approval->id))))
-            ->concat(PurchaseOrder::where('project_id', $this->project->id)->whereIn('status', PurchaseOrder::OPEN)->whereDate('expected_on', '<', today())->with('supplier')->orderBy('expected_on')->orderBy('id')->get()
-                ->map(fn (PurchaseOrder $order) => $row("{$order->title()}, {$order->supplier->name}", 'Material gəlməli idi', $order->expected_on, route('orders.show', $order->id))))
+            ->concat($this->overdue->approvals($this->project)->map(fn (Approval $approval) => $row("{$approval->title()}: {$approval->name()}", 'Sifarişçi cavab verməli idi', $approval->decide_by, route('approvals.show', $approval->id))))
+            ->concat($this->overdue->orders($this->project)->map(fn (PurchaseOrder $order) => $row("{$order->title()}, {$order->supplier->name}", 'Material gəlməli idi', $order->expected_on, route('orders.show', $order->id))))
             ->values();
     }
 }

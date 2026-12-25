@@ -18,7 +18,7 @@ class PaperTest extends TestCase
         $this->buildProject();
         $files = [
             'offers.excel' => $this->offer($this->tender())->id, 'drawings.table.excel' => $this->drawing()->id, 'estimates.excel' => $this->project->estimates()->sole()->id,
-            'schedule.excel' => $this->project->id, 'cash.excel' => ['bas' => '2026-12-01', 'son' => '2026-12-23'],
+            'schedule.excel' => $this->project->id, 'approvals.excel' => $this->project->id, 'cash.excel' => ['bas' => '2026-12-01', 'son' => '2026-12-23'],
         ];
         $names = collect(Route::getRoutes()->getRoutesByName())->keys()->filter(fn (string $name) => str_ends_with($name, '.excel'));
         $this->assertEqualsCanonicalizing($names->values()->all(), array_keys($files), 'Every file that can be taken is checked here.');

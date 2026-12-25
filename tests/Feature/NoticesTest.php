@@ -276,22 +276,27 @@ class NoticesTest extends TestCase
         $this->contract($tender);
         $this->volume($this->drawing(), $line, '120');
         [$order, $works, $materials] = [$this->ordered($line, '10', more: ['excess_reason' => 'Ehtiyat'])->id, "schedule:{$this->project->id}", "materials:{$this->project->id}"];
+        [$approval, $draft, $receipt] = [$this->sendToCustomer($this->askCustomer($line))->id, $this->askCustomer($this->line('2', '100'))->id, $this->bring($line, '1', '10')->id];
         // One of every kind for one person, who gets a new role again and again.
         $subjects = ['request' => "request:{$request}", 'report' => "report:{$report}", 'returned' => "report:{$report}", 'due' => "invoice:{$invoice}", 'late' => "invoice:{$invoice}", 'extra' => "extras:{$this->project->id}", 'task' => "task:{$task}",
             'tender' => "tender:{$tender->id}", 'offer' => "offer:{$offer}", 'offer_back' => "offer:{$offer}", 'offer_ok' => "offer:{$offer}", 'contract' => "contract:{$tender->id}", 'difference' => "difference:{$this->project->id}/s{$line->id}", 'preparation' => "preparations:{$this->project->id}/{$this->people['estimator']->id}",
-            'work_start' => $works, 'work_late' => $works, 'work_material' => $materials, 'purchase' => $materials, 'delivery' => "order:{$order}"];
+            'work_start' => $works, 'work_late' => $works, 'work_material' => $materials, 'purchase' => $materials, 'delivery' => "order:{$order}",
+            'approval_ask' => "decision:{$this->project->id}/{$approval}", 'approval_due' => "approval:{$approval}", 'approval_check' => "approval:{$draft}", 'approval_back' => "approval:{$draft}", 'approval_answer' => "approval:{$approval}", 'approval_rule' => "approval_rules:{$this->project->id}", 'misfit' => "receipt:{$receipt}"];
         $this->assertSame(array_keys(Notice::TYPES), array_keys($subjects));
         Notice::query()->delete();
         $person = $this->people['estimator'];
         foreach ($subjects as $type => $subject) {
             Notices::tell($type, $subject, $this->project, [$person], "Söz: {$type}.");
         }
-        $this->assertSame(19, Notice::where('notifiable_id', $person->id)->count());
+        $this->assertSame(26, Notice::where('notifiable_id', $person->id)->count());
         [$offers, $early, $plan] = [['tender', 'offer', 'offer_back', 'offer_ok', 'contract', 'difference'], ['request', 'report', 'returned', 'extra', 'task', 'preparation'], ['work_start', 'work_late', 'work_material', 'purchase']];
+        // The question itself goes to the customer alone.
+        [$staff, $answers] = [array_values(array_diff(array_keys($subjects), ['approval_ask'])), ['approval_due', 'approval_answer', 'misfit']];
         foreach ([
-            [Role::Director, array_keys($subjects)], [Role::Manager, array_keys($subjects)],
-            [Role::Estimator, [...$early, ...$offers, ...$plan]], [Role::Foreman, [...$early, ...$plan]],
-            [Role::Buyer, ['request', 'due', 'late', 'extra', 'task', 'preparation', 'delivery', ...$plan]], [Role::Storekeeper, ['request', 'extra', 'task', 'preparation', 'delivery', ...$plan]], [Role::Finance, ['due', 'late', 'extra', 'task', 'contract', 'preparation', 'delivery', ...$plan]],
+            [Role::Director, $staff], [Role::Manager, $staff],
+            [Role::Estimator, [...$early, ...$offers, ...$plan, ...$answers]], [Role::Foreman, [...$early, ...$plan, ...$answers]],
+            [Role::Buyer, ['request', 'due', 'late', 'extra', 'task', 'preparation', 'delivery', 'approval_check', 'approval_back', ...$plan, ...$answers]], [Role::Storekeeper, ['request', 'extra', 'task', 'preparation', 'delivery', ...$plan, ...$answers]], [Role::Finance, ['due', 'late', 'extra', 'task', 'contract', 'preparation', 'delivery', 'misfit', ...$plan]],
+            [Role::Customer, ['approval_ask']],
         ] as [$role, $types]) {
             $person->setRoles([$role->value]);
             Notice::where('notifiable_id', $person->id)->update(['read_at' => null]);
@@ -347,9 +352,9 @@ class NoticesTest extends TestCase
 
     public function test_people_without_work_here_have_no_bell(): void
     {
-        $this->assertSame('no bell', $this->bell('customer'));
         $this->assertSame('no bell', $this->bell('admin'));
-        foreach (['director', 'manager', 'estimator', 'foreman', 'buyer', 'storekeeper', 'finance'] as $who) {
+        // The customer is asked about materials.
+        foreach (['director', 'manager', 'estimator', 'foreman', 'buyer', 'storekeeper', 'finance', 'customer'] as $who) {
             $this->assertSame('', $this->bell($who));
         }
     }

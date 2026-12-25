@@ -33,7 +33,7 @@ class ViewingRightsTest extends TestCase
     {
         [$id, $task, $person] = [$this->project->id, $this->task->id, $this->people['foreman']->id];
         $pages = [
-            [route('tasks'), self::WORKS], [route('tasks.show', $task), self::WORKS], [route('notices'), self::WORKS],
+            [route('tasks'), self::WORKS], [route('tasks.show', $task), self::WORKS], [route('notices'), [...self::WORKS, 'customer']],
             [route('tasks.create', $id), self::GIVES], [route('tasks.edit', $task), self::GIVES], [route('control'), self::GIVES], [route('control.show', $person), self::GIVES],
             [route('panel'), ['director']], [route('panel.show', [$id, 'borc']), ['director']],
             [route('cabinet.show', $id), ['director', 'manager', 'customer']], [route('cabinet'), ['director', 'manager', 'customer']], [route('cabinet.files', $id), self::GIVES],
@@ -54,7 +54,7 @@ class ViewingRightsTest extends TestCase
         [$id, $task] = [$this->project->id, $this->task->id];
         $actions = [
             ['post', route('tasks.create', $id), self::GIVES], ['put', route('tasks.edit', $task), self::GIVES], ['post', route('tasks.reopen', $task), self::GIVES], ['post', route('tasks.cancel', $task), self::GIVES],
-            ['post', route('tasks.move', $task), [...self::GIVES, 'foreman']], ['post', route('notices.read'), self::WORKS],
+            ['post', route('tasks.move', $task), [...self::GIVES, 'foreman']], ['post', route('notices.read'), [...self::WORKS, 'customer']],
             ['post', route('cabinet.photos', $id), ['manager']], ['post', route('cabinet.upload', $id), ['manager']], ['post', route('cabinet.open', [$id, 1]), ['manager']], ['delete', route('cabinet.drop', [$id, 1]), ['manager']],
         ];
         foreach (self::ROLES as $role) {
