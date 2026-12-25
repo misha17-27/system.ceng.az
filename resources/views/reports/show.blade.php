@@ -6,6 +6,7 @@
 <div class="head"><div><h1>{{ $report->title() }} {{ $report->site->name }}</h1><p class="hint">{{ $report->user->full_name }}@if ($report->sent_at), göndərib: {{ $report->sent_at->format('d.m.Y H:i') }}@endif @if ($report->approved_at)<br>Təsdiqləyib: {{ $report->approver->full_name }}, {{ $report->approved_at->format('d.m.Y H:i') }}@endif</p></div>@include('partials.status', ['status' => $report->status, 'names' => $report::STATUSES])</div>
 @if ($report->status === 'returned')<p class="note warning">Geri qaytarılıb: {{ $report->return_reason }}@if ($edits)<br>Düzəldin və yenidən göndərin.@endif</p>
 @elseif ($report->return_reason && $report->status === 'sent')<p class="note">Əvvəl geri qaytarılmışdı: {{ $report->return_reason }}</p>@endif
+@if ($report->status === 'sent' && $report->user_id === auth()->id() && ! $approves && ! $project->isClosed())<p class="note">Hesabat yoxlanılır. Səhv görsəniz, {{ auth()->user()->approvesReports() ? 'şirkət' : 'layihə' }} rəhbərindən onu geri qaytarmağı xahiş edin: sonra düzəldib yenidən göndərəcəksiniz.</p>@endif
 @if ($report->corrects)<p class="note">Bu, <a href="{{ route('reports.show', $report->corrects_id) }}">{{ $report->corrects->title() }}</a> hesabatının düzəlişidir. Səbəb: {{ $report->correction_reason }}@if ($report->status !== 'approved')<br>Təsdiqlənəndə köhnə hesabatı əvəz edəcək.@endif</p>@endif
 @foreach ($report->corrections->where('status', '!=', 'draft') as $new)<p class="note {{ $new->status === 'approved' ? 'warning' : '' }}">{{ $new->status === 'approved' ? 'Bu hesabat düzəldilib və artıq hesaba alınmır.' : 'Bu hesabata düzəliş yazılıb.' }} <a href="{{ route('reports.show', $new->id) }}">Düzəlişə bax</a></p>@endforeach
 
@@ -45,6 +46,7 @@
 </tr>@endforeach</tbody></table>@endif</section>
 
 @if ($edits || $report->attachments->isNotEmpty())<section id="fotolar"><h2>Fotolar</h2>
+@if ($edits && $report->corrects?->attachments()->exists())<p>Köhnə hesabatın fotoları orada qalır. Lazım olsa, yenilərini əlavə edin.</p>@endif
 @include('partials.photos', ['photos' => $report->attachments, 'most' => $report::PHOTOS, 'add' => route('reports.photos', $report->id), 'remove' => fn ($photo) => route('reports.remove', [$report->id, 'foto', $photo->id])])</section>@endif
 
 @if ($edits || $approves || $corrects)<div class="actions" style="margin-top:28px">

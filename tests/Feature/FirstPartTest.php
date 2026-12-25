@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Customer;
 use App\Models\Estimate;
 use App\Models\ImportDraft;
+use App\Models\LogEntry;
 use App\Models\Project;
 use App\Models\User;
 use App\Support\Estimate\Totals;
@@ -250,12 +251,69 @@ class FirstPartTest extends TestCase
         $this->post(route('users.reset', $this->person('smeta', [Role::Estimator], costs: true)))->assertForbidden();
     }
 
+    public function test_an_empty_first_page_tells_everybody_what_they_can_do_first(): void
+    {
+        $this->project->delete();
+        [$create, $load, $accounts, $wait] = ['İlk layihəni yaradın.', 'İlk layihəni yaradın, sonra smetanı Excel-dən yükləyin.', 'Əməkdaşlara hesab açmaqdan başlayın.', 'Sizə layihə təyin ediləndə burada görünəcək.'];
+        foreach ([
+            [$this->director, $load], [$this->person('boss', [Role::Manager], costs: true), $load],
+            // An estimate is not loaded without the right to the prices in it.
+            [$this->person('menecer', [Role::Manager]), $create],
+            [$this->person('admin', [Role::Admin]), $accounts], [$this->person('usta', [Role::Foreman]), $wait], [$this->person('smetaci', [Role::Estimator], costs: true), $wait],
+        ] as [$user, $first]) {
+            $this->switchTo($user);
+            $page = $this->get(route('home'))->assertOk()->assertSee('Hələ layihə yoxdur')->assertSee($first);
+            foreach (array_diff([$create, $load, $accounts, $wait], [$first]) as $others) {
+                $page->assertDontSee($others);
+            }
+            $this->assertSame($first === $accounts, str_contains($page->getContent(), '<a class="btn" href="'.route('users').'">Əməkdaşlar</a>'));
+        }
+    }
+
     public function test_foreman_cannot_open_management(): void
     {
         $this->switchTo($this->person('prorab', [Role::Foreman], member: true));
         foreach ([route('users'), route('users.create'), route('customers'), route('projects.create'), route('journal'), route('sites.create', $this->project->id), route('estimates.create', $this->project->id)] as $url) {
             $this->get($url)->assertForbidden();
         }
+    }
+
+    public function test_the_project_says_who_adds_people_to_it(): void
+    {
+        [$manager, $foreman] = [$this->person('menecer', [Role::Manager], member: true), $this->person('usta', [Role::Foreman], member: true)];
+        $sees = function (User $user): string {
+            $this->switchTo($user);
+            $page = $this->get(route('projects.show', $this->project->id))->assertOk()->assertSeeInOrder(['Komanda', 'Menecer', 'Usta'])->getContent();
+
+            return str_replace(' href="'.route('users').'"', '', preg_match('/<p class="hint">(Əməkdaş.*?)<\/p>/u', $page, $found) ? $found[1] : '');
+        };
+        $this->assertSame([
+            'Əməkdaşı layihəyə əlavə etmək üçün onu <a>“Əməkdaşlar” bölməsində</a> açın və bu layihəni seçin.', 'Əməkdaşları rəhbər və ya administrator “Əməkdaşlar” bölməsində əlavə edir.', '',
+        ], array_map($sees, [$this->director, $manager, $foreman]));
+        // Nobody joins a project that is over.
+        $this->project->update(['status' => 'closed']);
+        $this->assertSame(['', ''], array_map($sees, [$this->director, $manager]));
+    }
+
+    public function test_the_card_of_a_customer_says_who_signs_in_and_who_gives_access(): void
+    {
+        $manager = $this->person('menecer', [Role::Manager], member: true);
+        $this->person('leyla', [Role::Customer], member: true);
+        [$hidden, $foreign] = [Project::create(['name' => 'Bağça', 'customer_id' => $this->customer->id]), Project::create(['name' => 'Zavod', 'customer_id' => Customer::create(['name' => 'Başqası', 'sector' => 'state'])->id])];
+        $hidden->members()->attach(($rashad = $this->person('rashad', [Role::Customer]))->id);
+        $rashad->forceFill(['is_active' => false])->save();
+        $foreign->members()->attach([$rashad->id, $this->person('kamran', [Role::Customer])->id]);
+
+        $card = route('customers.edit', $this->customer);
+        $this->get($card)->assertOk()->assertSeeInOrder(['Sistemə giriş', 'Leyla', 'L-001 Məktəb', 'Rashad', 'L-002 Bağça', 'Deaktiv', 'Giriş vermək üçün', 'bölməsində</a> hesab yaradın: “Sifarişçi” rolunu və layihəni seçin.'], false)
+            ->assertSee('<a href="'.route('users').'">“Əməkdaşlar” bölməsində</a>', false)
+            // The staff is not counted here, nor are the projects of another customer.
+            ->assertDontSee('Menecer')->assertDontSee('Kamran')->assertDontSee('Zavod');
+        $this->switchTo($manager);
+        $this->get($card)->assertOk()->assertSee('Leyla')->assertDontSee('Rashad')->assertDontSee('Bağça')->assertSee('Girişi rəhbər və ya administrator “Əməkdaşlar” bölməsində verir (rol: Sifarişçi).')->assertDontSee(route('users'));
+        $this->project->members()->detach(User::firstWhere('username', 'leyla'));
+        $this->get($card)->assertSee('Sifarişçidən hələ heç kimə giriş verilməyib.');
+        $this->get(route('customers.create'))->assertOk()->assertDontSee('Sistemə giriş');
     }
 
     public function test_everything_needs_a_login(): void
@@ -321,6 +379,52 @@ class FirstPartTest extends TestCase
     {
         $this->put(route('users.update', $this->director), ['full_name' => 'R', 'username' => 'rehber', 'is_active' => 1, 'roles' => ['foreman']])->assertSessionHasErrors('roles');
         $this->assertTrue(User::find($this->director->id)->isDirector());
+    }
+
+    public function test_the_same_tax_number_is_warned_of_however_it_is_written(): void
+    {
+        $save = fn (string $name, ?string $voen, string $phone = '050 555 55 55') => $this->post(route('customers.store'), ['name' => $name, 'sector' => 'private', 'voen' => $voen, 'phone' => $phone])->assertRedirect(route('customers'))->assertSessionHas('success');
+        $save('Bir MMC', '1234567890')->assertSessionMissing('warning');
+        $save('İki MMC', '123 456-78 90')->assertSessionHas('warning', 'Diqqət: eyni VÖEN ilə başqa sifarişçi var: Bir MMC.');
+        // Neither another number nor none at all is the same one, and the same telephone means nothing.
+        foreach (['1234567891', null, 'yoxdur', 'yoxdur'] as $other) {
+            $save('Üç MMC', $other)->assertSessionMissing('warning');
+        }
+    }
+
+    public function test_a_login_that_exists_already_says_what_to_do(): void
+    {
+        // A second press takes the page with the password away.
+        $person = ['full_name' => 'Elvin Məmmədov', 'username' => 'elvin', 'roles' => ['foreman']];
+        $this->post(route('users.store'), $person)->assertOk();
+        $this->from(route('users.create'))->followingRedirects()->post(route('users.store'), $person)->assertSee('Bu istifadəçi adı artıq var. Hesabı indicə yaratmısınızsa, əməkdaşın səhifəsində “Yeni parol yarat” düyməsini basın. Əks halda başqa ad yazın.');
+        $this->assertSame(2, User::count());
+        // On the card of somebody else nobody has just made an account.
+        $this->put(route('users.update', $this->person('orxan', [Role::Foreman])), [...$person, 'is_active' => 1])->assertSessionHasErrors(['username' => 'Bu istifadəçi adı artıq var. Başqa ad yazın.']);
+    }
+
+    public function test_the_journal_says_what_has_changed_on_a_staff_card(): void
+    {
+        $card = ['full_name' => 'Elvin Məmmədov', 'username' => 'elvin', 'roles' => ['storekeeper', 'foreman'], 'can_view_costs' => 1];
+        $this->post(route('users.store'), $card)->assertOk();
+        $this->assertSame('Əməkdaş yaradıldı: elvin. Rollar: İş icraçısı, Anbardar. Alış qiymətlərini və mənfəəti görür', LogEntry::latest('id')->value('text'));
+        $elvin = User::firstWhere('username', 'elvin');
+        $said = function (array $more) use ($card, $elvin): string {
+            $this->put(route('users.update', $elvin), [...$card, 'is_active' => 1, ...$more])->assertSessionHasNoErrors()->assertRedirect(route('users'));
+
+            return LogEntry::latest('id')->value('text');
+        };
+        $this->assertSame('Əməkdaş dəyişdirildi: elvin', $said(['phone' => '050 123 45 67']));
+        $finance = ['roles' => ['finance'], 'can_view_costs' => null];
+        $this->assertSame('Əməkdaş dəyişdirildi: elvin. Rollar: İş icraçısı, Anbardar → Maliyyə əməkdaşı. Alış qiymətlərini və mənfəəti artıq görmür. Səsli köməkçidən istifadə edir', $said([...$finance, 'can_use_assistant' => 1]));
+        $this->assertSame('Əməkdaş dəyişdirildi: elvin. Hesab deaktiv edildi. Səsli köməkçidən artıq istifadə etmir', $said([...$finance, 'is_active' => null]));
+        // The administrator gives a role to an account of their own, and the director reads it.
+        $admin = $this->person('admin', [Role::Admin]);
+        $this->switchTo($admin);
+        $this->assertSame('Əməkdaş dəyişdirildi: elvin. Hesab aktiv edildi', $said($finance));
+        $this->put(route('users.update', $admin), ['full_name' => 'Admin', 'username' => 'admin', 'is_active' => 1, 'roles' => ['admin', 'finance']])->assertSessionHasNoErrors();
+        $this->switchTo($this->director);
+        $this->get(route('journal'))->assertOk()->assertSee('Əməkdaş dəyişdirildi: admin. Rollar: Administrator → Administrator, Maliyyə əməkdaşı');
     }
 
     public function test_setup_works_once(): void

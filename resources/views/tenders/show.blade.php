@@ -33,6 +33,8 @@
 @case ('project')<p>Müqavilə imzalanıb, iş layihə səhifəsində davam edir.</p>
 <div class="actions"><a class="btn" href="{{ route('projects.show', $project->id) }}">Layihəyə keç</a></div>
 @endswitch
+{{-- It is their turn, and they find no button. What the right shows besides the prices is not named on this page. --}}
+@if (! $prices && $user->hasRole(App\Support\Role::Estimator) && (in_array($next, ['estimate', 'offer'], true) || ($next === 'version' && $offer->isOpen())))<p class="note warning">Bunun üçün qiymətləri görmək icazəniz olmalıdır. Onu rəhbər “Əməkdaşlar” bölməsində verir.</p>@endif
 
 <section><div class="head"><h2>Qiymət təklifi</h2><div class="actions">@if ($open && $offer?->isApproved() && $prices)<form method="post" action="{{ route('offers.start', $project->id) }}">@csrf @include('partials.once')<button class="btn quiet">Yeni versiya hazırla</button></form>@endif
 @if ($open && $next !== 'outcome' && $runs)<a class="btn quiet" href="{{ route('tenders.outcome', $project->id) }}">Nəticəni yaz</a>@endif</div></div>

@@ -47,7 +47,9 @@
 <section><div class="head"><h2>Binalar və sahələr</h2>@if ($edits)<a class="btn quiet" href="{{ route('sites.create', $project->id) }}">Bina əlavə et</a>@endif</div>
 @foreach ($sites as ['site' => $site, 'total' => $sum])<div class="row"><strong><span class="code">{{ $site->code }}</span> {{ $site->name }}</strong><span class="hint">{{ $sum->count }} mövqe @if ($edits && $site->code !== $site::GENERAL)<br><a href="{{ route('sites.edit', [$project->id, $site->id]) }}" aria-label="{{ $site->code }}: adını dəyiş">Adını dəyiş</a>@endif</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</div>@endforeach</section>
 <section><h2>Komanda</h2>
-@forelse ($project->members->sortBy('id') as $person)<div class="row"><strong>{{ $person->full_name }}</strong><span class="hint">{{ $person->roleNames() }}</span></div>@empty<p class="empty">Bu layihəyə hələ əməkdaş təyin edilməyib.</p>@endforelse</section>
+@forelse ($project->members->sortBy('id') as $person)<div class="row"><strong>{{ $person->full_name }}</strong><span class="hint">{{ $person->roleNames() }}</span></div>@empty<p class="empty">Bu layihəyə hələ əməkdaş təyin edilməyib.</p>@endforelse
+@if (! $project->isClosed())@can('manage-users')<p class="hint">Əməkdaşı layihəyə əlavə etmək üçün onu <a href="{{ route('users') }}">“Əməkdaşlar” bölməsində</a> açın və bu layihəni seçin.</p>
+@elsecan('edit-projects')<p class="hint">Əməkdaşları rəhbər və ya administrator “Əməkdaşlar” bölməsində əlavə edir.</p>@endcan @endif</section>
 @can('edit-projects')<div class="actions" style="margin-top:28px">
 @if ($project->isClosed())@include('partials.danger', ['bag' => 'ac', 'action' => route('projects.reopen', $project->id), 'text' => 'Layihəni yenidən aç', 'question' => 'Layihənin məlumatlarını yenidən dəyişmək mümkün olacaq. Niyə açırsınız?', 'yes' => 'Bəli, yenidən aç'])
 @elseif ($unfinished === null)<a class="btn quiet" href="{{ route('projects.show', [$project->id, 'bagla' => 1]) }}#bagla">Layihəni bağla</a>

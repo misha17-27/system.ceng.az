@@ -12,6 +12,7 @@ use App\Models\Task;
 use App\Models\User;
 use App\Support\Role;
 use App\Support\Schedule\Schedule;
+use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
@@ -52,6 +53,33 @@ class Control
     public static function latePreparations(User $viewer): Collection
     {
         return Preparation::visibleTo($viewer)->late()->with(['project', 'responsible'])->orderBy('planned_on')->orderBy('id')->get()->toBase();
+    }
+
+    /**
+     * What nobody will do until it is given to somebody else: whoever had to do it has left.
+     *
+     * @param  Builder  $people  who has left
+     * @param  Builder  $projects  where
+     * @return Collection<int, object{kind: string, title: string, person: User, project: Project, until: CarbonInterface, url: string}>
+     */
+    public static function abandoned(Builder $people, Builder $projects): Collection
+    {
+        $of = fn (Builder $works, string $person) => $works->whereIn("{$person}_id", $people->select('users.id'))->whereIn('project_id', $projects->select('projects.id'))->with(['project', $person])->orderBy('id')->get()->toBase();
+        $row = fn (string $kind, string $form, Task|Preparation|ScheduleTask $work, User $person, CarbonInterface $until) => (object) ['kind' => $kind, 'title' => $work->title, 'person' => $person, 'project' => $work->project, 'until' => $until, 'url' => route($form, $work->id)];
+        $planned = ScheduleTask::present()->where('is_leaving', false)->whereHas('project', fn (Builder $query) => $query->whereIn('status', ['preparing', 'active']));
+
+        return $of(Task::open(), 'assignee')->map(fn (Task $task) => $row('tapşırıq', 'tasks.edit', $task, $task->assignee, $task->due_on))
+            ->concat($of(Preparation::open(), 'responsible')->map(fn (Preparation $work) => $row('hazırlıq işi', 'preparations.edit', $work, $work->responsible, $work->planned_on)))
+            ->concat($of($planned, 'responsible')->groupBy('project_id')->flatMap(self::unfinished(...))->map(fn (ScheduleTask $task) => $row('qrafik işi', 'schedule.edit', $task, $task->responsible, $task->wanted('ends_on'))));
+    }
+
+    /** How much of them is done stands in the reports about their lines. The rest of the schedule is not counted for that. @param Collection<int, ScheduleTask> $tasks of one project */
+    private static function unfinished(Collection $tasks): Collection
+    {
+        $schedule = new Schedule($tasks->first()->project, $tasks->pluck('estimate_line_id')->unique()->all());
+
+        // What waits to be approved is not in the plan yet and waits for its person all the same.
+        return $tasks->filter(fn (ScheduleTask $task) => $schedule->works->get($task->id)?->isOpen() ?? $schedule->tasks->get($task->id)?->line->isRemoved() === false);
     }
 
     /** @return Collection<int, Schedule> of the projects where some work does not go by its plan */

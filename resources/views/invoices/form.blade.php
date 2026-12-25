@@ -3,7 +3,7 @@
 @section('content')
 @php($sum = fn (?string $value) => Brick\Math\BigDecimal::of($value ?? 0)->isZero() ? '' : str_replace("\u{00A0}", '', azn($value)))
 <div class="narrow"><p class="crumb"><a href="{{ $invoice->exists ? route('invoices.show', $invoice->id) : route('invoices') }}">{{ $invoice->exists ? $invoice->title() : 'İnvoyslar' }}</a></p><h1>{{ $invoice->exists ? 'İnvoysun məlumatları' : 'Yeni invoys' }}</h1>
-@if ($suppliers->isEmpty())<p class="note warning">Təchizatçı siyahısı boşdur. Satınalma mütəxəssisindən təchizatçını əlavə etməyi xahiş edin.</p>@endif
+@if ($suppliers->isEmpty())<p class="note warning">@include('suppliers.none')</p>@endif
 <form method="post" enctype="multipart/form-data" action="{{ $invoice->exists ? route('invoices.edit', $invoice->id) : route('invoices.create') }}">@csrf @if ($invoice->exists) @method('put') @else @include('partials.once') @endif
 @include('partials.input', ['name' => 'supplier_id', 'label' => 'Təchizatçı', 'value' => $invoice->supplier_id, 'options' => ['' => 'Seçin'] + $suppliers->all()])
 @include('partials.input', ['name' => 'number', 'label' => 'İnvoysun nömrəsi', 'value' => $invoice->number, 'extra' => ['maxlength' => 60, 'autocomplete' => 'off']])

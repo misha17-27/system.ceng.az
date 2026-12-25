@@ -277,6 +277,40 @@ class CabinetTest extends TestCase
         }
     }
 
+    public function test_the_orange_button_is_only_for_whoever_chooses_the_photos(): void
+    {
+        $button = function (string $who): array {
+            $page = $this->switchTo($who)->get(route('cabinet.show', $this->project->id))->assertOk()->getContent();
+
+            return preg_match('/<a class="btn( quiet)?\s?" href="'.preg_quote(route('cabinet.files', $this->project->id), '/').'">([^<]+)</', $page, $found) ? [$found[1] === '', $found[2]] : [];
+        };
+        $this->assertSame([[true, 'Foto və sənədləri seç'], [false, 'Foto və sənədlərə bax'], []], array_map($button, ['manager', 'director', 'customer']));
+        $this->switchTo('manager')->get(route('cabinet.files', $this->project->id))->assertSee('Hələ sənəd yoxdur. Müqavilə, cizgi və ya icazəni aşağıda əlavə edin.');
+        // In a project that is over nobody chooses any more.
+        $this->project->update(['status' => 'closed']);
+        $this->assertSame([[false, 'Foto və sənədlərə bax'], [false, 'Foto və sənədlərə bax']], array_map($button, ['manager', 'director']));
+    }
+
+    public function test_the_manager_sees_which_photos_belong_to_a_report_that_was_corrected(): void
+    {
+        $this->choose([$this->photo, $this->second], [$this->photo]);
+        $this->switchTo('foreman')->post(route('reports.correct', $this->report->id), ['reason' => '20 olub'])->assertSessionHasNoErrors();
+        $correction = DailyReport::where('corrects_id', $this->report->id)->sole();
+        $this->post(route('reports.photos', $correction->id), ['photos' => [$this->jpeg('Yeni.jpg', 11)]])->assertSessionHasNoErrors();
+        $this->post(route('reports.send', $correction->id))->assertSessionHasNoErrors();
+        $marked = function (): array {
+            preg_match_all('/<li>.*?<\/li>/s', $this->switchTo('manager')->get(route('cabinet.files', $this->project->id))->assertOk()->getContent(), $photos);
+
+            return array_map(fn (string $photo) => str_contains($photo, 'Bu hesabat düzəldilib'), $photos[0]);
+        };
+        // Until the correction is approved, the old report counts.
+        $this->assertSame([false, false], $marked());
+        $this->approve($correction)->assertSessionHasNoErrors();
+        $this->assertSame([true, true, false], $marked());
+        // Nothing closes by itself, and the customer reads nothing of it.
+        $this->switchTo('customer')->get(route('cabinet.show', $this->project->id))->assertOk()->assertSee(route('files.show', $this->photo->id))->assertDontSee('düzəldilib');
+    }
+
     public function test_the_cabinet_of_a_closed_project_stays_as_it_was(): void
     {
         $this->choose([$this->photo], [$this->photo]);

@@ -4,10 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Models\Project;
 use App\Models\User;
+use App\Support\Control\Control;
 use App\Support\Control\Duties;
 use App\Support\Money\Money;
 use App\Support\Notices;
 use App\Support\Role;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -15,6 +17,13 @@ use Illuminate\Validation\ValidationException;
 
 class UserController extends Controller
 {
+    /** What the journal says of a switch that is turned on, and of one that is turned off. */
+    private const SWITCHES = [
+        'is_active' => ['Hesab aktiv edildi', 'Hesab deaktiv edildi'],
+        'can_view_costs' => ['Alış qiymətlərini və mənfəəti görür', 'Alış qiymətlərini və mənfəəti artıq görmür'],
+        'can_use_assistant' => ['Səsli köməkçidən istifadə edir', 'Səsli köməkçidən artıq istifadə etmir'],
+    ];
+
     public function index()
     {
         return view('users.index', ['people' => User::with('roles')->orderByDesc('is_active')->orderBy('full_name')->get()]);
@@ -32,13 +41,25 @@ class UserController extends Controller
 
     private function form(Request $request, User $person)
     {
-        return view('users.form', ['person' => $person, 'roles' => $this->assignableRoles($request->user()), 'projects' => Project::orderByDesc('id')->get()]);
+        return view('users.form', ['person' => $person, 'ticks' => implode(',', $this->ticks($person, $request->user())), 'roles' => $this->assignableRoles($request->user()), 'projects' => Project::orderByDesc('id')->get()]);
     }
 
     /** Only the director hands out the director role. */
     private function assignableRoles(User $actor): array
     {
         return array_filter(Role::cases(), fn (Role $role) => $role !== Role::Director || $actor->isDirector());
+    }
+
+    /** The ticks of the card beside its roles and projects. A new account is on from the start, and only the director hands out the two rights. */
+    private function switches(User $person, User $actor): array
+    {
+        return [...$person->exists ? ['is_active'] : [], ...$actor->isDirector() ? ['can_view_costs', 'can_use_assistant'] : []];
+    }
+
+    /** What is ticked on the card: the roles and the switches that are on. */
+    private function ticks(User $person, User $actor): array
+    {
+        return [...$person->roles->pluck('role'), ...array_filter($this->switches($person, $actor), fn (string $switch) => $person->$switch)];
     }
 
     private function validated(Request $request, User $person): array
@@ -54,21 +75,39 @@ class UserController extends Controller
             'projects' => 'array',
             'projects.*' => 'integer|exists:projects,id',
             'had' => 'nullable|string|regex:/^\d{1,15}(,\d{1,15})*$/',
+        ], [
+            // A second press on the button takes the page with the password away, and nothing else would say how to get another one.
+            'username.unique' => 'Bu istifadəçi adı artıq var. '.($person->exists ? 'Başqa ad yazın.' : 'Hesabı indicə yaratmısınızsa, əməkdaşın səhifəsində “Yeni parol yarat” düyməsini basın. Əks halda başqa ad yazın.'),
         ]);
     }
 
-    private function fill(User $person, array $data, Request $request): void
+    /**
+     * @return array{list<string>, array<string>} what has changed of the roles and switches, as the journal says it: later the director asks who has given a right, and when.
+     *                                             And the projects that the person has been taken out of
+     */
+    private function fill(User $person, array $data, Request $request): array
     {
         $person->fill(['full_name' => $data['full_name'], 'username' => $data['username'], 'phone' => $data['phone'] ?? null]);
-        if ($request->user()->isDirector()) {
-            $person->can_view_costs = $request->boolean('can_view_costs');
-            $person->can_use_assistant = $request->boolean('can_use_assistant');
+        // Only the ticks that were changed on this page count, here and in the projects. While it was open, others may have switched this person off, given a role or taken one away.
+        [$switches, $now] = [$this->switches($person, $request->user()), $this->ticks($person, $request->user())];
+        $had = $request->has('had_ticks') ? explode(',', (string) $request->input('had_ticks')) : $now;
+        $has = [...$data['roles'], ...array_filter($switches, $request->boolean(...))];
+        $ticks = [...array_diff($now, array_diff($had, $has)), ...array_diff($has, $had)];
+        $roles = array_diff($ticks, $switches);
+        if (! $roles) {
+            throw ValidationException::withMessages(['roles' => 'Siz yazarkən başqa əməkdaş rolları dəyişib. Səhifəni yeniləyin və rolları yenidən seçin.']);
+        }
+        [$former, $said] = [$person->roleNames(), []];
+        foreach ($switches as $switch) {
+            $person->$switch = in_array($switch, $ticks, true);
+            if ($person->$switch !== in_array($switch, $now, true)) {
+                $said[] = self::SWITCHES[$switch][$person->$switch ? 0 : 1];
+            }
         }
         // Whoever is new, switched on or off or has another role is another one in all projects.
-        $isAnother = ! $person->exists || $person->isDirty('is_active') || $person->roles()->pluck('role')->sort()->values()->all() !== collect($data['roles'])->sort()->values()->all();
+        $isAnother = ! $person->exists || $person->isDirty('is_active') || array_diff($roles, $now) || array_diff($now, $switches, $roles);
         $person->save();
-        $person->setRoles($data['roles']);
-        // Only the ticks that were changed count. While the form was open, others may have taken this person into a project or out of it.
+        $person->setRoles($roles);
         [$had, $has] = [array_filter(explode(',', $data['had'] ?? '')), $data['projects'] ?? []];
         [$left, $joined] = [array_diff($had, $has), array_diff($has, $had)];
         $person->memberProjects()->detach($left);
@@ -81,6 +120,16 @@ class UserController extends Controller
             // What concerns this person is counted at once, they may have opened the first page of the day already. Each project by itself: nobody else has to wait for all of them.
             DB::afterCommit(fn () => rescue(fn () => Notices::ofToday($person->fresh())));
         }
+
+        return [$former === $person->roleNames() ? $said : ['Rollar: '.($former === '' ? '' : "{$former} → ").$person->roleNames(), ...$said], $left];
+    }
+
+    /** Whoever is not there any more does nothing, but the work keeps the name. The one who reads this may be an administrator, who can not pass it on. */
+    private static function leftBehind(User $person, Builder $projects): ?string
+    {
+        $work = Control::abandoned(User::whereKey($person->id), $projects)->countBy('kind')->map(fn (int $count, string $kind) => "{$count} {$kind}")->implode(', ');
+
+        return $work === '' ? null : $person->full_name.($person->is_active ? ' layihədən çıxarılıb' : ' deaktiv edilib').", amma açıq işlər onun üzərində qalıb: {$work}. Şirkət rəhbəri və ya layihə rəhbəri onları".($person->is_active ? '' : ' “Nəzarət” bölməsində').' başqa əməkdaşa verməlidir.';
     }
 
     public function store(Request $request)
@@ -89,8 +138,8 @@ class UserController extends Controller
         $data = $this->validated($request, $person);
         $code = $person->giveTemporaryPassword();
         DB::transaction(function () use ($person, $data, $request) {
-            $this->fill($person, $data, $request);
-            journal("Əməkdaş yaradıldı: {$person->username}");
+            [$said] = $this->fill($person, $data, $request);
+            journal(implode('. ', ["Əməkdaş yaradıldı: {$person->username}", ...$said]));
         });
 
         return $this->issued($person, $code);
@@ -99,23 +148,28 @@ class UserController extends Controller
     public function update(Request $request, User $user)
     {
         $data = $this->validated($request, $user);
-        $active = $request->boolean('is_active');
-        DB::transaction(function () use ($user, $data, $request, $active) {
-            if ($user->isDirector() && ! ($active && in_array(Role::Director->value, $data['roles'], true))) {
-                $others = User::where('is_active', true)->whereKeyNot($user->id)->whereHas('roles', fn ($query) => $query->where('role', Role::Director->value));
-                if ($others->doesntExist()) {
-                    throw ValidationException::withMessages(['roles' => 'Sistemdə ən azı bir aktiv şirkət rəhbəri qalmalıdır.']);
-                }
+        $projects = all_or_nothing(function () use ($user, $data, $request) {
+            // The cards are saved one after another, see Project::exclusively(): each goes on from what the one before has written, and two directors do not switch each other off.
+            DB::table('users')->whereRaw('id = (select min(id) from users)')->update(['is_active' => DB::raw('is_active')]);
+            [$wasDirector, $wasActive] = [$user->refresh()->isDirector(), $user->is_active];
+            [$said, $left] = $this->fill($user, $data, $request);
+            if ($wasDirector && User::where('is_active', true)->whereHas('roles', fn ($query) => $query->where('role', Role::Director->value))->doesntExist()) {
+                throw ValidationException::withMessages(['roles' => 'Sistemdə ən azı bir aktiv şirkət rəhbəri qalmalıdır.']);
             }
-            $user->is_active = $active;
-            $this->fill($user, $data, $request);
-            if (! $active || ! $user->usesAssistant()) {
+            if (! $user->is_active || ! $user->usesAssistant()) {
                 $user->dropAssistantKeys();
             }
-            journal("Əməkdaş dəyişdirildi: {$user->username}");
+            journal(implode('. ', ["Əməkdaş dəyişdirildi: {$user->username}", ...$said]));
+
+            // Where this person does nothing from now on. A director goes on in every project, a member of it or not.
+            return match (true) {
+                $wasActive && ! $user->is_active => Project::query(),
+                $user->isDirector() => null,
+                default => $left ? Project::whereKey($left) : null,
+            };
         });
 
-        return redirect()->route('users')->with('success', 'Dəyişikliklər saxlanıldı.');
+        return redirect()->route('users')->with(['success' => 'Dəyişikliklər saxlanıldı.', 'warning' => $projects ? self::leftBehind($user, $projects) : null]);
     }
 
     public function reset(User $user)
