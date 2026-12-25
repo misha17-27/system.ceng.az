@@ -150,6 +150,28 @@ class Money
         });
     }
 
+    /**
+     * Money that a supplier gives back: for goods that were returned, or what had been paid too much. It comes out of the advance.
+     *
+     * @param  array{to_account_id: int, amount: string, happened_on: string, document: ?string, form_key: string}  $data
+     */
+    public function takeBack(Supplier $supplier, Project $project, User $user, array $data): MoneyOperation
+    {
+        return self::exclusively(function () use ($supplier, $project, $user, $data) {
+            if ($known = MoneyOperation::firstWhere('form_key', $data['form_key'])) {
+                return $known;
+            }
+            $advance = Debts::sum(array_column(Debts::totals([$project->id], $supplier->id), 'advance'));
+            if ($advance->isLessThan($data['amount'])) {
+                throw ValidationException::withMessages(['amount' => 'Bu təchizatçıda həmin layihə üzrə cəmi '.azn($advance).' AZN avans var. Bundan çox qaytarıla bilməz.']);
+            }
+            $operation = $this->write($user, [...$data, 'kind' => 'supplier_refund', 'supplier_id' => $supplier->id], [['project_id' => $project->id, 'amount' => $data['amount']]]);
+            journal("{$operation->title()} yazıldı: {$supplier->name}", $project);
+
+            return $operation;
+        });
+    }
+
     /** @return array<string, BigDecimal> what is still to be paid by "invoice-project", the oldest first */
     public static function payable(int $supplierId, array $projectIds): array
     {
@@ -278,6 +300,10 @@ class Money
             } catch (ValidationException $refusal) {
                 // The form has nothing but the reason to show the text at.
                 throw ValidationException::withMessages(['reason' => collect($refusal->errors())->flatten()->all()]);
+            }
+            $paid = $operation->kind === 'supplier_payment' ? array_column(Debts::totals($operation->allocations->pluck('project_id')->unique()->all(), $operation->supplier_id), 'paid') : [];
+            if (array_filter($paid, fn (BigDecimal $sum) => $sum->isNegative())) {
+                throw ValidationException::withMessages(['reason' => 'Təchizatçı bu pulun bir hissəsini artıq qaytarıb. Əvvəlcə qaytarılan pulu geri alın.']);
             }
             if ($operation->supplier_id) {
                 Notices::payments($operation->supplier_id);

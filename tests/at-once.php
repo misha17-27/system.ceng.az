@@ -4,7 +4,7 @@
  * Works in a process of its own, so that two people really press the button at the same moment.
  * Usage: php at-once.php <folder for signals> <own number> <project> <user> issue <quantity>:<position>[:<form key>] ...
  *        php at-once.php <folder for signals> <own number> <project> <user> approve <report> ...
- *        ... pay <amount>:<account>[:<form key>], settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
+ *        ... pay <amount>:<account>[:<form key>], refund <amount>:<account>, settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
  *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>
  *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
  */
@@ -77,6 +77,12 @@ $prepare = [
         [$supplier, $projects] = [Supplier::firstOrFail(), $user->visibleProjects()->get()];
 
         return fn () => app(Money::class)->paySupplier($supplier, $user, ['from_account_id' => (int) $account, 'amount' => $amount, 'happened_on' => date('Y-m-d'), 'document' => null, 'form_key' => $key], [], $project->id, $projects);
+    },
+    'refund' => function (string $what) use ($project, $user): Closure {
+        [$amount, $account] = explode(':', $what);
+        $supplier = Supplier::firstOrFail();
+
+        return fn () => app(Money::class)->takeBack($supplier, $project, $user, ['to_account_id' => (int) $account, 'amount' => $amount, 'happened_on' => date('Y-m-d'), 'document' => null, 'form_key' => (string) Str::uuid()]);
     },
     'settle' => function (string $what) use ($user): Closure {
         [$amount, $account, $id] = explode(':', $what);

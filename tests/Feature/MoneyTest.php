@@ -8,6 +8,8 @@ use App\Models\ExpenseCategory;
 use App\Models\LogEntry;
 use App\Models\MoneyOperation;
 use App\Models\Project;
+use App\Models\StockMovement;
+use App\Support\Control\Panel;
 use App\Support\Money\Cash;
 use App\Support\Money\Debts;
 use App\Support\Money\ProjectMoney;
@@ -38,6 +40,23 @@ class MoneyTest extends TestCase
     private function income(Account $account, string $amount, array $more = []): TestResponse
     {
         return $this->operate('daxilolma', ['project_id' => $this->project->id, 'to_account_id' => $account->id, 'amount' => $amount, ...$more]);
+    }
+
+    private function giveBack(Account $account, string $amount, array $more = []): TestResponse
+    {
+        return $this->operate('qaytarma', ['advance' => "{$this->supplier->id}-{$this->project->id}", 'to_account_id' => $account->id, 'amount' => $amount, ...$more]);
+    }
+
+    /** 100 pieces for 1 000 are paid and 20 of them went back: the supplier has 200 that are not his. */
+    private function overpaid(Account $account): MoneyOperation
+    {
+        $line = $this->line('1', '1000');
+        $receipt = $this->bring($line, '100', '10');
+        $this->invoice([[$line, '100', '10']]);
+        $payment = $this->paid($account, '1000');
+        $this->move($line, 'techizatciya', '20', ['receipt_line_id' => $receipt->lines()->sole()->id, 'reason' => 'Qüsurlu'])->assertSessionHasNoErrors();
+
+        return $payment;
     }
 
     private function money(?Project $project = null): ProjectMoney
@@ -129,6 +148,119 @@ class MoneyTest extends TestCase
                 $this->assertSame('100.00', MoneyOperation::sole()->amount);
             }
         }
+    }
+
+    // Money that a supplier gives back
+
+    public function test_money_that_a_supplier_gives_back_comes_out_of_the_advance(): void
+    {
+        $cash = $this->account('Kassa', '1000', 'cash');
+        $form = route('cash.create', 'qaytarma');
+        $this->overpaid($cash);
+        $this->assertNumbers(['200', '0'], [$this->debt()->advance, $this->debt()->debt()]);
+        $this->assertStringContainsString('Metal MMC, L-001 Məktəb, avans: 200,00 AZN', $this->said($this->switchTo('finance')->get($form)->assertOk()));
+        $this->giveBack($cash, '200.01')->assertSessionHasErrors(['amount' => 'Bu təchizatçıda həmin layihə üzrə cəmi '.azn('200').' AZN avans var. Bundan çox qaytarıla bilməz.']);
+        $key = $this->key();
+        $this->giveBack($cash, '150', ['form_key' => $key])->assertRedirect(route('cash'))->assertSessionHas('success', 'Yazıldı.');
+        $this->giveBack($cash, '50')->assertSessionHasNoErrors();
+        // By now nobody has an advance, and the second press is no mistake for all that.
+        $this->giveBack($cash, '150', ['form_key' => $key])->assertSessionHasNoErrors()->assertSessionHas('warning');
+        $this->get($form)->assertRedirect(route('cash'))->assertSessionHas('warning', 'Təchizatçılarda avans yoxdur. Material geri verilibsə, əvvəlcə anbarda onun qaytarılması yazılmalıdır.');
+        $this->giveBack($cash, '0.01')->assertSessionHasErrors('amount');
+
+        $this->assertSame('200.00', $this->balance($cash));
+        $this->assertNumbers(['800', '0', '0'], [$this->debt()->paid, $this->debt()->advance, $this->debt()->debt()]);
+        $this->assertNumbers(['800', '0', '0'], [$this->money()->paid, $this->money()->advance, $this->money()->debt]);
+        // In the cash it came in: it takes nothing off what was paid.
+        $report = Cash::report(today()->format('Y-m-d'), today()->format('Y-m-d'))->sole();
+        $this->assertNumbers(['200', '1000', '200'], [$report['income'], $report['paid'], $report['end']]);
+        $this->assertStringContainsString('Təchizatçıdan qaytarılan pul Metal MMC, L-001 Məktəb Yazdı: Finance Kassa +50,00', $this->said($this->get(route('cash'))->assertOk()));
+        // The figure of the panel is still the sum of what stands behind it.
+        $panel = new Panel($this->project);
+        $this->assertNumbers(['800', '800'], [$panel->figure('odenilib'), Debts::sum($panel->behind('odenilib')->pluck('value'))]);
+        $this->switchTo('director')->get(route('panel.show', [$this->project->id, 'odenilib']))->assertOk()->assertSee('-150,00')->assertSee(route('cash', ['hesab' => $cash->id]).'#emeliyyatlar');
+
+        // The next invoice is not paid with money that is here again.
+        $this->invoice([[$this->line('2', '1000'), '20', '10']]);
+        $this->assertNumbers(['200', '0'], [$this->debt()->debt(), $this->debt()->advance]);
+        $this->assertStringContainsString(MoneyOperation::where('amount', '150')->sole()->title().' yazıldı: Metal MMC', LogEntry::pluck('text')->implode("\n"));
+    }
+
+    public function test_the_card_of_a_supplier_shows_the_money_that_came_back_with_a_minus(): void
+    {
+        $cash = $this->account('Kassa', '1000', 'cash');
+        $this->overpaid($cash);
+        $this->giveBack($cash, '150', ['document' => 'Qəbz 7'])->assertSessionHasNoErrors();
+        $this->giveBack($cash, '50')->assertSessionHasNoErrors();
+        [$back, $wrong] = MoneyOperation::where('kind', 'supplier_refund')->orderBy('id')->get()->all();
+        $this->reverse($wrong)->assertSessionHasNoErrors();
+        $card = fn (string $who) => $this->said($this->switchTo($who)->get(route('suppliers.show', $this->supplier->id))->assertOk());
+        $day = today()->format('d.m.Y');
+        foreach (['director', 'finance', 'buyer'] as $who) {
+            $this->assertStringContainsString("1 000,00 AZN {$wrong->title()} {$day}, L-001 Məktəb, Kassa Geri alınıb {$back->title()} {$day}, L-001 Məktəb, Kassa, Qəbz 7 −150,00 AZN", $card($who), $who);
+        }
+        $this->assertStringContainsString("Təchizatçıdan qaytarılan pul № {$back->id}", $card('manager'));
+        $this->assertStringNotContainsString('150,00', $card('manager'));
+        $this->assertStringNotContainsString('qaytarılan pul', $card('storekeeper'));
+        // Of another project nobody hears.
+        $this->project->members()->detach($this->people['buyer']);
+        $this->assertStringNotContainsString('qaytarılan pul', $card('buyer'));
+    }
+
+    public function test_a_payment_is_not_turned_back_while_a_part_of_it_has_come_back(): void
+    {
+        $cash = $this->account('Kassa', '1000', 'cash');
+        $payment = $this->overpaid($cash);
+        $this->giveBack($cash, '200')->assertSessionHasNoErrors();
+        $this->reverse($payment)->assertSessionHasErrorsIn("geri{$payment->id}", ['reason' => 'Təchizatçı bu pulun bir hissəsini artıq qaytarıb. Əvvəlcə qaytarılan pulu geri alın.']);
+        $this->assertSame(['800.00', '200.00'], [(string) $this->debt()->paid, $this->balance($cash)]);
+        // The other way round it goes, and everything is as it was before the payment.
+        $back = MoneyOperation::where('kind', 'supplier_refund')->sole();
+        $this->assertSaidIn('emeliyyatlar', 'Əməliyyat geri alındı.', $this->reverse($back)->assertSessionHasNoErrors());
+        $this->assertSame(['1000.00', '200.00', '0.00'], [(string) $this->debt()->paid, (string) $this->debt()->advance, $this->balance($cash)]);
+        $this->reverse($payment)->assertSessionHasNoErrors();
+        $this->assertSame(['0.00', '800.00', '1000.00'], [(string) $this->debt()->paid, (string) $this->debt()->debt(), $this->balance($cash)]);
+    }
+
+    public function test_goods_taken_over_again_after_their_money_came_back_are_owed_again(): void
+    {
+        $bank = $this->account();
+        $small = $this->invoice([[$this->line('2', '1000'), '1', '30']], ['dated_on' => today()->subDays(9)->format('Y-m-d')]);
+        $this->paid($bank, '30');
+        $this->overpaid($bank);
+        $this->giveBack($bank, '200')->assertSessionHasNoErrors();
+        $this->switchTo('storekeeper')->post(route('stock.reverse', StockMovement::where('kind', 'supplier_return')->sole()->id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->assertNumbers(['200', '0'], [$this->debt()->debt(), $this->debt()->advance]);
+        // No invoice is owed more than it was for.
+        $this->assertNumbers(['30', '170'], array_values($this->debt()->left));
+        $this->assertSame($small->id, array_key_first($this->debt()->left));
+        $this->paid($bank, '200');
+        $this->assertNumbers(['0', '0', '0', '0'], [$this->debt()->debt(), $this->debt()->advance, ...array_values($this->debt()->left)]);
+    }
+
+    public function test_only_those_who_write_about_money_write_what_came_back_and_only_in_their_projects(): void
+    {
+        $cash = $this->account('Kassa', '1000', 'cash');
+        $this->overpaid($cash);
+        $form = route('cash.create', 'qaytarma');
+        $said = ['advance' => "{$this->supplier->id}-{$this->project->id}", 'to_account_id' => $cash->id, 'amount' => '10', 'happened_on' => today()->format('Y-m-d')];
+        foreach (array_keys($this->people) as $who) {
+            $may = in_array($who, ['director', 'finance'], true);
+            $this->switchTo($who)->get($form)->assertStatus($may ? 200 : 403);
+            $this->post($form, [...$said, 'form_key' => $this->key()])->assertStatus($may ? 302 : 403);
+        }
+        $this->assertSame(2, MoneyOperation::where('kind', 'supplier_refund')->count());
+        foreach (['', 'x', (string) $this->supplier->id] as $wrong) {
+            $this->giveBack($cash, '10', ['advance' => $wrong])->assertSessionHasErrors('advance');
+        }
+        $this->giveBack($cash, '10', ['advance' => "999-{$this->project->id}"])->assertNotFound();
+        $this->project->members()->detach($this->people['finance']);
+        $this->switchTo('finance')->get($form)->assertRedirect(route('cash'));
+        $this->giveBack($cash, '10')->assertNotFound();
+        // It may come back after the project has been closed as well.
+        $this->project->update(['status' => 'closed']);
+        $this->switchTo('director')->post($form, [...$said, 'form_key' => $this->key()])->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame(3, MoneyOperation::where('kind', 'supplier_refund')->count());
     }
 
     // Expenses
