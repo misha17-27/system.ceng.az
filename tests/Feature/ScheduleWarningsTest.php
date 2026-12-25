@@ -538,11 +538,41 @@ class ScheduleWarningsTest extends TestCase
         $orxan = $this->people['orxan'] = User::firstWhere('username', 'orxan');
         $orxan->forceFill(['must_change_password' => false])->save();
         $this->assertSame($this->told('manager'), $this->told('orxan'));
-        // Whoever has seen a page today already is told with the next thing that happens in the project.
-        Notice::where('notifiable_id', $orxan->id)->delete();
-        $this->switchTo('admin')->put(route('users.update', $orxan->id), [...$card, 'had' => (string) $this->project->id, 'is_active' => '1'])->assertSessionHasNoErrors();
-        $this->task();
-        $this->assertSame(1, Notice::where('notifiable_id', $orxan->id)->count());
+        // Whoever has seen a page today already is told at once as well, and another role takes it away again.
+        $save = fn (array $more) => $this->switchTo('admin')->put(route('users.update', $orxan->id), [...$card, 'is_active' => '1', ...$more])->assertSessionHasNoErrors();
+        $has = fn (): int => Notice::where('notifiable_id', $orxan->id)->count();
+        $save(['had' => (string) $this->project->id, 'projects' => []]);
+        $this->assertSame(0, $has());
+        $save(['had' => '']);
+        $this->assertSame(1, $has());
+        $save(['had' => (string) $this->project->id, 'roles' => ['storekeeper']]);
+        $this->assertSame(0, $has());
+        $save(['had' => (string) $this->project->id]);
+        $this->assertSame(1, $has());
+    }
+
+    /** To count the warnings of twenty projects takes seconds, so a card brings only those up to date that it has changed something for. */
+    public function test_a_changed_card_counts_only_the_projects_that_it_concerns(): void
+    {
+        $this->inForce($this->work('5', '100'), '100', '2027-03-08', '2027-03-13');
+        $this->travelTo('2027-03-10 08:00');
+        $other = $this->makeProject('Bağça');
+        $card = ['full_name' => 'manager', 'username' => 'manager', 'roles' => ['manager'], 'projects' => [$this->project->id], 'had' => (string) $this->project->id, 'is_active' => '1'];
+        // Which of the two projects are counted with the card, and which are left for what happens there next.
+        $save = function (array $more) use ($card): array {
+            DB::table('projects')->update(['reminded_on' => '2027-03-10']);
+            Notice::where('type', 'like', 'work%')->delete();
+            $this->switchTo('admin')->put(route('users.update', $this->people['manager']->id), [...$card, ...$more])->assertSessionHasNoErrors();
+
+            return [Notice::where('type', 'like', 'work%')->exists(), DB::table('projects')->whereNull('reminded_on')->pluck('name')->all()];
+        };
+        $this->assertSame([false, []], $save(['phone' => '+994 50 123 45 67']));
+        $this->assertSame([false, []], $save(['projects' => [$this->project->id, $other->id]]));
+        $this->assertSame([false, ['Bağça']], $save(['projects' => [$this->project->id], 'had' => "{$this->project->id},{$other->id}"]));
+        // Another role concerns all of them: a new director is asked wherever nobody else is.
+        $this->assertSame([true, ['Bağça']], $save(['roles' => ['manager', 'foreman']]));
+        $this->assertSame([true, ['Bağça']], $save([]));
+        $this->assertSame([false, []], $save([]));
     }
 
     /** Nobody buys for the project any more, and there is a second director since today. */

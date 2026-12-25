@@ -64,17 +64,23 @@ class UserController extends Controller
             $person->can_view_costs = $request->boolean('can_view_costs');
             $person->can_use_assistant = $request->boolean('can_use_assistant');
         }
+        // Whoever is new, switched on or off or has another role is another one in all projects.
+        $isAnother = ! $person->exists || $person->isDirty('is_active') || $person->roles()->pluck('role')->sort()->values()->all() !== collect($data['roles'])->sort()->values()->all();
         $person->save();
         $person->setRoles($data['roles']);
         // Only the ticks that were changed count. While the form was open, others may have taken this person into a project or out of it.
         [$had, $has] = [array_filter(explode(',', $data['had'] ?? '')), $data['projects'] ?? []];
-        $person->memberProjects()->detach(array_diff($had, $has));
-        $person->memberProjects()->syncWithoutDetaching(array_diff($has, $had));
+        [$left, $joined] = [array_diff($had, $has), array_diff($has, $had)];
+        $person->memberProjects()->detach($left);
+        $person->memberProjects()->syncWithoutDetaching($joined);
         Duties::sync();
-        // Who is reminded of what depends on the team, and where nobody has a role the directors are asked, in every project:
-        // whatever happens there next, or the first page of a person who has just come, counts it again.
-        DB::table('projects')->update(['reminded_on' => null]);
-        Money::exclusively(fn () => Notices::payments());
+        if ($isAnother || $left || $joined) {
+            Money::exclusively(fn () => Notices::payments());
+            // Who is warned of what depends on the team, and where nobody has a role the directors are asked, in every project: whatever happens there next counts it again.
+            DB::table('projects')->when(! $isAnother, fn ($query) => $query->whereIn('id', [...$left, ...$joined]))->update(['reminded_on' => null]);
+            // What concerns this person is counted at once, they may have opened the first page of the day already. Each project by itself: nobody else has to wait for all of them.
+            DB::afterCommit(fn () => rescue(fn () => Notices::ofToday($person->fresh())));
+        }
     }
 
     public function store(Request $request)
