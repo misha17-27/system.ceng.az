@@ -50,6 +50,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::pattern('id', '[0-9]{1,15}');
 Route::pattern('line', '[0-9]{1,15}');
+Route::pattern('request', '[0-9]{1,15}');
 Route::pattern('receipt', '[0-9]{1,15}');
 Route::pattern('report', '[0-9]{1,15}');
 Route::pattern('project', '[0-9]{1,15}');
@@ -343,6 +344,7 @@ Route::middleware('auth')->group(function () {
         Route::get('layihe/{id}/satinalma/yeni', [PurchaseController::class, 'create'])->name('orders.create');
         Route::post('layihe/{id}/satinalma', [PurchaseController::class, 'store'])->name('orders.store');
         Route::put('satinalma/{id}', [PurchaseController::class, 'update'])->name('orders.update');
+        Route::post('satinalma/{id}/tarix', [PurchaseController::class, 'expect'])->name('orders.expect');
         Route::post('satinalma/{id}/legv', [PurchaseController::class, 'cancel'])->name('orders.cancel');
     });
 
@@ -357,6 +359,7 @@ Route::middleware('auth')->group(function () {
         Route::get('sifaris/{id}/material', [RequestController::class, 'pickLine'])->name('requests.line');
         Route::post('sifaris/{id}/material', [RequestController::class, 'addLine']);
         Route::delete('sifaris/{id}/material/{line}', [RequestController::class, 'removeLine'])->name('requests.remove');
+        Route::delete('layihe/{id}/sifaris/{request}', [RequestController::class, 'destroy'])->name('requests.drop');
         Route::post('sifaris/{id}/gonder', [RequestController::class, 'send'])->name('requests.send');
         Route::post('sifaris/{id}/legv/{line?}', [RequestController::class, 'cancel'])->name('requests.cancel');
     });

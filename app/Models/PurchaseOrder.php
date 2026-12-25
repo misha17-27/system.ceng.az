@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -14,7 +15,7 @@ class PurchaseOrder extends Model
     /** Goods may still arrive. */
     public const OPEN = ['ordered', 'partial'];
 
-    public const FIXED = 'Bu sifariş artıq təchizatçıya verilib və ya ləğv edilib. Onu dəyişmək olmur.';
+    public const FIXED = 'Bu sifariş artıq təchizatçıya verilib və ya ləğv edilib. Onun materialları və qiymətləri daha dəyişmir.';
 
     /** @var array<string, string> why it has just stayed a draft although somebody wanted to place it, by the field of the form. See App\Support\Approval\Clearance::objections() */
     public array $objections = [];
@@ -46,9 +47,10 @@ class PurchaseOrder extends Model
         return $this->hasMany(PurchaseOrderLine::class, 'order_id')->orderBy('id');
     }
 
-    public function receipts(): HasMany
+    /** One waybill may be about several orders, so what has come is found by its lines. */
+    public function receipts(): Builder
     {
-        return $this->hasMany(Receipt::class, 'order_id')->whereNotNull('posted_at')->orderBy('id');
+        return Receipt::whereNotNull('posted_at')->whereIn('id', ReceiptLine::whereIn('order_line_id', $this->lines->modelKeys())->select('receipt_id'))->orderBy('id');
     }
 
     public function isOpen(): bool

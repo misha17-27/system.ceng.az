@@ -12,6 +12,7 @@ use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\User;
 use App\Support\Notices;
+use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use App\Support\Text;
 use Brick\Math\BigDecimal;
@@ -80,6 +81,7 @@ class Billing
             }
             $this->mustBeDraft($invoice);
             if (is_array($item)) {
+                Items::mustBeNew($project, $user, $item);
                 $item = ExtraMaterial::create([...$item, 'project_id' => $project->id, 'user_id' => $user->id]);
                 // See ExtraMaterial::dropIfUnused().
                 Project::mustWarn($project->id);

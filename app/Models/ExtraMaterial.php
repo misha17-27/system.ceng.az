@@ -47,7 +47,7 @@ class ExtraMaterial extends Model
 
     public function hint(): string
     {
-        return 'Smetadan kənar material';
+        return 'Smetadan kənar material'.($this->parent_line_id ? ', əlavə detal' : '');
     }
 
     public function isApproved(): bool
@@ -92,6 +92,16 @@ class ExtraMaterial extends Model
                 ->when(! $withDrafts, fn (Builder $query) => $query->whereHas('request', fn (Builder $request) => $request->where('status', '!=', 'draft'))))
             ->orWhereExists(self::rows(InvoiceLine::class)->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', 'posted')))
             ->orWhereExists(self::rows(StockMovement::class)->whereNull('reverses_id')->whereDoesntHave('reversal')));
+    }
+
+    /** Some paper speaks of it, be it a draft. What was cancelled or turned back does not count. */
+    public function scopeStanding(Builder $query): void
+    {
+        $query->where(fn (Builder $query) => $query->wanted(withDrafts: true)
+            ->orWhereExists(self::rows(ReceiptLine::class)->whereHas('receipt', fn (Builder $receipt) => $receipt->whereNull('posted_at')))
+            ->orWhereExists(self::rows(InvoiceLine::class)->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', 'draft')))
+            ->orWhereExists(self::rows(ScheduleMaterial::class))
+            ->orWhereExists(self::rows(ApprovalItem::class)));
     }
 
     /** Called when a draft line goes away: the material it introduced must not stay behind. */

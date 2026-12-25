@@ -286,7 +286,7 @@ trait BuildsProject
     {
         $receipt = $this->startReceipt(null, $source, 'pricer');
         $this->post(route('receipts.line', $receipt->id), ['movqe' => $item->ref(), 'quantity' => $quantity, 'price' => $price, 'form_key' => $this->key()])->assertSessionHasNoErrors();
-        $this->postReceipt($receipt, [$quantity])->assertSessionHasNoErrors();
+        $this->postReceipt($receipt, [$quantity], ['confirm_over' => 1])->assertSessionHasNoErrors();
 
         return $receipt->refresh();
     }

@@ -72,8 +72,12 @@ class Purchasing
             if ($known = MaterialRequestLine::firstWhere('form_key', $data['form_key'])) {
                 return $known;
             }
-            if ($request && $request->fresh()->status !== 'draft') {
+            if ($request && $request->refresh()->status !== 'draft') {
                 throw ValidationException::withMessages(['quantity' => 'Bu sifariş artıq göndərilib. Yeni sifariş yaradın.']);
+            }
+            // What the drawings have has been compared with the estimate already, see missing().
+            if (is_array($item) && $drawn === []) {
+                Items::mustBeNew($project, $user, $item);
             }
             $need = match (true) {
                 ! is_array($item) => Supply::needs($project, [$item])[$item->ref()],
@@ -141,12 +145,28 @@ class Purchasing
     public function removeLine(MaterialRequest $request, MaterialRequestLine $line): void
     {
         $request->project->exclusively(function () use ($request, $line) {
-            if ($request->fresh()->status !== 'draft') {
+            if ($request->refresh()->status !== 'draft') {
                 throw ValidationException::withMessages(['project' => 'Göndərilmiş sifarişdən sətir silinmir. Onu səbəb yazaraq ləğv edin.']);
             }
             $line->attachments->each->delete();
             $line->delete();
             $line->extraMaterial?->dropIfUnused();
+        }, warns: false);
+    }
+
+    public function dropDraft(MaterialRequest $request): void
+    {
+        $request->project->exclusively(function () use ($request) {
+            if (MaterialRequest::whereKey($request->id)->doesntExist()) {
+                return;
+            }
+            if ($request->refresh()->status !== 'draft') {
+                throw ValidationException::withMessages(['project' => 'Bu sifariş artıq göndərilib. Onu səbəb yazaraq ləğv edin.']);
+            }
+            $lines = $request->lines()->with(['attachments', 'extraMaterial'])->get();
+            $lines->pluck('attachments')->flatten()->each->delete();
+            $request->delete();
+            $lines->pluck('extraMaterial')->filter()->each->dropIfUnused();
         }, warns: false);
     }
 
@@ -190,9 +210,9 @@ class Purchasing
     }
 
     /** @param ?MaterialRequestLine $only null cancels the whole request */
-    public function cancel(MaterialRequest $request, ?MaterialRequestLine $only, string $reason): void
+    public function cancel(MaterialRequest $request, ?MaterialRequestLine $only, User $user, string $reason): void
     {
-        $request->project->exclusively(function () use ($request, $only, $reason) {
+        $request->project->exclusively(function () use ($request, $only, $user, $reason) {
             $request->refresh();
             $lines = $request->lines()->when($only, fn ($query) => $query->whereKey($only->id))->whereNotIn('status', ['cancelled', 'done'])->get();
             if (! in_array($request->status, MaterialRequest::OPEN, true) || $lines->isEmpty()) {
@@ -200,7 +220,8 @@ class Purchasing
             }
             $busy = PurchaseOrder::whereIn('status', ['draft', ...PurchaseOrder::OPEN])->whereHas('lines', fn ($query) => $query->whereIn('request_line_id', $lines->pluck('id')));
             if ($number = $busy->value('number')) {
-                throw ValidationException::withMessages(['reason' => "Material artıq təchizatçıya sifariş olunub (№ {$number}). Əvvəlcə həmin sifarişi ləğv edin."]);
+                $advice = $user->editsPurchases() ? 'Əvvəlcə həmin sifarişi ləğv edin.' : 'Həmin sifarişi yalnız satınalma mütəxəssisi və ya şirkət rəhbəri ləğv edə bilər, ona müraciət edin.';
+                throw ValidationException::withMessages(['reason' => "Material artıq təchizatçıya sifariş olunub (№ {$number}). {$advice}"]);
             }
             foreach ($lines as $line) {
                 $line->status = 'cancelled';
@@ -304,6 +325,24 @@ class Purchasing
 
             return $order;
         }, warns: $place);
+    }
+
+    /** The supplier has named another day. Nothing else of a placed order changes, and the schedule and the reminders follow the new day. */
+    public function expect(PurchaseOrder $order, string $day, callable $unchanged): void
+    {
+        $order->project->exclusively(function () use ($order, $day, $unchanged) {
+            if (! $order->refresh()->isOpen()) {
+                throw ValidationException::withMessages(['project' => 'Bu sifariş artıq bağlanıb.']);
+            }
+            // Pressed twice, or a colleague has written the same.
+            if ($order->expected_on?->format('Y-m-d') === $day) {
+                return;
+            }
+            $unchanged();
+            $before = $order->expected_on?->format('d.m.Y') ?? 'yazılmayıb';
+            $order->update(['expected_on' => $day]);
+            journal("{$order->title()}: gəlmə tarixi {$before}, yeni tarix {$order->expected_on->format('d.m.Y')}", $order->project);
+        });
     }
 
     public function cancelOrder(PurchaseOrder $order, string $reason): void

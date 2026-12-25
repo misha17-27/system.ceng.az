@@ -181,6 +181,17 @@ class RequestController extends Controller
         return redirect()->route('requests.show', $id)->with('success', 'Sətir silindi.');
     }
 
+    public function destroy(Request $request, int $id, int $draft)
+    {
+        $this->openProject($request, $id);
+        // A second press finds nothing, and that is just what was asked for.
+        if (MaterialRequest::where('project_id', $id)->whereKey($draft)->exists()) {
+            $this->purchasing->dropDraft($this->find($request, $draft, draft: true));
+        }
+
+        return redirect()->route('requests', $id)->with('success', 'Qaralama silindi.');
+    }
+
     public function send(Request $request, int $id)
     {
         $found = $this->find($request, $id, draft: true);
@@ -198,7 +209,7 @@ class RequestController extends Controller
         $only = $line ? $found->lines()->findOrFail($line) : null;
         $bag = 'cancel'.$line;
         $reason = $this->reason($request, $bag);
-        $this->inBag($bag, fn () => $this->purchasing->cancel($found, $only, $reason));
+        $this->inBag($bag, fn () => $this->purchasing->cancel($found, $only, $request->user(), $reason));
 
         return redirect()->route('requests.show', $id)->with('success', $only ? 'Sətir ləğv edildi.' : 'Sifariş ləğv edildi.');
     }

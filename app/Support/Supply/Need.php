@@ -28,6 +28,12 @@ readonly class Need
         return $this->plan === null && $this->beyond === null ? null : ($this->plan ?? BigDecimal::zero())->plus($this->beyond ?? 0);
     }
 
+    /** What the rest of the work needs, whether it is here, on its way or not ordered yet. When more than that has been used, it is nothing. */
+    public function left(): ?BigDecimal
+    {
+        return $this->total() === null ? null : BigDecimal::max($this->total()->minus($this->used), 0);
+    }
+
     /** Below zero there is a surplus. */
     public function toBuy(): ?BigDecimal
     {
