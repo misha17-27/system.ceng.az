@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Notice;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 
 class NoticeController extends Controller
 {
@@ -25,7 +26,8 @@ class NoticeController extends Controller
 
     public function readAll(Request $request)
     {
-        Notice::for($request->user())->whereNull('read_at')->update(['read_at' => now()]);
+        // The reminders of a project may be counted at the same moment, and the database breaks one of the two off. To mark them once more does no harm.
+        DB::transaction(fn () => Notice::for($request->user())->whereNull('read_at')->update(['read_at' => now()]), attempts: 3);
 
         return redirect()->route('notices');
     }

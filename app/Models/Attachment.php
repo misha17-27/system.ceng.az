@@ -129,6 +129,12 @@ class Attachment extends Model
 
             return $this->path;
         }
+        // Somebody may have deleted the photo meanwhile, and nobody would ever delete this copy of it.
+        if (self::whereKey($this->id)->doesntExist()) {
+            $disk->delete($path);
+
+            return null;
+        }
 
         return $path;
     }

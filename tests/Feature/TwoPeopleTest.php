@@ -332,6 +332,21 @@ class TwoPeopleTest extends TestCase
         $this->assertSame(0, MaterialRequestLine::count());
     }
 
+    /** The reminders of a project are counted while somebody marks theirs as read, and the database breaks one of the two off. To mark them once more does no harm. */
+    public function test_marking_everything_as_read_is_tried_again(): void
+    {
+        $this->task();
+        $isBrokenOff = false;
+        DB::connection()->beforeExecuting(function (string $sql) use (&$isBrokenOff) {
+            if (! $isBrokenOff && str_starts_with($sql, 'update "notifications" set "read_at"')) {
+                $isBrokenOff = true;
+                throw new PDOException('deadlock detected');
+            }
+        });
+        $this->switchTo('foreman')->post(route('notices.read'))->assertRedirect(route('notices'))->assertSessionHasNoErrors();
+        $this->assertSame([true, 0], [$isBrokenOff, Notice::whereNull('read_at')->count()]);
+    }
+
     /** Of 100 m² two managers want to give 60 to a work each. */
     public function test_a_line_divided_by_two_at_once_is_not_given_out_twice(): void
     {

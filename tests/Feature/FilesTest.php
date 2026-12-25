@@ -177,6 +177,17 @@ class FilesTest extends TestCase
         Exceptions::assertReported(fn (RuntimeException $wrong) => str_contains($wrong->getMessage(), $photo->path));
     }
 
+    /** Somebody deletes the photo while the small copy is being made of what was read before. Nobody would ever delete that one. */
+    public function test_a_photo_that_is_deleted_meanwhile_leaves_no_small_copy(): void
+    {
+        $report = $this->report();
+        $this->post(route('reports.photos', $report->id), ['photos' => [$this->picture()]])->assertSessionHasNoErrors();
+        $photo = $report->attachments()->sole();
+        DB::table('attachments')->delete();
+        $this->assertNull($photo->tile());
+        $this->assertSame([$photo->path], Storage::disk('local')->allFiles());
+    }
+
     /** An album asks for twenty photos at once. Written by each of them, the session would bring back what has been closed meanwhile, and lose what is to be said. */
     public function test_a_photo_only_reads_the_session(): void
     {
