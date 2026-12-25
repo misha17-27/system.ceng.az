@@ -505,6 +505,28 @@ class InvoicesTest extends TestCase
         $this->assertSame(['draft', 2], [$invoice->refresh()->status, $invoice->lines()->count()]);
     }
 
+    public function test_whoever_may_write_a_supplier_is_not_sent_to_ask_the_buyer(): void
+    {
+        $this->supplier->delete();
+        $this->people += ['both' => $this->person('both', [Role::Storekeeper, Role::Buyer])];
+        $this->project->members()->attach($this->people['both']);
+        $receipt = route('receipts.create', [$this->project->id, 'menbe' => 'company']);
+        foreach (['director' => [route('invoices.create'), route('payments.create')], 'both' => [$receipt]] as $who => $pages) {
+            foreach ($pages as $page) {
+                $this->switchTo($who)->get($page)->assertOk()->assertSee('Təchizatçı siyahısı boşdur. <a href="'.route('suppliers.create').'">Yeni təchizatçı</a> əlavə edin.', false)->assertDontSee('Satınalma mütəxəssisindən');
+            }
+            $this->get(route('suppliers.create'))->assertOk();
+        }
+        foreach (['finance' => [route('invoices.create'), route('payments.create')], 'storekeeper' => [$receipt]] as $who => $pages) {
+            foreach ($pages as $page) {
+                $this->switchTo($who)->get($page)->assertOk()->assertSee('Təchizatçı siyahısı boşdur. Satınalma mütəxəssisindən təchizatçını əlavə etməyi xahiş edin.')->assertDontSee(route('suppliers.create'));
+            }
+        }
+        // A word that fits nobody does not mean that the list is empty.
+        Supplier::create(['name' => 'Metal MMC']);
+        $this->switchTo('director')->get(route('payments.create', ['q' => 'beton']))->assertOk()->assertSee('Uyğun təchizatçı tapılmadı.')->assertDontSee('siyahısı boşdur');
+    }
+
     // Who sees what
 
     #[DataProvider('roles')]
