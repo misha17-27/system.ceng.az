@@ -2,6 +2,7 @@
 
 namespace App\Support\Control;
 
+use App\Models\Approval;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Expense;
@@ -211,6 +212,8 @@ class Panel
             ->concat($warnings->late()->map(fn (Warning $warning) => ['title' => "İş: {$warning->title}, {$warning->work->task->responsible->full_name}", 'hint' => $warning->risk, 'url' => route('schedule.show', $warning->work->task->id)]))
             ->concat($warnings->purchases()->where('isProblem', true)->map(fn (Warning $warning) => ['title' => "Material: {$warning->title}", 'hint' => $warning->risk, 'url' => route('schedule', [$this->project->id, 'gorunus' => 'materiallar'])]))
             ->concat($invoices)
+            ->concat(Approval::where('project_id', $this->project->id)->where('status', 'sent')->where('decide_by', '<', today())->with('options')->orderBy('decide_by')->orderBy('id')->get()
+                ->map(fn (Approval $approval) => $row("{$approval->title()}: {$approval->name()}", 'Sifarişçi cavab verməli idi', $approval->decide_by, route('approvals.show', $approval->id))))
             ->concat(PurchaseOrder::where('project_id', $this->project->id)->whereIn('status', PurchaseOrder::OPEN)->whereDate('expected_on', '<', today())->with('supplier')->orderBy('expected_on')->orderBy('id')->get()
                 ->map(fn (PurchaseOrder $order) => $row("{$order->title()}, {$order->supplier->name}", 'Material gəlməli idi', $order->expected_on, route('orders.show', $order->id))))
             ->values();

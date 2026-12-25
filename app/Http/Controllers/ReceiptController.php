@@ -9,10 +9,13 @@ use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\Supplier;
 use App\Rules\Amount;
+use App\Support\Approval\Clearance;
 use App\Support\Money\Coverage;
+use App\Support\Notices;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use App\Support\Supply\Warehouse;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -76,14 +79,22 @@ class ReceiptController extends Controller
 
     public function show(Request $request, int $id)
     {
-        $receipt = $this->find($request, $id)->load(['user', 'attachments', 'lines.orderLine', 'lines.movement.reversal', ...array_map(fn ($name) => "lines.{$name}", ReceiptLine::ITEM)]);
+        $receipt = $this->find($request, $id)->load(['user', 'attachments', 'lines.orderLine.approval', 'lines.approval.options', 'lines.movement.reversal', ...array_map(fn ($name) => "lines.{$name}", ReceiptLine::ITEM)]);
+        Notices::seen($request->user(), "receipt:{$id}");
         if ($receipt->posted_at) {
             $unknown = $receipt->lines->whereNull('price')->map->ref()->unique()->values()->all();
 
             return view('receipts.show', ['receipt' => $receipt, 'project' => $receipt->project, 'prices' => $request->user()->seesCosts() ? Coverage::prices($receipt->project_id, $unknown) : []]);
         }
 
-        return view('receipts.draft', ['receipt' => $receipt, 'project' => $receipt->project, 'received' => Supply::received($receipt->lines->pluck('order_line_id')->filter()->all())]);
+        $clearance = Clearance::in($receipt->project, $receipt->source === 'company' ? $receipt->lines->map(fn (ReceiptLine $line) => $line->item()) : []);
+        $agreed = $receipt->lines->mapWithKeys(fn (ReceiptLine $line) => [$line->id => $clearance->ofReceipt($line)])->filter();
+        Collection::make($agreed->unique('id')->values())->loadMissing('options.attachments');
+
+        return view('receipts.draft', [
+            'receipt' => $receipt, 'project' => $receipt->project, 'received' => Supply::received($receipt->lines->pluck('order_line_id')->filter()->all()),
+            'agreed' => $agreed, 'clearance' => $clearance,
+        ]);
     }
 
     public function pickLine(Request $request, int $id)
@@ -151,6 +162,11 @@ class ReceiptController extends Controller
             $quantity = is_string($typed['quantity'] ?? null) && trim($typed['quantity']) !== '' ? $typed['quantity'] : '0';
             $problems["lines.{$line->id}.quantity"] = (new Amount(allowZero: true))->problem($quantity);
             $values[$line->id] = ['quantity' => (string) Amount::parse($quantity)];
+            // Asked only about what the customer has agreed to.
+            if (array_key_exists('fits', $typed)) {
+                $fits = ['1' => true, '0' => false][is_string($typed['fits']) ? $typed['fits'] : ''] ?? null;
+                $values[$line->id] += ['fits' => $fits, 'misfit' => $fits === false && is_string($typed['misfit'] ?? null) ? mb_substr(trim($typed['misfit']), 0, 300) : null];
+            }
             if ($line->order_line_id === null && $this->entersPrice($request, $receipt) && array_key_exists('price', $typed)) {
                 $price = is_string($typed['price']) && trim($typed['price']) !== '' ? $typed['price'] : null;
                 $problems["lines.{$line->id}.price"] = $price === null ? null : (new Amount(allowZero: true))->problem($price);

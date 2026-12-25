@@ -15,7 +15,7 @@
 <td class="n" data-l="Nə vaxta">{{ $line->needed_on->format('d.m.Y') }}</td>
 <td class="what">@unless ($draft)@include('partials.status', ['status' => $line->status, 'names' => $line::STATUSES])
 @if ($line->stock_quantity !== null)<span class="hint">Anbardan: {{ qty($line->stock_quantity) }} {{ $item->unit }}</span><span class="hint">Təchizatçıya sifariş: {{ qty($ordered[$line->id] ?? 0) }}, gəlib: {{ qty($arrived[$line->id] ?? 0) }} {{ $item->unit }}</span>@endif
-@if ($line->cancel_reason)<span class="hint">Səbəb: {{ $line->cancel_reason }}</span>@endif @endunless</td>
+@if ($line->cancel_reason)<span class="hint">Səbəb: {{ $line->cancel_reason }}</span>@endif @if (in_array($line->status, ['waiting', 'progress', 'partial'], true))@include('approvals.state')@endif @endunless</td>
 @if ($draft)<td><form method="post" action="{{ route('requests.remove', [$found->id, $line->id]) }}">@csrf @method('delete')<button class="btn quiet">Sil</button></form></td>
 @elseif ($cancels || auth()->user()->editsPurchases())<td>
 @if ($open && auth()->user()->editsPurchases() && $line->stock_quantity !== null && $line->status !== 'cancelled' && ! ($reserved[$line->id] ?? null)?->isPositive())<form method="post" action="{{ route('purchases.decide', $line->id) }}">@csrf<input type="hidden" name="undo" value="1"><button class="btn quiet">Qərarı geri götür</button></form>@error('stock', "line{$line->id}")<p class="wrong" role="alert">{{ $message }}</p>@enderror @endif

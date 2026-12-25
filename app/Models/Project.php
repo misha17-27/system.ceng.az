@@ -59,6 +59,18 @@ class Project extends Model
         return $this->belongsToMany(User::class);
     }
 
+    /** What the customer has to agree to before it is bought. */
+    public function approvalRules(): HasMany
+    {
+        return $this->hasMany(ApprovalRule::class)->orderBy('id');
+    }
+
+    /** @return Collection<int, User> those of the customer who may answer for it in this project */
+    public function representatives(): Collection
+    {
+        return $this->members()->with('roles')->wherePivot('may_approve', true)->where('is_active', true)->orderBy('full_name')->get()->filter(fn (User $person) => $person->isOutsider())->values();
+    }
+
     public function sites(): HasMany
     {
         return $this->hasMany(Site::class)->orderBy('code');

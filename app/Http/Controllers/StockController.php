@@ -8,6 +8,7 @@ use App\Models\Project;
 use App\Models\Receipt;
 use App\Models\StockMovement;
 use App\Rules\Amount;
+use App\Support\Approval\Clearance;
 use App\Support\Notices;
 use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
@@ -65,7 +66,7 @@ class StockController extends Controller
         $column = $found instanceof EstimateLine ? 'estimate_line_id' : 'extra_material_id';
 
         return view('stock.item', [
-            'project' => $project, 'item' => $found, 'stock' => $stock = Supply::stockOf($found, $id), 'need' => Supply::needs($project, [$found])[$found->ref()],
+            'project' => $project, 'item' => $found, 'clearance' => Clearance::in($project, [$found]), 'stock' => $stock = Supply::stockOf($found, $id), 'need' => Supply::needs($project, [$found])[$found->ref()],
             'movements' => StockMovement::with(['user', 'reversal', 'receiptLine', 'reportMaterial'])->where('project_id', $id)->where($column, $found->id)->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->fragment('hereketler'),
             'actions' => $request->user()->keepsStock() && ! $project->isClosed() ? array_filter(self::ACTIONS, fn (string $slug) => $this->owners($found, $stock, $slug) !== [], ARRAY_FILTER_USE_KEY) : [],
         ]);

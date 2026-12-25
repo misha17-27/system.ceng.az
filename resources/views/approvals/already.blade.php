@@ -1,0 +1,2 @@
+{{-- The customer may take the whole quantity for the new product, although some of it has been bought before. --}}
+@if ($already?->isPositive())@php($rest = $approval->quantity()->minus($already))<p class="hint">Bu yerlər üçün artıq {{ qty($already) }} {{ $approval->unit() }} alınıb və ya yoldadır. @if ($rest->isPositive())Bu məhsuldan alınacaq: {{ qty($rest) }} {{ $approval->unit() }}.@endif</p>@endif

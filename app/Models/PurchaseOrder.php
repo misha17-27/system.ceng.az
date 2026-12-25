@@ -16,6 +16,9 @@ class PurchaseOrder extends Model
 
     public const FIXED = 'Bu sifariş artıq təchizatçıya verilib və ya ləğv edilib. Onu dəyişmək olmur.';
 
+    /** @var array<string, string> why it has just stayed a draft although somebody wanted to place it, by the field of the form. See App\Support\Approval\Clearance::objections() */
+    public array $objections = [];
+
     protected $fillable = ['project_id', 'supplier_id', 'number', 'user_id', 'expected_on', 'delivery_cost', 'terms', 'status', 'form_key'];
 
     protected function casts(): array

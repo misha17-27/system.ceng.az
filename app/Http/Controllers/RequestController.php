@@ -9,6 +9,7 @@ use App\Models\MaterialRequestLine;
 use App\Models\Project;
 use App\Models\ScheduleMaterial;
 use App\Rules\Amount;
+use App\Support\Approval\Clearance;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Drawing\Gap;
 use App\Support\Notices;
@@ -54,7 +55,7 @@ class RequestController extends Controller
         Notices::seen($request->user(), "request:{$id}");
 
         return view('requests.show', [
-            'found' => $found, 'project' => $found->project,
+            'found' => $found, 'project' => $found->project, 'clearance' => Clearance::in($found->project, $found->lines->toBase()->whereNotIn('status', ['cancelled', 'done'])->map(fn (MaterialRequestLine $line) => $line->item())),
             'ordered' => Supply::ordered($ids, withDrafts: false, withSurplus: false), 'reserved' => Supply::ordered($ids, withDrafts: true),
             'arrived' => $this->purchasing->provided($ids),
         ]);

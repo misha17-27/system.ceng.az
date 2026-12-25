@@ -15,7 +15,7 @@
 <header class="bar"><div>
   <a class="brand" href="{{ route('home') }}"><img src="{{ versioned('img/logo.png') }}" alt="Caspian Engineering Group" width="146" height="54"></a>
   <nav aria-label="Bölmələr">@include('partials.nav')</nav>
-  @can('see-tasks')@include('partials.bell')@endcan
+  @can('see-notices')@include('partials.bell')@endcan
   <div class="me">
     <a href="{{ route('password') }}" title="Parolu dəyiş">{{ auth()->user()->full_name }}</a>
     <form method="post" action="{{ route('logout') }}">@csrf<button class="link">Çıxış</button></form>

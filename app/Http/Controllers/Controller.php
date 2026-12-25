@@ -38,7 +38,8 @@ abstract class Controller
     protected function mustBeOpen(Project $project): Project
     {
         if ($project->isClosed()) {
-            throw new HttpResponseException(redirect()->route('projects.show', $project->id)->with('warning', Project::CLOSED));
+            // The page of the project is not for the customer.
+            throw new HttpResponseException(redirect()->route(auth()->user()->isOutsider() ? 'cabinet.show' : 'projects.show', $project->id)->with('warning', Project::CLOSED));
         }
 
         return $project;

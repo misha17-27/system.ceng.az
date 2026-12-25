@@ -1,1 +1,1 @@
-@if ($files->isNotEmpty())<div class="photos">@foreach ($files as $file)<a href="{{ route('files.show', $file->id) }}" target="_blank" rel="noopener">{{ $file->original_name }}</a>@endforeach</div>@endif
+@if ($files->isNotEmpty())<div class="photos">@foreach ($files as $file)<a href="{{ route('files.show', $file->id) }}" target="_blank" rel="noopener">{{ isset($called) ? $called($file, $loop->iteration) : $file->original_name }}</a>@endforeach</div>@endif

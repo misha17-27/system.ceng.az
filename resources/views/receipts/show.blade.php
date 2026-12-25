@@ -9,7 +9,7 @@
 @if ($receipt->order && auth()->user()->seesPurchases())<p><a href="{{ route('orders.show', $receipt->order_id) }}">{{ $receipt->order->title() }}</a></p>@endif
 <table class="grid"><thead><tr><th>Kod</th><th>Material</th><th class="n">Gəlib</th>@if ($costs)<th class="n">Alış qiyməti</th>@endif<th>Vəziyyət</th></tr></thead><tbody>
 @foreach ($receipt->lines as $line)@php($item = $line->item())<tr>
-<td class="code"><a class="code" href="{{ route('stock.item', [$project->id, $item->ref()]) }}">{{ $item->code() }}</a></td><td class="what">@include('partials.item')</td>
+<td class="code"><a class="code" href="{{ route('stock.item', [$project->id, $item->ref()]) }}">{{ $item->code() }}</a></td><td class="what">@include('partials.item')@if ($line->approval)<span class="{{ $line->fits ? 'hint' : 'wrong' }}">{{ $line->fits ? "Sifarişçinin təsdiqlədiyi məhsula uyğundur: {$line->approval->name()}" : "Sifarişçinin təsdiqlədiyi məhsuldan ({$line->approval->name()}) fərqlənir: {$line->misfit}" }}</span>@endif</td>
 <td class="n" data-l="Gəlib">{{ qty($line->quantity) }} {{ $item->unit }}</td>
 @if ($costs)@php($price = $line->price ?? $prices[$line->id] ?? null)<td class="n" data-l="Alış qiyməti">@if ($receipt->source === 'customer')<span class="hint">sifarişçinin materialı</span>@elseif ($price === null)<span class="unknown">məlum deyil</span>@else{{ azn((string) decimal($price)) }}@if ($line->price === null) <span class="hint">invoysdan</span>@endif @endif</td>@endif
 <td>@if ($line->movement?->reversal)<span class="tag loss">Ləğv edilib: {{ $line->movement->reversal->reason }}</span>@else<span class="tag active">Anbara alınıb</span>@endif</td></tr>@endforeach</tbody></table>

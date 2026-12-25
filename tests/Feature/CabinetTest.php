@@ -170,7 +170,7 @@ class CabinetTest extends TestCase
         $id = $this->project->id;
         $this->switchTo('customer');
         foreach ([
-            'tasks', 'notices', 'control', 'panel', 'purchases', 'suppliers', 'invoices', 'payments', 'expenses', 'cash', 'customers', 'users', 'journal',
+            'tasks', 'control', 'panel', 'purchases', 'suppliers', 'invoices', 'payments', 'expenses', 'cash', 'customers', 'users', 'journal',
         ] as $name) {
             $this->get(route($name))->assertForbidden();
         }

@@ -6,6 +6,9 @@
 <div class="head"><div><span class="code">{{ $project->code }}</span> <span class="tag {{ $project->status }}">{{ $project::STATUSES[$project->status] }}</span><h1>{{ $project->name }}</h1>@if ($project->address)<p class="hint">{{ $project->address }}</p>@endif</div>
 @can('edit-projects')<a class="btn" href="{{ route('cabinet.files', $project->id) }}">Foto və sənədləri seç</a>@endcan</div>
 @if ($project->starts_on || $project->ends_on)<dl class="sums small">@if ($project->starts_on)<div><dt>Başlama tarixi</dt><dd>{{ $project->starts_on->format('d.m.Y') }}</dd></div>@endif @if ($project->ends_on)<div><dt>Bitmə tarixi</dt><dd>{{ $project->ends_on->format('d.m.Y') }}</dd></div>@endif</dl>@endif
+@if ($asked->isNotEmpty())<section id="tesdiq"><h2>{{ $answers ? 'Sizdən cavab gözlənilir' : 'Təsdiq gözləyən materiallar' }}</h2>
+@foreach ($asked as $approval)@include('cabinet.question')@endforeach</section>@endif
+@if ($hasApprovals)<p><a class="btn quiet" href="{{ route('cabinet.approvals', $project->id) }}">Materialların təsdiqi: bütün qərarlar</a></p>@endif
 <section><h2>İcra faizi</h2><div class="progress">@if ($percent === null)<p>Faiz hələ hesablanmır.</p>@else<b>{{ qty($percent) }}%</b><progress max="100" value="{{ $percent }}" aria-label="İcra faizi"></progress>@endif</div></section>
 <section id="senedler"><h2>Sənədlər</h2>
 @if ($documents->isEmpty())<p class="empty">Hələ sənəd yoxdur.</p>@else @include('partials.files', ['files' => $documents])@endif</section>

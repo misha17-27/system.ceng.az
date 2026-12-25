@@ -2,6 +2,7 @@
 
 namespace App\Support\Control;
 
+use App\Models\Approval;
 use App\Models\DailyReport;
 use App\Models\MaterialRequest;
 use App\Models\Preparation;
@@ -58,6 +59,13 @@ class Control
     {
         return $viewer->visibleProjects()->whereIn('status', ['preparing', 'active'])->whereIn('projects.id', ScheduleTask::present()->select('project_id'))->orderBy('code')->get()->toBase()
             ->map(fn (Project $project) => new Schedule($project))->filter(fn (Schedule $schedule) => $schedule->late()->isNotEmpty())->values();
+    }
+
+    /** @return Collection<int, Approval> what the customer should have answered already. Somebody has to ask them by phone */
+    public static function lateApprovals(User $viewer): Collection
+    {
+        return Approval::visibleTo($viewer)->with(['project', 'options', 'viewer'])->where('status', 'sent')->where('decide_by', '<', today())->whereHas('project', fn (Builder $query) => $query->where('status', '!=', 'closed'))
+            ->orderBy('decide_by')->orderBy('id')->get()->toBase();
     }
 
     /** @return Collection<int, MaterialRequest> sent more than two days ago, and the buyer has not decided about all of it */

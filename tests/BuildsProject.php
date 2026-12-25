@@ -3,6 +3,8 @@
 namespace Tests;
 
 use App\Models\Account;
+use App\Models\Approval;
+use App\Models\ApprovalItem;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\DailyReport;
@@ -625,6 +627,73 @@ trait BuildsProject
     protected function balance(Account $account): string
     {
         return (string) Cash::balances()[$account->id];
+    }
+
+    protected function approvalForm(EstimateLine|ExtraMaterial $item, string $quantity, array $more = []): array
+    {
+        return ['movqe' => $item->ref(), 'quantity' => $quantity, 'product' => 'Kafel', 'brand' => 'Marazzi', 'model' => 'X-200', 'decide_by' => today()->addDays(7)->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
+    }
+
+    /** What the customer will be asked, written by the buyer. */
+    protected function askCustomer(EstimateLine|ExtraMaterial $item, string $quantity = '100', array $more = [], string $who = 'buyer'): Approval
+    {
+        $form = $this->approvalForm($item, $quantity, $more);
+        $project = $item instanceof ExtraMaterial ? $item->project_id : $item->estimate->project_id;
+        $this->switchTo($who)->post(route('approvals.create', $project), $form)->assertSessionHasNoErrors();
+
+        return Approval::where('form_key', $form['form_key'])->sole();
+    }
+
+    /** The manager opens the page, as a person does, and sends it. */
+    protected function sendToCustomer(Approval $approval, string $who = 'manager'): Approval
+    {
+        $version = $this->switchTo($who)->versionOf(route('approvals.show', $approval->id));
+        $this->post(route('approvals.send', $approval->id), ['version' => $version])->assertSessionHasNoErrors();
+
+        return $approval->refresh();
+    }
+
+    /** What the representative presses in the cabinet. */
+    protected function customerSays(Approval $approval, string $answer = 'approved', array $more = [], User|string $who = 'customer'): TestResponse
+    {
+        return $this->switchTo($who)->post(route('cabinet.approval', [$approval->project_id, $approval->id]), ['answer' => $answer, ...$more]);
+    }
+
+    /** From the question to the agreement in one go. */
+    protected function agreed(EstimateLine|ExtraMaterial $item, string $quantity = '100', array $more = []): Approval
+    {
+        $this->represent('customer');
+        $approval = $this->sendToCustomer($this->askCustomer($item, $quantity, $more));
+        $this->customerSays($approval)->assertSessionHasNoErrors();
+
+        return $approval->refresh();
+    }
+
+    /** The next version of a question, which waits to be sent. @param array $more what is different from the last one */
+    protected function askAgain(Approval $approval, array $more = [], string $who = 'buyer'): Approval
+    {
+        $this->switchTo($who)->post(route('approvals.renew', $approval->id))->assertSessionHasNoErrors();
+        $next = $approval->versions()->first()->load(['items', 'options']);
+        [$first, $product] = [$next->items->first(), $next->options->first()];
+        $this->put($url = route('approvals.edit', $next->id), [
+            'version' => $this->versionOf($url), 'quantity' => $first->quantity, 'lines' => $next->items->slice(1)->mapWithKeys(fn (ApprovalItem $row) => [$row->ref() => ['on' => '1', 'quantity' => $row->quantity]])->all(),
+            'product' => $product->name, 'brand' => $product->brand, 'model' => $product->model, 'agreed_price' => $product->price, 'decide_by' => today()->addDays(7)->format('Y-m-d'), ...$more,
+        ])->assertSessionHasNoErrors();
+
+        return $next->refresh();
+    }
+
+    /** These of the customer's people may answer in the project, and nobody else. */
+    protected function represent(User|string ...$people): void
+    {
+        $this->switchTo('manager')->post(route('approvals.people', $this->project->id), ['ticked' => array_map(fn (User|string $person) => (is_string($person) ? $this->people[$person] : $person)->id, $people)])->assertSessionHasNoErrors();
+    }
+
+    /** The customer wants to agree to what is bought for these sections of the estimate, or, without sections, for the whole project. */
+    protected function demandApproval(string ...$sections): void
+    {
+        $version = $this->switchTo('manager')->versionOf($url = route('approvals.rules', $this->project->id));
+        $this->post($url, ['version' => $version, ...$sections ? ['ticked' => $sections] : ['whole' => '1']])->assertSessionHasNoErrors();
     }
 
     /** The movement an approved daily report makes, without the report. */

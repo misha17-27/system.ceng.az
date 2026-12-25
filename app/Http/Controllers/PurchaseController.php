@@ -7,6 +7,7 @@ use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Supplier;
 use App\Rules\Amount;
+use App\Support\Approval\Clearance;
 use App\Support\Notices;
 use App\Support\Schedule\Warnings;
 use App\Support\Supply\ItemStock;
@@ -35,7 +36,7 @@ class PurchaseController extends Controller
         $stock = $waiting->groupBy('request.project_id')->map(fn (Collection $lines, int $id) => Supply::amounts($id, $lines->map->ref()->unique()->all()));
 
         return view('purchases.index', [
-            'waiting' => $waiting->each(fn ($line) => $line->here = ($stock[$line->request->project_id][$line->ref()] ?? new ItemStock)->at('stock')),
+            'clearance' => Clearance::ofRequests($toBuy), 'waiting' => $waiting->each(fn ($line) => $line->here = ($stock[$line->request->project_id][$line->ref()] ?? new ItemStock)->at('stock')),
             'undecided' => $undecided->count(),
             'toBuy' => $toBuy->groupBy('request.project_id'),
             'orders' => PurchaseOrder::with(['project', 'supplier', 'lines'])->whereIn('project_id', $request->user()->visibleProjects()->select('projects.id'))
@@ -77,11 +78,11 @@ class PurchaseController extends Controller
         if ($order->status === 'draft' && ! $order->project->isClosed()) {
             return $this->form($request, $order->project, $order);
         }
-        $order->load(['receipts', 'lines.requestLine.request', ...array_map(fn ($name) => "lines.requestLine.{$name}", MaterialRequestLine::ITEM)]);
+        $order->load(['receipts', 'lines.approval.options', 'lines.requestLine.request', ...array_map(fn ($name) => "lines.requestLine.{$name}", MaterialRequestLine::ITEM)]);
         Notices::seen($request->user(), "order:{$id}");
         $warning = $order->isOpen() && ! $order->project->isClosed() ? Warnings::ofOrder($order) : null;
 
-        return view('purchases.show', ['order' => $order, 'received' => Supply::received($order->lines->pluck('id')->all()), 'warning' => $warning?->isProblem ? $warning : null]);
+        return view('purchases.show', ['order' => $order, 'clearance' => $order->isOpen() ? Clearance::ofRequests($order->lines->pluck('requestLine')->toBase()) : null, 'received' => Supply::received($order->lines->pluck('id')->all()), 'warning' => $warning?->isProblem ? $warning : null]);
     }
 
     public function create(Request $request, int $id)
@@ -102,8 +103,10 @@ class PurchaseController extends Controller
         $lines = $this->purchasing->toOrder($asked->orderBy('needed_on')->orderBy('id')->get(), $order?->id)
             ->filter(fn ($line) => $line->left->isPositive() || $inOrder->has($line->id))->values();
 
+        $clearance = Clearance::ofRequests($lines->toBase());
+
         return view('purchases.form', [
-            'project' => $project, 'order' => $order ?? new PurchaseOrder, 'lines' => $lines, 'inOrder' => $inOrder,
+            'clearance' => $clearance, 'use' => $clearance->left($project), 'project' => $project, 'order' => $order ?? new PurchaseOrder, 'lines' => $lines, 'inOrder' => $inOrder,
             'suppliers' => Supplier::orderBy('name')->pluck('name', 'id'), 'version' => $order ? self::version($order) : null,
         ]);
     }
@@ -143,6 +146,10 @@ class PurchaseController extends Controller
         $place = $request->input('action') === 'place';
         $saved = $this->purchasing->saveOrder($project, $order, $request->user(), $head, $lines, $place, fn () => $this->guardVersion($request, $order));
 
+        if ($saved->objections) {
+            return redirect()->route('orders.show', $saved->id)->withErrors($saved->objections)->with('warning', 'Sifariş hələ verilməyib, qaralama kimi saxlanıldı: sifarişçinin təsdiqi çatmır. Səbəbi materialların altında yazılıb.');
+        }
+
         return redirect()->route('orders.show', $saved->id)->with(...match (true) {
             // "Back" and once more: the first one is kept, and whatever was typed now is not in it.
             ! $order && ! $saved->wasRecentlyCreated => ['warning', $saved->status === 'draft'
@@ -165,7 +172,7 @@ class PurchaseController extends Controller
             $problems["lines.{$id}.quantity"] = (new Amount)->problem($line['quantity'] ?? null);
             $problems["lines.{$id}.price"] = $price === null ? null : (new Amount(allowZero: true))->problem($price);
             $reason = is_string($line['excess_reason'] ?? null) ? trim(mb_substr($line['excess_reason'], 0, 300)) : null;
-            $lines[$id] = ['quantity' => (string) Amount::parse($line['quantity'] ?? null), 'price' => $price === null ? null : (string) Amount::parse($price), 'excess_reason' => $reason ?: null];
+            $lines[$id] = ['quantity' => (string) Amount::parse($line['quantity'] ?? null), 'price' => $price === null ? null : (string) Amount::parse($price), 'excess_reason' => $reason ?: null, 'former' => ! empty($line['former'])];
         }
         if ($problems = array_filter($problems)) {
             throw ValidationException::withMessages($problems);

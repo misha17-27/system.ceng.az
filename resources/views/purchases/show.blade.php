@@ -13,7 +13,9 @@
 <table class="grid"><thead><tr><th>Kod</th><th>Material</th><th class="n">Sifariş</th><th class="n">Gəlib</th><th class="n">Açıq qalıb</th>@if ($priced)<th class="n">Qiymət</th><th class="n">Məbləğ</th>@endif</tr></thead><tbody>
 @foreach ($order->lines as $line)@php($item = $line->requestLine->item())@php($came = $received[$line->id] ?? Brick\Math\BigDecimal::zero())<tr>
 <td class="code">{{ $item->code() }}</td>
-<td class="what">@include('partials.item')<span class="hint">Material sifarişi № {{ $line->requestLine->request->number }}</span>@if ($line->excess_reason)<span class="hint">Artıq almağın səbəbi: {{ $line->excess_reason }}</span>@endif</td>
+<td class="what">@include('partials.item')<span class="hint">Material sifarişi № {{ $line->requestLine->request->number }}</span>@if ($line->excess_reason)<span class="hint">Artıq almağın səbəbi: {{ $line->excess_reason }}</span>@endif
+@if ($line->approval)@php($now = $clearance?->inForce($item))<span class="hint">Sifarişçi təsdiqləyib: @if ($line->approval->isOpenTo(auth()->user()))<a href="{{ route('approvals.show', $line->approval_id) }}">{{ $line->approval->name() }}</a>@else{{ $line->approval->name() }}@endif</span>
+@if ($clearance && $now?->id !== $line->approval_id)<span class="wrong">{{ $now ? "Sonra sifarişçi başqa versiyanı təsdiqləyib: {$now->name()}." : 'Bu təsdiq sonra ləğv edilib.' }}</span>@endif @endif</td>
 <td class="n" data-l="Sifariş">{{ qty($line->quantity) }} {{ $item->unit }}</td>
 <td class="n" data-l="Gəlib">{{ qty($came) }} {{ $item->unit }}</td>
 <td class="n" data-l="Açıq qalıb">{{ $order->status === 'cancelled' ? '0' : qty(Brick\Math\BigDecimal::max(Brick\Math\BigDecimal::of($line->quantity)->minus($came), 0)) }} {{ $item->unit }}</td>

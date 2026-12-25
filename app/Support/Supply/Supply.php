@@ -146,8 +146,16 @@ class Supply
         return $sums;
     }
 
+    /** @return array<string, BigDecimal> what the company has had from its suppliers, without what went back to them, by position */
+    public static function bought(int $projectId, array $refs): array
+    {
+        return self::movements($projectId, $refs)->where('owner', 'company')->whereIn('kind', ['receipt', 'supplier_return'])->groupBy('estimate_line_id', 'extra_material_id')
+            ->get(['estimate_line_id', 'extra_material_id', Exact::sum('case when to_place is null then -quantity else quantity end', 'quantity')])
+            ->mapWithKeys(fn (object $row) => [self::ref($row) => decimal($row->quantity)])->all();
+    }
+
     /** @return array<string, BigDecimal> ordered and not yet received, by position */
-    private static function onWay(int $projectId, array $refs): array
+    public static function onWay(int $projectId, array $refs): array
     {
         return self::leftover(self::arriving($projectId, $refs), fn (object $row) => $row->left);
     }

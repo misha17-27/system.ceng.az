@@ -15,6 +15,8 @@ class Notice extends Model
         'tender' => 'Tender üzrə xatırlatma', 'offer' => 'Qiymət təklifi təsdiq gözləyir', 'offer_back' => 'Qiymət təklifi geri qaytarılıb', 'offer_ok' => 'Qiymət təklifi təsdiqlənib', 'contract' => 'Yeni müqavilə',
         'difference' => 'Smeta yoxlaması üzrə sual', 'preparation' => 'Hazırlıq işi',
         'work_start' => 'İşin başlanması yaxınlaşır', 'work_late' => 'İş plandan geri qalır', 'work_material' => 'İşin materialı gecikir', 'purchase' => 'Materialın son alış günü', 'delivery' => 'Materialın çatdırılması',
+        'approval_ask' => 'Materialı təsdiqləyin', 'approval_due' => 'Sifarişçinin təsdiqi gözlənilir', 'approval_check' => 'Təsdiq sorğusunu yoxlayın', 'approval_back' => 'Təsdiq sorğusu geri qaytarılıb', 'approval_answer' => 'Sifarişçinin qərarı',
+        'approval_rule' => 'Təsdiq qaydası işləmir', 'misfit' => 'Gələn material təsdiqlənmiş deyil',
     ];
 
     /** The right that opens the page it leads to, see User. */
@@ -24,6 +26,7 @@ class Notice extends Model
         'tender' => 'seesTenders', 'offer' => 'seesTenders', 'offer_back' => 'seesTenders', 'offer_ok' => 'seesTenders', 'contract' => 'seesContracts',
         'difference' => 'checksDrawings', 'preparation' => 'seesPreparations',
         'work_start' => 'seesSchedule', 'work_late' => 'seesSchedule', 'work_material' => 'seesSchedule', 'purchase' => 'seesSchedule', 'delivery' => 'seesPurchases',
+        'approval_ask' => 'isOutsider', 'approval_due' => 'seesApprovals', 'approval_check' => 'editsApprovals', 'approval_back' => 'editsApprovals', 'approval_answer' => 'seesApprovals', 'approval_rule' => 'sendsApprovals', 'misfit' => 'seesStock',
     ];
 
     protected $table = 'notifications';
@@ -69,6 +72,10 @@ class Notice extends Model
             'schedule' => route('schedule', $id),
             'materials' => route('schedule', [$id, 'gorunus' => 'materiallar']),
             'order' => route('orders.show', $id),
+            'approval' => route('approvals.show', $id),
+            'approval_rules' => route('approvals.rules', $id),
+            'decision' => route('cabinet.approval', explode('/', $id)),
+            'receipt' => route('receipts.show', $id),
         };
     }
 }

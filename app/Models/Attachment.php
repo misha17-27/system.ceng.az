@@ -61,7 +61,7 @@ class Attachment extends Model
     }
 
     /** A photo that has already been made small, see App\Support\Photo. */
-    public static function keepPhoto(string $content, string $name, DailyReport|SiteVisit $owner, User $user): void
+    public static function keepPhoto(string $content, string $name, DailyReport|SiteVisit|ApprovalOption $owner, User $user): void
     {
         $owner->attachments()->create(['path' => Files::keep($content, self::folder($owner), 'jpg'), 'original_name' => $name, 'mime' => 'image/jpeg', 'size' => strlen($content), 'user_id' => $user->id]);
     }
@@ -75,11 +75,22 @@ class Attachment extends Model
         $project = match (true) {
             $owner instanceof Project => $owner,
             $owner instanceof MaterialRequestLine => $owner->request->project,
+            $owner instanceof ApprovalOption => $owner->approval->project,
             $owner instanceof Invoice => null,
             default => $owner->project,
         };
 
         return implode('/', ['attachments', $project->code ?? 'umumi', $owner->getMorphClass(), now()->format('Y-m')]);
+    }
+
+    /** The same file for the next version of its document. Each has its own: one may be deleted while the other stays. */
+    public function copyTo(ApprovalOption $owner): void
+    {
+        // Not every backup that somebody has brought back has the files in it.
+        if (Storage::disk('local')->exists($this->path)) {
+            $path = self::folder($owner).'/'.Str::random(40).'.'.pathinfo($this->path, PATHINFO_EXTENSION);
+            $owner->attachments()->create([...$this->only(['original_name', 'mime', 'size', 'user_id']), 'path' => Files::copy($this->path, $path)]);
+        }
     }
 
     /** What the content says the file is, whatever its name. Null for everything that is not kept here, documents with macros among them. */
@@ -149,16 +160,34 @@ class Attachment extends Model
         return isset(self::TYPES[$this->mime]);
     }
 
+    /** "pdf", whatever its name says. */
+    public function ending(): string
+    {
+        return self::TYPES[$this->mime] ?? array_search($this->mime, self::OFFICE, true);
+    }
+
+    /** For the customer: "foto-12.jpg", "sened-12.pdf" */
+    public function plainName(): string
+    {
+        return ($this->mime === 'image/jpeg' ? 'foto' : 'sened')."-{$this->id}.{$this->ending()}";
+    }
+
+    /** What the customer reads instead of its name: "Sənəd 1, PDF" */
+    public function plainTitle(int $at): string
+    {
+        return "Sənəd {$at}, ".strtoupper($this->ending());
+    }
+
     /** The name it was given, with the ending that its content calls for. */
     public function safeName(): string
     {
-        $ending = self::TYPES[$this->mime] ?? array_search($this->mime, self::OFFICE, true);
+        $ending = $this->ending();
 
         return str_ends_with(strtolower($this->original_name), ".{$ending}") ? $this->original_name : "{$this->original_name}.{$ending}";
     }
 
     /** @return bool false if there is nothing to keep, or the same file is here already: the button was pressed twice */
-    public static function keep(?UploadedFile $file, Receipt|MaterialRequestLine|Invoice|Expense|Project|Tender|Contract|Drawing|Preparation $owner, User $user): bool
+    public static function keep(?UploadedFile $file, Receipt|MaterialRequestLine|Invoice|Expense|Project|Tender|Contract|Drawing|Preparation|Approval|ApprovalOption $owner, User $user): bool
     {
         if ($file === null) {
             return false;

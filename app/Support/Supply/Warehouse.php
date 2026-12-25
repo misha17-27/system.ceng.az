@@ -13,8 +13,10 @@ use App\Models\ReceiptLine;
 use App\Models\ReportMaterial;
 use App\Models\StockMovement;
 use App\Models\User;
+use App\Support\Approval\Clearance;
 use App\Support\Money\Money;
 use App\Support\Notices;
+use App\Support\Role;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
@@ -147,12 +149,14 @@ class Warehouse
                 throw ValidationException::withMessages(['lines' => 'Təchizatçıya sifariş artıq bağlanıb. Bu qaralamanı silin və sifarişsiz qəbul yaradın.']);
             }
             $this->write($receipt, $values);
-            $lines = $receipt->lines()->with([...ReceiptLine::ITEM, 'orderLine'])->get();
+            $lines = $receipt->lines()->with([...ReceiptLine::ITEM, 'orderLine.approval'])->get();
             $empty = $lines->filter(fn (ReceiptLine $line) => BigDecimal::of($line->quantity)->isZero());
             $lines = $lines->diff($empty);
             if ($lines->isEmpty()) {
                 throw ValidationException::withMessages(['lines' => 'Heç bir material yoxdur. Gələn miqdarı yazın.']);
             }
+            $clearance = Clearance::in($receipt->project, $receipt->source === 'company' ? $lines->map(fn (ReceiptLine $line) => $line->item()) : []);
+            $this->mustBeCompared($lines->each(fn (ReceiptLine $line) => $line->approval_id = $clearance->ofReceipt($line)?->id));
             if (! $overConfirmed) {
                 $this->warnAboutExcess($lines);
             }
@@ -161,6 +165,7 @@ class Warehouse
                 $line->extraMaterial?->dropIfUnused();
             }
             foreach ($lines as $line) {
+                $line->save();
                 $movement = new StockMovement([
                     'project_id' => $receipt->project_id, 'owner' => $receipt->source, 'kind' => 'receipt', 'to_place' => 'stock',
                     'quantity' => $line->quantity, 'unit_price' => $line->price, 'receipt_line_id' => $line->id, 'user_id' => $user->id,
@@ -176,9 +181,39 @@ class Warehouse
             journal("{$receipt->title()} təsdiqləndi: {$receipt->sourceText()}, {$lines->count()} sətir", $receipt->project);
             $this->remind($receipt);
             Notices::extras($receipt->project, $lines->pluck('extraMaterial'));
+            $this->tellOfOther($receipt, $lines, $clearance);
 
             return true;
         });
+    }
+
+    /** Whoever receives it has the goods and the agreement before their eyes at the same moment, and nobody after them. */
+    private function mustBeCompared(Collection $lines): void
+    {
+        $problems = [];
+        foreach ($lines->whereNotNull('approval_id') as $line) {
+            if ($line->fits === null) {
+                $problems["lines.{$line->id}.fits"] = 'Gələn materialı təsdiqlənmiş məhsulla müqayisə edin və cavabı seçin.';
+            } elseif (! $line->fits && blank($line->misfit)) {
+                $problems["lines.{$line->id}.misfit"] = 'Nə ilə fərqlənir? Yazın.';
+            }
+        }
+        if ($problems) {
+            throw ValidationException::withMessages($problems);
+        }
+    }
+
+    /** It is here, so it is received. But the buyer and the manager have to know that the customer has not agreed to it. */
+    private function tellOfOther(Receipt $receipt, Collection $lines, Clearance $clearance): void
+    {
+        $others = $lines->map(fn (ReceiptLine $line) => match (true) {
+            $line->fits === false => "{$line->item()->name}: təsdiqlənmiş məhsuldan fərqlənir ({$line->misfit})",
+            $clearance->lacksFor($line) => "{$line->item()->name}: sifarişçinin təsdiqi yoxdur",
+            default => null,
+        })->filter();
+        if ($others->isNotEmpty()) {
+            Notices::tell('misfit', "receipt:{$receipt->id}", $receipt->project, [...$receipt->project->inCharge(Role::Buyer), ...$receipt->project->inCharge(Role::Manager)], "{$receipt->title()}. {$others->implode('; ')}");
+        }
     }
 
     private function warnAboutExcess(iterable $lines): void
@@ -312,6 +347,7 @@ class Warehouse
             }
             $this->remind($receipt);
             Notices::extrasChecked($receipt->project_id);
+            Notices::settle("receipt:{$receipt->id}");
             journal("{$receipt->title()} ləğv edildi: {$reason}", $receipt->project);
         });
     }

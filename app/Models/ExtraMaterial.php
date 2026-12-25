@@ -68,7 +68,8 @@ class ExtraMaterial extends Model
             ->orWhereExists(self::rows(MaterialRequestLine::class)->whereHas('request', fn (Builder $request) => $request->where('status', '!=', 'draft')))
             ->orWhereExists(self::rows(InvoiceLine::class)->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', '!=', 'draft')))
             ->orWhereExists(self::rows(StockMovement::class))
-            ->orWhereExists(self::rows(ScheduleMaterial::class)));
+            ->orWhereExists(self::rows(ScheduleMaterial::class))
+            ->orWhereExists(self::rows(ApprovalItem::class)));
     }
 
     /** What that table says about the material in question. There are few of these materials and very many rows there, so each of them is looked up. */
@@ -96,7 +97,7 @@ class ExtraMaterial extends Model
     /** Called when a draft line goes away: the material it introduced must not stay behind. */
     public function dropIfUnused(): void
     {
-        foreach ([MaterialRequestLine::class, ReceiptLine::class, StockMovement::class, ReportMaterial::class, InvoiceLine::class, ScheduleMaterial::class] as $model) {
+        foreach ([MaterialRequestLine::class, ReceiptLine::class, StockMovement::class, ReportMaterial::class, InvoiceLine::class, ScheduleMaterial::class, ApprovalItem::class] as $model) {
             if ($model::where('extra_material_id', $this->id)->exists()) {
                 return;
             }

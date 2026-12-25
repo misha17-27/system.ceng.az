@@ -5,7 +5,7 @@
 @foreach ($needs as $need)@php([$item, $task] = [$need->item(), $need->work->task])<tr><td class="what"><strong><span class="code">{{ $item->code() }}</span> {{ $item->name }}</strong></td>
 <td class="what"><a href="{{ route('schedule.show', $task->id) }}">{{ $task->title }}</a><span class="hint">{{ $need->neededOn()->format('d.m.Y') }} tarixinə</span></td>
 @include('schedule.need')
-<td data-l="Son alış günü">{{ $need->buyBy()->format('d.m.Y') }}@if ($need->lacksTerm())<br><span class="unknown">çatdırılma müddəti yazılmayıb</span>@endif<br><span class="tag {{ $need->tone() }}">{{ $need::STATES[$need->state()] }}</span>
+<td data-l="Son alış günü">{{ $need->buyBy()->format('d.m.Y') }}@if ($need->lacksTerm())<br><span class="unknown">çatdırılma müddəti yazılmayıb</span>@endif<br><span class="tag {{ $need->tone() }}">{{ $need::STATES[$need->state()] }}</span>@include('schedule.approval')
 @if ($asks && $need->toAsk()->isPositive())<br><a href="{{ $need->askUrl($project) }}">Sifariş et</a>@elseif ($need->asked->isPositive())<br><span class="hint">sifariş yazılıb, hələ təchizatçıya verilməyib</span>@endif</td></tr>@endforeach</tbody></table>
 @include('partials.pages', ['list' => $needs, 'back' => 'Əvvəlkilər', 'next' => 'Növbətilər'])
 @endif

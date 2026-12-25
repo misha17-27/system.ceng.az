@@ -7,6 +7,7 @@ use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
+use App\Support\Approval\Clearance;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
@@ -52,11 +53,13 @@ class WorkMaterial
     /** The last day to buy it. */
     public readonly int $buyBy;
 
-    public function __construct(public readonly ScheduleMaterial $row, public readonly PlannedWork $work)
+    /** @param string $approval whether the customer has agreed to it, see Clearance::state() */
+    public function __construct(public readonly ScheduleMaterial $row, public readonly PlannedWork $work, public readonly string $approval = 'free')
     {
         $this->needed = $row->neededFor(BigDecimal::max($work->quantity->minus($work->done), 0));
         $this->day = $work->start - $row->days_before;
-        $this->buyBy = $this->day - $row->lead();
+        // Once the customer has agreed, nobody waits for that any more.
+        $this->buyBy = $this->day - $row->lead() + ($approval === 'approved' ? $row->approval_days : 0);
         $this->here = $this->coming = $this->delayed = $this->asked = BigDecimal::zero();
         $this->missing = $this->needed;
     }
@@ -77,7 +80,8 @@ class WorkMaterial
         $rows = ScheduleMaterial::whereIntegerInRaw(aside('task_id', $refs !== null), $works->keys())->tap(fn (Builder $query) => Supply::only($query->getQuery(), 'schedule_materials', $refs))->orderBy('id')->get()->toBase();
         // Most works need the very material that the estimate names in their line.
         ScheduleMaterial::loadItems($schedule->project, $rows, $schedule->tasks->mapWithKeys(fn (ScheduleTask $task) => [$task->estimate_line_id => $task->line])->all());
-        $all = $rows->map(fn (ScheduleMaterial $row) => new self($row->setRelation('task', $works[$row->task_id]->task), $works[$row->task_id]))
+        $clearance = Clearance::in($schedule->project, $rows->map(fn (ScheduleMaterial $row) => $row->item()));
+        $all = $rows->map(fn (ScheduleMaterial $row) => new self($row->setRelation('task', $works[$row->task_id]->task), $works[$row->task_id], $clearance->state($row->item())))
             ->filter(fn (self $need) => $need->needed->isPositive() && ! $need->row->isGone())
             ->sortBy(fn (self $need) => [$need->buyBy, $need->day, $need->row->id])->values();
         if ($all->isEmpty()) {
@@ -170,6 +174,18 @@ class WorkMaterial
         return Workdays::day($this->buyBy);
     }
 
+    /** The last day for the customer to agree to it. */
+    public function decideBy(): Carbon
+    {
+        return Workdays::day($this->day - $this->row->lead() + $this->row->approval_days);
+    }
+
+    /** The customer has to agree to it before it is bought, and has not. */
+    public function lacksApproval(): bool
+    {
+        return ! in_array($this->approval, ['free', 'approved'], true);
+    }
+
     public function state(): string
     {
         return match (true) {
@@ -196,6 +212,12 @@ class WorkMaterial
     public function lacksTerm(): bool
     {
         return $this->row->delivery_days === null;
+    }
+
+    /** The customer is waited for, and nobody has said for how many days. */
+    public function lacksAnswerDays(): bool
+    {
+        return $this->lacksApproval() && $this->row->approval_days === 0;
     }
 
     /** The supplier should have brought it already. */

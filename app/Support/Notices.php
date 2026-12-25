@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\Approval;
 use App\Models\ExtraMaterial;
 use App\Models\Notice;
 use App\Models\Preparation;
@@ -9,6 +10,7 @@ use App\Models\Project;
 use App\Models\ScheduleTask;
 use App\Models\Tender;
 use App\Models\User;
+use App\Support\Approval\ApprovalRules;
 use App\Support\Control\Tasks;
 use App\Support\Money\Debts;
 use App\Support\Money\Money;
@@ -30,7 +32,7 @@ class Notices
 
     private const PAYMENTS = ['due', 'late'];
 
-    public const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery'];
+    public const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery', 'approval_ask', 'approval_due', 'approval_rule'];
 
     /** An offer is reminded of this many days before it has to be handed in. Each of these days makes the reminder new again. */
     private const TENDER_DAYS = [0, 1, 3, 7];
@@ -71,6 +73,12 @@ class Notices
     public static function settle(string $subject, ?string $type = null): void
     {
         Notice::where('subject', $subject)->when($type, fn ($query) => $query->where('type', $type))->whereNull('read_at')->update(['read_at' => now()]);
+    }
+
+    /** The page it is about is gone. */
+    public static function forget(string $subject): void
+    {
+        Notice::where('subject', $subject)->delete();
     }
 
     /** The person has opened the page it is about, from the list or in any other way. */
@@ -154,7 +162,7 @@ class Notices
         return array_filter([
             'reminded_on' => $user->editsMoney() ? fn () => Money::exclusively(fn () => self::payments()) : null,
             'tenders_on' => $user->seesTenders() ? fn () => DB::transaction(fn () => self::tenders()) : null,
-            'warned_on' => $user->seesSchedule() ? fn () => self::ofToday($user) : null,
+            'warned_on' => $user->seesSchedule() || $user->isOutsider() ? fn () => self::ofToday($user) : null,
         ]);
     }
 
@@ -274,6 +282,18 @@ class Notices
         foreach ($warnings->deliveries() as $warning) {
             yield ['delivery', "order:{$warning->order->id}", $warning, [...$inCharge(Role::Buyer), ...$inCharge(Role::Storekeeper), ...$warning->isProblem ? $inCharge(Role::Manager) : []]];
         }
+        // Most projects have neither, and one look tells.
+        $has = DB::selectOne('select exists (select 1 from approvals where project_id = ? and status = ?) as questions, exists (select 1 from approval_rules where project_id = ? and section is not null) as sections', [$project->id, 'sent', $project->id]);
+        $representatives = null;
+        foreach ($has->questions ? Approval::with(['options', 'viewer'])->where('project_id', $project->id)->where('status', 'sent')->orderBy('decide_by')->orderBy('id')->get() : [] as $approval) {
+            yield ['approval_ask', $approval->subject(), Warnings::question($approval), ($representatives ??= $project->representatives())->all()];
+            if ($warning = Warnings::unanswered($approval, $representatives)) {
+                yield ['approval_due', "approval:{$approval->id}", $warning, $inCharge(Role::Manager)];
+            }
+        }
+        foreach ($has->sections ? ApprovalRules::lost($project) : [] as $section) {
+            yield ['approval_rule', "approval_rules:{$project->id}", Warnings::idleRule($section), $inCharge(Role::Manager)];
+        }
     }
 
     /**
@@ -283,6 +303,7 @@ class Notices
     public static function ofToday(User $user): void
     {
         Project::whereNotIn('status', ['closed', ...array_keys(Project::TENDERS)])
+            ->when($user->isOutsider(), fn (Builder $query) => $query->whereIn('id', $user->visibleProjects()->select('projects.id')))
             ->where(fn (Builder $query) => $query->whereNull('reminded_on')->orWhereDate('reminded_on', '<', today()))->orderBy('id')->get()
             ->filter(fn (Project $project) => self::isWarned($project, $user))->each(fn (Project $project) => $project->exclusively(fn () => null));
     }
@@ -292,7 +313,8 @@ class Notices
     {
         return ScheduleTask::present()->where('project_id', $project->id)->where('responsible_id', $user->id)->exists()
             || collect([Role::Manager, Role::Buyer, Role::Storekeeper])->contains(fn (Role $role) => $user->hasRole($role, Role::Director) && $project->inCharge($role)->contains($user))
-            || Notice::where('project_id', $project->id)->where('notifiable_id', $user->id)->whereIn('type', self::WARNINGS)->exists();
+            || Notice::where('project_id', $project->id)->where('notifiable_id', $user->id)->whereIn('type', self::WARNINGS)->exists()
+            || $user->mayApprove($project) && Approval::where('project_id', $project->id)->where('status', 'sent')->exists();
     }
 
     /**

@@ -2,6 +2,8 @@
 
 namespace App\Providers;
 
+use App\Models\Approval;
+use App\Models\ApprovalOption;
 use App\Models\Contract;
 use App\Models\DailyReport;
 use App\Models\Drawing;
@@ -54,6 +56,9 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('see-contracts', fn (User $user) => $user->seesContracts());
         Gate::define('see-requests', fn (User $user) => $user->seesRequests());
         Gate::define('edit-requests', fn (User $user) => $user->editsRequests());
+        Gate::define('see-approvals', fn (User $user) => $user->seesApprovals());
+        Gate::define('edit-approvals', fn (User $user) => $user->editsApprovals());
+        Gate::define('send-approvals', fn (User $user) => $user->sendsApprovals());
         Gate::define('see-purchases', fn (User $user) => $user->seesPurchases());
         Gate::define('edit-purchases', fn (User $user) => $user->editsPurchases());
         Gate::define('see-order-prices', fn (User $user) => $user->seesOrderPrices());
@@ -67,6 +72,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('see-money', fn (User $user) => $user->seesMoney());
         Gate::define('see-cash', fn (User $user) => $user->seesCash());
         Gate::define('edit-money', fn (User $user) => $user->editsMoney());
+        Gate::define('see-notices', fn (User $user) => $user->seesNotices());
         Gate::define('see-tasks', fn (User $user) => $user->seesTasks());
         Gate::define('edit-tasks', fn (User $user) => $user->editsTasks());
         Gate::define('see-preparations', fn (User $user) => $user->seesPreparations());
@@ -79,7 +85,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('edit-cabinet', fn (User $user) => $user->editsCabinet());
         Gate::define('direct', fn (User $user) => $user->isDirector());
 
-        Relation::morphMap(['receipt' => Receipt::class, 'request_line' => MaterialRequestLine::class, 'report' => DailyReport::class, 'invoice' => Invoice::class, 'expense' => Expense::class, 'project' => Project::class, 'tender' => Tender::class, 'contract' => Contract::class, 'drawing' => Drawing::class, 'visit' => SiteVisit::class, 'preparation' => Preparation::class, 'user' => User::class]);
+        Relation::morphMap(['receipt' => Receipt::class, 'request_line' => MaterialRequestLine::class, 'report' => DailyReport::class, 'invoice' => Invoice::class, 'expense' => Expense::class, 'project' => Project::class, 'tender' => Tender::class, 'contract' => Contract::class, 'drawing' => Drawing::class, 'visit' => SiteVisit::class, 'preparation' => Preparation::class, 'approval' => Approval::class, 'approval_option' => ApprovalOption::class, 'user' => User::class]);
         // With a page number out of all bounds the query itself fails.
         Paginator::currentPageResolver(fn (string $name = 'page') => min(max((int) $this->app['request']->query($name), 1), 100000));
         Password::defaults(fn () => Password::min(8)->letters()->numbers());

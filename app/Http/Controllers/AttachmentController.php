@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Approval;
+use App\Models\ApprovalOption;
 use App\Models\Attachment;
 use App\Models\Contract;
 use App\Models\DailyReport;
@@ -41,7 +43,7 @@ class AttachmentController extends Controller
 
         return $file->isShownInBrowser()
             ? Storage::disk('local')->response($file->path, $name, $headers)
-            : Storage::disk('local')->download($file->path, $file->safeName(), $headers);
+            : Storage::disk('local')->download($file->path, $name === $file->original_name ? $file->safeName() : $name, $headers);
     }
 
     /**
@@ -76,18 +78,20 @@ class AttachmentController extends Controller
             $owner instanceof Drawing => $user->checksDrawings() && $user->visibleProjects(tenders: true)->whereKey($owner->project_id)->exists(),
             $owner instanceof SiteVisit => $user->seesPreparations() && $user->visibleProjects(tenders: true)->whereKey($owner->project_id)->exists(),
             $owner instanceof Preparation => $user->seesPreparations() && Preparation::visibleTo($user)->whereKey($owner->id)->exists(),
+            $owner instanceof ApprovalOption => Approval::visibleTo($user)->whereKey($owner->approval_id)->exists(),
+            $owner instanceof Approval => Approval::visibleTo($user)->whereKey($owner->id)->exists(),
             $owner instanceof Contract => $user->seesContracts() && $user->visibleProjects()->whereKey($owner->project_id)->exists(),
             // The paper shows every project and every price of the invoice.
             $owner instanceof Invoice => $user->seesMoney() && $user->seesOrderPrices() && Invoice::visibleTo($user)->whereKey($owner->id)->exists() && $owner->isWholeFor($user),
             $owner instanceof Expense => $user->seesMoney() && $user->seesOrderPrices() && Expense::visibleTo($user)->whereKey($owner->id)->exists(),
             default => false,
         };
+        // The names were given by the staff and may say something that is not for the customer: a supplier, a price.
         if ($visible) {
-            return $file->original_name;
+            return $user->isOutsider() && ($owner instanceof Approval || $owner instanceof ApprovalOption) ? $file->plainName() : $file->original_name;
         }
 
-        // The name was given on the site and may say something that is not for the customer.
-        return $owner instanceof DailyReport && $this->isOpenPhoto($user, $file, $owner) ? "foto-{$file->id}.jpg" : null;
+        return $owner instanceof DailyReport && $this->isOpenPhoto($user, $file, $owner) ? $file->plainName() : null;
     }
 
     /** Opened to the customer by the manager. */

@@ -13,11 +13,11 @@ class ReceiptLine extends Model
 
     public $timestamps = false;
 
-    protected $fillable = ['order_line_id', 'quantity', 'price', 'form_key'];
+    protected $fillable = ['order_line_id', 'quantity', 'price', 'form_key', 'fits', 'misfit'];
 
     protected function casts(): array
     {
-        return ['quantity' => 'decimal:4', 'price' => 'decimal:4'];
+        return ['quantity' => 'decimal:4', 'price' => 'decimal:4', 'fits' => 'boolean'];
     }
 
     public function receipt(): BelongsTo
@@ -28,6 +28,12 @@ class ReceiptLine extends Model
     public function orderLine(): BelongsTo
     {
         return $this->belongsTo(PurchaseOrderLine::class, 'order_line_id');
+    }
+
+    /** What the customer has agreed to, and what this was compared with. */
+    public function approval(): BelongsTo
+    {
+        return $this->belongsTo(Approval::class);
     }
 
     /** The movement that brought this line to the store. */

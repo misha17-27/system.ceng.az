@@ -1,8 +1,12 @@
 <?php
 
+use App\Http\Controllers\ApprovalController;
+use App\Http\Controllers\ApprovalOptionController;
+use App\Http\Controllers\ApprovalRuleController;
 use App\Http\Controllers\AssistantController;
 use App\Http\Controllers\AttachmentController;
 use App\Http\Controllers\AuthController;
+use App\Http\Controllers\CabinetApprovalController;
 use App\Http\Controllers\CabinetController;
 use App\Http\Controllers\CashController;
 use App\Http\Controllers\CheckController;
@@ -93,6 +97,8 @@ Route::middleware('auth')->group(function () {
         Route::get('tapsiriqlar', [TaskController::class, 'index'])->name('tasks');
         Route::get('tapsiriq/{id}', [TaskController::class, 'show'])->name('tasks.show');
         Route::post('tapsiriq/{id}', [TaskController::class, 'move'])->name('tasks.move');
+    });
+    Route::middleware('can:see-notices')->group(function () {
         Route::get('bildirisler', [NoticeController::class, 'index'])->name('notices');
         Route::post('bildirisler', [NoticeController::class, 'readAll'])->name('notices.read');
         Route::get('bildiris/{notice}', [NoticeController::class, 'open'])->whereUuid('notice')->name('notices.open');
@@ -114,6 +120,10 @@ Route::middleware('auth')->group(function () {
     Route::middleware('can:see-cabinet')->group(function () {
         Route::get('kabinet', [CabinetController::class, 'index'])->name('cabinet');
         Route::get('kabinet/{id}', [CabinetController::class, 'show'])->name('cabinet.show');
+        Route::get('kabinet/{id}/tesdiqler', [CabinetApprovalController::class, 'index'])->name('cabinet.approvals');
+        Route::get('kabinet/{id}/tesdiq/{line}', [CabinetApprovalController::class, 'show'])->name('cabinet.approval');
+        // Whether this person of the customer may answer is checked there.
+        Route::post('kabinet/{id}/tesdiq/{line}', [CabinetApprovalController::class, 'answer']);
     });
     Route::get('kabinet/{id}/fayllar', [CabinetController::class, 'files'])->middleware('can:edit-projects')->name('cabinet.files');
     Route::middleware('can:edit-cabinet')->group(function () {
@@ -345,6 +355,42 @@ Route::middleware('auth')->group(function () {
         Route::delete('sifaris/{id}/material/{line}', [RequestController::class, 'removeLine'])->name('requests.remove');
         Route::post('sifaris/{id}/gonder', [RequestController::class, 'send'])->name('requests.send');
         Route::post('sifaris/{id}/legv/{line?}', [RequestController::class, 'cancel'])->name('requests.cancel');
+    });
+
+    // What the customer has to agree to before it is bought
+    Route::middleware('can:see-approvals')->group(function () {
+        Route::get('layihe/{id}/tesdiqler', [ApprovalController::class, 'index'])->name('approvals');
+        Route::get('layihe/{id}/tesdiqler/excel', [ApprovalController::class, 'excel'])->name('approvals.excel');
+        Route::get('tesdiq/{id}', [ApprovalController::class, 'show'])->name('approvals.show');
+        Route::get('tesdiq/{id}/cap', [ApprovalController::class, 'print'])->name('approvals.print');
+    });
+    Route::middleware('can:edit-approvals')->group(function () {
+        Route::get('layihe/{id}/tesdiq/yeni', [ApprovalController::class, 'create'])->name('approvals.create');
+        Route::post('layihe/{id}/tesdiq/yeni', [ApprovalController::class, 'store']);
+        Route::delete('layihe/{id}/tesdiq/{line}', [ApprovalController::class, 'destroy'])->name('approvals.drop');
+        Route::get('tesdiq/{id}/duzelis', [ApprovalController::class, 'edit'])->name('approvals.edit');
+        Route::put('tesdiq/{id}/duzelis', [ApprovalController::class, 'update']);
+        Route::post('tesdiq/{id}/yoxlama', [ApprovalController::class, 'handIn'])->name('approvals.check');
+        Route::post('tesdiq/{id}/yeni-versiya', [ApprovalController::class, 'renew'])->name('approvals.renew');
+        Route::get('tesdiq/{id}/variant', [ApprovalOptionController::class, 'create'])->name('approvals.option');
+        Route::post('tesdiq/{id}/variant', [ApprovalOptionController::class, 'store']);
+        Route::get('tesdiq/{id}/variant/{line}', [ApprovalOptionController::class, 'edit'])->name('approvals.option.edit');
+        Route::put('tesdiq/{id}/variant/{line}', [ApprovalOptionController::class, 'update']);
+        Route::delete('tesdiq/{id}/variant/{line}', [ApprovalOptionController::class, 'destroy']);
+        Route::post('tesdiq/{id}/variant/{line}/fayl', [ApprovalOptionController::class, 'attach'])->name('approvals.attach');
+        Route::delete('tesdiq/{id}/fayl/{line}', [ApprovalOptionController::class, 'detach'])->name('approvals.detach');
+    });
+    Route::middleware('can:send-approvals')->group(function () {
+        Route::post('tesdiq/{id}/geri', [ApprovalController::class, 'giveBack'])->name('approvals.back');
+        Route::post('tesdiq/{id}/gonder', [ApprovalController::class, 'send'])->name('approvals.send');
+        Route::post('tesdiq/{id}/kagiz', [ApprovalController::class, 'paper'])->name('approvals.paper');
+        Route::post('tesdiq/{id}/legv', [ApprovalController::class, 'cancel'])->name('approvals.cancel');
+        Route::get('layihe/{id}/tesdiqler/qaydalar', [ApprovalRuleController::class, 'index'])->name('approvals.rules');
+        Route::post('layihe/{id}/tesdiqler/qaydalar', [ApprovalRuleController::class, 'update']);
+        Route::get('layihe/{id}/tesdiqler/qaydalar/movqe', [ApprovalRuleController::class, 'pick'])->name('approvals.rule');
+        Route::post('layihe/{id}/tesdiqler/qaydalar/movqe', [ApprovalRuleController::class, 'store']);
+        Route::delete('layihe/{id}/tesdiqler/qaydalar/movqe/{line}', [ApprovalRuleController::class, 'destroy'])->name('approvals.rule.drop');
+        Route::post('layihe/{id}/tesdiqler/numayende', [ApprovalRuleController::class, 'appoint'])->name('approvals.people');
     });
 
     // Stock and deliveries

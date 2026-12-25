@@ -2,14 +2,18 @@
 
 namespace App\Support\Schedule;
 
+use App\Models\Approval;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
+use App\Models\User;
+use App\Support\Approval\Clearance;
 use App\Support\Supply\Supply;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 
 /**
  * What has to be seen to in one project: works that are about to begin or do not go by the plan, the materials they need, and what the suppliers still have to bring.
@@ -123,7 +127,9 @@ class Warnings
             $mark = self::mark($day = $need->buyBy());
             $isMissed = $day->isBefore(today());
 
-            return $mark === null ? null : self::about($need, 'buy', qty($need->missing)." {$need->item()->unit} alınmalıdır, son alış günü ".($isMissed ? "{$day->format('d.m.Y')} keçib" : self::said($day)).($need->lacksTerm() ? ' (çatdırılma müddəti yazılmayıb)' : ''), $day, $mark, $isMissed);
+            $approval = $need->lacksApproval() ? '. Sifarişçinin təsdiqi yoxdur: '.Str::lcfirst(Clearance::STATES[$need->approval]) : '';
+
+            return $mark === null ? null : self::about($need, 'buy', qty($need->missing)." {$need->item()->unit} alınmalıdır, son alış günü ".($isMissed ? "{$day->format('d.m.Y')} keçib" : self::said($day)).($need->lacksTerm() ? ' (çatdırılma müddəti yazılmayıb)' : '').$approval, $day, $mark, $isMissed);
         })->filter()->values();
     }
 
@@ -189,6 +195,48 @@ class Warnings
         }
 
         return $waiting;
+    }
+
+    /** For those of the customer who may answer, from the moment it is sent. */
+    public static function question(Approval $approval): Warning
+    {
+        $day = $approval->decide_by;
+        $isLate = $day->isBefore(today());
+
+        return new Warning("ask{$approval->id}", $approval->name(), $isLate ? "qərarınız {$day->format('d.m.Y')} tarixinə qədər lazım idi" : 'qərarınız '.self::until($day).' lazımdır', $day, self::mark($day) ?? 'sent', $isLate);
+    }
+
+    /**
+     * For the manager, who can ask the customer by phone. Null while there is time, and on the day when it was sent.
+     *
+     * @param  Collection<int, User>  $representatives
+     */
+    public static function unanswered(Approval $approval, Collection $representatives): ?Warning
+    {
+        if (null === ($mark = self::mark($day = $approval->decide_by)) || $approval->sent_at->isToday()) {
+            return null;
+        }
+        $isLate = $day->isBefore(today());
+        $said = ['sifarişçi hələ cavab verməyib', $isLate ? "son tarix {$day->format('d.m.Y')} keçib" : "qərar ".self::until($day).' lazımdır', $approval->seen_at ? 'baxıb: '.$approval->viewer->full_name : 'hələ baxmayıb'];
+        $phones = $representatives->map(fn (User $person) => trim("{$person->full_name} {$person->phone}"))->implode(', ');
+
+        return new Warning("due{$approval->id}", "{$approval->title()}, {$approval->name()}", implode(', ', $said).'. '.($phones === '' ? 'Cavab verəcək nümayəndə seçilməyib' : "Nümayəndə: {$phones}"), $day, $mark, $isLate);
+    }
+
+    /** A rule of the customer's that has stopped working, and nothing else would show it. */
+    public static function idleRule(string $section): Warning
+    {
+        return new Warning("rule{$section}", "“{$section}”", 'bu bölmə smetada yoxdur, ona görə sifarişçinin təsdiqi daha tələb olunmur. Yeni bölməni seçin', today(), 'lost', true);
+    }
+
+    /** "bu gün", "sabaha qədər", "28.12.2026 tarixinə qədər" */
+    private static function until(CarbonInterface $day): string
+    {
+        return match (self::daysTo($day)) {
+            0 => 'bu gün',
+            1 => 'sabaha qədər',
+            default => "{$day->format('d.m.Y')} tarixinə qədər",
+        };
     }
 
     /** Null while there is nothing to say about it. */

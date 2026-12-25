@@ -14,7 +14,7 @@
 @if ($stock->onHand('customer')->isPositive())<p class="hint">Sifarişçinin materialı: anbarda {{ qty($stock->at('stock', 'customer')) }}, sahədə {{ qty($stock->at('site', 'customer')) }} {{ $item->unit }}.{{ $costs ? ' Dəyərə daxil deyil.' : '' }}</p>@endif
 @if ($costs && $stock->hasUnpriced() && $stock->averagePrice())<p class="note warning">Bəzi qəbulların qiyməti məlum deyil. Orta qiymət yalnız qiyməti məlum olanlardan hesablanıb.</p>@endif
 @if ($actions)<div class="actions">@foreach ($actions as $slug => $action)<a class="btn {{ $loop->first && $item->isApproved() ? '' : 'quiet' }}" href="{{ route('stock.move', [$project->id, $item->ref(), $slug]) }}">{{ $action[1] }}</a>@endforeach</div>@endif
-<section><h2>Ehtiyac</h2>@include('items.need', ['unit' => $item->unit])</section>
+<section><h2>Ehtiyac</h2>@include('items.need', ['unit' => $item->unit])@include('approvals.state')</section>
 <section id="hereketler"><h2>Hərəkətlər</h2>
 @if ($movements->isEmpty())<p class="empty">Bu material hələ anbara gəlməyib.</p>@else
 <table class="grid"><thead><tr><th>Tarix</th><th>Əməliyyat</th><th class="n">Miqdar</th><th>Kim</th>@if ($keeps)<th></th>@endif</tr></thead><tbody>

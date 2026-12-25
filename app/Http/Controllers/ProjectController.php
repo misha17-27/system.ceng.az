@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Approval;
 use App\Models\Customer;
 use App\Models\DailyReport;
 use App\Models\LogEntry;
@@ -10,6 +11,7 @@ use App\Models\Project;
 use App\Models\ScheduleTask;
 use App\Models\SiteVisit;
 use App\Models\Task;
+use App\Support\Approval\Clearance;
 use App\Support\Control\Duties;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Estimate\Totals;
@@ -56,6 +58,7 @@ class ProjectController extends Controller
             'preparations' => $request->user()->seesPreparations() && ! $project->isClosed() ? Preparation::where('project_id', $id)->get()->countBy(fn (Preparation $work) => $work->state()) : collect(),
             'visited' => $request->user()->seesPreparations() ? SiteVisit::where('project_id', $id)->orderByDesc('dated_on')->first() : null,
             'schedule' => $request->user()->seesSchedule() && ScheduleTask::present()->where('project_id', $id)->exists() ? new Schedule($project) : null,
+            'approvals' => $request->user()->seesApprovals() ? ['waiting' => Approval::where('project_id', $id)->where('status', 'sent')->count(), 'lacking' => $request->user()->editsApprovals() && ! $project->isClosed() ? Clearance::lacking($project)->count() : 0] : null,
             'check' => $request->user()->checksDrawings() ? DrawingCheck::of($project) : null,
             'waiting' => $request->user()->approvesReports() ? DailyReport::where('project_id', $id)->where('status', 'sent')->count() : 0,
             'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => Totals::sum($parts->where('estimate_id', $estimate->id))]),

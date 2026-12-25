@@ -2,8 +2,10 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Approval;
 use App\Models\Attachment;
 use App\Models\Project;
+use App\Models\User;
 use App\Support\Control\Cabinet;
 use App\Support\Report\Progress;
 use Illuminate\Http\Request;
@@ -20,20 +22,24 @@ class CabinetController extends Controller
     {
         $projects = $request->user()->visibleProjects()->orderByRaw("case when status = 'closed' then 1 else 0 end")->orderByDesc('id')->get();
 
-        return $projects->count() === 1 ? $this->page($projects->first()) : view('cabinet.index', ['projects' => $projects]);
+        return $projects->count() === 1 ? $this->page($request->user(), $projects->first()) : view('cabinet.index', [
+            'projects' => $projects, 'asked' => Approval::whereIntegerInRaw('project_id', $projects->where('status', '!=', 'closed')->modelKeys())->where('status', 'sent')->pluck('project_id')->countBy(),
+        ]);
     }
 
     public function show(Request $request, int $id)
     {
-        return $this->page($this->project($request, $id));
+        return $this->page($request->user(), $this->project($request, $id));
     }
 
-    private function page(Project $project)
+    private function page(User $user, Project $project)
     {
         $files = fn (string $type) => Attachment::forCabinet($project, $type)->where('visible_to_customer', true);
 
         return view('cabinet.show', [
             'project' => $project,
+            'asked' => $project->isClosed() ? collect() : CabinetApprovalController::questions($project)->where('status', 'sent')->get(), 'answers' => $user->mayApprove($project),
+            'hasApprovals' => Approval::where('project_id', $project->id)->whereNotNull('sent_at')->exists(),
             'percent' => (new Progress($project))->percent(),
             'documents' => $files('project')->orderBy('original_name')->orderBy('id')->get(),
             'photos' => $this->photos($files('report')),

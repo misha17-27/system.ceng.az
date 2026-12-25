@@ -147,6 +147,35 @@ class User extends Authenticatable
         return $this->hasRole(Role::Director, Role::Manager, Role::Foreman, Role::Buyer);
     }
 
+    /** What the customer has been asked about materials. What nobody has sent yet is only for those who prepare it: see Approval::scopeVisibleTo(). */
+    public function seesApprovals(): bool
+    {
+        return $this->seesRequests();
+    }
+
+    public function editsApprovals(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Buyer);
+    }
+
+    /** Says what has to be asked, sends it to the customer, and writes down an answer that was given on paper. */
+    public function sendsApprovals(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager);
+    }
+
+    /** The price that is agreed with the customer is a price of the sale: whoever only buys would read the profit from it. */
+    public function seesAgreedPrices(): bool
+    {
+        return $this->seesSale() || $this->isOutsider();
+    }
+
+    /** Only a person of the customer answers, and only in the projects where the manager has allowed it. To see a project is not enough. */
+    public function mayApprove(Project $project): bool
+    {
+        return $this->isOutsider() && $this->memberProjects()->wherePivot('may_approve', true)->whereKey($project->id)->exists();
+    }
+
     /** Suppliers and the orders placed with them. */
     public function seesPurchases(): bool
     {
@@ -219,10 +248,16 @@ class User extends Authenticatable
         return $this->hasRole(Role::Director, Role::Finance);
     }
 
-    /** Notifications are for the same people: everybody who does some of the work. */
+    /** Everybody who does some of the work. */
     public function seesTasks(): bool
     {
         return $this->hasRole(Role::Director, Role::Manager, Role::Estimator, Role::Foreman, Role::Buyer, Role::Storekeeper, Role::Finance);
+    }
+
+    /** The customer too: something may wait for an answer. */
+    public function seesNotices(): bool
+    {
+        return $this->seesTasks() || $this->seesCabinet();
     }
 
     /** Gives out tasks and looks at how people work. */

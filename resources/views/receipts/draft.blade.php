@@ -15,7 +15,7 @@
 <button class="first" name="action" value="keep" tabindex="-1" aria-hidden="true">Saxla</button>
 <table class="grid"><thead><tr><th>Kod</th><th>Material</th>@if ($receipt->order)<th class="n">Sifarişdə qalıb</th>@endif<th>Gəlib</th>@if ($priced)<th>Qiymət, AZN</th>@endif<th></th></tr></thead><tbody>
 @foreach ($receipt->lines as $line)@php($item = $line->item())<tr>
-<td class="code">{{ $item->code() }}</td><td class="what">@include('partials.item')</td>
+<td class="code">{{ $item->code() }}</td><td class="what">@include('partials.item')@if ($approval = $agreed->get($line->id))@include('receipts.fits')@elseif ($clearance->lacksFor($line))<span class="wrong">Sifarişçi bu materialı təsdiqləməyib. Qəbul etmək olar, amma layihə rəhbərinə xəbər gedəcək.</span>@endif</td>
 @if ($receipt->order)<td class="n" data-l="Sifarişdə qalıb">@if ($line->orderLine){{ qty(Brick\Math\BigDecimal::max(Brick\Math\BigDecimal::of($line->orderLine->quantity)->minus($received[$line->order_line_id] ?? 0), 0)) }} {{ $item->unit }}@else sifarişdə yoxdur @endif</td>@endif
 <td class="n edit">@include('partials.cell', ['key' => "lines.{$line->id}.quantity", 'label' => "Gəlib, {$item->unit}", 'value' => Brick\Math\BigDecimal::of($line->quantity)->isZero() ? '' : str_replace("\u{00A0}", '', qty($line->quantity))])</td>
 @if ($priced)@if ($line->order_line_id)<td class="n" data-l="Qiymət, AZN">@if ($line->price === null)<span class="unknown">məlum deyil</span>@else{{ price($line->price) }}@endif</td>@else<td class="n edit">@include('partials.cell', ['key' => "lines.{$line->id}.price", 'label' => "1 {$item->unit} üçün qiymət, AZN", 'value' => str_replace("\u{00A0}", '', qty($line->price))])</td>@endif @endif

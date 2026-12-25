@@ -34,17 +34,17 @@ class Items
     {
         $done = Estimates::operations(self::lines($project)->whereNotNull('removed_in')->pluck('id')->all());
 
-        return array_keys(array_filter($done, fn (array $names) => array_intersect($names, Estimates::WITH_MATERIAL) !== []));
+        return array_keys(array_filter($done, fn (array $names) => array_intersect($names, Estimates::SUPPLIED) !== []));
     }
 
-    /** Work without material cannot be ordered or stored. */
-    public static function find(Project $project, string $ref, User $user): EstimateLine|ExtraMaterial
+    /** Work without material cannot be ordered or stored, so it is found only for those who ask for it. */
+    public static function find(Project $project, string $ref, User $user, bool $withWorks = false): EstimateLine|ExtraMaterial
     {
         abort_unless(preg_match('/^'.self::REF.'$/', $ref) === 1, 404);
 
         return str_starts_with($ref, 'e')
             ? ExtraMaterial::visibleTo($user)->with('site')->where('project_id', $project->id)->findOrFail((int) substr($ref, 1))
-            : self::lines($project)->where('kind', '!=', 'work')->findOrFail((int) $ref);
+            : self::lines($project)->when(! $withWorks, fn (Builder $query) => $query->where('kind', '!=', 'work'))->findOrFail((int) $ref);
     }
 
     /**
@@ -79,16 +79,29 @@ class Items
     /**
      * @param  ?User  $withExtrasFor  also the materials outside the estimate, those that this person may know of
      * @param  array<int>  $also
+     * @param  bool  $withWorks  also the lines that have no material of their own
      */
-    public static function search(Project $project, string $site, string $text, ?User $withExtrasFor = null, array $also = []): Collection
+    public static function search(Project $project, string $site, string $text, ?User $withExtrasFor = null, array $also = [], bool $withWorks = false): Collection
     {
         $inSite = fn (Builder $query) => $query->whereHas('site', fn (Builder $query) => $query->where('code', $site));
-        $found = self::present($project, $also)->where('kind', '!=', 'work')->when($site !== '', $inSite)->get()->toBase();
+        $found = self::present($project, $also)->when(! $withWorks, fn (Builder $query) => $query->where('kind', '!=', 'work'))->when($site !== '', $inSite)->get()->toBase();
         if ($withExtrasFor) {
             $found = $found->concat(ExtraMaterial::visibleTo($withExtrasFor)->with('site')->where('project_id', $project->id)->when($site !== '', $inSite)->orderBy('id')->get());
         }
 
         return self::matching($found, $text);
+    }
+
+    /**
+     * The same material in the other places of the project, by its name and its unit.
+     *
+     * @return Collection<int, EstimateLine|ExtraMaterial>
+     */
+    public static function alike(Project $project, EstimateLine|ExtraMaterial $item, User $user): Collection
+    {
+        $called = fn (EstimateLine|ExtraMaterial $one) => Text::key($one->name, $one->unit);
+
+        return self::search($project, '', '', withExtrasFor: $user)->filter(fn (EstimateLine|ExtraMaterial $other) => $called($other) === $called($item) && $other->ref() !== $item->ref())->values();
     }
 
     public static function matching(Collection $items, string $text): Collection

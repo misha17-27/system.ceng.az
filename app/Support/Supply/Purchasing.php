@@ -11,6 +11,7 @@ use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
 use App\Models\User;
+use App\Support\Approval\Clearance;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Drawing\Gap;
 use App\Support\Notices;
@@ -19,6 +20,7 @@ use App\Support\Schedule\Schedule;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
@@ -245,9 +247,9 @@ class Purchasing
     }
 
     /**
-     * Saves a draft order, or places it.
+     * Saves a draft order, or places it. As long as the customer has not agreed to all of it, it stays a draft, and says why: see PurchaseOrder::$objections.
      *
-     * @param  array<int, array{quantity: string, price: ?string, excess_reason: ?string}>  $lines  by request line
+     * @param  array<int, array{quantity: string, price: ?string, excess_reason: ?string, former?: bool}>  $lines  by request line. "former": the product that was agreed to is meant, although the customer has been asked about another one since then
      * @param  ?callable  $unchanged  refuses if someone else has saved this draft in the meantime
      */
     public function saveOrder(Project $project, ?PurchaseOrder $order, User $user, array $head, array $lines, bool $place, ?callable $unchanged = null): PurchaseOrder
@@ -280,6 +282,9 @@ class Purchasing
             if ($problems) {
                 throw ValidationException::withMessages($problems);
             }
+            $clearance = Clearance::in($project, $place ? $wanted->map(fn (MaterialRequestLine $line) => $line->item()) : []);
+            // Nothing that was typed may be lost while the customer is asked.
+            $place = $place && ! $objections = $clearance->objections($project, $wanted, $lines, $user->seesAgreedPrices());
             $order ??= new PurchaseOrder(['project_id' => $project->id, 'user_id' => $user->id, 'status' => 'draft', 'number' => 1 + (int) PurchaseOrder::where('project_id', $project->id)->max('number')]);
             $order->fill($head);
             if ($place) {
@@ -290,11 +295,12 @@ class Purchasing
             $order->save();
             $order->lines()->delete();
             foreach ($lines as $id => $line) {
-                $order->lines()->create(['request_line_id' => $id, ...$line]);
+                $order->lines()->create(['request_line_id' => $id, 'approval_id' => $place ? $clearance->inForce($wanted[$id]->item())?->id : null, ...Arr::except($line, 'former')]);
             }
             if ($place) {
                 journal("{$order->title()} verildi: {$order->supplier()->value('name')}", $project);
             }
+            $order->objections = $objections ?? [];
 
             return $order;
         }, warns: $place);

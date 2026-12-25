@@ -14,7 +14,7 @@ class PurchaseOrderLine extends Model
 
     public $timestamps = false;
 
-    protected $fillable = ['request_line_id', 'quantity', 'price', 'excess_reason'];
+    protected $fillable = ['request_line_id', 'quantity', 'price', 'excess_reason', 'approval_id'];
 
     protected function casts(): array
     {
@@ -29,6 +29,12 @@ class PurchaseOrderLine extends Model
     public function requestLine(): BelongsTo
     {
         return $this->belongsTo(MaterialRequestLine::class, 'request_line_id');
+    }
+
+    /** What the customer had agreed to when the order was placed. */
+    public function approval(): BelongsTo
+    {
+        return $this->belongsTo(Approval::class);
     }
 
     public function total(): ?BigDecimal
