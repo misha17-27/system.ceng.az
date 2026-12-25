@@ -8,9 +8,12 @@ use App\Models\Estimate;
 use App\Models\Project;
 use App\Models\User;
 use App\Rules\Amount;
+use App\Support\Control\Panel;
+use App\Support\Money\Debts;
 use App\Support\Notices;
 use App\Support\Role;
 use App\Support\Tender\Contracts;
+use Brick\Math\BigDecimal;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -31,8 +34,9 @@ class ContractController extends Controller
     {
         $contract = $this->contract($request, $id);
         Notices::seen($request->user(), "contract:{$id}");
+        $came = $request->user()->seesCash() ? Debts::sum(Panel::incomes($contract->project)->pluck('amount')) : null;
 
-        return view('contracts.show', ['contract' => $contract, 'project' => $contract->project]);
+        return view('contracts.show', ['contract' => $contract, 'project' => $contract->project, 'came' => $came, 'rest' => $came ? BigDecimal::of($contract->amount)->minus($came) : null]);
     }
 
     /** From a tender only once the customer has accepted an offer, from an ordinary project at any time. */

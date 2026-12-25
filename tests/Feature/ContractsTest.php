@@ -334,6 +334,43 @@ class ContractsTest extends TestCase
         }
     }
 
+    public function test_what_the_customer_still_has_to_pay_stands_on_the_contract(): void
+    {
+        $this->line('1', '1000', more: ['sale_price' => '200']);
+        $this->sign($this->project, ['amount' => '200000'])->assertSessionHasNoErrors();
+        $said = fn (string $who) => $this->said($this->switchTo($who)->get(route('contracts.show', $this->project->id))->assertOk());
+        $left = 'Hələ görülməmiş işlərin pulu da bu qalığa daxil ola bilər.';
+        $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN Sifarişçidən gəlib 0,00 AZN Müqavilə üzrə qalıq 200 000,00 AZN', $said('finance'));
+
+        $bank = $this->account();
+        $this->income($bank, '20000');
+        $this->income($bank, '15000');
+        // What was turned back has not come, and the money of another project is not about this contract.
+        $this->reverse($this->income($bank, '700'))->assertSessionHasNoErrors();
+        $other = $this->makeProject('Bağça');
+        $other->members()->attach($this->people['finance']);
+        $this->income($bank, '900', ['project_id' => $other->id]);
+        foreach (['director', 'finance'] as $who) {
+            $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN Sifarişçidən gəlib 35 000,00 AZN Müqavilə üzrə qalıq 165 000,00 AZN', $said($who), $who);
+            $this->assertStringContainsString($left, $said($who), $who);
+        }
+
+        // What has come is told only to those who see the cash. A manager without the right to prices sees the contract as before.
+        foreach (['manager', 'estimator'] as $who) {
+            $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN', $said($who), $who);
+            foreach (['Sifarişçidən gəlib', '35 000,00', '165 000,00', $left] as $secret) {
+                $this->assertStringNotContainsString($secret, $said($who), $who);
+            }
+        }
+        $this->people['manager']->forceFill(['can_view_costs' => true])->save();
+        $this->assertStringContainsString('165 000,00', $said('manager'));
+
+        // More than was agreed is no debt with a minus.
+        $this->income($bank, '165000.01');
+        $this->assertStringContainsString('Sifarişçidən gəlib 200 000,01 AZN Müqavilədən artıq gəlib 0,01 AZN', $page = $said('director'));
+        $this->assertStringNotContainsString($left, $page);
+    }
+
     public function test_a_new_purchase_price_does_not_touch_the_contract(): void
     {
         $tender = $this->tender();
