@@ -20,5 +20,5 @@
 @if ($person->exists)<div class="field"><label class="check"><input type="checkbox" name="is_active" value="1" @checked(old('_token') ? old('is_active') : $person->is_active)> <span>Hesab aktivdir</span></label><div class="hint">Söndürsəniz, əməkdaş dərhal sistemdən çıxarılır.</div></div>@endif
 <button class="btn">{{ $person->exists ? 'Yadda saxla' : 'Hesabı yarat' }}</button></form>
 @if ($person->exists)<hr><h2>Parol</h2><p>Əməkdaş parolu unudubsa, ona yeni müvəqqəti parol verin.</p>
-<form method="post" action="{{ route('users.reset', $person) }}">@csrf<button class="btn quiet">Yeni parol yarat</button></form>@endif</div>
+@include('partials.danger', ['bag' => 'parol', 'action' => route('users.reset', $person), 'text' => 'Yeni parol yarat', 'question' => 'Köhnə parol dərhal işləməyəcək. Yeni parolu əməkdaşa özünüz deməlisiniz.', 'yes' => 'Bəli, yeni parol yarat', 'noReason' => true])@endif</div>
 @endsection

@@ -255,6 +255,23 @@ class FirstPartTest extends TestCase
         $this->get(route('home'))->assertOk()->assertSee('Məktəb');
     }
 
+    public function test_the_password_of_a_colleague_is_replaced_only_after_a_question(): void
+    {
+        $person = $this->person('prorab', [Role::Foreman], member: true);
+        $page = $this->get(route('users.edit', $person))->assertOk()->getContent();
+        $form = '<form method="post" action="'.route('users.reset', $person).'">';
+        // One press opens the question. Nobody is asked why.
+        $this->assertSame([1, 0], [substr_count($page, $form), substr_count($page, 'name="reason"')]);
+        [$before, $question] = explode($form, $page);
+        $this->assertStringEndsWith('<details class="danger" id="parol" ><summary class="btn quiet">Yeni parol yarat</summary>', trim($before));
+        $this->assertMatchesRegularExpression('/<p>Köhnə parol dərhal işləməyəcək\. Yeni parolu əməkdaşa özünüz deməlisiniz\.<\/p>\s*<button class="btn bad">Bəli, yeni parol yarat<\/button><\/form><\/details>/', $question);
+
+        $code = $this->post(route('users.reset', $person))->assertOk()->viewData('code');
+        auth()->logout();
+        $this->post(route('login'), ['username' => 'prorab', 'password' => self::PASSWORD])->assertSessionHasErrors();
+        $this->post(route('login'), ['username' => 'prorab', 'password' => $code])->assertRedirect(route('home'));
+    }
+
     public function test_five_wrong_passwords_lock_the_login(): void
     {
         auth()->logout();
