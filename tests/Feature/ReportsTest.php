@@ -301,6 +301,16 @@ class ReportsTest extends TestCase
         $this->post(route('reports.material', $report->id), ['movqe' => $work->ref(), 'quantity' => '1', 'owner' => 'company'])->assertNotFound();
     }
 
+    public function test_without_an_estimate_the_foreman_reads_who_loads_it(): void
+    {
+        $report = $this->report();
+        $this->get(route('reports.work', $report->id))->assertOk()->assertSee('Bu binanın smetasında hələ iş yoxdur. Smetanı smeta mühəndisi yükləyir.');
+        $this->get(route('reports.material', $report->id))->assertOk()->assertSee('Bu binanın smetasında hələ material yoxdur. Smetanı smeta mühəndisi yükləyir.');
+        // It is there: only the word was wrong.
+        $this->line('14', '100');
+        $this->get(route('reports.work', [$report->id, 'q' => 'qazon']))->assertOk()->assertSee('Uyğun mövqe tapılmadı.')->assertDontSee('smeta mühəndisi');
+    }
+
     public function test_material_outside_the_estimate_is_reported_after_the_check(): void
     {
         $line = $this->line('14', '100');
