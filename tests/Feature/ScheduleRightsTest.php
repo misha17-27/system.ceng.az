@@ -54,7 +54,7 @@ class ScheduleRightsTest extends TestCase
 
         return [
             route('schedule.create', $id), route('schedule.create', [$id, 'movqe' => $task->line->ref()]), route('schedule.review', $id), route('schedule.load', $id), route('schedule.excel', $id),
-            route('schedule.edit', $task->id), route('schedule.previous', $task->id), route('schedule.material', $task->id),
+            route('schedule.edit', $task->id), route('schedule.previous', $task->id), route('schedule.material', $task->id), route('schedule.material', [$task->id, 'elave' => 1]), route('schedule.material', [$task->id, 'elave' => 1, 'esas' => 'yox']),
         ];
     }
 

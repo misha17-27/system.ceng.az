@@ -241,12 +241,14 @@ class Planning
     /**
      * The same material written again replaces what was there.
      *
+     * @param  EstimateLine|ExtraMaterial|array  $item  an array describes a material outside the estimate
      * @param  array  $data  the terms, and how much of it the work needs. Null if it is the line of the work itself
      * @param  callable(?ScheduleMaterial): void  $unchanged  refuses if a colleague has written something else about it in the meantime
      */
-    public function putMaterial(ScheduleTask $task, EstimateLine|ExtraMaterial $item, array $data, callable $unchanged): void
+    public function putMaterial(ScheduleTask $task, User $user, EstimateLine|ExtraMaterial|array $item, array $data, callable $unchanged): EstimateLine|ExtraMaterial
     {
-        $this->present($task, function () use ($task, $item, $data, $unchanged) {
+        return $this->present($task, function () use ($task, $user, $item, $data, $unchanged) {
+            $item = is_array($item) ? $this->described($task->project, $user, $item) : $item;
             $known = $task->materials()->ofItem($item)->first();
             $row = $known ? clone $known : new ScheduleMaterial(['task_id' => $task->id]);
             $volume = $task->wanted('quantity');
@@ -259,7 +261,23 @@ class Planning
                 self::watch($task);
                 journal("Qrafikdə işin materialı yazıldı: “{$task->title}”, {$item->code()} {$item->name}", $task->project);
             }
+
+            return $item;
         });
+    }
+
+    /** Several works need the same screws, and a form may be sent twice: a building has such a material once, or it would be bought for each of its codes. */
+    private function described(Project $project, User $user, array $about): ExtraMaterial
+    {
+        $new = new ExtraMaterial([...$about, 'project_id' => $project->id, 'user_id' => $user->id]);
+        $same = ExtraMaterial::with('site')->where('project_id', $project->id)->where('site_id', $new->site_id)->orderBy('id')->get()->first(fn (ExtraMaterial $known) => $known->material() === $new->material());
+        if (! $same) {
+            $new->save();
+            // See ExtraMaterial::dropIfUnused().
+            Project::mustWarn();
+        }
+
+        return $same ?? $new;
     }
 
     /** @param callable $unchanged refuses if somebody has written something else about it in the meantime */
