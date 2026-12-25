@@ -295,7 +295,7 @@ class TwoPeopleTest extends TestCase
         $this->people['second'] = $this->person('second', [Role::Director]);
         $people = array_map(fn (int $round) => $this->person("foreman{$round}", [Role::Foreman]), range(1, self::ROUNDS - 1));
         $cards = fn (string $tick, string $other) => [...array_map(fn ($person) => "{$person->id}:{$tick}", $people), "{$this->people[$other]->id}:is_active"];
-        [1 => $first, 2 => $second] = $this->together(['director', 'second'], 'card', $cards('buyer', 'second'), $cards('storekeeper', 'director'));
+        [1 => $first, 2 => $second] = $this->together(['director', 'second'], 'staff', $cards('buyer', 'second'), $cards('storekeeper', 'director'));
         foreach ($people as $round => $person) {
             $this->assertSame(['passed', 'passed'], [$first[$round], $second[$round]]);
             $this->assertEqualsCanonicalizing(['foreman', 'buyer', 'storekeeper'], $person->roles()->pluck('role')->all());
