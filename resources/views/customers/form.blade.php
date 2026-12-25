@@ -2,7 +2,7 @@
 @section('title', 'Sifarişçi')
 @section('content')
 <div class="narrow"><p class="crumb"><a href="{{ route('customers') }}">Sifarişçilər</a></p><h1>{{ $customer->name ?? 'Yeni sifarişçi' }}</h1>
-<form method="post" action="{{ $customer->exists ? route('customers.update', $customer) : route('customers.store') }}">@csrf @if ($customer->exists) @method('put') @endif
+<form method="post" action="{{ $customer->exists ? route('customers.update', $customer) : route('customers.store') }}">@csrf @if ($customer->exists) @method('put')<input type="hidden" name="version" value="{{ $version }}">@else @include('partials.once') @endif
 @include('partials.input', ['name' => 'name', 'label' => 'Ad', 'value' => $customer->name])
 @include('partials.input', ['name' => 'sector', 'label' => 'Sektor', 'value' => $customer->sector, 'options' => $customer::SECTORS])
 @include('partials.input', ['name' => 'voen', 'label' => 'VÖEN', 'value' => $customer->voen, 'optional' => true])

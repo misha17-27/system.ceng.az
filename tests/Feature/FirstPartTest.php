@@ -285,6 +285,17 @@ class FirstPartTest extends TestCase
         $this->assertTrue(User::find($this->director->id)->isDirector());
     }
 
+    public function test_the_same_tax_number_is_warned_of_however_it_is_written(): void
+    {
+        $save = fn (string $name, ?string $voen, string $phone = '050 555 55 55') => $this->post(route('customers.store'), ['name' => $name, 'sector' => 'private', 'voen' => $voen, 'phone' => $phone])->assertRedirect(route('customers'))->assertSessionHas('success');
+        $save('Bir MMC', '1234567890')->assertSessionMissing('warning');
+        $save('İki MMC', '123 456-78 90')->assertSessionHas('warning', 'Diqqət: eyni VÖEN ilə başqa sifarişçi var: Bir MMC.');
+        // Neither another number nor none at all is the same one, and the same telephone means nothing.
+        foreach (['1234567891', null, 'yoxdur', 'yoxdur'] as $other) {
+            $save('Üç MMC', $other)->assertSessionMissing('warning');
+        }
+    }
+
     public function test_setup_works_once(): void
     {
         auth()->logout();

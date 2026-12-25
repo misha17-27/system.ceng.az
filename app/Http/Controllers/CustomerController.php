@@ -31,7 +31,13 @@ class CustomerController extends Controller
     {
         $projects = $request->user()->visibleProjects(tenders: true)->where('customer_id', $customer->id)->with(['tender', 'contract', 'offers', 'estimates'])->orderByDesc('id')->get();
 
-        return view('customers.form', ['customer' => $customer, 'projects' => $projects]);
+        return view('customers.form', ['customer' => $customer, 'projects' => $projects, 'version' => self::version($this->card($customer))]);
+    }
+
+    /** Only what stands in the form. Whatever else changes in the row is no reason to refuse. */
+    private function card(Customer $customer): Customer
+    {
+        return Customer::findOrFail($customer->id, ['name', 'sector', 'voen', 'contact', 'phone', 'email', 'address']);
     }
 
     public function store(Request $request)
@@ -41,12 +47,15 @@ class CustomerController extends Controller
 
     public function update(Request $request, Customer $customer)
     {
+        // Before a mistake in a field is looked for: the page with that mistake already has the mark of today in it.
+        $this->guardVersion($request, $this->card($customer));
+
         return $this->save($request, $customer);
     }
 
     private function save(Request $request, Customer $customer)
     {
-        $customer->fill($request->validate([
+        $data = $request->validate([
             'name' => 'required|string|max:200',
             'sector' => ['required', Rule::in(array_keys(Customer::SECTORS))],
             'voen' => 'nullable|string|max:20',
@@ -54,11 +63,25 @@ class CustomerController extends Controller
             'phone' => 'nullable|string|max:40',
             'email' => 'nullable|email|max:150',
             'address' => 'nullable|string|max:250',
-        ]))->save();
+            'form_key' => $customer->exists ? 'exclude' : 'nullable|uuid',
+        ]);
+        if ($customer->exists) {
+            $customer->update($data);
+        } elseif (! ($customer = Customer::createOrFirst(['form_key' => $data['form_key'] ?? null], $data))->wasRecentlyCreated) {
+            return redirect()->route('customers.edit', $customer)->with('warning', 'Bu sifarişçi artıq saxlanılıb, təkrar yazılmadı. Məlumatları bu səhifədə dəyişmək olar.');
+        }
         journal("Sifarişçi saxlanıldı: {$customer->name}");
         $answer = redirect()->route('customers')->with('success', 'Sifarişçi saxlanıldı.');
-        $twin = $customer->voen ? Customer::where('voen', $customer->voen)->whereKeyNot($customer->id)->value('name') : null;
+        $twin = $this->twin($customer);
 
-        return $twin ? $answer->with('warning', "Diqqət: eyni VÖEN ilə başqa sifarişçi var: {$twin}.") : $answer;
+        return $twin ? $answer->with('warning', "Diqqət: eyni VÖEN ilə başqa sifarişçi var: {$twin->name}.") : $answer;
+    }
+
+    /** Another customer with the same tax number. Some write it with spaces, so only the digits are compared. */
+    private function twin(Customer $customer): ?Customer
+    {
+        $digits = fn (Customer $one): string => preg_replace('/\D/', '', (string) $one->voen);
+
+        return $digits($customer) === '' ? null : Customer::whereNotNull('voen')->whereKeyNot($customer->id)->orderBy('id')->get(['name', 'voen'])->first(fn (Customer $other) => $digits($other) === $digits($customer));
     }
 }

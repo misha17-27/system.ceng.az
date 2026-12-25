@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Customer;
 use App\Models\DailyReport;
 use App\Models\ExtraMaterial;
 use App\Models\LogEntry;
@@ -272,6 +273,38 @@ class OldPageTest extends TestCase
             $this->put(route('users.update', $this->people['director']), $card)->assertSessionHasErrors(['roles' => 'Sistemdə ən azı bir aktiv şirkət rəhbəri qalmalıdır.']);
         }
         $this->assertSame([['director'], true], array_slice($this->rightsOf($this->people['director']), 0, 2));
+    }
+
+    public function test_second_press_makes_no_second_customer(): void
+    {
+        $this->assertSame(1, preg_match('/name="form_key" value="([^"]+)"/', $this->switchTo('manager')->get(route('customers.create'))->getContent(), $key));
+        $form = ['name' => 'Beton İnşaat MMC', 'sector' => 'private', 'form_key' => $key[1]];
+        $this->post(route('customers.store'), $form)->assertRedirect(route('customers'))->assertSessionHas('success');
+        $made = Customer::where('name', 'Beton İnşaat MMC')->sole();
+        $this->post(route('customers.store'), [...$form, 'phone' => '050'])->assertRedirect(route('customers.edit', $made))->assertSessionHas('warning', 'Bu sifarişçi artıq saxlanılıb, təkrar yazılmadı. Məlumatları bu səhifədə dəyişmək olar.')->assertSessionMissing('success');
+        $this->assertSame([2, null, 1], [Customer::count(), $made->fresh()->phone, LogEntry::where('text', 'Sifarişçi saxlanıldı: Beton İnşaat MMC')->count()]);
+        // From a page of its own it is another customer, whatever the name.
+        $this->post(route('customers.store'), [...$form, 'form_key' => $this->key()])->assertSessionHas('success');
+        $this->assertSame(3, Customer::count());
+        $this->post(route('customers.store'), [...$form, 'form_key' => 'x'])->assertSessionHasErrors('form_key');
+    }
+
+    /** The director writes the tax number while the manager has the card open and adds the person to call. */
+    public function test_an_old_customer_card_does_not_overwrite_a_colleague(): void
+    {
+        $customer = Customer::sole();
+        [$edit, $update, $card] = [route('customers.edit', $customer), route('customers.update', $customer), ['name' => $customer->name, 'sector' => 'private']];
+        $old = $this->switchTo('manager')->versionOf($edit);
+        $this->switchTo('director')->put($update, [...$card, 'voen' => '1234567890', 'phone' => '050 111 22 33', 'version' => $old])->assertSessionHasNoErrors()->assertRedirect(route('customers'));
+        // A mistake in another field does not hide the refusal: the next page has the mark of today in it.
+        $this->switchTo('manager')->from($edit)->followingRedirects()->put($update, [...$card, 'contact' => 'Rauf Quliyev', 'email' => 'rauf', 'version' => $old])->assertSee('Siz yazarkən başqa əməkdaş bu məlumatı dəyişib')->assertSee('value="Rauf Quliyev"', false);
+        $this->put($update, [...$card, 'contact' => 'Rauf Quliyev'])->assertSessionHasErrors('project');
+        $this->assertSame(['1234567890', '050 111 22 33', null], [$customer->refresh()->voen, $customer->phone, $customer->contact]);
+        // What the form does not show is no reason to refuse.
+        $version = $this->versionOf($edit);
+        $customer->forceFill(['updated_at' => now()->addDay()])->save();
+        $this->put($update, [...$card, 'voen' => '1234567890', 'phone' => '050 111 22 33', 'contact' => 'Rauf Quliyev', 'version' => $version])->assertSessionHasNoErrors()->assertRedirect(route('customers'));
+        $this->assertSame(['1234567890', 'Rauf Quliyev'], [$customer->refresh()->voen, $customer->contact]);
     }
 
     public function test_second_press_on_delete_is_not_a_missing_page(): void
