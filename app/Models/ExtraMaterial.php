@@ -47,7 +47,7 @@ class ExtraMaterial extends Model
 
     public function hint(): string
     {
-        return 'Smetadan kənar material';
+        return 'Smetadan kənar material'.($this->parent_line_id ? ', əlavə detal' : '');
     }
 
     public function isApproved(): bool

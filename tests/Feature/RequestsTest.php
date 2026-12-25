@@ -226,6 +226,34 @@ class RequestsTest extends TestCase
         $this->assertNull(ExtraMaterial::latest('id')->first()->parent_line_id);
     }
 
+    /** Whoever has to decide about it reads first why it is needed and what it belongs to, and the answer stays there after the estimator has confirmed it. */
+    public function test_reason_of_a_material_outside_the_estimate_stays_in_sight(): void
+    {
+        $main = $this->line('14', '100');
+        $form = ['unit' => 'ədəd', 'site_id' => $main->site_id, 'quantity' => '20', 'needed_on' => today()->addDay()->format('Y-m-d')];
+        $this->switchTo('foreman')->post(route('requests.create', $this->project->id), [...$form, 'esas' => $main->ref(), 'name' => 'Vint', 'extra_reason' => 'Örtüyü bərkitmək üçün', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $request = MaterialRequest::sole();
+        $this->post(route('requests.line', $request->id), [...$form, 'esas' => 'yox', 'name' => 'Generator', 'extra_reason' => 'İşıq kəsilir', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->post(route('requests.send', $request->id))->assertSessionHas('success');
+        $said = ['Səbəb: Örtüyü bərkitmək üçün Əsas material: B01-014 Dam örtüyü. Yazdı: Foreman', 'Səbəb: İşıq kəsilir Ayrıca material. Yazdı: Foreman'];
+        $page = fn (string $role, string $name, mixed $of = []) => $this->said($this->switchTo($role)->get(route($name, $of))->assertOk());
+        foreach ([false, true] as $isConfirmed) {
+            foreach (ExtraMaterial::orderBy('id')->get() as $index => $extra) {
+                $this->assertStringContainsString($said[$index], $page('buyer', 'purchases'));
+                if ($isConfirmed) {
+                    $this->switchTo('estimator')->post(route('extras.approve', $extra->id))->assertSessionHas('success');
+                }
+                foreach (['director', 'manager', 'foreman', 'buyer', 'estimator', 'storekeeper'] as $role) {
+                    $this->assertStringContainsString($said[$index], $page($role, 'stock.item', [$this->project->id, $extra->ref()]), $role);
+                }
+            }
+        }
+        // In a list a part is told from a material of its own.
+        $list = $page('manager', 'requests.show', $request->id);
+        $this->assertStringContainsString('Vint Smetadan kənar material, əlavə detal 20 ədəd', $list);
+        $this->assertStringContainsString('Generator Smetadan kənar material 20 ədəd', $list);
+    }
+
     public function test_new_material_shows_every_mistake_at_once(): void
     {
         $url = route('requests.create', $this->project->id);

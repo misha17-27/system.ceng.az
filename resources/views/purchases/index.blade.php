@@ -11,6 +11,7 @@
 <p><strong>{{ qty($line->quantity) }} {{ $item->unit }}</strong>, {{ $line->needed_on->format('d.m.Y') }} tarixinə @if ($line->needed_on->isPast() && ! $line->needed_on->isToday())<span class="tag loss plain">gecikir</span>@endif</p>
 @include('purchases.need')
 <p class="hint">{{ $line->request->project->title() }}, <a href="{{ route('requests.show', $line->request_id) }}">sifariş № {{ $line->request->number }}</a>, {{ $line->request->user->full_name }}</p>
+@if ($line->extraMaterial)@include('items.extra', ['extra' => $line->extraMaterial])@endif
 @if ($line->note)<p class="hint">Qeyd: {{ $line->note }}</p>@endif @if ($line->excess_reason)<p class="hint">Artıq sifarişin səbəbi: {{ $line->excess_reason }}</p>@endif
 @unless ($item->isApproved())<span class="tag preparing plain">yoxlama gözləyir</span>@endunless @include('partials.files', ['files' => $line->attachments])</div>
 <form method="post" action="{{ route('purchases.decide', $line->id) }}">@csrf

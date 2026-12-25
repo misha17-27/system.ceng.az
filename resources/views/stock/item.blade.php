@@ -5,6 +5,7 @@
 @php($keeps = auth()->user()->keepsStock() && ! $project->isClosed())
 <p class="crumb"><a href="{{ route('stock', $project->id) }}">{{ $project->title() }}, anbar</a></p>
 <h1>{{ $item->name }}</h1><p class="hint"><span class="code">{{ $item->code() }}</span> {{ $item->hint() }}</p>
+@if ($item instanceof App\Models\ExtraMaterial)@include('items.extra', ['extra' => $item])@endif
 @unless ($item->isApproved())<p class="note warning">Bu material smetada yoxdur. Smeta mühəndisi təsdiq edənə qədər sahəyə verilmir.</p>
 @if (! $project->isClosed() && auth()->user()->approvesExtras())<form method="post" action="{{ route('extras.approve', $item->id) }}">@csrf<button class="btn">Təsdiqlə</button></form>@endif @endunless
 <dl class="sums"><div><dt>Anbarda</dt><dd>{{ qty($stock->at('stock')) }} {{ $item->unit }}</dd></div><div><dt>Sahədə</dt><dd>{{ qty($stock->at('site')) }} {{ $item->unit }}</dd></div>
