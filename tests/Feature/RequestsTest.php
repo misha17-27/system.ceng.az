@@ -313,6 +313,28 @@ class RequestsTest extends TestCase
         $this->assertStringContainsString('Generator Smetadan kənar material 20 ədəd', $list);
     }
 
+    /** Whoever has looked for a material in vain has typed its name already. */
+    public function test_word_that_was_looked_for_is_the_name_of_the_new_material(): void
+    {
+        $this->line('14', '100');
+        $follow = function (string $url, string $text): string {
+            $this->assertSame(1, preg_match('/href="([^"]+)"[^>]*>(?:<[^>]+>)*'.$text.'/u', $this->get($url)->assertOk()->getContent(), $link), $text);
+
+            return html_entity_decode($link[1]);
+        };
+        [$receipt, $typed] = [$this->startReceipt(null), ['id="name"', 'value="Taxta 50x150 &quot;A&quot;"', 'Ölçü vahidi']];
+        foreach (['foreman' => route('requests.create', $this->project->id), 'storekeeper' => route('receipts.line', $receipt->id)] as $role => $url) {
+            $this->switchTo($role);
+            $question = $follow("{$url}?".http_build_query(['q' => 'Taxta 50x150 "A"']), 'Smetada yoxdur, yeni material');
+            $this->get($follow($question, 'Xeyr, ayrıca materialdır'))->assertOk()->assertSeeInOrder($typed, false);
+            // The main material has another name. This one goes along while it is looked for.
+            $list = $follow($question, 'Bəli, əsas materialı seçim');
+            $this->get($list)->assertSee('name="q" value=""', false)->assertSee('name="ad" value="Taxta 50x150 &quot;A&quot;"', false);
+            $this->get($follow($list, 'B01-014'))->assertOk()->assertSee('Əsas material: B01-014 Dam örtüyü')->assertSeeInOrder($typed, false);
+            $this->assertSame("{$url}?elave=1", $follow($url, 'Smetada yoxdur, yeni material'));
+        }
+    }
+
     public function test_new_material_shows_every_mistake_at_once(): void
     {
         $url = route('requests.create', $this->project->id);
