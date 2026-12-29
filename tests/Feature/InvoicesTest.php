@@ -731,4 +731,15 @@ class InvoicesTest extends TestCase
         $this->paid($this->account(), '100');
         $this->assertNumbers(['0'], [$this->debt()->debt()]);
     }
+
+    /** The one who sees prices types what stands in the waybill, and that is dearer than it was ordered. */
+    public function test_a_price_typed_at_the_receipt_is_not_called_the_price_of_the_order(): void
+    {
+        $item = $this->line('14', '500');
+        $order = $this->ordered($item, '100', '10');
+        $receipt = $this->bring($item, '100', '12');
+        $this->assertSame(['received', $order->lines->sole()->id, '12.0000'], [$order->fresh()->status, $receipt->lines->sole()->order_line_id, $receipt->lines->sole()->price]);
+        $invoice = $this->invoice([[$item, '100', '10']]);
+        $this->get(route('invoices.show', $invoice->id))->assertSee('qəbulda qiymət: 12,00')->assertDontSee('sifarişdə qiymət: 12,00');
+    }
 }

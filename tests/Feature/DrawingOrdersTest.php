@@ -6,6 +6,7 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
+use App\Models\PurchaseOrder;
 use App\Models\Notice;
 use App\Models\PurchaseOrderLine;
 use App\Support\Schedule\Schedule;
@@ -423,5 +424,34 @@ class DrawingOrdersTest extends TestCase
         $line = EstimateLine::where('name', 'Hidroizolyasiya')->sole();
         $this->post(route('requests.create', $this->project->id), $this->requestForm($line, '150'))->assertSessionHasNoErrors();
         $this->assertSame(['150'], $this->asked());
+    }
+
+    /** 5 000 screws are asked for because of the drawing. A new sheet needs 200 more, and nobody has decided about that yet. */
+    public function test_a_question_that_is_open_again_does_not_call_its_material_unneeded(): void
+    {
+        $screws = $this->volume($this->drawing(), 'Şurup', '5000', ['unit' => 'ədəd']);
+        $this->decideGap($this->gap($screws), 'included')->assertSessionHasNoErrors();
+        $this->orderFrom($this->gap($screws))->assertSessionHasNoErrors();
+        $this->send()->assertSessionHasNoErrors();
+        $asked = MaterialRequestLine::sole();
+        $this->decide($asked, '0')->assertSessionHasNoErrors();
+        $this->correctVolume($screws, ['quantity' => '5200'])->assertSessionHasNoErrors();
+        $form = $this->said($this->switchTo('buyer')->get(route('orders.create', $this->project->id))->assertOk());
+        $this->assertStringNotContainsString('bu daha lazım deyil', $form);
+        $this->post(route('orders.store', $this->project->id), $this->orderForm([[$asked, '5000', '0.05']]))->assertSessionHasNoErrors();
+        $this->assertSame(1, PurchaseOrder::count());
+    }
+
+    /** The same with a line of the estimate: 480 + 40 of the drawing were asked for, and the drawing has 530 now. */
+    public function test_a_question_that_is_open_again_does_not_take_its_part_away(): void
+    {
+        $line = $this->volume($this->drawing(), $this->plaster, '520');
+        $this->decideGap($this->gap($this->plaster), 'extra')->assertSessionHasNoErrors();
+        $asked = $this->decided($this->plaster, '520');
+        $this->correctVolume($line, ['quantity' => '530'])->assertSessionHasNoErrors();
+        $form = $this->said($this->switchTo('buyer')->get(route('orders.create', $this->project->id))->assertOk());
+        $this->assertStringNotContainsString('indi cəmi 480 m² lazımdır', $form);
+        $this->post(route('orders.store', $this->project->id), $this->orderForm([[$asked, '520', '12']]))->assertSessionHasNoErrors();
+        $this->assertSame(1, PurchaseOrder::count());
     }
 }

@@ -27,7 +27,7 @@
 @empty<p class="empty">Bu təchizatçıya hələ sifariş verilməyib.</p>@endforelse
 @include('partials.pages', ['list' => $orders])</section>
 <section id="qebullar"><h2>Qəbullar</h2>
-@forelse ($receipts as $receipt)<a class="row" href="{{ route('receipts.show', $receipt->id) }}"><strong>{{ $receipt->title() }}</strong><span class="hint">{{ $receipt->project->title() }}, {{ $receipt->received_on->format('d.m.Y') }}</span><b>{{ $receipt->lines_count }} material</b></a>
+@forelse ($receipts as $receipt)<a class="row" href="{{ route('receipts.show', $receipt->id) }}"><strong>{{ $receipt->title() }}</strong><span class="hint">{{ $receipt->project->title() }}, {{ $receipt->received_on->format('d.m.Y') }}</span><b>{{ $receipt->materials }} material</b></a>
 @empty<p class="empty">Bu təchizatçıdan hələ material qəbul edilməyib.</p>@endforelse
 @include('partials.pages', ['list' => $receipts])</section>
 @endsection

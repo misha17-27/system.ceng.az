@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\DailyReport;
+use App\Models\ExtraMaterial;
 use App\Models\LogEntry;
 use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
@@ -697,5 +698,35 @@ class ScheduleTest extends TestCase
         $this->assertStringNotContainsString('Uyğun iş tapılmadı', $page);
         $this->post(route('schedule.prepare', $this->project->id))->assertRedirect(route('schedule', $this->project->id))->assertSessionHas('warning', 'Plandan geri qalan iş yoxdur: yeni tarix lazım deyil.');
         $this->assertStringContainsString('Uyğun iş tapılmadı.', $this->schedule(more: ['natamam' => 1, 'q' => 'boya']));
+    }
+
+    /** The code of a building is a word and not a number. */
+    public function test_the_calendar_of_building_1_10_does_not_show_building_1_1(): void
+    {
+        $this->inForce($this->work('1', '10', '1.1', ['name' => 'Birinci bina işi']), '10', '2027-03-01', '2027-03-05');
+        $this->inForce($this->work('1', '10', '1.10', ['name' => 'Onuncu bina işi']), '10', '2027-03-01', '2027-03-05');
+        $page = $this->schedule('teqvim', more: ['bina' => '1.10', 'ay' => '2027-03']);
+        $this->assertStringContainsString('Onuncu bina işi', $page);
+        $this->assertStringNotContainsString('Birinci bina işi', $page);
+    }
+
+    public function test_the_works_offered_for_building_1_10_are_not_those_of_building_1_1(): void
+    {
+        $this->work('1', '10', '1.1', ['name' => 'Birinci bina işi']);
+        $this->work('1', '10', '1.10', ['name' => 'Onuncu bina işi']);
+        $this->switchTo('manager')->get(route('schedule.create', [$this->project->id, 'bina' => '1.10']))->assertOk()->assertSee('Onuncu bina işi')->assertDontSee('Birinci bina işi');
+    }
+
+    /** The manager does not find it in the list and describes it. Under two codes it would be bought twice. */
+    public function test_a_material_that_stands_in_the_estimate_is_not_described_as_a_new_one(): void
+    {
+        $board = $this->line('6', '400', more: ['kind' => 'material', 'name' => 'Alçipan']);
+        $task = $this->inForce($this->work('5', '200'), '200', '2027-03-15', '2027-03-20');
+        $page = route('schedule.material', [$task->id, 'elave' => 1, 'esas' => 'yox']);
+        $version = $this->switchTo('manager')->versionOf($page);
+        $this->from($page)->post(route('schedule.material', $task->id), [
+            'esas' => 'yox', 'name' => 'alçipan', 'unit' => 'm²', 'site_id' => $board->site_id, 'extra_reason' => 'Lazımdır', 'quantity' => '400', 'version' => $version,
+        ])->assertSessionHasErrors('name');
+        $this->assertSame([0, 0], [ExtraMaterial::count(), ScheduleMaterial::count()]);
     }
 }

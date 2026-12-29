@@ -358,11 +358,11 @@ class NoticesTest extends TestCase
         // It needs more again, but not all of it.
         $renew('450');
         $this->assertSame(["order:{$second->id}" => $said('2', '50', '450')], $this->surplus());
-        // What has come cannot be called off any more.
+        // What has come cannot be called off any more. Then it is the order before it that brings too much.
         $this->receive($second, '170');
-        $this->assertSame(["order:{$second->id}" => $said('2', '30', '450')], $this->surplus());
+        $this->assertSame(["order:{$first->id}" => $said('1', '20', '450'), "order:{$second->id}" => $said('2', '30', '450')], $this->surplus());
         $this->receive($second, '30');
-        $this->assertSame([], $this->surplus());
+        $this->assertSame(["order:{$first->id}" => $said('1', '50', '450')], $this->surplus());
 
         $renew('250', '700');
         $tooMany = ["order:{$bricks->id}" => 'Sifariş № 3, Metal MMC. Kərpic (B01-002): 300 m² artıqdır, indi cəmi 700 m² lazımdır'];

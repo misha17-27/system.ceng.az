@@ -134,4 +134,16 @@ class AssistantScheduleTest extends TestCase
         $this->assertSame($other->id, $late);
         $this->assertStringContainsString("“{$other->code}” adlı layihə tapılmadı", $this->unclear('foreman', 'schedule', ['project' => $other->code]));
     }
+
+    /** The pages say which of the equal works it is, and so has the assistant to. */
+    public function test_the_assistant_says_for_which_of_the_equal_works_a_material_is(): void
+    {
+        $concrete = $this->line('1', '1000', 'UM', ['kind' => 'material', 'name' => 'Beton', 'unit' => 'm³']);
+        foreach (['B01' => ['2027-03-15', '2027-03-20'], 'B02' => ['2027-03-08', '2027-03-13']] as $site => $days) {
+            $this->putMaterial($this->inForce($this->work('2', '100', $site, ['name' => 'Bünövrə']), '100', ...$days), $concrete, ['quantity' => '40', 'delivery_days' => '3'])->assertSessionHasNoErrors();
+        }
+        $answer = $this->asks('foreman', 'schedule');
+        $this->assertStringContainsString('iş: Bünövrə (B01-002)', $answer);
+        $this->assertStringContainsString('iş: Bünövrə (B02-002)', $answer);
+    }
 }

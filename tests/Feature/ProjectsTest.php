@@ -311,4 +311,22 @@ class ProjectsTest extends TestCase
             $this->assertSame($status, $this->project->refresh()->status);
         }
     }
+
+    /** The money that a supplier gives back and a forgotten paper are written in a closed project too, so the question before the closing says so. */
+    public function test_the_question_before_the_closing_names_all_that_can_still_be_written_afterwards(): void
+    {
+        $bank = $this->account();
+        $this->paid($bank, '500', more: ['advance_project_id' => $this->project->id]);
+        $expense = $this->spend('50');
+        $page = $this->said($this->switchTo('director')->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertOk());
+        $this->assertSame(1, preg_match('/Bağlanmış layihəyə yalnız baxmaq olar.*?yenidən açmaq mümkündür/u', $page, $question));
+        $this->assertStringContainsString('qaytardığı pul', $question[0]);
+        $this->assertStringContainsString('fayl', $question[0]);
+
+        $this->closeProject();
+        $this->switchTo('finance')->post(route('cash.create', 'qaytarma'), ['advance' => "{$this->supplier->id}-{$this->project->id}", 'to_account_id' => $bank->id, 'amount' => '500', 'happened_on' => today()->format('Y-m-d'), 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->assertSame('0.00', (string) $this->debt()->advance);
+        $this->post(route('expenses.attach', $expense->id), ['file' => $this->picture()])->assertSessionHas('success');
+        $this->assertSame(1, $expense->attachments()->count());
+    }
 }

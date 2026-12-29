@@ -8,6 +8,7 @@ use App\Models\ExtraMaterial;
 use App\Models\MaterialRequestLine;
 use App\Models\Notice;
 use App\Models\PurchaseOrder;
+use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\Supplier;
 use App\Support\Approval\Clearance;
@@ -312,11 +313,11 @@ class ApprovalOrdersTest extends TestCase
         [$one, $two, $three] = [$this->decided($first, '50'), $this->decided($second, '50'), $this->decided($third, '50')];
         $typed = [[$one, '50', '10'], [$two, '50', '10']];
         // The third one was typed too, and its own tick was forgotten.
-        $form = ['lines' => [$one->id => ['former' => '1', 'agreed' => (string) $approval->id], $three->id => ['quantity' => '40', 'price' => '4,75']]];
+        $form = ['lines' => [$one->id => ['former' => '1', 'agreed' => (string) $approval->id], $three->id => ['quantity' => '40']]];
         $page = $this->switchTo('buyer')->followingRedirects()->post(route('orders.store', $this->project->id), $this->orderForm($typed, $form))->assertOk()->assertSee('Bunu almaq üçün əvvəlcə sifarişçinin təsdiqi lazımdır.');
         $ticked = "/name=\"lines\[{$one->id}\]\[former\]\" value=\"1\"\s+checked/";
         $this->assertMatchesRegularExpression($ticked, $page->getContent());
-        $this->assertMatchesRegularExpression("/name=\"lines\[{$three->id}\]\[quantity\]\"[^>]* value=\"40\".* name=\"lines\[{$three->id}\]\[price\]\"[^>]* value=\"4,75\"/s", $page->getContent());
+        $this->assertMatchesRegularExpression("/name=\"lines\[{$three->id}\]\[quantity\]\"[^>]* value=\"40\"/", $page->getContent());
 
         // Now X-300 is the former product, and X-400 is waited for.
         $this->travel(1)->minutes();
@@ -660,5 +661,28 @@ class ApprovalOrdersTest extends TestCase
         }
         $rows = array_filter(explode('<a class="row"', $this->switchTo('buyer')->get(route('purchases'))->assertOk()->getContent()), fn (string $row) => str_contains($row, 'Sorğu göndərilməyib'));
         $this->assertSame(['Boya Bağça', 'Kafel Məktəb'], collect($rows)->map(fn (string $row) => preg_replace('/^.*?<\/span> (.*?)<\/strong>.*$/s', '$1', $row))->sort()->values()->all());
+    }
+
+    private function addTo(Receipt $receipt, EstimateLine|ExtraMaterial $item, string $quantity, array $more = []): TestResponse
+    {
+        return $this->post(route('receipts.line', $receipt->id), ['movqe' => $item->ref(), 'quantity' => $quantity, 'form_key' => $this->key(), ...$more])->assertRedirect(route('receipts.show', $receipt->id));
+    }
+
+    /** Two products under two agreements, both on their way from one supplier. The second one has come. */
+    public function test_goods_added_by_hand_can_be_received_for_the_order_of_their_own_product(): void
+    {
+        $item = $this->line('14', '500');
+        $approval = $this->agreed($item, '100');
+        $former = $this->ordered($item, '50');
+        $this->customerSays($this->sendToCustomer($this->askAgain($approval, ['model' => 'X-300', 'quantity' => '200'])))->assertSessionHasNoErrors();
+        $latter = $this->ordered($item, '40');
+        $receipt = $this->startReceipt(null);
+        $this->addTo($receipt, $item, '40');
+        $this->get(route('receipts.show', $receipt->id))->assertSee('X-300');
+        $line = $receipt->lines()->with('orderLine.approval.options')->get()->first(fn (ReceiptLine $line) => ($line->orderLine->approval ?? null)?->product()->model === 'X-300');
+        $empty = $receipt->lines()->get()->mapWithKeys(fn (ReceiptLine $line) => [$line->id => ['quantity' => '']])->all();
+        $this->post(route('receipts.save', $receipt->id), ['action' => 'post', 'lines' => [$line->id => ['quantity' => '40', 'fits' => '1', 'agreed' => (string) $line->orderLine->approval_id]] + $empty])->assertSessionHas('success');
+        $this->assertSame(['ordered', 'received'], [$former->fresh()->status, $latter->fresh()->status]);
+        $this->assertSame(0, Notice::where('type', 'misfit')->count());
     }
 }

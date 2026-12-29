@@ -41,19 +41,38 @@ class Money
             if ($known = Account::firstWhere('form_key', $data['form_key'])) {
                 return $known;
             }
-            $account = Account::create([...$data, 'user_id' => $user->id]);
+            $this->mustBeFree($account = new Account([...$data, 'user_id' => $user->id]), $account->name);
+            $account->save();
             journal("Hesab açıldı: {$account->name}");
 
             return $account;
         });
     }
 
-    /** The former name stays in the journal, because older papers and entries say it. */
-    public function rename(Account|ExpenseCategory $what, string $name): void
+    public function openCategory(string $name): void
     {
-        self::exclusively(function () use ($what, $name) {
+        self::exclusively(function () use ($name) {
+            $this->mustBeFree(new ExpenseCategory, $name);
+            ExpenseCategory::create(['name' => $name]);
+            journal("Xərc kateqoriyası əlavə edildi: {$name}");
+        });
+    }
+
+    /** Somebody may have taken the name since the form was checked. */
+    private function mustBeFree(Account|ExpenseCategory $what, string $name, string $field = 'name'): void
+    {
+        if ($what->newQuery()->where('name', $name)->whereKeyNot($what->getKey())->exists()) {
+            throw ValidationException::withMessages([$field => $what::TAKEN]);
+        }
+    }
+
+    /** The former name stays in the journal, because older papers and entries say it. */
+    public function rename(Account|ExpenseCategory $what, string $name, string $field = 'name'): void
+    {
+        self::exclusively(function () use ($what, $name, $field) {
             $former = $what->refresh()->name;
             if ($former !== $name) {
+                $this->mustBeFree($what, $name, $field);
                 $what->update(['name' => $name]);
                 journal(($what instanceof Account ? 'Hesabın' : 'Xərc kateqoriyasının')." adı dəyişdirildi: {$former} → {$name}");
             }

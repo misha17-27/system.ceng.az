@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Support\Control\Duties;
 use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
 use Tests\TestCase;
 
@@ -343,7 +344,7 @@ class ControlTest extends TestCase
         $pass = 'Şirkət rəhbəri və ya layihə rəhbəri onları';
 
         // Out of one project: what waits in the others is still done.
-        $save('foreman', ['projects' => [$school->id]])->assertSessionHas('warning', "Foreman layihədən çıxarılıb, amma açıq işlər onun üzərində qalıb: 1 tapşırıq. {$pass} başqa əməkdaşa verməlidir.");
+        $save('foreman', ['projects' => [$school->id]])->assertSessionHas('warning', "Foreman layihəni daha görmür, amma açıq işlər onun üzərində qalıb: 1 tapşırıq. {$pass} başqa əməkdaşa verməlidir.");
         $save('foreman', ['projects' => [$school->id], 'phone' => '050 123 45 67'])->assertSessionMissing('warning');
         // Out of the company: everything waits.
         $save('foreman', ['projects' => [$school->id], 'is_active' => 0])->assertSessionHas('warning', $left = "Foreman deaktiv edilib, amma açıq işlər onun üzərində qalıb: 3 tapşırıq, 1 hazırlıq işi, 1 qrafik işi. {$pass} “Nəzarət” bölməsində başqa əməkdaşa verməlidir.");
@@ -373,5 +374,45 @@ class ControlTest extends TestCase
         $this->get(route('control', ['bas' => 'dünən']))->assertOk()->assertSee('dünən');
         $wrong = ['bas' => '2026-12-20', 'son' => '2026-12-10'];
         $this->get(route('control.show', [$this->people['foreman']->id, ...$wrong]))->assertRedirect(route('control', $wrong));
+    }
+
+    /** What the browser sends from the card of this person, with other ticks. */
+    private function saveCard(string $person, array $more): TestResponse
+    {
+        $page = $this->switchTo('director')->get($url = route('users.edit', $this->people[$person]))->assertOk()->getContent();
+        preg_match_all('/<input type="hidden" name="(had\w*)" value="([^"]*)">/', $page, $had);
+        preg_match_all('/<input type="checkbox" name="(\w+)" value="1" checked>/', $page, $ticks);
+        preg_match_all('/name="(roles|projects)\[\]" value="(\w+)" checked>/', $page, $lists, PREG_SET_ORDER);
+        $card = ['full_name' => $this->people[$person]->full_name, 'username' => $person, ...array_combine($had[1], $had[2]), ...array_fill_keys($ticks[1], '1')];
+        foreach ($lists as [, $name, $value]) {
+            $card[$name][] = $value;
+        }
+
+        return $this->from($url)->put(route('users.update', $this->people[$person]), [...$card, ...$more])->assertSessionHasNoErrors()->assertRedirect(route('users'));
+    }
+
+    /** A director sees every project, a member of it or not, and as a foreman only those that are ticked. An administrator sees no works at all. */
+    public function test_whoever_takes_a_role_away_is_told_what_is_left_behind(): void
+    {
+        $this->people['kamran'] = $this->person('kamran', [Role::Director]);
+        $this->task('kamran');
+        $this->task('foreman');
+        $left = fn (string $name) => "{$name} layihəni daha görmür, amma açıq işlər onun üzərində qalıb: 1 tapşırıq. Şirkət rəhbəri və ya layihə rəhbəri onları başqa əməkdaşa verməlidir.";
+        $this->saveCard('kamran', ['roles' => ['foreman']])->assertSessionHas('warning', $left($this->people['kamran']->full_name));
+        $this->saveCard('foreman', ['roles' => ['admin']])->assertSessionHas('warning', $left($this->people['foreman']->full_name));
+        // Told once. And a role that sees the same works leaves nothing behind.
+        $this->saveCard('foreman', ['phone' => '050 123 45 67'])->assertSessionMissing('warning');
+        $this->task('buyer');
+        $this->saveCard('buyer', ['roles' => ['storekeeper']])->assertSessionMissing('warning');
+    }
+
+    /** A schedule has the same work in every building, and somebody has to give each of them to another person. */
+    public function test_works_of_a_person_who_has_left_can_be_told_apart(): void
+    {
+        foreach (['B01', 'B02'] as $site) {
+            $this->inForce($this->line('1', '10', $site), '10', '2027-03-01', '2027-03-05');
+        }
+        $this->people['foreman']->forceFill(['is_active' => false])->save();
+        $this->control()->assertSee('B01-001')->assertSee('B02-001');
     }
 }

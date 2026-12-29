@@ -17,6 +17,7 @@ use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
@@ -950,5 +951,77 @@ class PurchasesTest extends TestCase
         Supplier::query()->delete();
         $this->switchTo('buyer')->get(route('orders.create', $this->project->id))->assertRedirect(route('suppliers.create'));
         $this->assertSame([], Supply::received([]));
+    }
+
+    /** "Back" is the only way to correct the supplier of a draft. */
+    public function test_a_corrected_supplier_does_not_close_the_order_of_the_former_one(): void
+    {
+        $item = $this->line('14', '500');
+        $order = $this->ordered($item, '100', '12');
+        $other = Supplier::create(['name' => 'Başqa MMC']);
+        $form = ['source' => 'company', 'supplier_id' => $this->supplier->id, 'waybill_number' => 'Q-1', 'received_on' => today()->format('Y-m-d'), 'form_key' => $this->key()];
+        $this->switchTo('storekeeper')->post(route('receipts.create', $this->project->id), $form)->assertSessionHasNoErrors();
+        $receipt = Receipt::sole();
+        $this->addTo($receipt, $item, '100');
+        // The wrong supplier was chosen: back to the first page, the right one, and on.
+        $this->post(route('receipts.create', $this->project->id), [...$form, 'supplier_id' => $other->id])->assertSessionHasNoErrors();
+        $this->assertSame($other->id, $receipt->refresh()->supplier_id);
+        $this->postReceipt($receipt, ['100'], ['confirm_over' => 1])->assertSessionHas('success');
+        $line = $receipt->lines()->sole();
+        $this->assertSame(['ordered', null, null], [$order->fresh()->status, $line->order_line_id, $line->price]);
+    }
+
+    /** One waybill about many orders is ordinary as soon as every building is ordered by itself. */
+    public function test_posting_and_cancelling_ask_the_database_equally_often_however_many_orders_the_waybill_is_about(): void
+    {
+        // Every line has a movement of its own, and every order a state of its own, so only the questions are counted.
+        $asked = function (string $url, array $form): int {
+            DB::enableQueryLog();
+            DB::flushQueryLog();
+            $this->post($url, $form)->assertSessionHas('success');
+            DB::disableQueryLog();
+
+            return count(array_filter(DB::getQueryLog(), fn (array $query) => str_starts_with($query['query'], 'select')));
+        };
+        $receipts = $posting = $cancelling = [];
+        foreach ([2, 8] as $many) {
+            $items = array_map(fn (int $n) => $this->line((string) (100 * $many + $n), '100'), range(1, $many));
+            $orders = array_map(fn (EstimateLine $item) => $this->ordered($item, '10', '5'), $items);
+            $receipts[] = $receipt = $this->startReceipt($orders[0]);
+            foreach (array_slice($items, 1) as $item) {
+                $this->addTo($receipt, $item, '10');
+            }
+            $posting[] = $asked(route('receipts.save', $receipt->id), ['action' => 'post', 'lines' => $receipt->lines()->get()->mapWithKeys(fn (ReceiptLine $line) => [$line->id => ['quantity' => '10']])->all()]);
+        }
+        foreach ($receipts as $receipt) {
+            $cancelling[] = $asked(route('receipts.cancel', $receipt->id), ['reason' => 'Səhv']);
+        }
+        $this->assertSame([$posting[0], $cancelling[0]], [$posting[1], $cancelling[1]]);
+    }
+
+    /** One line of the waybill has closed two orders, and so there are two lines in the receipt. */
+    public function test_a_receipt_names_as_many_materials_as_have_come(): void
+    {
+        $item = $this->line('14', '500');
+        $orders = [$this->ordered($item, '100', '12'), $this->ordered($item, '50', '13')];
+        $receipt = $this->startReceipt($orders[0]);
+        $this->postReceipt($receipt, ['150'], ['confirm_over' => 1])->assertSessionHas('success');
+        $this->assertSame(['received', 'received'], array_map(fn (PurchaseOrder $order) => $order->fresh()->status, $orders));
+        $this->get(route('stock', $this->project->id))->assertSee('1 material')->assertDontSee('2 material');
+    }
+
+    /** One line of a waybill has closed two orders with two prices. */
+    public function test_two_parts_of_one_delivery_can_be_told_apart_when_they_go_back(): void
+    {
+        $item = $this->line('14', '500');
+        $order = $this->ordered($item, '50', '12');
+        $this->ordered($item, '50', '13');
+        $receipt = $this->startReceipt($order);
+        $this->postReceipt($receipt, ['100'], ['confirm_over' => 1])->assertSessionHas('success');
+        $page = $this->get(route('stock.move', [$this->project->id, $item->ref(), 'techizatciya']))->assertOk()->getContent();
+        preg_match('/<select[^>]*name="receipt_line_id".*?<\/select>/s', $page, $select);
+        preg_match_all('/<option[^>]*>(.*?)<\/option>/s', $select[0], $options);
+        $this->assertCount(2, $options[1]);
+        $this->assertCount(2, array_unique($options[1]), implode(' | ', $options[1]));
     }
 }

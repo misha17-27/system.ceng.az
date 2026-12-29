@@ -83,8 +83,7 @@ class UserController extends Controller
     }
 
     /**
-     * @return array{list<string>, array<string>} what has changed of the roles and switches, as the journal says it: later the director asks who has given a right, and when.
-     *                                             And the projects that the person has been taken out of
+     * @return list<string> what has changed of the roles and switches, as the journal says it: later the director asks who has given a right, and when
      */
     private function fill(User $person, array $data, Request $request): array
     {
@@ -118,14 +117,21 @@ class UserController extends Controller
         // The manager is told whom of the customer to call, and by which phone. Others are told who has not made the site ready, see Warnings::siteLacks().
         $named = $isCalledOtherwise ? [...$person->memberProjects()->wherePivot('may_approve', true)->pluck('projects.id'), ...Preparation::open()->where('responsible_id', $person->id)->pluck('project_id')] : [];
         if ($isAnother || $left || $joined || $named) {
-            Money::exclusively(fn () => Notices::payments());
             // Who is warned of what depends on the team, and where nobody has a role the directors are asked, in every project: whatever happens there next counts it again.
             DB::table('projects')->when(! $isAnother, fn ($query) => $query->whereIn('id', [...$left, ...$joined, ...$named]))->update(['reminded_on' => null]);
+            Money::exclusively(fn () => Notices::payments());
+            Notices::tenders();
             // What concerns this person is counted at once, they may have opened the first page of the day already. Each project by itself: nobody else has to wait for all of them.
             DB::afterCommit(fn () => rescue(fn () => Notices::ofToday($person->fresh())));
         }
 
-        return [$former === $person->roleNames() ? $said : ['Rollar: '.($former === '' ? '' : "{$former} → ").$person->roleNames(), ...$said], $left];
+        return $former === $person->roleNames() ? $said : ['Rollar: '.($former === '' ? '' : "{$former} → ").$person->roleNames(), ...$said];
+    }
+
+    /** @return list<int> the projects where this person can see to a work */
+    private static function works(User $person): array
+    {
+        return $person->seesTasks() ? $person->visibleProjects()->pluck('projects.id')->all() : [];
     }
 
     /** Whoever is not there any more does nothing, but the work keeps the name. The one who reads this may be an administrator, who can not pass it on. */
@@ -133,7 +139,7 @@ class UserController extends Controller
     {
         $work = Control::abandoned(User::whereKey($person->id), $projects)->countBy('kind')->map(fn (int $count, string $kind) => "{$count} {$kind}")->implode(', ');
 
-        return $work === '' ? null : $person->full_name.($person->is_active ? ' layihədən çıxarılıb' : ' deaktiv edilib').", amma açıq işlər onun üzərində qalıb: {$work}. Şirkət rəhbəri və ya layihə rəhbəri onları".($person->is_active ? '' : ' “Nəzarət” bölməsində').' başqa əməkdaşa verməlidir.';
+        return $work === '' ? null : $person->full_name.($person->is_active ? ' layihəni daha görmür' : ' deaktiv edilib').", amma açıq işlər onun üzərində qalıb: {$work}. Şirkət rəhbəri və ya layihə rəhbəri onları".($person->is_active ? '' : ' “Nəzarət” bölməsində').' başqa əməkdaşa verməlidir.';
     }
 
     public function store(Request $request)
@@ -142,7 +148,7 @@ class UserController extends Controller
         $data = $this->validated($request, $person);
         $code = $person->giveTemporaryPassword();
         DB::transaction(function () use ($person, $data, $request) {
-            [$said] = $this->fill($person, $data, $request);
+            $said = $this->fill($person, $data, $request);
             journal(implode('. ', ["Əməkdaş yaradıldı: {$person->username}", ...$said]));
         });
 
@@ -155,8 +161,8 @@ class UserController extends Controller
         $projects = all_or_nothing(function () use ($user, $data, $request) {
             // The cards are saved one after another, see Project::exclusively(): each goes on from what the one before has written, and two directors do not switch each other off.
             DB::table('users')->whereRaw('id = (select min(id) from users)')->update(['is_active' => DB::raw('is_active')]);
-            [$wasDirector, $wasActive] = [$user->refresh()->isDirector(), $user->is_active];
-            [$said, $left] = $this->fill($user, $data, $request);
+            [$wasDirector, $wasActive, $worked] = [$user->refresh()->isDirector(), $user->is_active, self::works($user)];
+            $said = $this->fill($user, $data, $request);
             if ($wasDirector && User::where('is_active', true)->whereHas('roles', fn ($query) => $query->where('role', Role::Director->value))->doesntExist()) {
                 throw ValidationException::withMessages(['roles' => 'Sistemdə ən azı bir aktiv şirkət rəhbəri qalmalıdır.']);
             }
@@ -165,11 +171,11 @@ class UserController extends Controller
             }
             journal(implode('. ', ["Əməkdaş dəyişdirildi: {$user->username}", ...$said]));
 
-            // Where this person does nothing from now on. A director goes on in every project, a member of it or not.
+            // Where this person does nothing from now on: everywhere, or where they were taken out or have not the role any more that saw the project.
             return match (true) {
                 $wasActive && ! $user->is_active => Project::query(),
-                $user->isDirector() => null,
-                default => $left ? Project::whereKey($left) : null,
+                ($lost = array_diff($worked, self::works($user))) !== [] => Project::whereIntegerInRaw('projects.id', $lost),
+                default => null,
             };
         });
 

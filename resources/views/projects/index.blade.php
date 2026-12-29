@@ -17,9 +17,9 @@
     </dl>@endcan
   </a>
 @empty
-  @if ($projects->onFirstPage())<div class="empty"><h2>Hələ layihə yoxdur</h2>
-  @can('edit-projects')<p>İlk layihəni yaradın{{ auth()->user()->importsEstimates() ? ', sonra smetanı Excel-dən yükləyin' : '' }}.</p>
-  @elsecan('manage-users')<p>Əməkdaşlara hesab açmaqdan başlayın.</p><a class="btn" href="{{ route('users') }}">Əməkdaşlar</a>
+  @if ($projects->onFirstPage())<div class="empty"><h2>{{ $isFirst ? 'Hələ layihə yoxdur' : 'Sizə hələ layihə təyin edilməyib' }}</h2>
+  @can('edit-projects')<p>{{ $isFirst ? 'İlk layihəni yaradın' : 'Şirkət rəhbərindən sizi layihəyə əlavə etməsini istəyin və ya yeni layihə yaradın' }}{{ auth()->user()->importsEstimates() ? ', sonra smetanı Excel-dən yükləyin' : '' }}.</p>
+  @elsecan('manage-users')<p>{{ $isFirst ? 'Əməkdaşlara hesab açmaqdan başlayın.' : 'Əməkdaşların hesablarını öz bölməsində idarə edin.' }}</p><a class="btn" href="{{ route('users') }}">Əməkdaşlar</a>
   @else<p>Sizə layihə təyin ediləndə burada görünəcək.</p>@endcan</div>@endif
 @endforelse
 </div>

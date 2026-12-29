@@ -30,9 +30,9 @@ class ApprovalScheduleTest extends TestCase
     }
 
     /** Presses "order" on a new order. @param array<array{MaterialRequestLine, string, ?string}> $lines */
-    private function place(array $lines): TestResponse
+    private function place(array $lines, array $more = []): TestResponse
     {
-        return $this->switchTo('buyer')->post(route('orders.store', $this->project->id), $this->orderForm($lines));
+        return $this->switchTo('buyer')->post(route('orders.store', $this->project->id), $this->orderForm($lines, $more));
     }
 
     /** A corrected file. The estimator sees purchase prices here, or the file is not taken. */
@@ -89,7 +89,7 @@ class ApprovalScheduleTest extends TestCase
         $page = $this->page('approvals', $this->project->id);
         $this->assertSays(['“Dam işləri”: smetada bu bölmə üzrə material yoxdur. Adı dəyişibsə, yeni adı ilə seçilməlidir.'], $page);
         $this->assertStringNotContainsString('tələb olunmur', $page);
-        $this->place([[$lines[0], '10', '10'], [$lines[1], '10', '10']])->assertSessionHasErrors("lines.{$lines[1]->id}.approval")->assertSessionDoesntHaveErrors("lines.{$lines[0]->id}.approval");
+        $this->place([[$lines[0], '10', '10'], [$lines[1], '10', '10']], ['lines' => [$lines[1]->id => ['excess_reason' => 'Sahəyə lazımdır']]])->assertSessionHasErrors("lines.{$lines[1]->id}.approval")->assertSessionDoesntHaveErrors("lines.{$lines[0]->id}.approval");
     }
 
     /** Some sections of an estimate have only works, and what is bought for them stands outside of it. Such a section can be chosen too, or the customer is never asked about that material. */
@@ -121,7 +121,8 @@ class ApprovalScheduleTest extends TestCase
         $next = $this->askAgain($approval, ['colour' => 'Bej']);
         $this->assertSame([2, [$item->id]], [$next->version, $next->items->pluck('estimate_line_id')->all()]);
         $this->customerSays($this->sendToCustomer($next))->assertSessionHasNoErrors();
-        $this->place([[$line, '50', '10']])->assertSessionHasNoErrors();
+        // The estimate does not need it any more, so the buyer says why it is bought.
+        $this->place([[$line, '50', '10']], ['lines' => [$line->id => ['excess_reason' => 'Sahəyə lazımdır']]])->assertSessionHasNoErrors();
         $this->assertSame(['ordered', $next->id], [PurchaseOrder::sole()->status, PurchaseOrder::sole()->lines->sole()->approval_id]);
     }
 
@@ -156,5 +157,20 @@ class ApprovalScheduleTest extends TestCase
         $this->assertSame([$roof->id], $this->askAgain($many)->items->pluck('estimate_line_id')->all());
         $this->from(route('approvals.show', $alone->id))->followingRedirects()->post(route('approvals.renew', $alone->id))->assertOk()->assertSee('Smetada bu mövqe indi materialsız işdir, ona görə sifarişçidən soruşulmur.');
         $this->assertSame(1, $alone->versions()->count());
+    }
+
+    /** The plan, the reminders and the requests say which of the equal works it is, and so has the question to the customer to. */
+    public function test_a_question_to_the_customer_says_for_which_of_the_equal_works_it_is(): void
+    {
+        $concrete = $this->line('1', '1000', 'UM', ['kind' => 'material', 'name' => 'Beton', 'unit' => 'm³']);
+        foreach (['B01' => ['2027-03-15', '2027-03-20'], 'B02' => ['2027-03-08', '2027-03-13']] as $site => $days) {
+            $this->putMaterial($this->inForce($this->work('2', '100', $site, ['name' => 'Bünövrə']), '100', ...$days), $concrete, ['quantity' => '40', 'delivery_days' => '3'])->assertSessionHasNoErrors();
+        }
+        $this->assertSays(['Bünövrə (B02-002)', 'Bünövrə (B01-002)'], $this->schedule('materiallar'));
+        // What the customer will read is written there already.
+        $this->assertStringContainsString('“Bünövrə (B02-002)” işi', $this->switchTo('buyer')->get(route('approvals.create', [$this->project->id, 'movqe' => $concrete->ref()]))->assertOk()->getContent());
+        // The page says it as well, when the answer is awaited too late for the plan.
+        $question = $this->askCustomer($concrete, '80', ['decide_by' => '2027-03-10']);
+        $this->assertStringContainsString('“Bünövrə (B02-002)” işi üçün material 08.03.2027 tarixinə', $this->page('approvals.show', $question->id));
     }
 }

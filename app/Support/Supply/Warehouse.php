@@ -39,6 +39,9 @@ class Warehouse
                 // "Back" is the only way to correct the waybill of a draft, so what was typed last counts.
                 if ($known->project_id === $project->id && $known->user_id === $user->id && ! $known->posted_at) {
                     $known->update(array_diff_key($data, ['source' => 0, 'form_key' => 0]));
+                    if ($known->wasChanged('supplier_id')) {
+                        $this->untie($known);
+                    }
                     Attachment::keep($photo, $known, $user);
                 }
 
@@ -59,6 +62,14 @@ class Warehouse
 
             return $receipt;
         }, warns: false);
+    }
+
+    /** Another supplier has brought it: the orders that the lines have found, and the prices of these orders, are those of the former one. His own orders find it as soon as it is posted, see shareOut(). */
+    private function untie(Receipt $receipt): void
+    {
+        foreach ($receipt->lines()->with('orderLine')->whereNotNull('order_line_id')->get() as $line) {
+            $line->update(['order_line_id' => null, 'price' => $line->price === $line->orderLine->price ? null : $line->price]);
+        }
     }
 
     public function attach(Receipt $receipt, UploadedFile $photo, User $user): void
@@ -87,10 +98,13 @@ class Warehouse
             $item = is_array($item) ? ExtraMaterial::create([...$item, 'project_id' => $receipt->project_id, 'user_id' => $user->id]) : $item;
             $line = new ReceiptLine($data);
             $line->receipt_id = $receipt->id;
-            if ($order = self::awaited($receipt, [$item->ref()])->except($receipt->lines()->whereNotNull('order_line_id')->pluck('order_line_id'))->first()) {
-                $line->fill(['order_line_id' => $order->id, 'price' => $line->price ?? $order->price]);
-            }
             $line->setItem($item)->save();
+            $waiting = self::awaited($receipt, [$item->ref()])->except($receipt->lines()->whereNotNull('order_line_id')->pluck('order_line_id'));
+            // Orders by two agreements of the customer wait for two products. Which of them has come only the storekeeper sees, so each gets a line, and the quantity stands in the first one.
+            foreach ($waiting->unique('approval_id')->values() as $at => $order) {
+                $one = $at === 0 ? $line : $line->replicate(['form_key'])->fill(['quantity' => '0', 'price' => $data['price']]);
+                $one->fill(['order_line_id' => $order->id, 'price' => $data['price'] ?? $order->price])->save();
+            }
 
             return true;
         }, warns: is_array($item));
@@ -217,7 +231,7 @@ class Warehouse
             }
             $receipt->posted_at = now();
             $receipt->save();
-            self::ordersOf($receipt)->each($this->purchasing->received(...));
+            $this->purchasing->received(self::ordersOf($receipt));
             Notices::surplus($receipt->project);
             journal("{$receipt->title()} təsdiqləndi: {$receipt->sourceText()}, {$lines->count()} sətir", $receipt->project);
             $this->remind($receipt);
@@ -420,7 +434,7 @@ class Warehouse
         }
         $left = array_filter($left, fn (BigDecimal $quantity) => $quantity->isPositive());
 
-        return ReceiptLine::with('receipt.supplier')->whereKey(array_keys($left))->orderByDesc('id')->get()
+        return ReceiptLine::with(['receipt.supplier', 'orderLine.order'])->whereKey(array_keys($left))->orderByDesc('id')->get()
             ->each(fn (ReceiptLine $line) => $line->left = $left[$line->id]);
     }
 
@@ -432,7 +446,7 @@ class Warehouse
             $this->turnBack($movement->newCollection([$movement]), $reason, $user);
             $order = $movement->kind === 'receipt' ? $movement->receiptLine->orderLine?->order : null;
             if ($order) {
-                $this->purchasing->received($order);
+                $this->purchasing->received($order->newCollection([$order]));
             }
             $item = $movement->item();
             journal('Geri alındı ('.StockMovement::KINDS[$movement->kind]."): {$item->code()}, ".qty($movement->quantity)." {$item->unit}. Səbəb: {$reason}", $project);
@@ -466,7 +480,7 @@ class Warehouse
                 throw ValidationException::withMessages(['reason' => 'Bu qəbul artıq ləğv edilib.']);
             }
             $this->turnBack($movements, $reason, $user);
-            self::ordersOf($receipt)->each($this->purchasing->received(...));
+            $this->purchasing->received(self::ordersOf($receipt));
             Notices::surplus($receipt->project);
             $this->remind($receipt);
             Notices::extrasChecked($receipt->project_id);

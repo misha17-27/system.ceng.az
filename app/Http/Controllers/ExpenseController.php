@@ -195,9 +195,8 @@ class ExpenseController extends Controller
 
     public function storeCategory(Request $request)
     {
-        $name = $request->validate(['name' => ['required', 'string', 'max:100', 'unique:expense_categories,name']], ['name.unique' => 'Bu kateqoriya artıq var.'])['name'];
-        ExpenseCategory::create(['name' => $name]);
-        journal("Xərc kateqoriyası əlavə edildi: {$name}");
+        $name = $request->validate(['name' => ['required', 'string', 'max:100', 'unique:expense_categories,name']], ['name.unique' => ExpenseCategory::TAKEN])['name'];
+        $this->money->openCategory($name);
 
         return $this->toPart(route('expenses'), 'kateqoriya')->with('success', "«{$name}» kateqoriyası əlavə edildi.");
     }
@@ -207,8 +206,8 @@ class ExpenseController extends Controller
         $data = $request->validate([
             'category_id' => 'required|integer|exists:expense_categories,id',
             'new_name' => ['required', 'string', 'max:100', Rule::unique('expense_categories', 'name')->ignore($request->integer('category_id'))],
-        ], ['new_name.unique' => 'Bu kateqoriya artıq var.']);
-        $this->money->rename(ExpenseCategory::findOrFail($data['category_id']), $data['new_name']);
+        ], ['new_name.unique' => ExpenseCategory::TAKEN]);
+        $this->money->rename(ExpenseCategory::findOrFail($data['category_id']), $data['new_name'], 'new_name');
 
         return $this->toPart(route('expenses'), 'kateqoriya')->with('success', "«{$data['new_name']}» adı yadda saxlanıldı.");
     }

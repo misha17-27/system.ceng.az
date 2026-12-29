@@ -211,9 +211,10 @@ class Supply
     /**
      * @param  iterable<EstimateLine|ExtraMaterial|Gap>  $items  a question of the drawings as well, as long as nobody has given it a code
      * @param  ?DrawingCheck  $check  if the drawings have been compared with the estimate already
+     * @param  bool  $isAsked  somebody has asked for them and wants to order them now, see Gap::wasShortage()
      * @return array<string, Need>
      */
-    public static function needs(Project $project, iterable $items, ?DrawingCheck $check = null): array
+    public static function needs(Project $project, iterable $items, ?DrawingCheck $check = null, bool $isAsked = false): array
     {
         $items = collect($items);
         $check ??= DrawingCheck::needed($project, $items);
@@ -225,7 +226,7 @@ class Supply
             $here = $stock[$ref] ??= new ItemStock;
             $alone[$ref] = new Need($item instanceof EstimateLine ? $item->plan() : null, $here->used(), $here->onHand(), $onWay[$ref] ?? BigDecimal::zero(), $requested[$ref] ?? BigDecimal::zero());
         }
-        $shares = $check ? new Shares($goods, $alone, $stock) : null;
+        $shares = $check ? new Shares($goods, $alone, $stock, $isAsked) : null;
 
         return $items->mapWithKeys(fn (EstimateLine|ExtraMaterial|Gap $item) => [$ref = $item->ref() => $shares?->need($item) ?? $alone[$ref]])->all();
     }

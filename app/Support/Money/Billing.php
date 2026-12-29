@@ -314,12 +314,13 @@ class Billing
         $coverage = Coverage::load($lines->pluck('project_id')->unique()->values()->all(), $invoice->supplier_id, draft: $invoice->isDraft() ? $invoice->id : null, refs: $lines->map->ref()->unique()->values()->all());
         $of = fn (InvoiceLine $line) => $coverage["{$invoice->supplier_id}.{$line->project_id}.{$line->ref()}"] ?? null;
         $about = $lines->mapWithKeys(fn (InvoiceLine $line) => [$line->id => $of($line)?->receipts($line->id) ?: array_filter([$line->receipt_line_id])]);
-        $priced = ReceiptLine::findMany($about->flatten()->unique())->whereNotNull('price');
+        $priced = ReceiptLine::with('orderLine')->findMany($about->flatten()->unique())->whereNotNull('price');
         $orders = $this->orderPrices($invoice, $lines);
         $found = [];
         foreach ($lines as $line) {
             [$billed, $received] = [$of($line)?->billed() ?? BigDecimal::zero(), $of($line)?->received() ?? BigDecimal::zero()];
-            $agreed = $priced->only($about[$line->id])->mapWithKeys(fn (ReceiptLine $receipt) => [$receipt->price => $receipt->order_line_id ? 'sifarişdə' : 'qəbulda'])->all();
+            // A price that somebody has typed at the receipt is not the one of the order.
+            $agreed = $priced->only($about[$line->id])->mapWithKeys(fn (ReceiptLine $receipt) => [$receipt->price => $receipt->price === $receipt->orderLine?->price ? 'sifarişdə' : 'qəbulda'])->all();
             // Nothing has come yet, or no price was written then: the last order says what was agreed.
             $agreed = $agreed ?: ($orders["{$line->project_id}.{$line->ref()}"] ?? []);
             $found[$line->id] = [

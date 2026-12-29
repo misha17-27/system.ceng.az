@@ -3,6 +3,7 @@
 namespace App\Support\Supply;
 
 use App\Models\EstimateLine;
+use App\Models\ExtraMaterial;
 use App\Models\Notice;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
@@ -17,17 +18,20 @@ class Surplus
      */
     public static function of(Project $project, array $lineIds): array
     {
-        $coming = $lineIds ? Supply::arriving($project->id, array_map(strval(...), $lineIds))->filter(fn (object $row) => $row->left->isPositive())->groupBy('estimate_line_id') : collect();
+        // The estimate may have got a material that was ordered because of the drawings before that: it lies under a code of its own.
+        $extras = $lineIds ? ExtraMaterial::where('project_id', $project->id)->whereNotNull('drawing_lines')->get(['id'])->map(fn (ExtraMaterial $extra) => $extra->ref())->all() : [];
+        $coming = $lineIds ? Supply::arriving($project->id, [...array_map(strval(...), $lineIds), ...$extras])->filter(fn (object $row) => $row->left->isPositive())->groupBy(Supply::ref(...)) : collect();
         if ($coming->isEmpty()) {
             return [];
         }
-        $lines = EstimateLine::ofProject($project, $coming->keys());
+        $lines = EstimateLine::ofProject($project, $coming->hasAny($extras) ? $lineIds : $coming->keys());
         $needs = Supply::needs($project, $lines);
         $found = [];
         foreach ($lines as $id => $line) {
             $rest = $needs[$id]->toBuy()->negated();
+            $rows = collect([$id, ...array_keys($needs[$id]->others)])->flatMap(fn (int|string $ref) => $coming[$ref] ?? []);
             // What was ordered last is the easiest to call off.
-            foreach ($coming[$id]->groupBy('order_id')->sortKeysDesc() as $order => $rows) {
+            foreach ($rows->groupBy('order_id')->sortKeysDesc() as $order => $rows) {
                 // One order may be for two requests of the same material.
                 $part = BigDecimal::min($rest, $rows->reduce(fn (BigDecimal $sum, object $row) => $sum->plus($row->left), BigDecimal::zero()));
                 if ($part->isPositive()) {
