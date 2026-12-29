@@ -10,8 +10,12 @@ use App\Models\Notice;
 use App\Models\ScheduleTask;
 use App\Support\Approval\ApprovalRules;
 use App\Support\Approval\Clearance;
+use App\Support\Role;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\WorkMaterial;
+use DOMDocument;
+use DOMElement;
+use DOMXPath;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Tests\ChecksSchedule;
@@ -144,6 +148,72 @@ class ApprovalRulesTest extends TestCase
         $this->people['customer']->roles()->create(['role' => 'foreman']);
         $this->assertSame([], $this->project->fresh()->representatives()->modelKeys());
         $this->assertFalse($this->people['customer']->fresh()->mayApprove($this->project));
+    }
+
+    /**
+     * The manager opens the page, ticks these boxes and presses one of its two buttons: a browser sends the boxes of the form that the button belongs to, and no others.
+     *
+     * @param  array<int|string>  $ticks  values of the boxes, all others are empty
+     * @return array{string, array<string, mixed>} address and fields
+     */
+    private function pressed(int $button, array $ticks): array
+    {
+        $page = new DOMDocument;
+        $page->loadHTML('<?xml encoding="utf-8">'.$this->switchTo('manager')->get($this->rules())->assertOk()->getContent(), LIBXML_NOERROR);
+        $path = new DOMXPath($page);
+        $form = fn (DOMElement $of) => $path->query($of->hasAttribute('form') ? "//form[@id='{$of->getAttribute('form')}']" : 'ancestor::form', $of)->item(0);
+        $pressed = $form($path->query('//main//button[.="Yadda saxla"]')->item($button));
+        $sent = [];
+        foreach ($path->query('//main//input') as $box) {
+            if ($form($box)?->isSameNode($pressed) && ($box->getAttribute('type') !== 'checkbox' || in_array($box->getAttribute('value'), array_map(strval(...), $ticks), true))) {
+                $sent[] = urlencode($box->getAttribute('name')).'='.urlencode($box->getAttribute('value'));
+            }
+        }
+        parse_str(implode('&', $sent), $fields);
+
+        return [$pressed->getAttribute('action'), $fields];
+    }
+
+    /** @return array{list<string>, list<int>} the sections that are asked for, and who may answer */
+    private function chosen(): array
+    {
+        return [$this->project->approvalRules()->pluck('section')->all(), $this->project->representatives()->modelKeys()];
+    }
+
+    /** The page has two lists, and a button under each of them. People tick both and press one, and nothing of it may be lost. */
+    public function test_both_buttons_save_both_lists(): void
+    {
+        $this->line('1', '100');
+        $rauf = $this->people['customer']->id;
+        foreach ([0, 1] as $button) {
+            $this->post(...$this->pressed($button, ['Dam işləri', $rauf]))->assertSessionHas('success', 'Saxlanıldı.');
+            $this->assertSame([['Dam işləri'], [$rauf]], $this->chosen(), "button {$button}");
+            $this->post(...$this->pressed($button, []))->assertSessionHas('success', 'Saxlanıldı.');
+            $this->assertSame([[], []], $this->chosen(), "button {$button}");
+        }
+    }
+
+    /** Who may answer was changed while a colleague had the page open. The old page gives nobody the right and takes it from nobody, and what was ticked on it stays there to be looked at and saved again. */
+    public function test_an_old_page_gives_and_takes_no_right_to_answer(): void
+    {
+        $approval = $this->askCustomer($this->line('1', '100'));
+        [$rauf, $leyla] = [$this->people['customer'], $this->person('leyla', [Role::Customer])];
+        $leyla->memberProjects()->attach($this->project);
+        $this->represent($rauf);
+        $this->sendToCustomer($approval);
+        [$url, $old] = $this->pressed(1, ['Dam işləri', $rauf->id]);
+        $this->represent($leyla);
+        $page = $this->from($this->rules())->followingRedirects()->post($url, $old)->assertSee('Bu arada başqa əməkdaş siyahını dəyişib. Sizin seçiminiz aşağıda qalıb: yoxlayın və yenidən saxlayın.')->getContent();
+        $this->assertSame([[], [$leyla->id]], $this->chosen());
+        $this->customerSays($approval)->assertForbidden();
+        $this->customerSays($approval, who: $leyla)->assertSessionHasNoErrors();
+        $this->assertSame($leyla->id, $approval->refresh()->decided_by);
+
+        preg_match_all('/value="([^"]+)"[^>]* checked/', $page, $ticked);
+        $this->assertSame(['Dam işləri', (string) $rauf->id], $ticked[1]);
+        preg_match('/name="version" value="(\w+)"/', $page, $now);
+        $this->switchTo('manager')->post($url, [...$old, 'version' => $now[1]])->assertSessionHas('success', 'Saxlanıldı.');
+        $this->assertSame([['Dam işləri'], [$rauf->id]], $this->chosen());
     }
 
     // ---- when
