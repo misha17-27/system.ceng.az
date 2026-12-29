@@ -116,6 +116,34 @@ class ApprovalStatesTest extends TestCase
         $this->assertSame([1, 1], [substr_count($page, 'Bej'), substr_count($page, '60 × 60 sm')]);
     }
 
+    /** The buyer has the page open while the manager writes the second product anew. "Delete" pressed there tells of it first, and deletes when it is pressed again. */
+    public function test_a_product_is_not_deleted_from_an_old_page(): void
+    {
+        $approval = $this->askCustomer($this->line('14', '100'));
+        $this->post(route('approvals.option', $approval->id), ['product' => 'Kafel', 'brand' => 'Vitra', 'form_key' => $this->key()])->assertSessionHas('success');
+        [$page, $edit] = [route('approvals.show', $approval->id), route('approvals.option.edit', [$approval->id, $approval->options()->get()->last()->id])];
+        $press = fn (?string $seen) => $this->switchTo('buyer')->from($page)->followingRedirects()->delete($edit, ['version' => $seen]);
+        $seen = $this->switchTo('buyer')->versionOf($page);
+        $this->switchTo('manager')->put($edit, ['version' => $this->versionOf($edit), 'product' => 'Kafel', 'brand' => 'Vitra', 'model' => 'V-2'])->assertSessionHas('success');
+        $press($seen)->assertSee('Bu arada başqa əməkdaş sorğunu dəyişib. Yoxlayın, sonra silin.')->assertSee('V-2');
+        $this->assertSame(2, $approval->options()->count());
+        // Every form of the page has the mark in it, that of the variant too.
+        $html = $this->switchTo('buyer')->get($page)->getContent();
+        $this->assertSame(1, preg_match('~action="'.preg_quote($edit, '~').'".*?name="version" value="(\w+)"~s', $html, $mark));
+        $press($mark[1])->assertSee('Variant silindi.');
+        $press($mark[1])->assertSee('Variant silindi.');
+        $this->assertSame(1, $approval->options()->count());
+    }
+
+    /** The button that takes a question back is pressed twice. By then the page has no such form, so the text stands at its top. */
+    public function test_a_question_that_was_taken_back_already_says_so(): void
+    {
+        $approval = $this->sendToCustomer($this->askCustomer($this->line('14', '100')));
+        $press = fn () => $this->switchTo('manager')->from(route('approvals.show', $approval->id))->followingRedirects()->post(route('approvals.cancel', $approval->id), ['version' => 'sent', 'reason' => 'Cavab gəlmir']);
+        $press()->assertSee('Sorğu ləğv edildi. O, tarixçədə qalır.');
+        $press()->assertSee('Bunu ləğv etmək olmur, vəziyyəti: Ləğv edilib.');
+    }
+
     /** Somebody has asked about the last material of the second page, and a colleague still has that page open. */
     public function test_the_list_of_what_has_to_be_asked_about_never_ends_in_an_empty_page(): void
     {

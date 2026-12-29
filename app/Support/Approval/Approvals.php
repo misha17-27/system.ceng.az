@@ -139,9 +139,11 @@ class Approvals
         });
     }
 
-    public function dropOption(Approval $approval, User $user, ApprovalOption $option): void
+    /** @param callable $unchanged refuses if someone else has changed the question in the meantime */
+    public function dropOption(Approval $approval, User $user, ApprovalOption $option, callable $unchanged): void
     {
-        $this->editing($approval, $user, function () use ($approval, $option) {
+        $this->editing($approval, $user, function () use ($approval, $option, $unchanged) {
+            $unchanged();
             if ($approval->options()->count() === 1) {
                 throw ValidationException::withMessages(['project' => 'Sorğuda ən azı bir məhsul qalmalıdır. Onu dəyişmək üçün “Düzəliş et” düyməsini basın.']);
             }
@@ -329,7 +331,8 @@ class Approvals
     {
         $approval->project->exclusively(function () use ($approval, $reason, $seen) {
             if ($approval->refresh()->isInside() || $approval->status === 'cancelled') {
-                throw ValidationException::withMessages(['reason' => 'Bunu ləğv etmək olmur, vəziyyəti: '.Approval::STATUSES[$approval->status].'.']);
+                // Its page has no such button any more, so the text stands at the top.
+                throw ValidationException::withMessages(['project' => 'Bunu ləğv etmək olmur, vəziyyəti: '.Approval::STATUSES[$approval->status].'.']);
             }
             if ($seen !== null && $seen !== $approval->status) {
                 throw ValidationException::withMessages(['reason' => 'Bu arada sifarişçi cavab verib: '.Approval::STATUSES[$approval->status].'. Yuxarıda qərara baxın, lazımdırsa, yenidən basın.']);
