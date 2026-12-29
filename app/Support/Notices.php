@@ -279,7 +279,12 @@ class Notices
         }
         foreach ($told as $key => [$user, $type, $subject, $warnings]) {
             $texts = array_map(fn (Warning $warning) => $warning->text(), $warnings);
-            $wanted[$key] = self::row($type, $subject, $project->id, $user, (count($texts) > 1 ? 'Cəmi '.count($texts).'. ' : '').implode('; ', $texts), [
+            // What is not ready on the site holds back every work that begins there. Said with each of them, it would push the others out of sight.
+            $shared = array_keys(array_filter(array_count_values(array_filter(array_column($warnings, 'shared'))), fn (int $times) => $times > 1));
+            foreach ($shared as $one) {
+                $texts = str_replace(["{$one}; ", ". Hazır deyil: {$one}"], '', $texts);
+            }
+            $wanted[$key] = self::row($type, $subject, $project->id, $user, (count($texts) > 1 ? 'Cəmi '.count($texts).'. ' : '').implode('; ', $texts).implode('', array_map(fn (string $one) => '. '.Str::ucfirst($one), $shared)), [
                 'day' => array_values(array_map(fn (Warning $warning) => "{$warning->key} {$warning->mark}", $warnings)),
             ]);
         }

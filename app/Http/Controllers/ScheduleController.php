@@ -43,7 +43,7 @@ class ScheduleController extends Controller
         $edits = $request->user()->editsSchedule() && ! $project->isClosed();
         // The buildings that the plan is about, and the one that is asked for.
         $sites = $schedule->works->map(fn (PlannedWork $work) => $work->task->line->site)->unique('id')->sortBy('code');
-        $site = $sites->firstWhere('code', $this->word($request, 'bina'));
+        $site = $sites->firstWhere('code', '===', $this->word($request, 'bina'));
 
         return view('schedule.index', [
             'project' => $project, 'schedule' => $schedule, 'view' => $view, 'edits' => $edits, 'changed' => $schedule->changed()->count(), 'problems' => $edits ? Planning::problems($schedule) : [], 'sites' => $sites, 'site' => $site,

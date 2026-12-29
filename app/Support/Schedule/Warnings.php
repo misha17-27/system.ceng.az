@@ -98,7 +98,7 @@ class Warnings
         return collect($this->schedule?->works->filter($isSoon)->map(function (PlannedWork $work) {
             [$day, $lacks] = [$work->task->starts_on, $this->lacks($work)];
 
-            return new Warning("start{$work->task->id}", $work->title(), self::when($day).' başlamalıdır'.($lacks ? '. Hazır deyil: '.implode('; ', $lacks) : ''), $day, self::mark($day), $lacks !== [], $work);
+            return new Warning("start{$work->task->id}", $work->title(), self::when($day).' başlamalıdır'.($lacks ? '. Hazır deyil: '.implode('; ', $lacks) : ''), $day, self::mark($day), $lacks !== [], $work, shared: $this->siteLacks($work)[0] ?? null);
         }))->values();
     }
 
@@ -289,7 +289,7 @@ class Warnings
             default => self::when($order->expected_on).' gəlməlidir',
         };
         if ($need && ($isLate || $order->expected_on === null)) {
-            $risk .= ". “{$need->work->task->titleBeside($need->item()->site_id)}” işi üçün {$need->item()->name} ".($need->delayed->isPositive() ? qty($need->delayed)." {$need->item()->unit} " : '')."{$need->arriveBy()->format('d.m.Y')} tarixinə qədər lazımdır";
+            $risk .= ". “{$need->work->task->titleBeside($need->item()->site_id)}” işi üçün {$need->item()->name} ".(isset($need->late[$order->id]) ? qty($need->late[$order->id])." {$need->item()->unit} " : '')."{$need->arriveBy()->format('d.m.Y')} tarixinə qədər lazımdır";
         }
 
         return new Warning("order{$order->id}", "Sifariş № {$order->number}, {$order->supplier->name}", $risk, $day, $mark, $isLate, $need?->work, $need, $order);

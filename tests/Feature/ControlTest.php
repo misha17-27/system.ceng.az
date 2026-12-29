@@ -286,7 +286,7 @@ class ControlTest extends TestCase
         $all = [
             route('preparations.edit', $water->id) => $of('Su çəkmək Foreman, hazırlıq işi', '22.12.2026'), route('tasks.edit', $second->id) => $of('Hasarı boya Foreman, tapşırıq', '24.12.2026'),
             route('tasks.edit', $task->id) => $of('Dam örtüyünü yoxla Foreman, tapşırıq', '26.12.2026'), route('preparations.edit', $fence->id) => $of('Sahənin ətrafına hasar çəkmək Foreman, hazırlıq işi', '26.12.2026'),
-            route('schedule.edit', $covering->id) => $of('Dam Foreman, qrafik işi', '09.01.2027'), route('schedule.edit', $masonry->id) => $of('Divar Foreman, qrafik işi', '23.01.2027'),
+            route('schedule.edit', $covering->id) => $of('Dam (B01-Dam) Foreman, qrafik işi', '09.01.2027'), route('schedule.edit', $masonry->id) => $of('Divar (B01-Divar) Foreman, qrafik işi', '23.01.2027'),
         ];
         $this->assertSame([$all, $all], [$this->abandoned(), $this->abandoned('manager')]);
         // Another manager is not asked to pass on what they do not see.

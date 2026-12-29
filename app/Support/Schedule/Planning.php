@@ -12,6 +12,7 @@ use App\Models\ScheduleVersion;
 use App\Models\User;
 use App\Support\Control\Tasks;
 use App\Support\ImportProblem;
+use App\Support\Supply\Items;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Collection as Records;
 use Illuminate\Support\Arr;
@@ -272,6 +273,7 @@ class Planning
         $new = new ExtraMaterial([...$about, 'project_id' => $project->id, 'user_id' => $user->id]);
         $same = ExtraMaterial::with('site')->where('project_id', $project->id)->where('site_id', $new->site_id)->orderBy('id')->get()->first(fn (ExtraMaterial $known) => $known->material() === $new->material());
         if (! $same) {
+            Items::mustBeNew($project, $user, $about);
             $new->save();
             // See ExtraMaterial::dropIfUnused().
             Project::mustWarn();

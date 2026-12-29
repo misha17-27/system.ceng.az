@@ -110,7 +110,7 @@ class ApprovalController extends Controller
 
         return $this->pick($request, $project, [
             ...$page, 'quantity' => self::wanted($project, collect([$item]))[$item->ref()], 'rows' => $rows,
-            'approval' => new Approval(['decide_by' => Approvals::deadline($need), 'effect' => $need ? '“'.Str::limit($need->work->task->title, 200)."” işi: material {$need->neededOn()->format('d.m.Y')} tarixinə sahədə olmalıdır" : null]),
+            'approval' => new Approval(['decide_by' => Approvals::deadline($need), 'effect' => $need ? '“'.Str::limit($need->work->task->titleBeside($need->item()->site_id), 200)."” işi: material {$need->neededOn()->format('d.m.Y')} tarixinə sahədə olmalıdır" : null]),
             'product' => new ApprovalOption(['name' => $item->name, 'spec' => $item instanceof EstimateLine ? $item->spec : null]),
         ]);
     }

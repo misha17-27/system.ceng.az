@@ -526,7 +526,7 @@ class Answers
         return self::row("{$need->item()->name} ({$need->item()->code()})", [
             $volume($need->missing, 'alınmalıdır, son alış günü '.self::day($need->buyBy()).($need->state() === 'missed' ? ' keçib' : '').($need->lacksTerm() ? ', çatdırılma müddəti yazılmayıb' : '')), $need->asked->isPositive() ? 'sifariş yazılıb, hələ təchizatçıya verilməyib' : null,
             $volume($need->delayed, $need->isOverdue() ? 'gecikir' : 'gec gələcək'), $volume($need->coming, 'yoldadır'), $volume($need->here, 'yerindədir'),
-            "iş: {$need->work->task->title}", self::day($need->neededOn()).' tarixinə sahədə olmalıdır',
+            "iş: {$need->work->task->titleBeside($need->item()->site_id)}", self::day($need->neededOn()).' tarixinə sahədə olmalıdır',
         ]);
     }
 

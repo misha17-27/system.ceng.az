@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\User;
 use App\Support\Control\Control;
@@ -114,12 +115,12 @@ class UserController extends Controller
         $person->memberProjects()->detach($left);
         $person->memberProjects()->syncWithoutDetaching($joined);
         Duties::sync();
-        // The manager is told whom of the customer to call, and by which phone.
-        $answers = $isCalledOtherwise ? $person->memberProjects()->wherePivot('may_approve', true)->pluck('projects.id')->all() : [];
-        if ($isAnother || $left || $joined || $answers) {
+        // The manager is told whom of the customer to call, and by which phone. Others are told who has not made the site ready, see Warnings::siteLacks().
+        $named = $isCalledOtherwise ? [...$person->memberProjects()->wherePivot('may_approve', true)->pluck('projects.id'), ...Preparation::open()->where('responsible_id', $person->id)->pluck('project_id')] : [];
+        if ($isAnother || $left || $joined || $named) {
             Money::exclusively(fn () => Notices::payments());
             // Who is warned of what depends on the team, and where nobody has a role the directors are asked, in every project: whatever happens there next counts it again.
-            DB::table('projects')->when(! $isAnother, fn ($query) => $query->whereIn('id', [...$left, ...$joined, ...$answers]))->update(['reminded_on' => null]);
+            DB::table('projects')->when(! $isAnother, fn ($query) => $query->whereIn('id', [...$left, ...$joined, ...$named]))->update(['reminded_on' => null]);
             // What concerns this person is counted at once, they may have opened the first page of the day already. Each project by itself: nobody else has to wait for all of them.
             DB::afterCommit(fn () => rescue(fn () => Notices::ofToday($person->fresh())));
         }

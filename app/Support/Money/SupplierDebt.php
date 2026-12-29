@@ -20,6 +20,9 @@ class SupplierDebt
     /** Paid and not needed by any invoice yet. */
     public BigDecimal $advance;
 
+    /** Given back although by now it is no advance, and so owed again. */
+    public BigDecimal $short;
+
     /** @var array<int, BigDecimal> by invoice, the oldest first */
     public array $amounts = [];
 
@@ -34,7 +37,7 @@ class SupplierDebt
 
     public function __construct(public readonly int $supplierId, public readonly int $projectId)
     {
-        $this->invoiced = $this->returned = $this->paid = $this->advance = BigDecimal::zero()->toScale(2);
+        $this->invoiced = $this->returned = $this->paid = $this->advance = $this->short = BigDecimal::zero()->toScale(2);
     }
 
     /** The lines of a posted invoice, added up. Invoices come from the oldest to the newest. */
@@ -75,6 +78,7 @@ class SupplierDebt
             $free = $free->plus(BigDecimal::max($left->negated(), 0));
             $this->left[$invoice] = BigDecimal::max($left, 0);
         }
+        $this->short = BigDecimal::max($free->negated(), 0);
         foreach ($this->left as $invoice => $left) {
             // Less than nothing is free when goods are taken over again after the money for them has come back. Then it is owed again, but for no invoice more than it was for.
             $part = BigDecimal::max(BigDecimal::min($left, $free), $left->minus($this->amounts[$invoice])->plus($this->credits[$invoice] ?? 0));

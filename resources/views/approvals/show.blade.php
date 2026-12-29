@@ -32,7 +32,7 @@
 @if ($edits && $approval->options->count() < $approval::OPTIONS)<p><a class="btn quiet" href="{{ route('approvals.option', $approval->id) }}">Başqa variant təklif et</a></p>@endif</section>
 
 <section><h2>Harada və nə qədər?</h2>@include('approvals.positions', ['marksGone' => true])@include('approvals.already')
-@if ($need)<p class="note warning">İş qrafikinə görə cavab {{ $need->decideBy()->isBefore(today()) ? "{$need->decideBy()->format('d.m.Y')} tarixində lazım idi" : "ən gec {$need->decideBy()->format('d.m.Y')} tarixində lazımdır" }}: “{{ $need->work->task->title }}” işi üçün material {{ $need->neededOn()->format('d.m.Y') }} tarixinə sahədə olmalıdır.</p>@endif
+@if ($need)<p class="note warning">İş qrafikinə görə cavab {{ $need->decideBy()->isBefore(today()) ? "{$need->decideBy()->format('d.m.Y')} tarixində lazım idi" : "ən gec {$need->decideBy()->format('d.m.Y')} tarixində lazımdır" }}: “{{ $need->work->task->titleBeside($need->item()->site_id) }}” işi üçün material {{ $need->neededOn()->format('d.m.Y') }} tarixinə sahədə olmalıdır.</p>@endif
 <dl class="facts" style="margin-top:16px"><div><dt>Cavab lazımdır</dt><dd class="{{ $approval->isOverdue() ? 'loss' : '' }}">{{ $approval->decide_by->format('d.m.Y') }} tarixinə qədər</dd></div>
 @if ($approval->effect)<div><dt>Cavab gecikərsə</dt><dd>{{ $approval->effect }}</dd></div>@endif
 @if ($approval->note)<div><dt>Qeyd</dt><dd class="lines">{{ $approval->note }}</dd></div>@endif

@@ -65,7 +65,7 @@ class Control
     public static function abandoned(Builder $people, Builder $projects): Collection
     {
         $of = fn (Builder $works, string $person) => $works->whereIn("{$person}_id", $people->select('users.id'))->whereIn('project_id', $projects->select('projects.id'))->with(['project', $person])->orderBy('id')->get()->toBase();
-        $row = fn (string $kind, string $form, Task|Preparation|ScheduleTask $work, User $person, CarbonInterface $until) => (object) ['kind' => $kind, 'title' => $work->title, 'person' => $person, 'project' => $work->project, 'until' => $until, 'url' => route($form, $work->id)];
+        $row = fn (string $kind, string $form, Task|Preparation|ScheduleTask $work, User $person, CarbonInterface $until) => (object) ['kind' => $kind, 'title' => $work instanceof ScheduleTask ? "{$work->title} ({$work->line->code()})" : $work->title, 'person' => $person, 'project' => $work->project, 'until' => $until, 'url' => route($form, $work->id)];
         $planned = ScheduleTask::present()->where('is_leaving', false)->whereHas('project', fn (Builder $query) => $query->whereIn('status', ['preparing', 'active']));
 
         return $of(Task::open(), 'assignee')->map(fn (Task $task) => $row('tapşırıq', 'tasks.edit', $task, $task->assignee, $task->due_on))
@@ -79,7 +79,7 @@ class Control
         $schedule = new Schedule($tasks->first()->project, $tasks->pluck('estimate_line_id')->unique()->all());
 
         // What waits to be approved is not in the plan yet and waits for its person all the same.
-        return $tasks->filter(fn (ScheduleTask $task) => $schedule->works->get($task->id)?->isOpen() ?? $schedule->tasks->get($task->id)?->line->isRemoved() === false);
+        return $schedule->tasks->only($tasks->pluck('id')->all())->filter(fn (ScheduleTask $task) => $schedule->works->get($task->id)?->isOpen() ?? ! $task->line->isRemoved());
     }
 
     /** @return Collection<int, Schedule> of the projects where some work does not go by its plan */

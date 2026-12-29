@@ -10,7 +10,7 @@
 @include('partials.input', ['name' => 'project_id', 'label' => 'Hansı layihə üçün?', 'value' => count($projects) === 1 ? array_key_first($projects) : '', 'options' => ['' => 'Seçin'] + $projects])
 @include('partials.input', ['name' => 'to_account_id', 'label' => 'Hansı hesaba gəlib?', 'value' => $only, 'options' => $list])
 @elseif ($kind === 'supplier_refund')
-@include('partials.input', ['name' => 'advance', 'label' => 'Pulu kim qaytarıb?', 'value' => count($advances) === 1 ? array_key_first($advances) : '', 'options' => ['' => 'Seçin'] + $advances])
+@include('partials.input', ['name' => 'advance', 'label' => 'Pulu kim qaytarıb?', 'options' => ['' => 'Seçin'] + $advances, 'hint' => 'Burada yalnız avansı olan təchizatçılar var. Material geri verilibsə, əvvəlcə anbarda onun qaytarılması yazılmalıdır.'])
 @include('partials.input', ['name' => 'to_account_id', 'label' => 'Hansı hesaba gəlib?', 'value' => $only, 'options' => $list])
 @elseif ($kind === 'transfer')
 @include('partials.input', ['name' => 'from_account_id', 'label' => 'Hansı hesabdan?', 'options' => $list])

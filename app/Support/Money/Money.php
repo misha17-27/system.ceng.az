@@ -320,6 +320,8 @@ class Money
             if ($operation->reverses_id !== null || $operation->reversal()->exists()) {
                 throw ValidationException::withMessages(['project' => 'Bu əməliyyat artıq geri alınıb.']);
             }
+            $debts = fn (): array => $operation->kind === 'supplier_payment' ? Debts::load($operation->allocations->pluck('project_id')->unique()->all(), $operation->supplier_id) : [];
+            $before = $debts();
             try {
                 $back = $this->write($user, [
                     ...$operation->only(['kind', 'project_id', 'supplier_id', 'amount']), 'from_account_id' => $operation->to_account_id, 'to_account_id' => $operation->from_account_id,
@@ -329,8 +331,8 @@ class Money
                 // The form has nothing but the reason to show the text at.
                 throw ValidationException::withMessages(['reason' => collect($refusal->errors())->flatten()->all()]);
             }
-            $paid = $operation->kind === 'supplier_payment' ? array_column(Debts::totals($operation->allocations->pluck('project_id')->unique()->all(), $operation->supplier_id), 'paid') : [];
-            if (array_filter($paid, fn (BigDecimal $sum) => $sum->isNegative())) {
+            // What has come back came out of an advance. If this payment was that advance, its money is here already.
+            if (array_filter($debts(), fn (SupplierDebt $debt, string $of) => $debt->paid->isNegative() || $debt->short->isGreaterThan($before[$of]->short), ARRAY_FILTER_USE_BOTH)) {
                 throw ValidationException::withMessages(['reason' => 'Təchizatçı bu pulun bir hissəsini artıq qaytarıb. Əvvəlcə qaytarılan pulu geri alın.']);
             }
             if ($operation->supplier_id) {
