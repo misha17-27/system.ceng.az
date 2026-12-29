@@ -113,6 +113,10 @@ class KeptFiguresTest extends TestCase
         $told = 'Bu sifariş üçün anbardan ən çox 40 m² götürmək olar. Sərbəst: 40. Sifarişlər üçün ayrılıb: 60.';
         $this->assertStringContainsString("Anbarda 100 m² var. {$told} Qalanı satın alınacaq.", $page);
         $this->assertStringContainsString('Anbarda 40 m³ var. Qalanı satın alınacaq.', $page);
+        // The refusal has the same numbers as the hint, so they stand there once.
+        $this->switchTo('buyer')->get(route('purchases'))->assertOk();
+        $refused = $this->post(route('purchases.decide', $roof->id), ['stock' => '41']);
+        $this->assertSame(1, substr_count($this->said($this->get($refused->headers->get('Location'))->assertOk()), $told));
         $this->decide($roof, '41')->assertSessionHasErrorsIn("line{$roof->id}", ['stock' => $told]);
         $this->decide($cement, '51')->assertSessionHasErrorsIn("line{$cement->id}", ['stock' => 'Bu sifariş üçün anbardan ən çox 50 kisə götürmək olar. Sərbəst: 20. Ayrılıb: Bina B01 üçün 50, Bina B02 üçün 30.']);
         // All that is left is taken: for the next request there is nothing.
