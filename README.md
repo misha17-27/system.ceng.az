@@ -97,6 +97,7 @@ location ~ \.php$ { return 404; }
 - Осмотры объекта: `app/Support/Mobilization/Visits.php`, подготовка к работам: `app/Support/Mobilization/Preparations.php`
 - График работ: `app/Support/Schedule/Schedule.php`, его изменение и утверждение: `app/Support/Schedule/Planning.php`, предупреждения: `app/Support/Schedule/Warnings.php`, таблица Excel: `app/Support/Schedule/ScheduleSheet.php`
 - Заявки и заказы: `app/Support/Supply/Purchasing.php`, приёмка и движения: `app/Support/Supply/Warehouse.php`, остатки: `app/Support/Supply/Supply.php`
+- Согласование материала с заказчиком: `app/Support/Approval/Approvals.php`, что мешает заказать: `app/Support/Approval/Clearance.php`
 - Ежедневный отчёт: `app/Support/Report/Reporting.php`, процент выполнения: `app/Support/Report/Progress.php`
 - Инвойсы: `app/Support/Money/Billing.php`, оплаты, расходы и касса: `app/Support/Money/Money.php`, долги: `app/Support/Money/Debts.php`
 - Задачи: `app/Support/Control/Tasks.php`, контроль: `app/Support/Control/Control.php`, панель: `app/Support/Control/Panel.php`, кабинет заказчика: `app/Support/Control/Cabinet.php`, уведомления: `app/Support/Notices.php`
