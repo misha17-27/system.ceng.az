@@ -8,6 +8,7 @@
  *        ... pay <amount>:<account>[:<form key>], refund <amount>:<account>, settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
  *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>, card <staff member>:<tick>
  *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
+ *        ... come <receipt> (posts it), pour <quantity>:<receipt line> (used up at once), turn <receipt> (cancels it)
  *        ... open <form key> (a new project), tender <form key>
  */
 
@@ -38,6 +39,7 @@ use App\Support\Supply\Warehouse;
 use App\Support\Tender\Contracts;
 use App\Support\Tender\Offers;
 use App\Support\Tender\Tenders;
+use Brick\Math\BigDecimal;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
@@ -71,6 +73,23 @@ $prepare = [
         $receipt = Receipt::findOrFail($what);
 
         return fn () => app(Warehouse::class)->attach($receipt, new UploadedFile("{$signals}/photo.jpg", 'photo.jpg', test: true), $user);
+    },
+    'come' => function (string $what) use ($user): Closure {
+        $receipt = Receipt::with('lines.uses')->findOrFail($what);
+        $shown = $receipt->lines->mapWithKeys(fn (ReceiptLine $line) => [$line->id => ['quantity' => $line->quantity, 'uses' => $line->usesMark()]])->all();
+
+        return fn () => app(Warehouse::class)->post($receipt, $user, $shown, false);
+    },
+    'pour' => function (string $what): Closure {
+        [$quantity, $id] = explode(':', $what);
+        $line = ReceiptLine::with(['receipt', ...ReceiptLine::ITEM])->findOrFail($id);
+
+        return fn () => app(Warehouse::class)->saveUses($line->receipt, $line, [$line->item()->site_id => BigDecimal::of($quantity)]);
+    },
+    'turn' => function (string $what) use ($user): Closure {
+        $receipt = Receipt::findOrFail($what);
+
+        return fn () => app(Warehouse::class)->cancelReceipt($receipt, 'Səhv', $user);
     },
     // The tick is put where it is missing and taken away where it stands.
     'staff' => function (string $what) use ($user): Closure {
