@@ -48,9 +48,9 @@
 @php($lateIn = $schedule?->late()->countBy(fn ($work) => $work->task->line->site_id))
 @foreach ($sites as ['site' => $site, 'total' => $sum])@php($part = $progress->percentOf($site->id, $sum))<div class="row"><strong><span class="code">{{ $site->code }}</span> {{ $site->name }}</strong><span class="hint">{{ $sum->count }} mövqe{{ $part === null ? '' : ', icra faizi '.qty($part).'%' }}@if ($lateIn?->has($site->id))<br><a class="loss" href="{{ route('schedule', [$project->id, 'bina' => $site->code, 'natamam' => 1]) }}">{{ $lateIn[$site->id] }} iş geri qalır</a>@endif @if ($edits && $site->code !== $site::GENERAL)<br><a href="{{ route('sites.edit', [$project->id, $site->id]) }}" aria-label="{{ $site->code }}: adını dəyiş">Adını dəyiş</a>@endif</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</div>@endforeach</section>
 <section><h2>Komanda</h2>
-@forelse ($project->members->sortBy('id') as $person)<div class="row"><strong>{{ $person->full_name }}</strong><span class="hint">{{ $person->roleNames() }}</span></div>@empty<p class="empty">Bu layihəyə hələ əməkdaş təyin edilməyib.</p>@endforelse
 @if (! $project->isClosed())@can('manage-users')<p class="hint">Əməkdaşı layihəyə əlavə etmək üçün onu <a href="{{ route('users') }}">“Əməkdaşlar” bölməsində</a> açın və bu layihəni seçin.</p>
-@elsecan('edit-projects')<p class="hint">Əməkdaşları rəhbər və ya administrator “Əməkdaşlar” bölməsində əlavə edir.</p>@endcan @endif</section>
+@elsecan('edit-projects')<p class="hint">Əməkdaşları rəhbər və ya administrator “Əməkdaşlar” bölməsində əlavə edir.</p>@endcan @endif
+@forelse ($project->members->sortBy('id') as $person)<div class="row"><strong>{{ $person->full_name }}</strong><span class="hint">{{ $person->roleNames() }}</span></div>@empty<p class="empty">Bu layihəyə hələ əməkdaş təyin edilməyib.</p>@endforelse</section>
 @can('edit-projects')<div class="actions" style="margin-top:28px">
 @if ($project->isClosed())@include('partials.danger', ['bag' => 'ac', 'action' => route('projects.reopen', $project->id), 'text' => 'Layihəni yenidən aç', 'question' => 'Layihənin məlumatlarını yenidən dəyişmək mümkün olacaq. Niyə açırsınız?', 'yes' => 'Bəli, yenidən aç'])
 @elseif ($unfinished === null)<a class="btn quiet" href="{{ route('projects.show', [$project->id, 'bagla' => 1]) }}#bagla">Layihəni bağla</a>

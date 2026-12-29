@@ -3,6 +3,7 @@
 /**
  * Works in a process of its own, so that two people really press the button at the same moment.
  * Usage: php at-once.php <folder for signals> <own number> <project> <user> issue <quantity>:<position>[:<form key>] ...
+ *        php at-once.php <folder for signals> <own number> <project> <user> staff <whose card>:<tick> ...
  *        php at-once.php <folder for signals> <own number> <project> <user> approve <report> ...
  *        ... pay <amount>:<account>[:<form key>], refund <amount>:<account>, settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
  *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>, card <staff member>:<tick>
@@ -70,6 +71,17 @@ $prepare = [
         $receipt = Receipt::findOrFail($what);
 
         return fn () => app(Warehouse::class)->attach($receipt, new UploadedFile("{$signals}/photo.jpg", 'photo.jpg', test: true), $user);
+    },
+    // The tick is put where it is missing and taken away where it stands.
+    'staff' => function (string $what) use ($user): Closure {
+        [$id, $tick] = explode(':', $what);
+        $person = User::findOrFail($id);
+        $had = [...$person->roles()->pluck('role'), 'is_active'];
+        $has = in_array($tick, $had, true) ? array_diff($had, [$tick]) : [...$had, $tick];
+        $card = Request::create('/', 'PUT', ['full_name' => $person->full_name, 'username' => $person->username, 'roles' => array_values(array_diff($has, ['is_active'])), 'is_active' => in_array('is_active', $has, true), 'had_ticks' => implode(',', $had)]);
+        $card->setUserResolver(fn () => $user);
+
+        return fn () => app(UserController::class)->update($card, $person);
     },
     'approve' => function (string $what) use ($user): Closure {
         $report = DailyReport::findOrFail($what);
@@ -142,17 +154,6 @@ $prepare = [
     'open' => fn (string $what) => fn () => app(Projects::class)->open($user, ['name' => 'x', 'customer_id' => $project->customer_id, 'status' => 'preparing', 'form_key' => $what]),
     'tender' => fn (string $what) => fn () => app(Tenders::class)->open($user, ['name' => 'x', 'customer_id' => $project->customer_id, 'responsible_id' => $user->id, 'form_key' => $what]),
     'key' => fn (string $what) => fn () => AssistantKey::issue($user, ['form_key' => $what, 'name' => 'x', 'months' => 1]),
-    // The tick is put where it is missing and taken away where it stands.
-    'card' => function (string $what) use ($user): Closure {
-        [$id, $tick] = explode(':', $what);
-        $person = User::findOrFail($id);
-        $had = [...$person->roles()->pluck('role'), 'is_active'];
-        $has = in_array($tick, $had, true) ? array_diff($had, [$tick]) : [...$had, $tick];
-        $card = Request::create('/', 'PUT', ['full_name' => $person->full_name, 'username' => $person->username, 'roles' => array_values(array_diff($has, ['is_active'])), 'is_active' => in_array('is_active', $has, true), 'had_ticks' => implode(',', $had)]);
-        $card->setUserResolver(fn () => $user);
-
-        return fn () => app(UserController::class)->update($card, $person);
-    },
     'plan' => function (string $what) use ($project, $user): Closure {
         [$quantity, $id] = explode(':', $what);
         $line = EstimateLine::findOrFail($id);
