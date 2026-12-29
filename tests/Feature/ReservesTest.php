@@ -877,6 +877,56 @@ class ReservesTest extends TestCase
     }
 
     /** Whoever sees the store sees what is kept of it. Four roles change that. */
+    /** More materials, requests, buildings and projects are more rows, not more questions. */
+    public function test_more_in_the_reserve_does_not_ask_the_database_more_often(): void
+    {
+        [$school, $first, $asked] = [$this->project, $this->cement, []];
+        DB::listen(function (QueryExecuted $query) use (&$asked): void {
+            $asked[] = $query->sql;
+        });
+        $fill = function (string ...$codes): void {
+            foreach ($codes as $code) {
+                $site = $this->project->sites()->firstOrCreate(['code' => $code], ['name' => "Bina {$code}"]);
+                $this->setAside([$site->id => '10'])->assertSessionHas('success');
+                $this->decide($this->askFor($site, '5', ['excess_reason' => 'x']), '5')->assertSessionHasNoErrors();
+                $this->askFor($site, '6', ['excess_reason' => 'x']);
+            }
+        };
+        $open = function (string $about = '') use ($school, $first, &$asked): array {
+            [$item, $counts] = [[$school->id, $first->ref()], []];
+            $pages = [['storekeeper', route('stock', $school->id)], ['storekeeper', route('stock.item', $item)], ['storekeeper', route('stock.move', [...$item, 'ver'])], ['manager', route('stock.reserve', $item)], ['foreman', route('requests.create', [$school->id, 'movqe' => $first->ref()])], ['buyer', route('purchases')]];
+            foreach ($pages as [$who, $url]) {
+                $this->switchTo($who)->get($url)->assertOk();
+                $asked = [];
+                $this->get($url)->assertOk();
+                $counts[$url] = count(array_filter($asked, fn (string $sql) => str_contains($sql, $about)));
+            }
+
+            return $counts;
+        };
+        $this->bring($this->cement, '100', '7');
+        $fill('B01');
+        $few = $open();
+        $fill('B02', 'B03');
+        foreach (['8', '9'] as $seq) {
+            $this->cement = $this->line($seq, '1000', 'UM', ['name' => "Sement {$seq}", 'unit' => 'kisə', 'kind' => 'material']);
+            $this->bring($this->cement, '100', '7');
+            $fill('B01', 'B02', 'B03');
+        }
+        $this->assertSame($few, $open());
+        // The buyer sees all projects on one page. Their schedules are read one after another, what lies in their stores is not.
+        $few = $open('"stock_');
+        foreach (['Körpü', 'Bağça'] as $name) {
+            $this->project = $this->makeProject($name);
+            $this->project->members()->attach(array_column($this->people, 'id'));
+            $this->cement = $this->line('7', '1000', 'UM', ['name' => 'Sement', 'unit' => 'kisə', 'kind' => 'material']);
+            $this->bring($this->cement, '100', '7');
+            $this->line('14', '10', 'B02');
+            $fill('B01');
+        }
+        $this->assertSame($few, $open('"stock_'));
+    }
+
     public function test_four_roles_change_the_reserve_and_the_others_only_see_it(): void
     {
         $this->bring($this->cement, '100');
