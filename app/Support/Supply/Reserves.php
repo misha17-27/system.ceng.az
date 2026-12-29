@@ -241,17 +241,31 @@ class Reserves
     }
 
     /**
-     * Goods are in the store again as if the movement had never been: so is what was kept of them, exactly as much as it had taken. If the buyer's decision does not stand any more, its part is free.
+     * Goods are in the store again as if the movement had never been: so is what was kept of them, exactly as much as it had taken. If the buyer's decision does not stand any more,
+     * nobody waits for its part, and it goes where release() would have put it.
      *
      * @param  Collection<int, StockReserve>  $rows  of this movement, see rowsOf()
      */
     public function giveBack(Kept $kept, Collection $rows, StockMovement $back): void
     {
-        foreach ($rows as $row) {
-            if (! $row->is_claim || $row->requestLine->isDecided()) {
-                $this->put($kept, $back, $row->for_site_id, BigDecimal::of($row->quantity)->negated(), ['movement_id' => $back->id, 'request_line_id' => $row->request_line_id, 'is_claim' => $row->is_claim]);
+        [$gone, $others] = $rows->partition(fn (StockReserve $row) => $row->is_claim && ! $row->requestLine->isDecided());
+        foreach ($others as $row) {
+            $this->put($kept, $back, $row->for_site_id, BigDecimal::of($row->quantity)->negated(), ['movement_id' => $back->id, 'request_line_id' => $row->request_line_id, 'is_claim' => $row->is_claim]);
+        }
+        $taken = $gone->isEmpty() ? collect() : $this->takenAside($gone->pluck('request_line_id'));
+        foreach ($gone as $row) {
+            if ($part = $taken->get("{$row->request_line_id} {$row->owner}")) {
+                $this->put($kept, $back, $part->for_site_id, BigDecimal::min(BigDecimal::of($row->quantity)->negated(), $part->quantity), ['movement_id' => $back->id, 'request_line_id' => $row->request_line_id]);
             }
         }
+    }
+
+    /** @return Collection<string, object{for_site_id: int, quantity: BigDecimal}> what lines of requests have out of the part of their building and have not given back, by line and owner */
+    private function takenAside(Collection $lineIds): Collection
+    {
+        return DB::table('stock_reserves')->whereIntegerInRaw('request_line_id', $lineIds)->where('is_claim', false)->groupBy('request_line_id', 'owner', 'for_site_id')
+            ->get(['request_line_id', 'owner', 'for_site_id', Exact::sum('quantity', 'quantity')])->each(fn (object $row) => $row->quantity = decimal($row->quantity)->negated())
+            ->keyBy(fn (object $row) => "{$row->request_line_id} {$row->owner}");
     }
 
     /** @return Collection<int, Collection<int, StockReserve>> by movement */
@@ -298,16 +312,14 @@ class Reserves
      */
     public function release(array $kept, Collection $lines, int $projectId, string $reason): void
     {
-        $taken = DB::table('stock_reserves')->whereIntegerInRaw('request_line_id', $lines->pluck('id'))->where('is_claim', false)->groupBy('request_line_id', 'owner', 'for_site_id')
-            ->get(['request_line_id', 'owner', 'for_site_id', Exact::sum('quantity', 'quantity')])->keyBy(fn (object $row) => "{$row->request_line_id} {$row->owner}");
-        $rows = [];
+        [$taken, $rows] = [$this->takenAside($lines->pluck('id')), []];
         foreach ($lines as $line) {
             foreach (array_keys(StockMovement::OWNERS) as $owner) {
                 [$part, $of, $more] = [$kept[$line->ref()], self::about($line, $projectId, $owner), ['request_line_id' => $line->id, 'reason' => $reason]];
                 $left = $part->claims('any', $owner)[$line->id] ?? BigDecimal::zero();
                 $rows[] = $this->row($part, $of, $part->siteOf($line->id), $left->negated(), [...$more, 'is_claim' => true]);
                 if ($row = $taken->get("{$line->id} {$owner}")) {
-                    $rows[] = $this->row($part, $of, $row->for_site_id, BigDecimal::min($left, decimal($row->quantity)->negated()), $more);
+                    $rows[] = $this->row($part, $of, $row->for_site_id, BigDecimal::min($left, $row->quantity), $more);
                 }
             }
         }

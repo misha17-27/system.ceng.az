@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
+use App\Models\LogEntry;
 use App\Models\MaterialRequestLine;
 use App\Models\Notice;
 use App\Models\Site;
@@ -336,6 +337,7 @@ class ReservesTest extends TestCase
         $this->assertSame(['20', '10'], [$this->claimOf($one), $this->claimOf($nobody)]);
         $this->assertNumbers(['20'], [$one->refresh()->toBuy()]);
         $this->assertSame('partial', $one->status);
+        $this->assertContains('Material sifarişi № 1: anbarda bu sifariş üçün ayrılmış material azalıb, çatışmayan hissə alınmalıdır', Notice::for($this->people['buyer'])->where('type', 'request')->get()->map(fn (Notice $notice) => $notice->data['text']));
         $lose('none', '4')->assertSessionHasNoErrors();
         $this->assertSame(['20', '6'], [$this->claimOf($one), $this->claimOf($nobody)]);
         // A decision that was cut stays cut, because the buyer has been told to buy. The rest is as if nothing had happened.
@@ -461,6 +463,13 @@ class ReservesTest extends TestCase
             $this->decide($line, '20')->assertSessionHasNoErrors();
         }
         $this->assertSame('20', $this->claimOf($line));
+        foreach ([1, 2] as $press) {
+            $this->undecide($line)->assertSessionHasNoErrors()->assertSessionHas('success', 'Qərar geri götürüldü.');
+        }
+        $this->assertKept(['100', '30', '40', '30']);
+        $this->decide($line, '20')->assertSessionHasNoErrors();
+        // The journal says it once each time.
+        $this->assertSame([2, 1], [LogEntry::where('text', 'like', '%UM-007 üzrə qərar verildi')->count(), LogEntry::where('text', 'like', '%UM-007 üzrə qərar geri götürüldü')->count()]);
         $this->letGo($line)->assertSessionHasNoErrors();
         $rows = StockReserve::count();
         $this->letGo($line)->assertSessionHasErrorsIn("free{$line->id}", ['reason' => 'Bu sifariş üçün anbarda artıq heç nə ayrılmayıb.']);
@@ -536,6 +545,69 @@ class ReservesTest extends TestCase
         $this->turnBack()->assertSessionHasNoErrors();
         $this->assertKept(['100', '70', '0', '30']);
         $this->assertSame(['70', '0.0000'], [$this->claimOf($line), $line->refresh()->stock_quantity]);
+    }
+
+    /** The request is gone, but its building still has the part that was put aside for it. */
+    public function test_a_handout_for_a_cancelled_request_comes_back_to_the_part_of_its_building(): void
+    {
+        $this->bring($this->cement, '100');
+        $this->setAside([$this->one->id => '30'])->assertSessionHasNoErrors();
+        $line = $this->askFor($this->one, '50');
+        $this->decide($line, '40')->assertSessionHasNoErrors();
+        $this->move($this->cement, 'ver', '35', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $this->switchTo('foreman')->post(route('requests.cancel', $line->request_id), ['reason' => 'İş dayanıb'])->assertSessionHasNoErrors();
+        $this->assertKept(['65', '5', '0', '60']);
+        // 30 of the 40 had been put aside by hand. Five of them are there again already.
+        $this->turnBack()->assertSessionHasNoErrors();
+        $this->assertKept(['100', '30', '0', '70']);
+        $this->assertSame('0', $this->claimOf($line));
+    }
+
+    /** One paper of the supplier may be about several orders, and each building gets what it has ordered. */
+    public function test_one_waybill_for_several_orders_keeps_each_part_for_its_own_request(): void
+    {
+        [$first, $second] = [$this->decided($this->cement, '40', ['for_site_id' => $this->one->id]), $this->decided($this->cement, '30', ['for_site_id' => $this->two->id, 'excess_reason' => 'Bir də lazımdır'])];
+        $this->buy([[$first, '40', '10']]);
+        $this->buy([[$second, '30', '10']]);
+        // The storekeeper only sees the goods: 80 bags, without a word about the orders.
+        $receipt = $this->bring($this->cement, '80');
+        $this->assertSame(['40', '40'], [$this->claimOf($first), qty(Kept::ofItem($this->cement, $this->project->id)->forSite($this->one->id))]);
+        $this->assertSame('30', $this->claimOf($second));
+        $this->assertKept(['80', '40', '30', '10']);
+        $this->move($this->cement, 'ver', '51', ['for_site_id' => $this->one->id])->assertSessionHasErrors(['quantity' => 'Bina B01 üçün ən çox 50 kisə vermək olar. Sərbəst: 10. Ayrılıb: Bina B01 üçün 40, Bina B02 üçün 30.']);
+        $this->switchTo('storekeeper')->post(route('receipts.cancel', $receipt->id), ['reason' => 'Səhv qaimə'])->assertSessionHasNoErrors();
+        $this->assertKept(['0', '0', '0', '0']);
+        $this->assertSame(['0', '0'], [$this->claimOf($first), $this->claimOf($second)]);
+    }
+
+    /** What the estimator has not checked may be another name for what the estimate has. */
+    public function test_what_is_not_confirmed_is_not_put_aside(): void
+    {
+        $new = ExtraMaterial::create(['project_id' => $this->project->id, 'site_id' => $this->cement->site_id, 'name' => 'Vint', 'unit' => 'ədəd', 'reason' => 'Bərkitmək üçün', 'user_id' => $this->people['pricer']->id]);
+        $this->bring($new, '10');
+        [$page, $form] = [$this->reservePage($new), ['kept' => ['company' => [$this->one->id => '5']], 'version' => 'x', 'form_key' => $this->key()]];
+        $material = route('stock.item', [$this->project->id, $new->ref()]);
+        $this->switchTo('storekeeper')->get($material)->assertOk()->assertDontSee('Binalara ayır')->assertSee('Smeta mühəndisi təsdiq edənə qədər sahəyə verilmir.');
+        $this->get($page)->assertRedirect($material);
+        $this->post($page, $form)->assertSessionHasErrors(['project' => 'Bu material smetada yoxdur. Smeta mühəndisi təsdiq edənə qədər onu ayırmaq olmaz.']);
+        $this->move($new, 'ver', '1', ['for_site_id' => $this->one->id])->assertSessionHasErrors(['quantity' => 'Bu material smetada yoxdur. Smeta mühəndisi təsdiq edənə qədər verilmir.']);
+        $this->assertSame([0, 1], [StockReserve::count(), StockMovement::count()]);
+        $this->switchTo('estimator')->post(route('extras.approve', $new->id))->assertSessionHasNoErrors();
+        $this->switchTo('storekeeper')->get($material)->assertSee('Binalara ayır');
+        $this->post($page, [...$form, 'version' => $this->versionOf($page)])->assertSessionHasNoErrors();
+        $this->assertNumbers(['5'], [Kept::ofItem($new, $this->project->id)->aside($this->one->id)]);
+    }
+
+    /** The page is open while the last bags go to the site. Then there is no such page any more, but whoever has pressed the button has to be told why nothing was saved. */
+    public function test_whoever_finds_the_store_empty_is_told_so(): void
+    {
+        $this->bring($this->cement, '30');
+        $page = $this->reservePage();
+        $version = $this->switchTo('manager')->versionOf($page);
+        $this->move($this->cement, 'ver', '30', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $form = ['kept' => ['company' => [$this->two->id => '10']], 'version' => $version, 'form_key' => $this->key()];
+        $this->switchTo('manager')->from($page)->followingRedirects()->post($page, $form)->assertOk()->assertSee('Anbarda bu material qalmayıb, ayırmağa heç nə yoxdur.');
+        $this->assertDatabaseCount('stock_reserves', 0);
     }
 
     /** A request made from the schedule may have a hundred lines. */

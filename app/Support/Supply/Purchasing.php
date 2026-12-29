@@ -280,7 +280,7 @@ class Purchasing
         }
         $this->refresh($requestIds);
         foreach (MaterialRequest::with('project')->findMany($requestIds) as $request) {
-            Notices::tell('request', "request:{$request->id}", $request->project, $request->project->inCharge(Role::Buyer), "{$request->title()}: anbarda bu sifariş üçün ayrılmış material azalıb, çatışmayanı alınmalıdır");
+            Notices::tell('request', "request:{$request->id}", $request->project, $request->project->inCharge(Role::Buyer), "{$request->title()}: anbarda bu sifariş üçün ayrılmış material azalıb, çatışmayan hissə alınmalıdır");
         }
     }
 
@@ -293,11 +293,12 @@ class Purchasing
             if ($line->status === 'cancelled' || ! in_array($request->status, [...MaterialRequest::OPEN, 'done'], true)) {
                 throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu sətir artıq bağlanıb."]);
             }
+            // Pressed twice, or a colleague has done the same.
+            if ($fromStock === null ? $line->stock_quantity === null : $line->stock_quantity !== null && $fromStock->isEqualTo($line->stock_quantity)) {
+                return;
+            }
             // The page may be open since before a colleague decided.
             if ($fromStock !== null && $line->stock_quantity !== null) {
-                if ($fromStock->isEqualTo($line->stock_quantity)) {
-                    return;
-                }
                 throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu material üzrə qərar artıq verilib, anbardan ".qty($line->stock_quantity)." {$line->item()->unit}. Dəyişmək üçün material sifarişini açın və qərarı geri götürün."]);
             }
             if ((Supply::ordered([$line->id], withDrafts: true)[$line->id] ?? BigDecimal::zero())->isPositive()) {
