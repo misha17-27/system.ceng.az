@@ -9,5 +9,5 @@
 @foreach (App\Models\Preparation::AREAS as $area => $name)@include('partials.input', ['name' => "rows.{$area}", 'label' => $name, 'textRows' => 5, 'optional' => true, 'value' => implode("\n", $template->works[$area] ?? [])])
 @endforeach
 <button class="btn wide">Yadda saxla</button></form>
-@unless ($new)<hr>@include('partials.danger', ['bag' => 'sil', 'action' => route('preparations.templates.edit', $template->id), 'text' => 'Siyahını sil', 'question' => 'Siyahı silinəcək. Layihələrə götürülmüş işlər qalacaq.', 'yes' => 'Bəli, sil', 'deletes' => true, 'mark' => $errors->any() && ! $errors->has('project') ? old('version', $version) : $version])@endunless</div>
+@unless ($new)<hr>@include('partials.danger', ['bag' => 'sil', 'action' => route('preparations.templates.edit', $template->id), 'text' => 'Siyahını sil', 'question' => 'Siyahı silinəcək. Layihələrə götürülmüş işlər qalacaq.', 'yes' => 'Bəli, sil', 'deletes' => true, 'mark' => last_seen($version)])@endunless</div>
 @endsection

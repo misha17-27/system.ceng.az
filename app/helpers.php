@@ -135,8 +135,21 @@ function all_or_nothing(callable $work): mixed
         }
         report($wrong);
 
-        throw ValidationException::withMessages(['project' => 'Eyni anda başqa əməkdaş da yazırdı, ona görə heç nə saxlanılmadı. Yenidən basın.']);
+        throw ValidationException::withMessages(['project' => Project::BUSY]);
     }
+}
+
+/**
+ * What the person has seen of a form that comes back, by its mark. After a mistake in a field it is still what they saw when it was opened: nobody has told them yet what a colleague has changed since.
+ * When they are told, at the top of the page, it is what stands there today.
+ *
+ * @param  string  $today  see seen()
+ */
+function last_seen(string $today): string
+{
+    $wrong = view()->shared('errors');
+
+    return $wrong?->any() && in_array($wrong->first('project'), ['', Project::BUSY], true) ? old('version', $today) : $today;
 }
 
 /** A mark of what a person saw on the page. The key of the system is in it: otherwise hidden prices could be found out by trying them one after another. */

@@ -1,8 +1,8 @@
 @extends('layout')
 @php($new = ! $line->exists)
 @php($found = $drawing->isVisit())
-{{-- Whoever has not been told of a colleague yet, see partials/mark, deletes nothing either. --}}
-@php($mark = $errors->any() && ! $errors->has('project') && old('version', $version) !== $version ? 'old' : $mark)
+{{-- Whoever has not been told yet of what a colleague has changed takes nothing away either. --}}
+@php($mark = last_seen($version) === $version ? $mark : 'old')
 @php($what = $found ? ['İş', 'Aşkar edilən əlavə iş'] : ['Həcm', 'Smetada olmayan iş və ya material'])
 @section('title', $new ? ($found ? 'Əlavə iş yaz' : 'Həcm əlavə et') : ($found ? 'Əlavə işi düzəlt' : 'Həcmi düzəlt'))
 @section('content')
