@@ -37,7 +37,7 @@ class ProjectController extends Controller
         // Adding up every line of every project takes time, so it is done only for those who see the sums.
         $parts = $request->user()->seesSale() ? Totals::parts($projects->modelKeys())->groupBy('project_id') : collect();
 
-        return view('projects.index', ['projects' => $projects, 'isFirst' => $projects->isEmpty() && Project::doesntExist(), 'cards' => $projects->map(fn (Project $project) => [
+        return view('projects.index', ['projects' => $projects, 'isFirst' => $projects->isEmpty() && Project::whereNotIn('status', array_keys(Project::TENDERS))->doesntExist(), 'cards' => $projects->map(fn (Project $project) => [
             'project' => $project, 'count' => $project->estimates->sum('lines_count'), 'total' => Totals::sum($parts->get($project->id, [])),
         ])]);
     }

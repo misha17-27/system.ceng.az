@@ -28,6 +28,16 @@ class ProjectsTest extends TestCase
         $this->buildProject();
     }
 
+    /** A company begins with a tender. The director sees every project, so nobody has to put this person into one. */
+    public function test_a_tender_alone_is_no_project_on_the_first_page(): void
+    {
+        $this->tender();
+        foreach ([$this->project->estimates(), $this->project->sites(), $this->project->newQuery()->whereKey($this->project->id)] as $rows) {
+            $rows->delete();
+        }
+        $this->switchTo('director')->get(route('home'))->assertOk()->assertSee('Hələ layihə yoxdur')->assertDontSee('təyin edilməyib');
+    }
+
     public function test_a_card_saved_from_an_old_page_does_not_undo_what_a_colleague_has_written(): void
     {
         $old = $this->projectForm(['name' => 'Köhnə səhifə'], who: 'manager');
