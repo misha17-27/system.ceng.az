@@ -20,6 +20,11 @@ class ExtraMaterial extends Model
         return ['approved_at' => 'datetime', 'drawing_lines' => 'array'];
     }
 
+    public function project(): BelongsTo
+    {
+        return $this->belongsTo(Project::class);
+    }
+
     public function site(): BelongsTo
     {
         return $this->belongsTo(Site::class);
