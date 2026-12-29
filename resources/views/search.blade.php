@@ -8,7 +8,7 @@
 @foreach ($groups as $heading => $rows)<section><h2>{{ $heading }}</h2>
 @foreach ($rows->take(App\Support\Search::SHOWN) as $row)
 @if (isset($row['stock']))<div class="row"><strong><a href="{{ $row['url'] }}">{{ $row['title'] }}</a></strong><span class="hint">{{ $row['hint'] }}, {{ $row['value'] }}</span><a class="btn quiet" href="{{ $row['stock'] }}">Qalıq</a></div>
-@else<a class="row" href="{{ $row['url'] }}"><strong>{{ $row['title'] }}</strong><span class="hint">{{ $row['hint'] }}</span><b>{{ $row['value'] }}</b></a>@endif
+@else<a class="row" href="{{ $row['url'] }}"><strong>{{ $row['title'] }}</strong><span class="hint">{{ $row['hint'] }}@isset($row['kept'])<br>{{ Illuminate\Support\Str::ucfirst($row['kept']) }}@endisset</span><b>{{ $row['value'] }}</b></a>@endif
 @endforeach
 @if ($rows->count() > App\Support\Search::SHOWN)<p class="hint">Hamısı göstərilmir. Dəqiq tapmaq üçün bir söz də əlavə edin.</p>@endif</section>
 @endforeach

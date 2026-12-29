@@ -7,6 +7,7 @@ use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\StockMovement;
 use App\Support\Exact;
+use App\Support\Text;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Facades\DB;
 
@@ -55,6 +56,19 @@ class Kept
     public static function ofItem(EstimateLine|ExtraMaterial $item, int $projectId): self
     {
         return self::of($projectId, Supply::amounts($projectId, [$item->ref()]))[$item->ref()] ?? new self(new ItemStock);
+    }
+
+    /**
+     * What is still kept in the store for these lines of requests, whichever projects they are of.
+     *
+     * @param  array<int>  $lineIds
+     * @return array<int, BigDecimal> by line, only where there is something
+     */
+    public static function ofLines(array $lineIds): array
+    {
+        $rows = DB::table('stock_reserves')->whereIntegerInRaw('request_line_id', $lineIds)->where('is_claim', true)->groupBy('request_line_id')->get(['request_line_id', Exact::sum('quantity', 'quantity')]);
+
+        return $rows->mapWithKeys(fn (object $row) => [$row->request_line_id => decimal($row->quantity)])->filter(fn (BigDecimal $quantity) => $quantity->isPositive())->all();
     }
 
     /** One more row, read or just written. */
@@ -132,8 +146,36 @@ class Kept
         return self::sum(array_map(fn (string $one) => BigDecimal::max($this->stock->at('stock', $one)->minus($this->total($one)), 0), self::owners($owner)));
     }
 
-    /** "Sərbəst: 20. Ayrılıb: Bina 01 üçün 80." */
-    public function told(Project $project, ?string $owner = null): string
+    /**
+     * How much lies in the store, with the same names wherever people read it: one figure, or three if something of it is kept for somebody.
+     *
+     * @param  bool  $isShared  whether several buildings need it, see Project::shares()
+     * @return array<string, BigDecimal>
+     */
+    public function figures(bool $isShared, ?string $owner = null): array
+    {
+        $all = ['Anbarda' => $this->stock->at('stock', $owner)];
+
+        return ($kept = $this->total($owner))->isPositive() ? $all + [$isShared ? 'Binalara ayrılıb' : 'Sifarişlər üçün ayrılıb' => $kept, 'Sərbəst' => $this->free($owner)] : $all;
+    }
+
+    /**
+     * "anbarda 100 kisə, binalara ayrılıb 80 kisə, sərbəst 20 kisə"
+     *
+     * @param  ?Project  $project  if it is to be told as well how much each of its buildings has: "binalara ayrılıb 80 kisə (Bina 01 üçün 80)"
+     */
+    public function inWords(bool $isShared, string $unit = '', ?Project $project = null): string
+    {
+        $figures = array_map(fn (BigDecimal $quantity) => rtrim(qty($quantity)." {$unit}"), $this->figures($isShared));
+        if ($project && $isShared && count($figures) > 1) {
+            $figures['Binalara ayrılıb'] .= ' ('.implode(', ', $this->parts($project)).')';
+        }
+
+        return implode(', ', array_map(fn (string $name, string $quantity) => Text::lower($name)." {$quantity}", array_keys($figures), $figures));
+    }
+
+    /** @return list<string> "Bina 01 üçün 80" */
+    public function parts(Project $project, ?string $owner = null): array
     {
         $parts = [];
         foreach ($project->loadMissing('sites')->sites->pluck('name', 'id')->all() + ['none' => 'binası bilinməyən sifarişlər'] as $site => $name) {
@@ -142,7 +184,19 @@ class Kept
             }
         }
 
-        return 'Sərbəst: '.qty($this->free($owner)).'.'.($parts ? ' Ayrılıb: '.implode(', ', $parts).'.' : '');
+        return $parts;
+    }
+
+    /** "Sərbəst: 20. Ayrılıb: Bina 01 üçün 80." What only one building needs is kept for its requests: "Sərbəst: 20. Sifarişlər üçün ayrılıb: 80." */
+    public function told(Project $project, ?string $owner = null, bool $isShared = true): string
+    {
+        $kept = match (true) {
+            ! $this->total($owner)->isPositive() => '',
+            $isShared => ' Ayrılıb: '.implode(', ', $this->parts($project, $owner)).'.',
+            default => ' Sifarişlər üçün ayrılıb: '.qty($this->total($owner)).'.',
+        };
+
+        return 'Sərbəst: '.qty($this->free($owner)).".{$kept}";
     }
 
     /** What the buyer may take from the store for a request of this building. */

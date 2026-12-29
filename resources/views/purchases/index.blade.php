@@ -18,11 +18,11 @@
 @if ($line->here->isPositive())
 <div class="field @if ($bag->has('stock')) bad @endif"><label for="s{{ $line->id }}">Anbardan götür, {{ $item->unit }}</label>
 <input id="s{{ $line->id }}" name="stock" inputmode="decimal" autocomplete="off" value="{{ $bag->has('stock') ? old('stock') : str_replace("\u{00A0}", '', qty(Brick\Math\BigDecimal::min($line->here, $line->quantity))) }}">
-<div class="hint">@if ($line->part->total()->isZero())Anbarda {{ qty($line->here) }} {{ $item->unit }} var.@else Bu sifariş üçün anbardan ən çox {{ qty($line->here) }} {{ $item->unit }} götürmək olar. {{ $line->part->told($line->request->project) }}@endif Qalanı satın alınacaq.</div>
+<div class="hint">Anbarda {{ qty($line->part->stock->at('stock')) }} {{ $item->unit }} var.@if ($line->part->total()->isPositive()) Bu sifariş üçün anbardan ən çox {{ qty($line->here) }} {{ $item->unit }} götürmək olar. {{ $line->part->told($line->request->project, isShared: $line->request->project->shares($item)) }}@endif Qalanı satın alınacaq.</div>
 @if ($bag->has('stock'))<p class="wrong" role="alert">{{ $bag->first('stock') }}</p>@endif</div>
 <button class="btn wide">Qərarı saxla</button>
 @else
-<p class="hint">{{ $line->part->stock->at('stock')->isPositive() ? "Anbarda sərbəst material yoxdur. {$line->part->told($line->request->project)}" : 'Anbarda yoxdur.' }}</p><input type="hidden" name="stock" value="0">
+<p class="hint">{{ $line->part->stock->at('stock')->isPositive() ? "Anbarda sərbəst material yoxdur. {$line->part->told($line->request->project, isShared: $line->request->project->shares($item))}" : 'Anbarda yoxdur.' }}</p><input type="hidden" name="stock" value="0">
 @if ($bag->has('stock'))<p class="wrong" role="alert">{{ $bag->first('stock') }}</p>@endif
 <button class="btn wide">Satın al</button>
 @endif</form></div>

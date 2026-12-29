@@ -311,7 +311,7 @@ class Purchasing
                     throw ValidationException::withMessages(['stock' => 'Sifarişdə cəmi '.qty($line->quantity)." {$unit} var."]);
                 }
                 if ($fromStock->isGreaterThan($here = $kept->forRequest($line->building()))) {
-                    throw ValidationException::withMessages(['stock' => $kept->total()->isZero() ? 'Anbarda cəmi '.qty($here)." {$unit} var." : 'Bu sifariş üçün anbardan ən çox '.qty($here)." {$unit} götürmək olar. {$kept->told($request->project)}"]);
+                    throw ValidationException::withMessages(['stock' => $kept->total()->isZero() ? 'Anbarda cəmi '.qty($here)." {$unit} var." : 'Bu sifariş üçün anbardan ən çox '.qty($here)." {$unit} götürmək olar. {$kept->told($request->project, isShared: $request->project->shares($line->item()))}"]);
                 }
                 $this->reserves->claim($kept, $line, $request->project_id, $fromStock);
             } elseif (($gone = $this->reserves->handedOut($line))->isPositive()) {

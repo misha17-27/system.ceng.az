@@ -31,7 +31,7 @@ class PurchaseController extends Controller
     {
         $decides = $request->user()->editsPurchases();
         $isNew = fn (MaterialRequestLine $line) => $line->stock_quantity === null;
-        [$new, $decided] = $decides ? $this->purchasing->asked($request->user())->with(['extraMaterial.parent.site', 'extraMaterial.user'])->where(fn (Builder $query) => $query->whereNull('stock_quantity')->orWhere('status', '!=', 'done'))->get()->partition($isNew) : [collect(), collect()];
+        [$new, $decided] = $decides ? $this->purchasing->asked($request->user())->with(['extraMaterial.parent.site', 'extraMaterial.user', 'request.project.sites'])->where(fn (Builder $query) => $query->whereNull('stock_quantity')->orWhere('status', '!=', 'done'))->get()->partition($isNew) : [collect(), collect()];
         // The schedule of a project says what is first, so it is counted once for both lists.
         [$undecided, $toBuy] = $this->purchasing->inOrder($new->concat($this->purchasing->toOrder($decided)->filter(fn ($line) => $line->left->isPositive())))->partition($isNew);
         $waiting = $undecided->take(self::UNDECIDED);

@@ -2,7 +2,7 @@
 @section('title', $title)
 @section('content')
 <div class="narrow"><p class="crumb"><a href="{{ route('stock.item', [$project->id, $item->ref()]) }}">{{ $item->code() }} {{ $item->name }}</a></p><h1>{{ $title }}</h1>
-@foreach ($owners as $owner => $name)<p>{{ count($owners) > 1 || $owner === 'customer' ? $name : $item->name }}: @foreach ($places as $place){{ $place === 'stock' ? 'anbarda' : 'sahədə' }} <strong>{{ qty($stock->at($place, $owner)) }} {{ $item->unit }}</strong>{{ $loop->last ? '.' : ', ' }}@endforeach @if (in_array('stock', $places, true) && $kept->total($owner)->isPositive())<br><span class="hint">{{ $kept->told($project, $owner) }}</span>@endif</p>@endforeach
+@foreach ($owners as $owner => $name)<p>{{ count($owners) > 1 || $owner === 'customer' ? $name : $item->name }}: @foreach ($places as $place){{ $place === 'stock' ? 'anbarda' : 'sahədə' }} <strong>{{ qty($stock->at($place, $owner)) }} {{ $item->unit }}</strong>{{ $loop->last ? '.' : ', ' }}@endforeach @if (in_array('stock', $places, true) && $kept->total($owner)->isPositive())<br><span class="hint">{{ $kept->told($project, $owner, $isShared) }}</span>@endif</p>@endforeach
 @if ($isShared && $kept->total()->isPositive())<p><a href="{{ route('stock.item', [$project->id, $item->ref()]) }}#rezerv">Rezervə bax</a></p>@endif
 <form method="post">@csrf @include('partials.once')
 @if (count($owners) > 1)@include('partials.input', ['name' => 'owner', 'label' => 'Kimin materialı?', 'options' => ['company' => 'Şirkətin', 'customer' => 'Sifarişçinin']])
