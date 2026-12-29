@@ -256,27 +256,37 @@ class ReserveStepsTest extends TestCase
         return true;
     }
 
-    /** What was handed out by mistake leaves the reserve just as it was. Nobody has touched it yet, so nothing may stand in the way. */
-    private function handOut(): bool
+    /** Now and then it was a mistake. Nobody has touched it yet, so nothing may stand in the way, and the reserve is just as it was. */
+    private function movedOrNot(string $kind, array $what, array $more = []): bool
     {
-        [$kept, $before] = [array_map($this->kept(...), $this->items), $this->parts()];
-        $isMoved = $this->moved('issue', $this->somewhere(fn (EstimateLine $item, string $owner, ?int $site) => Reserves::most($kept[$item->id], Reserves::forIssue($this->project->shares($item), $site), $owner)));
-        if ($isMoved && mt_rand(0, 2) === 0) {
-            $this->assertAddsUp('handed out');
+        $decided = fn () => MaterialRequestLine::orderBy('id')->pluck('stock_quantity', 'id')->all();
+        [$before, $was] = [$this->parts(), $decided()];
+        if (($isMoved = $this->moved($kind, $what, $more)) && mt_rand(0, 2) === 0) {
+            $this->assertAddsUp($kind);
             try {
                 app(Warehouse::class)->reverse(StockMovement::latest('id')->first(), 'Səhv', $this->people['storekeeper']);
             } catch (ValidationException $refused) {
-                $this->fail("Handed out a moment ago: {$refused->getMessage()}");
+                $this->fail("A moment ago, {$kind}: {$refused->getMessage()}");
             }
-            $this->assertEquals($before, $this->parts());
+            // What has been cut off a decision of the buyer stays cut: he was told that it has to be bought.
+            if ($was === $decided()) {
+                $this->assertEquals($before, $this->parts(), $kind);
+            }
         }
 
         return $isMoved;
     }
 
+    private function handOut(): bool
+    {
+        $kept = array_map($this->kept(...), $this->items);
+
+        return $this->movedOrNot('issue', $this->somewhere(fn (EstimateLine $item, string $owner, ?int $site) => Reserves::most($kept[$item->id], Reserves::forIssue($this->project->shares($item), $site), $owner)));
+    }
+
     private function bringBack(): bool
     {
-        return $this->moved('return', $this->somewhere($this->onSite()));
+        return $this->movedOrNot('return', $this->somewhere($this->onSite()));
     }
 
     /** By the report of any building: nobody looks whom it was handed out for. */
@@ -302,12 +312,12 @@ class ReserveStepsTest extends TestCase
     private function lose(): bool
     {
         if (! $where = mt_rand(0, 3)) {
-            return $this->moved('write_off', $this->somewhere($this->onSite()), ['place' => 'site']);
+            return $this->movedOrNot('write_off', $this->somewhere($this->onSite()), ['place' => 'site']);
         }
         [$kept, $isKept] = [array_map($this->kept(...), $this->items), $where > 1];
         $most = fn (EstimateLine $item, string $owner, ?int $site) => Reserves::most($kept[$item->id], $isKept && $this->project->shares($item) ? Reserves::forLoss($site) : Reserves::forLeaving($this->project->shares($item)), $owner);
 
-        return $this->moved('write_off', $this->somewhere($most), ['place' => 'stock', 'kept' => $isKept]);
+        return $this->movedOrNot('write_off', $this->somewhere($most), ['place' => 'stock', 'kept' => $isKept]);
     }
 
     private function sendBack(): bool
@@ -321,7 +331,7 @@ class ReserveStepsTest extends TestCase
         }
         [$id, $item, $most] = $this->pick(array_filter($choice, fn (array $one) => $one[2]->isPositive())) ?? [null, null, BigDecimal::zero()];
 
-        return $id && $this->moved('supplier_return', [$item, 'company', null, $this->some($most)], ['receipt_line_id' => $id]);
+        return $id && $this->movedOrNot('supplier_return', [$item, 'company', null, $this->some($most)], ['receipt_line_id' => $id]);
     }
 
     private function letGo(): bool
