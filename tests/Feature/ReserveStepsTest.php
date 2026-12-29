@@ -256,14 +256,18 @@ class ReserveStepsTest extends TestCase
         return true;
     }
 
-    /** What was handed out by mistake leaves the reserve just as it was. */
+    /** What was handed out by mistake leaves the reserve just as it was. Nobody has touched it yet, so nothing may stand in the way. */
     private function handOut(): bool
     {
         [$kept, $before] = [array_map($this->kept(...), $this->items), $this->parts()];
         $isMoved = $this->moved('issue', $this->somewhere(fn (EstimateLine $item, string $owner, ?int $site) => Reserves::most($kept[$item->id], Reserves::forIssue($this->project->shares($item), $site), $owner)));
         if ($isMoved && mt_rand(0, 2) === 0) {
             $this->assertAddsUp('handed out');
-            app(Warehouse::class)->reverse(StockMovement::latest('id')->first(), 'Səhv', $this->people['storekeeper']);
+            try {
+                app(Warehouse::class)->reverse(StockMovement::latest('id')->first(), 'Səhv', $this->people['storekeeper']);
+            } catch (ValidationException $refused) {
+                $this->fail("Handed out a moment ago: {$refused->getMessage()}");
+            }
             $this->assertEquals($before, $this->parts());
         }
 

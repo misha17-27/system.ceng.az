@@ -545,7 +545,9 @@ class Warehouse
                 // What another building has on the site is not taken from it. What nobody has named a building for may be the very same goods.
                 if ($movement->to_place === 'site' && $isShared) {
                     $handed = Handed::of($project->id, [$item->ref() => $stock[$item->ref()]])[$item->ref()];
-                    $here = $handed->held(null, $movement->owner)->plus($movement->for_site_id ? $handed->held($movement->for_site_id, $movement->owner) : 0);
+                    $its = $handed->held(null, $movement->owner)->plus($movement->for_site_id ? $handed->held($movement->for_site_id, $movement->owner) : 0);
+                    // It may have used up what was meant for another one before. What it got after that and nobody has touched is there all the same.
+                    $here = BigDecimal::max($its, BigDecimal::min($here, BigDecimal::of($movement->quantity)->minus($this->takenSince($movement))));
                     $for = $movement->for_site_id ? $project->sites->firstWhere('id', $movement->for_site_id)->purpose().' ' : '';
                 }
                 if (BigDecimal::of($movement->quantity)->isGreaterThan($here)) {
@@ -565,6 +567,13 @@ class Warehouse
         $this->reserves->trim($asked, $asked->isEmpty() ? [] : $this->purchasing->provided($asked->modelKeys()));
         $this->purchasing->cut(array_merge(...$cut));
         Notices::handouts($project);
+    }
+
+    /** What was used up on the site, returned from there or written off after this handout, and still counts. */
+    private function takenSince(StockMovement $issue): BigDecimal
+    {
+        return decimal(StockMovement::where($issue->only(['project_id', 'estimate_line_id', 'extra_material_id', 'owner']))->where('id', '>', $issue->id)
+            ->where('from_place', 'site')->where('kind', '!=', 'issue')->whereNull('reverses_id')->whereDoesntHave('reversal')->sum('quantity'));
     }
 
     private function oppose(StockMovement $movement, string $reason, User $user): StockMovement

@@ -560,6 +560,26 @@ class ReservesTest extends TestCase
         $this->assertNumbers(['70', '30'], [$this->stock($this->cement)->at('stock'), $this->stock($this->cement)->at('site')]);
     }
 
+    /** On the site nobody asks whose bags they are. A building that has used up those of another one can still give back what it got after that. */
+    public function test_what_nobody_has_touched_yet_is_always_taken_back(): void
+    {
+        $this->bring($this->cement, '100');
+        $this->move($this->cement, 'ver', '40', ['for_site_id' => $this->two->id])->assertSessionHasNoErrors();
+        $work = $this->line('2', '500', more: ['kind' => 'work']);
+        $use = fn (string $quantity, int $daysAgo) => $this->approve($this->reported([[$work, '1']], [[$this->cement, $quantity]], $daysAgo))->assertSessionHasNoErrors();
+        $use('30', 2);
+        $this->move($this->cement, 'ver', '20', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $second = StockMovement::where('kind', 'issue')->latest('id')->first();
+        $this->turnBack($second)->assertSessionHasNoErrors();
+        $this->assertNumbers(['60', '10'], [$this->stock($this->cement)->at('stock'), $this->stock($this->cement)->at('site')]);
+        // Once more, and now 15 of the 30 that lie there are used up.
+        $this->move($this->cement, 'ver', '20', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $third = StockMovement::where('kind', 'issue')->whereNull('reverses_id')->latest('id')->first();
+        $use('15', 1);
+        $this->turnBack($third)->assertSessionHasErrorsIn("back{$third->id}", ['reason' => 'UM-007: Bina B01 üçün sahədə cəmi 5 kisə qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.']);
+        $this->assertNumbers(['40', '15'], [$this->stock($this->cement)->at('stock'), $this->stock($this->cement)->at('site')]);
+    }
+
     /** A decision of the buyer that a loss has cut stays cut. But what had been bought for the request is there again, and nobody was told anything. */
     public function test_a_mistaken_loss_gives_back_what_was_bought_for_a_request(): void
     {
