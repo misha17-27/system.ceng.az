@@ -105,8 +105,8 @@ class WaitingTest extends TestCase
         [,,, $offer, $extra] = $this->everything();
         $title = $this->project->title();
         $this->assertSame("Sizin təsdiqinizi gözləyir Gündəlik hesabatlar: 1 Hesabat 29.12.2026, B01 Foreman, göndərib: 29.12.2026 10:00, {$title} "
-            ."Sifarişçiyə göndəriləcək sorğular: 1 Təsdiq sorğusu № 1: Kafel, Marazzi X-200 Buyer, qərar üçün son tarix: 05.01.2027, {$title} "
-            ."Binalar arası köçürmələr: 1 Material köçürməsi № 1: Dam örtüyü, 50 m², Bina B01 → Bina B02 Storekeeper, yazıb: 29.12.2026 10:00, {$title}", $this->said($this->part('manager')));
+            ."Sifarişçiyə göndəriləcək sorğular: 1 Kafel, Marazzi X-200 Təsdiq sorğusu № 1, Buyer, qərar üçün son tarix: 05.01.2027, {$title} "
+            ."Binalar arası köçürmələr: 1 Dam örtüyü, 50 m², Bina B01 → Bina B02 Material köçürməsi № 1, Storekeeper, yazıb: 29.12.2026 10:00, {$title}", $this->said($this->part('manager')));
         $this->assertSame("Sizin təsdiqinizi gözləyir Qiymət təklifləri: 1 Qiymət təklifi, versiya 1 Estimator, göndərib: 29.12.2026 10:00, {$offer->project->title()}", $this->said($this->part('director')));
         $this->assertSame("Sizin təsdiqinizi gözləyir Smetadan kənar materiallar: 1 {$extra->code()} Bolt Foreman, yazıb: 29.12.2026 10:00, {$title}", $this->said($this->part('estimator')));
         foreach (['foreman', 'buyer', 'storekeeper', 'pricer', 'finance'] as $who) {

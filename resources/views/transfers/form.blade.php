@@ -1,7 +1,7 @@
 @extends('layout')
-@section('title', 'Başqa binaya ver')
+@section('title', $title = $site->id === $item->site_id ? 'Başqa mövqeyə keçir' : 'Başqa binaya ver')
 @section('content')
-<div class="narrow"><p class="crumb"><a href="{{ $back }}">Başqa mövqe seç</a></p><h1>Başqa binaya ver</h1>
+<div class="narrow"><p class="crumb"><a href="{{ $back }}">Başqa mövqe seç</a></p><h1>{{ $title }}</h1>
 <dl class="facts">@include('transfers.ends') @include('transfers.here')</dl>
 <form method="post" action="{{ $url }}">@csrf @include('partials.once')<input type="hidden" name="hara" value="{{ $site->code }}">
 @if ($target->exists)<input type="hidden" name="movqe" value="{{ $target->ref() }}">

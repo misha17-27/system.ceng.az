@@ -201,7 +201,7 @@ class TransfersTest extends TestCase
             $this->decideAs($who, $transfer, 'legv', ['reason' => 'Səhv'])->assertForbidden();
         }
         $this->move($this->there, 'ver', '20')->assertSessionHasNoErrors();
-        $this->decideAs('manager', $transfer, 'legv', ['reason' => 'Səhv'])->assertSessionHasErrorsIn('legv', ['reason' => "Köçürülən 50 m² bütöv qayıtmalıdır, amma {$this->there->code()} üzrə anbarda cəmi 30 m² var."]);
+        $this->decideAs('manager', $transfer, 'legv', ['reason' => 'Səhv'])->assertSessionHasErrorsIn('legv', ['reason' => "Köçürülən 50 m² bütöv qayıtmalıdır, amma {$this->there->code()} üzrə anbarda cəmi 30 m² var. Sahədə olanı əvvəlcə anbara qaytarın və ya qalanı yeni köçürmə ilə geri verin."]);
         $this->move($this->there, 'qaytar', '20')->assertSessionHasNoErrors();
         $this->decideAs('manager', $transfer, 'legv')->assertSessionHasErrorsIn('legv', ['reason']);
         $this->decideAs('manager', $transfer, 'legv', ['reason' => 'Səhv bina'])->assertSessionHasNoErrors()->assertSessionHas('success');
@@ -302,8 +302,10 @@ class TransfersTest extends TestCase
             $this->switchTo('storekeeper')->post("/layihe/{$this->project->id}/anbar/{$this->here->id}/kocurme", $this->transferForm($this->there, '40', ['movqe' => null, 'hara' => 'B03', 'esas' => 'yox', 'name' => 'Dam örtüyü']))->assertSessionHasNoErrors();
             $extra = ExtraMaterial::latest('id')->first();
             $this->assertSame(['Dam örtüyü'], $this->news('estimator', 'extra'));
+            $this->get($page = '/kocurme/'.Transfer::max('id'))->assertSee('Smeta mühəndisi bu materialı yoxlayacaq.');
             $this->decideAs($who, Transfer::latest('id')->first(), $action, $more)->assertSessionHas('success');
             $this->assertSame([[], 0], [$this->news('estimator', 'extra'), ExtraMaterial::waiting()->count()]);
+            $this->get($page)->assertOk()->assertDontSee('Smeta mühəndisi bu materialı yoxlayacaq.');
             // The paper still names it, so it stays.
             $extra->dropIfUnused();
             $this->assertTrue($extra->fresh()->exists());
@@ -342,7 +344,7 @@ class TransfersTest extends TestCase
         }
         $this->post($url, $this->transferForm($this->there, '10', ['reason' => '']))->assertSessionHasErrors(['reason' => 'Səbəbi yazın.']);
         $this->post($url, $this->transferForm($this->there, '10', ['happened_on' => today()->addDay()->format('Y-m-d')]))->assertSessionHasErrors('happened_on');
-        $this->post($url, $this->transferForm($this->there, '10', ['owner' => 'customer']))->assertSessionHasErrors(['quantity' => 'Sifarişçinin materialından ən çox 0 m² vermək olar.']);
+        $this->post($url, $this->transferForm($this->there, '10', ['owner' => 'customer']))->assertSessionHasErrors(['quantity' => 'Anbarda sifarişçinin verilə bilən materialı yoxdur.']);
         $this->assertSame(0, Transfer::count());
     }
 
@@ -368,7 +370,7 @@ class TransfersTest extends TestCase
         $this->assertNumbers(['20'], [Kept::ofItem($cement, $this->project->id)->free()]);
         $this->ask($cement, '15', ['for_site_id' => $this->there->site_id]);
         $this->decide(MaterialRequestLine::latest('id')->first(), '15')->assertSessionHasNoErrors();
-        $this->decideAs('manager', $back, 'legv', ['reason' => 'Səhv'])->assertSessionHasErrorsIn('legv', ['reason' => "Köçürülən 20 m² bütöv qayıtmalıdır, amma {$cement->code()} üzrə anbardan ən çox 5 m² götürmək olar. Sərbəst: 5. Ayrılıb: Bina B01 üçün 80, Bina B02 üçün 15."]);
+        $this->decideAs('manager', $back, 'legv', ['reason' => 'Səhv'])->assertSessionHasErrorsIn('legv', ['reason' => "Köçürülən 20 m² bütöv qayıtmalıdır, amma {$cement->code()} üzrə anbardan ən çox 5 m² götürmək olar. Sərbəst: 5. Ayrılıb: Bina B01 üçün 80, Bina B02 üçün 15. Əvvəlcə rezervi azaldın və ya qalanı yeni köçürmə ilə geri verin."]);
         $this->assertSame(['confirmed', 'confirmed'], [$transfer->refresh()->status, $back->refresh()->status]);
         $this->assertNumbers(['100', '0'], $this->lies($cement, $own));
     }
@@ -567,6 +569,7 @@ class TransfersTest extends TestCase
         $page = $this->switchTo('manager')->form($this->here, ['hara' => 'B01'])->assertOk()->assertSee("movqe={$other->id}\"", false)
             ->assertDontSee("movqe={$this->here->id}\"", false)->assertDontSee("movqe={$third->id}\"", false)->assertDontSee('elave=1', false);
         $this->assertStringContainsString('Burada “Dam örtüyü” adlı başqa mövqe yoxdur. Eyni materialdırsa, aşağıdan seçin.', $this->said($page));
+        $this->form($this->here, ['hara' => 'B01', 'movqe' => $other->ref()])->assertOk()->assertSee('<h1>Başqa mövqeyə keçir</h1>', false);
         $transfer = $this->give($this->here, $other, '30');
         $this->assertSame(['B01-001 → B01-009', 'B01-009'], [$transfer->way(), $transfer->goal()]);
         $this->assertNumbers(['70', '30', '360'], [...$this->lies($this->here, $other), $this->stock($other)->value()]);
@@ -574,8 +577,8 @@ class TransfersTest extends TestCase
         $this->assertStringContainsString('30 m² B01-001 mövqeyindən köçürülüb. Onu qaytarmaq üçün əvvəlcə həmin mövqeyə geri köçürün', $this->said($page));
         // Alone in its unit it has nowhere to go here.
         $this->bring($third, '5');
-        $page = $this->switchTo('manager')->form($third, ['hara' => 'B01'])->assertOk();
-        $this->assertStringContainsString('Burada başqa ədəd ilə ölçülən material yoxdur.', $this->said($page));
+        $page = $this->switchTo('manager')->form($third, ['hara' => 'B01'])->assertOk()->assertDontSee('name="siyahi"', false);
+        $this->assertStringContainsString('adlı başqa mövqe yoxdur. Burada ədəd ilə ölçülən başqa material yoxdur. Başqa bina seçin', $this->said($page));
     }
 
     public function test_every_role_does_what_is_its_own(): void
@@ -692,7 +695,7 @@ class TransfersTest extends TestCase
                 $answer = $this->switchTo($who)->get("/kocurme/{$transfer->id}")->assertOk();
                 $this->assertStringStartsWith("Binalar arası köçürmə Material köçürməsi № {$transfer->number} L-001 Məktəb ".Transfer::STATUSES[$status], $page = $this->said($answer));
                 $this->assertSame($allowed[$status] ?? [], array_values(array_filter($buttons, fn (string $button) => str_contains($answer->getContent(), ">{$button}</"))), "{$status} for {$who}");
-                foreach (['refused' => 'Rədd edilib, material yerində qalıb. Səbəb: Burada da lazımdır', 'cancelled' => 'Ləğv edilib, material əvvəlki yerinə qayıdıb. Səbəb: Səhv bina'] as $of => $text) {
+                foreach (['withdrawn' => 'Geri götürülüb, material yerində qalıb.', 'refused' => 'Rədd edilib, material yerində qalıb. Səbəb: Burada da lazımdır', 'cancelled' => 'Ləğv edilib, material əvvəlki yerinə qayıdıb. Səbəb: Səhv bina'] as $of => $text) {
                     $this->assertSame($status === $of, str_contains($page, $text));
                 }
                 $this->assertSame($status === 'waiting' && $who !== 'manager', str_contains($page, 'Layihə rəhbərinin qərarı gözlənilir. Material hələ yerindədir.'));

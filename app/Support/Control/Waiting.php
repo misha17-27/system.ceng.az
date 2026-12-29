@@ -57,14 +57,14 @@ class Waiting
     {
         $questions = $this->inCharge(Approval::where('status', 'check'), Role::Manager)->with(['options', 'user'])->orderBy('decide_by');
 
-        return $this->listed($questions, fn (Approval $question) => ["{$question->title()}: {$question->name()}", "{$question->user->full_name}, qərar üçün son tarix: {$question->decide_by->format('d.m.Y')}", route('approvals.show', $question->id)]);
+        return $this->listed($questions, fn (Approval $question) => [$question->name(), "{$question->title()}, {$question->user->full_name}, qərar üçün son tarix: {$question->decide_by->format('d.m.Y')}", route('approvals.show', $question->id)]);
     }
 
     private function transfers(): object
     {
         $transfers = $this->inCharge(Transfer::where('status', 'waiting'), Role::Manager)->with([...Transfer::PLACES, 'user']);
 
-        return $this->listed($transfers, fn (Transfer $transfer) => [$transfer->summary(), "{$transfer->user->full_name}, yazıb: {$transfer->created_at->format('d.m.Y H:i')}", route('transfers.show', $transfer->id)]);
+        return $this->listed($transfers, fn (Transfer $transfer) => ["{$transfer->item()->name}, {$transfer->amount()}, {$transfer->way()}", "{$transfer->title()}, {$transfer->user->full_name}, yazıb: {$transfer->created_at->format('d.m.Y H:i')}", route('transfers.show', $transfer->id)]);
     }
 
     /** Every director may approve one, as long as the customer has not decided about the tender. */

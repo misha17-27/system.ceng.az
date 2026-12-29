@@ -186,7 +186,9 @@ class Transfers
             $kept = Kept::ofItem($target, $project->id);
             if (BigDecimal::of($transfer->quantity)->isGreaterThan($most = self::most($project, $target, $kept, $transfer->owner))) {
                 $left = $project->shares($target) ? 'anbardan ən çox '.qty($most)." {$target->unit} götürmək olar" : 'anbarda cəmi '.qty($most)." {$target->unit} var";
-                throw ValidationException::withMessages(['reason' => "Köçürülən {$transfer->amount()} bütöv qayıtmalıdır, amma {$target->code()} üzrə {$left}.".self::keptOf($project, $target, $kept, $transfer->owner)]);
+                $told = self::keptOf($project, $target, $kept, $transfer->owner);
+                $way = ($told === '' ? 'Sahədə olanı əvvəlcə anbara qaytarın' : 'Əvvəlcə rezervi azaldın').($most->isPositive() ? ' və ya qalanı yeni köçürmə ilə geri verin.' : '.');
+                throw ValidationException::withMessages(['reason' => "Köçürülən {$transfer->amount()} bütöv qayıtmalıdır, amma {$target->code()} üzrə {$left}.{$told} {$way}"]);
             }
             $this->purchasing->reconsider($project, $target, isMore: false);
             // Those decisions have kept something back, and now it is free.
@@ -238,7 +240,8 @@ class Transfers
         }
         $kept = Kept::ofItem($item, $project->id);
         if (BigDecimal::of($transfer->quantity)->isGreaterThan($most = self::most($project, $item, $kept, $transfer->owner))) {
-            throw ValidationException::withMessages(['quantity' => ($transfer->owner === 'customer' ? 'Sifarişçinin materialından' : 'Anbardan').' ən çox '.qty($most)." {$item->unit} vermək olar.".self::keptOf($project, $item, $kept, $transfer->owner)]);
+            [$from, $none] = $transfer->owner === 'customer' ? ['Sifarişçinin materialından', 'Anbarda sifarişçinin verilə bilən materialı yoxdur.'] : ['Anbardan', 'Anbarda verilə bilən material yoxdur.'];
+            throw ValidationException::withMessages(['quantity' => ($most->isPositive() ? "{$from} ən çox ".qty($most)." {$item->unit} vermək olar." : $none).self::keptOf($project, $item, $kept, $transfer->owner)]);
         }
         // What belongs to the customer nobody has to compare with what the customer wants.
         if ($transfer->owner === 'company' && $products = self::products($project, $item, $target)) {
