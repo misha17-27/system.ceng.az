@@ -76,7 +76,14 @@ class OfferController extends Controller
     public function save(Request $request, int $id)
     {
         $offer = $this->find($request, $id);
-        $changed = $this->offers->setPrices($offer, $typed = $this->typed($request), fn (Collection $rows) => $this->mustBeSeen($request, $rows));
+        $changed = $this->offers->setPrices($offer, $typed = $this->typed($request), function (Collection $rows, bool $isNew) use ($request) {
+            // The second press brings the same prices, but whoever sends them on has to know what they are for.
+            if ($isNew || in_array($request->input('action'), ['send', 'count'], true)) {
+                $this->mustBeSeen($request, $rows);
+            }
+        });
+        // They are saved now, whatever is wrong below. The old mark would say that a colleague has changed them, see partials/mark.
+        unset($request['version']);
         if ($request->input('action') === 'send') {
             $this->offers->send($offer);
 

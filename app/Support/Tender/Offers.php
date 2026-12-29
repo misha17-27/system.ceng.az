@@ -112,18 +112,19 @@ class Offers
 
     /**
      * @param  array<int, ?string>  $prices  by line of the estimate
-     * @param  callable(Collection): void  $unchanged  refuses if someone else has changed these prices in the meantime
+     * @param  callable(Collection, bool): void  $unchanged  refuses if someone else has changed these prices in the meantime. It is told whether any of the new ones is another one
      * @return int how many of them are new
      */
     public function setPrices(Offer $offer, array $prices, callable $unchanged): int
     {
         return $this->change($offer, function () use ($offer, $prices, $unchanged) {
             $rows = self::rows($offer)->whereIn('estimate_lines.id', array_keys($prices))->get()->keyBy('id');
-            $unchanged($rows);
-            $this->put($offer, $prices = array_intersect_key($prices, $rows->all()));
             $said = fn (mixed $price) => $price === null ? null : (string) decimal($price);
+            $new = array_filter($prices = array_intersect_key($prices, $rows->all()), fn (?string $price, int $line) => $said($price) !== $said($rows[$line]->sale_price), ARRAY_FILTER_USE_BOTH);
+            $unchanged($rows, $new !== []);
+            $this->put($offer, $prices);
 
-            return count(array_filter($prices, fn (?string $price, int $line) => $said($price) !== $said($rows[$line]->sale_price), ARRAY_FILTER_USE_BOTH));
+            return count($new);
         });
     }
 

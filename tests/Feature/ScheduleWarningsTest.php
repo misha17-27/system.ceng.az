@@ -180,7 +180,7 @@ class ScheduleWarningsTest extends TestCase
         $this->assertSame(['m', null, $this->people['director']->id], array_values($tape->only(['unit', 'parent_line_id', 'user_id'])));
 
         // From now on they are like any other material of the work.
-        $this->assertSays(['B02-ƏM1 Şrup 3,5x25', 'Bütün işə: 4 000 ədəd. Çatdırılma: 3 iş günü.', 'B02-ƏM2 Lent', 'Bütün işə: 300 m.'], $this->page('schedule.show', $task->id));
+        $this->assertSays(["B02-ƏM{$screws->id} Şrup 3,5x25", 'Bütün işə: 4 000 ədəd. Çatdırılma: 3 iş günü.', "B02-ƏM{$tape->id} Lent", 'Bütün işə: 300 m.'], $this->page('schedule.show', $task->id));
         $this->assertSays(['Şrup 3,5x25', 'Lent'], $this->schedule('materiallar'));
         $this->assertSame(['11.03.2027', 'short'], [$this->needs($task, $screws)->buyBy()->format('d.m.Y'), $this->needs($task, $screws)->state()]);
         $this->switchTo('foreman')->get($this->needs($task, $screws)->askUrl($this->project))->assertOk()->assertSee('value="4000"', false);
@@ -878,6 +878,40 @@ class ScheduleWarningsTest extends TestCase
         $text = implode(' ', $this->told('foreman'));
         $this->assertSame(1, substr_count($text, 'Müvəqqəti hasarın quraşdırılması'), $text);
         $this->assertSays(['B01-001', 'B02-001', 'B03-001'], $text);
+    }
+
+    /** Two buildings begin a day later and lack less than the first one. What they share is the beginning of what the first one lacks: nothing may be left hanging of it. */
+    public function test_a_reminder_of_several_works_leaves_no_scrap_of_what_they_share(): void
+    {
+        foreach (['B01' => 1, 'B02' => 2, 'B03' => 2] as $site => $day) {
+            $this->inForce($this->work('1', '10', $site, ['name' => 'Torpaq işləri']), '10', "2027-03-0{$day}", '2027-03-06');
+        }
+        foreach (['Hasar' => '2027-02-26', 'Su xətti' => '2027-03-01'] as $title => $day) {
+            $this->preparation(more: ['title' => $title, 'planned_on' => $day]);
+        }
+        $this->travelTo('2027-03-01 09:00');
+        $text = implode(' ', $this->told('foreman'));
+        $this->assertStringNotContainsString('başlamalıdır, Su', $text);
+        $this->assertMatchesRegularExpression('/bitməyib: [^.;]*Su xətti/u', $text);
+
+        // With more of them the list ends with how many there are besides.
+        foreach (['İşıq' => '2027-02-26', 'Yol' => '2027-02-26'] as $title => $day) {
+            $this->preparation(more: ['title' => $title, 'planned_on' => $day]);
+        }
+        $this->assertStringNotContainsString('başlamalıdır və daha', implode(' ', $this->told('foreman')));
+    }
+
+    /** A reminder has room for 250 letters. That the site is not ready stands behind the works and must not be cut off with them. */
+    public function test_with_many_works_it_is_still_said_that_the_site_is_not_ready(): void
+    {
+        foreach (['B01', 'B02', 'B03'] as $site) {
+            foreach (['Torpaq işləri', 'Bünövrənin qazılması'] as $at => $name) {
+                $this->inForce($this->work((string) ($at + 1), '10', $site, ['name' => $name]), '10', '2027-03-01', '2027-03-05');
+            }
+        }
+        $this->preparation(more: ['title' => 'Müvəqqəti hasarın quraşdırılması', 'planned_on' => '2027-02-26']);
+        $this->travelTo('2027-03-01 09:00');
+        $this->assertSays(['Cəmi 6. Torpaq işləri (B01-001)', 'Müvəqqəti hasarın quraşdırılması'], implode(' ', $this->told('foreman')));
     }
 
     /** Whoever is called otherwise now is called so in the reminders too. */

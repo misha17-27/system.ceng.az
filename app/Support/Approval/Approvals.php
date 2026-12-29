@@ -109,6 +109,12 @@ class Approvals
     public function change(Approval $approval, User $user, array $about, array $positions, array $product, callable $unchanged): void
     {
         $this->editing($approval, $user, function () use ($approval, $about, $positions, $product, $unchanged) {
+            $said = fn (iterable $positions) => collect($positions)->map(fn (array $one) => [$one[0]->ref(), (string) decimal($one[1])])->unique(0)->sort()->values()->all();
+            $now = $approval->items()->with(ApprovalItem::ITEM)->get()->map(fn (ApprovalItem $one) => [$one->item(), $one->quantity]);
+            // The second press finds it done.
+            if (is_written($approval, $about) && is_written($approval->options()->first(), $product) && $said($positions) === $said($now)) {
+                return;
+            }
             $unchanged();
             Project::mustWarn();
             $this->mustBeFree($approval->project, array_column($positions, 0), $approval->number);

@@ -176,6 +176,10 @@ class FilesTest extends TestCase
         Storage::disk('local')->delete($photo->path);
         $this->get(route('files.show', $photo->id))->assertNotFound();
         Exceptions::assertReported(fn (RuntimeException $wrong) => str_contains($wrong->getMessage(), $photo->path));
+        // The Excel file of an estimate is no better: nobody has ever put this one there.
+        $estimate = $this->line('1', '100')->estimate;
+        $this->switchTo('director')->get(route('estimates.file', $estimate->id))->assertNotFound();
+        Exceptions::assertReported(fn (RuntimeException $wrong) => str_contains($wrong->getMessage(), $estimate->file));
     }
 
     /** Somebody deletes the photo while the small copy is being made of what was read before. Nobody would ever delete that one. */

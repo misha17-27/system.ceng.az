@@ -398,7 +398,8 @@ class TendersTest extends TestCase
         // The day alone is in the other table.
         $old = $this->versionOf($edit);
         $this->switchTo('director')->put($edit, [...$this->tenderForm(['address' => 'Bakı, Nizami 5', 'due_on' => '2027-02-09']), 'version' => $old])->assertSessionHasNoErrors();
-        $this->switchTo('manager')->put($edit, [...$this->tenderForm(), 'version' => $old])->assertSessionHasErrors('project');
+        $this->switchTo('manager')->put($edit, [...$this->tenderForm(['address' => 'Bakı, Nizami 5', 'due_on' => '2027-02-01']), 'version' => $old])->assertSessionHasErrors('project');
+        $this->assertSame('2027-02-09', $tender->tender()->sole()->due_on->format('Y-m-d'));
     }
 
     public function test_the_customers_page_shows_all_tenders_projects_and_contracts(): void

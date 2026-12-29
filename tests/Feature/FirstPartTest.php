@@ -463,7 +463,7 @@ class FirstPartTest extends TestCase
             $this->get($url)->assertOk();
         }
         $this->post(route('sites.store', $this->project->id), ['code' => 'b03', 'name' => 'Bina 3'])->assertSessionHasNoErrors();
-        $this->post(route('sites.store', $this->project->id), ['code' => 'B03', 'name' => 'Bina 3'])->assertSessionHasErrors('code');
+        $this->post(route('sites.store', $this->project->id), ['code' => 'B03', 'name' => 'Bina 4'])->assertSessionHasErrors('code');
         $this->post(route('customers.store'), ['name' => 'Yeni', 'sector' => 'state'])->assertRedirect(route('customers'));
     }
 

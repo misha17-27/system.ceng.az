@@ -28,6 +28,16 @@ class ProjectsTest extends TestCase
         $this->buildProject();
     }
 
+    /** A company begins with a tender. The director sees every project, so nobody has to put this person into one. */
+    public function test_a_tender_alone_is_no_project_on_the_first_page(): void
+    {
+        $this->tender();
+        foreach ([$this->project->estimates(), $this->project->sites(), $this->project->newQuery()->whereKey($this->project->id)] as $rows) {
+            $rows->delete();
+        }
+        $this->switchTo('director')->get(route('home'))->assertOk()->assertSee('Hələ layihə yoxdur')->assertDontSee('təyin edilməyib');
+    }
+
     public function test_a_card_saved_from_an_old_page_does_not_undo_what_a_colleague_has_written(): void
     {
         $old = $this->projectForm(['name' => 'Köhnə səhifə'], who: 'manager');
@@ -175,6 +185,24 @@ class ProjectsTest extends TestCase
             $write()->assertRedirect($page)->assertSessionHas('warning', Project::CLOSED);
         }
         $this->assertSame(['Məktəb', 'closed', ['B01' => 'Bina 1']], [$this->project->refresh()->name, $this->project->status, $this->project->sites()->where('code', '!=', 'UM')->pluck('name', 'code')->all()]);
+    }
+
+    /** Two people add a building at the same moment, or the project is closed just then. */
+    public function test_a_building_that_a_colleague_has_just_added_is_not_added_twice(): void
+    {
+        [$url, $show] = [route('sites.create', $this->project->id), route('projects.show', $this->project->id)];
+        $add = fn (string $code, string $name) => $this->from($url)->post(route('sites.store', $this->project->id), ['code' => $code, 'name' => $name]);
+        $this->switchTo('manager');
+        $this->meanwhile(fn () => $this->project->sites()->create(['code' => 'B07', 'name' => 'İdman zalı']));
+        $add('b07', 'Yeməkxana')->assertRedirect($url)->assertSessionHasErrors(['code' => 'Bu kod başqa binanındır: İdman zalı. Başqa kod yazın.']);
+        $this->get($url)->assertSee('Yeməkxana');
+        foreach (range(1, 2) as $press) {
+            $add('B07', 'Yeməkxana')->assertRedirect($show)->assertSessionHas('success', 'B07 əlavə edildi.');
+        }
+        $this->assertSame([1, 1], [$this->project->sites()->where('code', 'B07')->count(), LogEntry::where('text', 'Bina əlavə edildi: B07')->count()]);
+        $this->meanwhile(fn () => $this->project->forceFill(['status' => 'closed'])->save());
+        $add('B08', 'Qazanxana')->assertSessionHasErrors('project');
+        $this->assertFalse($this->project->sites()->where('code', 'B08')->exists());
     }
 
     public function test_a_building_is_added_and_renamed_in_an_open_tender_and_not_in_a_decided_one(): void

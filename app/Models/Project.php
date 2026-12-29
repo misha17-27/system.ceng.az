@@ -27,6 +27,9 @@ class Project extends Model
 
     public const CLOSED = 'Layihə bağlanıb. Məlumatlara yalnız baxmaq olar.';
 
+    /** Two actions have waited for each other, and the database has broken this one off. */
+    public const BUSY = 'Eyni anda başqa əməkdaş da yazırdı, ona görə heç nə saxlanılmadı. Yenidən basın.';
+
     // The code is given once by the system and is never editable.
     protected $fillable = ['name', 'customer_id', 'address', 'status', 'starts_on', 'ends_on', 'handed_on', 'form_key'];
 

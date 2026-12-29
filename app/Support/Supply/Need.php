@@ -11,6 +11,7 @@ readonly class Need
      * @param  ?BigDecimal  $plan  null for a material outside the estimate
      * @param  ?BigDecimal  $beyond  what the drawings need more than the estimate has, once it is decided that the company provides it
      * @param  array<string, self>  $others  the same material under other codes, as much of it as is there for this one, see Shares
+     * @param  bool  $isOpen  the drawings needed more, the numbers have changed since that was decided, and nobody has looked at it again
      */
     public function __construct(
         public ?BigDecimal $plan,
@@ -20,6 +21,7 @@ readonly class Need
         public BigDecimal $requested,
         public ?BigDecimal $beyond = null,
         public array $others = [],
+        public bool $isOpen = false,
     ) {}
 
     /** Everything that is needed. Null when nobody has said how much that is. */

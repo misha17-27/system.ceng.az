@@ -287,7 +287,7 @@ class NoticesTest extends TestCase
         Notice::query()->delete();
         $person = $this->people['estimator'];
         foreach ($subjects as $type => $subject) {
-            Notices::tell($type, $subject, $this->project, [$person], "Söz: {$type}.");
+            Notices::tell($type, $subject, $this->project, [$person], "Söz: {$type}.", $type === 'surplus' ? ['lines' => [$line->id => '10']] : []);
         }
         $this->assertSame(27, Notice::where('notifiable_id', $person->id)->count());
         [$offers, $early, $plan] = [['tender', 'offer', 'offer_back', 'offer_ok', 'contract', 'difference'], ['request', 'report', 'returned', 'extra', 'task', 'preparation'], ['work_start', 'work_late', 'work_material', 'purchase']];

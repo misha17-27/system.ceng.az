@@ -64,12 +64,40 @@ class Warehouse
         }, warns: false);
     }
 
-    /** Another supplier has brought it: the orders that the lines have found, and the prices of these orders, are those of the former one. The orders of the new one are found when it is posted, see shareOut(). */
+    /** Another supplier has brought it: the orders that the lines have found, and the prices of these orders, are those of the former one. */
     private function untie(Receipt $receipt): void
     {
-        foreach ($receipt->lines()->with('orderLine')->whereNotNull('order_line_id')->get() as $line) {
-            $line->update(['order_line_id' => null, 'price' => $line->price === $line->orderLine->price ? null : $line->price]);
+        foreach ($receipt->lines()->with('orderLine')->whereNotNull('order_line_id')->get()->groupBy(fn (ReceiptLine $line) => $line->ref()) as $lines) {
+            // There is one for each agreement by which the former supplier had orders. Those in which nobody has written anything go with them.
+            $written = $lines->reject(fn (ReceiptLine $line) => BigDecimal::of($line->quantity)->isZero());
+            $kept = $written->isEmpty() ? $lines->take(1) : $written;
+            $lines->diff($kept)->each->delete();
+            foreach ($kept as $line) {
+                $line->update(['order_line_id' => null, 'price' => $line->price === $line->orderLine->price ? null : $line->price]);
+            }
         }
+        $lines = $receipt->lines()->whereNull('order_line_id')->get();
+        $waiting = self::awaited($receipt, $lines->map(fn (ReceiptLine $line) => $line->ref())->unique()->values()->all());
+        foreach ($lines as $line) {
+            $waiting = $this->tie($line, $waiting);
+        }
+    }
+
+    /**
+     * The line is about the open orders that wait for it. Orders by two agreements of the customer wait for two products. Which of them has come only the storekeeper sees, so each gets a line, and the quantity stands in the first one.
+     *
+     * @param  Rows<int, object>  $waiting  see awaited()
+     * @return Rows<int, object> those that no line is about yet
+     */
+    private function tie(ReceiptLine $line, Rows $waiting): Rows
+    {
+        [$price, $found] = [$line->price, $waiting->filter(fn (object $order) => Supply::ref($order) === $line->ref())->unique('approval_id')];
+        foreach ($found->values() as $at => $order) {
+            $one = $at === 0 ? $line : $line->replicate(['form_key'])->fill(['quantity' => '0', 'price' => $price]);
+            $one->fill(['order_line_id' => $order->id, 'price' => $price ?? $order->price])->save();
+        }
+
+        return $waiting->diffKeys($found);
     }
 
     public function attach(Receipt $receipt, UploadedFile $photo, User $user): void
@@ -99,12 +127,7 @@ class Warehouse
             $line = new ReceiptLine($data);
             $line->receipt_id = $receipt->id;
             $line->setItem($item)->save();
-            $waiting = self::awaited($receipt, [$item->ref()])->except($receipt->lines()->whereNotNull('order_line_id')->pluck('order_line_id'));
-            // Orders by two agreements of the customer wait for two products. Which of them has come only the storekeeper sees, so each gets a line, and the quantity stands in the first one.
-            foreach ($waiting->unique('approval_id')->values() as $at => $order) {
-                $one = $at === 0 ? $line : $line->replicate(['form_key'])->fill(['quantity' => '0', 'price' => $data['price']]);
-                $one->fill(['order_line_id' => $order->id, 'price' => $data['price'] ?? $order->price])->save();
-            }
+            $this->tie($line, self::awaited($receipt, [$item->ref()])->except($receipt->lines()->whereNotNull('order_line_id')->pluck('order_line_id')));
 
             return true;
         }, warns: is_array($item));
@@ -430,11 +453,11 @@ class Warehouse
     }
 
     /** What only goes from the store to the site or back is still there, and no work lacks more or less of it than before, see WorkMaterial. Of general material it matters which building has it. */
-    private static function watch(Project $project, StockMovement $movement): void
+    private static function watch(Project $project, StockMovement $movement, ?PurchaseOrder $again = null): void
     {
         if ($movement->from_place === null || $movement->to_place === null || $movement->item()->site->isGeneral()) {
             Project::mustWarn();
-            Notices::surplus($project);
+            Notices::surplus($project, again: $again ? [$again->id] : []);
         }
     }
 
@@ -500,7 +523,7 @@ class Warehouse
                 $this->remind($movement->receiptLine->receipt);
                 Notices::extrasChecked($project->id);
             }
-            self::watch($project, $movement);
+            self::watch($project, $movement, $order);
         }, warns: false);
     }
 
@@ -526,8 +549,8 @@ class Warehouse
                 throw ValidationException::withMessages(['reason' => 'Bu qəbul artıq ləğv edilib.']);
             }
             $this->turnBack($receipt->project, $movements, $reason, $user);
-            $this->purchasing->received(self::ordersOf($receipt));
-            Notices::surplus($receipt->project);
+            $this->purchasing->received($orders = self::ordersOf($receipt));
+            Notices::surplus($receipt->project, again: $orders->modelKeys());
             $this->remind($receipt);
             Notices::extrasChecked($receipt->project_id);
             Notices::settle("receipt:{$receipt->id}");

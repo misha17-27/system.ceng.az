@@ -4,7 +4,6 @@ namespace App\Support\Supply;
 
 use App\Models\Attachment;
 use App\Models\EstimateLine;
-use App\Models\EstimateVersion;
 use App\Models\ExtraMaterial;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
@@ -60,23 +59,33 @@ class Purchasing
     public function stillNeeded(Project $project, Collection $lines, array $bought = []): Collection
     {
         $silent = $lines->filter(fn (MaterialRequestLine $line) => blank($line->excess_reason));
-        $rest = array_map(fn (Need $need) => $need->toBuy(), Supply::needs($project, $silent->map(fn (MaterialRequestLine $line) => $line->item()), isAsked: true));
-        $explained = $this->explained($project, array_keys(array_filter($rest)));
+        $count = Supply::counting($project, $silent->map(fn (MaterialRequestLine $line) => $line->item()), isAsked: true);
+        // Of a material outside the estimate nobody has said how much is needed.
+        $needs = array_filter($count([]), fn (Need $need) => $need->toBuy() !== null);
+        // One material may be asked for under several codes, see Shares.
+        $codes = array_map(fn (Need $need, int|string $ref) => [$ref, ...array_keys($need->others)], $needs, array_keys($needs));
+        $explained = $this->explained($project, array_unique(array_merge(...$codes)));
         $lines->each(fn (MaterialRequestLine $line) => $line->needed = $line->left);
+        $taken = [];
         foreach ($silent as $line) {
-            // Of a material outside the estimate nobody has said how much is needed.
-            if ($now = $rest[$line->ref()]) {
-                $later = array_filter($explained[$line->ref()] ?? [], fn (int $id) => $id > $line->id, ARRAY_FILTER_USE_KEY);
-                $line->needed = BigDecimal::max(BigDecimal::min($line->left, array_reduce($later, fn (BigDecimal $sum, BigDecimal $quantity) => $sum->plus($quantity), $now)), 0);
-                $rest[$line->ref()] = $now->minus($bought[$line->id] ?? $line->needed);
+            if (! $need = $needs[$ref = $line->ref()] ?? null) {
+                continue;
             }
+            $more = $taken;
+            foreach (array_intersect_key($explained, [$ref => true] + $need->others) as $code => $later) {
+                $later = array_filter($later, fn (int $id) => $id > $line->id, ARRAY_FILTER_USE_KEY);
+                $more[$code] = BigDecimal::sum($more[$code] ?? 0, ...array_map(fn (BigDecimal $quantity) => $quantity->negated(), $later));
+            }
+            $now = $need->others && $more ? $count($more)[$ref]->toBuy() : $need->toBuy()->minus($more[$ref] ?? 0);
+            $line->needed = BigDecimal::max(BigDecimal::min($line->left, $now), 0);
+            $taken[$ref] = BigDecimal::sum($taken[$ref] ?? 0, $bought[$line->id] ?? $line->needed);
         }
 
         return $lines;
     }
 
     /**
-     * What was ordered by the requests that say why they want more than is needed. They were compared with the estimate of that day, so after a new version nobody knows any more how much of it is too much.
+     * What was ordered by the requests that say why they want more than is needed. They were compared with the estimate of that day, so after its new version nobody knows any more how much of it is too much.
      *
      * @param  list<string>  $refs
      * @return array<string, array<int, BigDecimal>> by position and request line
@@ -86,9 +95,12 @@ class Purchasing
         if ($refs === []) {
             return [];
         }
-        $changed = EstimateVersion::whereIn('estimate_id', $project->estimates()->reorder()->select('id'))->max('created_at');
-        $lines = Supply::only(DB::table('material_request_lines')->whereNotNull('excess_reason')->when($changed, fn (Query $query) => $query->where('created_at', '>', $changed)), 'material_request_lines', $refs)
-            ->get(['id', 'estimate_line_id', 'extra_material_id']);
+        // A material outside the estimate may have got its line in any of them.
+        $changed = fn (Query $query) => $query->from('estimate_versions')->whereIn('estimate_id', $project->estimates()->reorder()->select('id'))
+            ->whereColumn('estimate_versions.created_at', '>=', 'material_request_lines.created_at')
+            ->where(fn (Query $query) => $query->whereNull('material_request_lines.estimate_line_id')
+                ->orWhere('estimate_id', fn (Query $query) => $query->select('estimate_id')->from('estimate_lines')->whereColumn('estimate_lines.id', 'material_request_lines.estimate_line_id')));
+        $lines = Supply::only(DB::table('material_request_lines')->whereNotNull('excess_reason')->whereNotExists($changed), 'material_request_lines', $refs)->get(['id', 'estimate_line_id', 'extra_material_id']);
         $ordered = $lines->isEmpty() ? [] : Supply::ordered($lines->pluck('id')->all(), withDrafts: false);
 
         return $lines->groupBy(Supply::ref(...))->map(fn (Collection $some) => array_intersect_key($ordered, $some->pluck('id', 'id')->all()))->all();
@@ -371,7 +383,8 @@ class Purchasing
             if ($order && $order->refresh()->status !== 'draft') {
                 throw ValidationException::withMessages(['project' => PurchaseOrder::FIXED]);
             }
-            if ($order && $unchanged) {
+            $isSame = $order && self::isWritten($order, $head, $lines);
+            if ($order && $unchanged && ! $isSame) {
                 $unchanged();
             }
             $asked = MaterialRequestLine::with(MaterialRequestLine::ITEM)->whereKey(array_keys($lines))->whereNotNull('stock_quantity')->where('status', '!=', 'cancelled')
@@ -402,9 +415,11 @@ class Purchasing
                 $order->user_id = $user->id;
             }
             $order->save();
-            $order->lines()->delete();
-            foreach ($lines as $id => $line) {
-                $order->lines()->create(['request_line_id' => $id, 'approval_id' => $place ? $clearance->inForce($wanted[$id]->item())?->id : null, ...Arr::except($line, ['former', 'agreed'])]);
+            if (! $isSame || $place) {
+                $order->lines()->delete();
+                foreach ($lines as $id => $line) {
+                    $order->lines()->create(['request_line_id' => $id, 'approval_id' => $place ? $clearance->inForce($wanted[$id]->item())?->id : null, ...Arr::except($line, ['former', 'agreed'])]);
+                }
             }
             if ($place) {
                 journal("{$order->title()} verildi: {$order->supplier()->value('name')}", $project);
@@ -413,6 +428,15 @@ class Purchasing
 
             return $order;
         }, warns: $place);
+    }
+
+    /** Whether the draft says all this already: the button was pressed twice. */
+    private static function isWritten(PurchaseOrder $order, array $head, array $lines): bool
+    {
+        $saved = $order->lines()->get();
+
+        return is_written($order, $head) && $saved->count() === count($lines)
+            && $saved->every(fn (PurchaseOrderLine $line) => isset($lines[$line->request_line_id]) && is_written($line, Arr::except($lines[$line->request_line_id], ['former', 'agreed'])));
     }
 
     /** The supplier has named another day. Nothing else of a placed order changes, and the schedule and the reminders follow the new day. */

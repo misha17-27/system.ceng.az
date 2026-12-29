@@ -147,10 +147,14 @@ abstract class Controller
         $card->newQuery()->whereKey($card->getKey())->toBase()->update(['name' => DB::raw('name')]);
     }
 
-    /** Someone may have saved the same record while this form was open. */
-    protected function guardVersion(Request $request, Model $record): void
+    /**
+     * Someone may have saved the same record while this form was open.
+     *
+     * @param  array  $data  what the form writes into it, if that is known here
+     */
+    protected function guardVersion(Request $request, Model $record, array $data = []): void
     {
-        if ($record->exists && $request->input('version') !== self::version($record)) {
+        if ($record->exists && $request->input('version') !== self::version($record) && ! ($data && is_written($record, $data))) {
             throw ValidationException::withMessages(['project' => 'Siz yazarkən başqa əməkdaş bu məlumatı dəyişib. Sizin yazdıqlarınız aşağıda qalıb: yoxlayın və yenidən saxlayın.']);
         }
     }
