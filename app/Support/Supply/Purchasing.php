@@ -71,15 +71,16 @@ class Purchasing
 
     /**
      * What has to be bought first stands first. The schedule knows that best: when it changes, so does this order, whatever day was written in the request.
-     * What no schedule asks for goes by that day. Adds "need": what the schedule says about it, or null.
+     * What no schedule asks for goes by that day. Adds "need": what the schedule says about it, or null. What is asked for one building goes by the works of that building.
      *
      * @param  Collection<int, MaterialRequestLine>  $lines
      */
     public function inOrder(Collection $lines): Collection
     {
         foreach ($lines->groupBy('request.project_id') as $some) {
-            $needs = Schedule::firstNeeds($some->first()->request->project, $some->map(fn (MaterialRequestLine $line) => $line->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref()));
-            $some->each(fn (MaterialRequestLine $line) => $line->need = $needs[$line->ref()] ?? null);
+            $project = $some->first()->request->project;
+            $needs = Schedule::firstNeeds($project, $some->map(fn (MaterialRequestLine $line) => $line->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref()));
+            $some->each(fn (MaterialRequestLine $line) => $line->need = $needs[$line->ref()][$project->shares($line->item()) ? (int) $line->for_site_id : 0] ?? null);
         }
 
         return $lines->sortBy(fn (MaterialRequestLine $line) => [$line->need?->buyBy()->format('Y-m-d') ?? $line->day('needed_on'), $line->day('needed_on'), $line->id])->values();

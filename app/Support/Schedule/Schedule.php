@@ -235,7 +235,7 @@ class Schedule
     /**
      * What nobody has ordered yet.
      *
-     * @return array<string, WorkMaterial> by position, each with the need that has to be bought first
+     * @return array<string, array<int, WorkMaterial>> by position and building, each with the need that has to be bought first. Under 0 stands the first of all
      */
     public function toBuy(): array
     {
@@ -248,7 +248,8 @@ class Schedule
         $first = [];
         foreach ($needs as $need) {
             foreach ($need->missing->isPositive() ? $need->refs : [] as $ref) {
-                $first[$ref] ??= $need;
+                $first[$ref][0] ??= $need;
+                $first[$ref][$need->building()] ??= $need;
             }
         }
 
@@ -316,7 +317,7 @@ class Schedule
      * What toBuy() says about these materials.
      *
      * @param  Collection<int, EstimateLine|ExtraMaterial>  $items
-     * @return array<string, WorkMaterial> by position
+     * @return array<string, array<int, WorkMaterial>> by position and building
      */
     public static function firstNeeds(Project $project, Collection $items): array
     {

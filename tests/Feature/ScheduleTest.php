@@ -636,10 +636,11 @@ class ScheduleTest extends TestCase
             'Beton (UM-001): 60 m³ alınmalıdır, son alış günü bu gün. İş: Bünövrə (B01-002), 01.03.2027', 'Beton (UM-001): 40 m³ alınmalıdır, son alış günü bu gün. İş: Bünövrə (B02-002), 01.03.2027',
         ], Warnings::of($this->project)->purchases()->map(fn (Warning $warning) => str_replace("\u{00A0}", ' ', "{$warning->title}: {$warning->risk}"))->all());
         $this->switchTo('foreman')->get(route('requests.create', [$this->project->id, 'qrafik' => ScheduleMaterial::where('task_id', $base['B02']->id)->max('id'), 'movqe' => $concrete->ref()]))->assertOk()->assertSee('İş qrafiki: Bünövrə (B02-002), 01.03.2027');
-        $asked = $this->ask($concrete, '100', ['needed_on' => '2027-03-01']);
-        $this->assertSays(['Bünövrə (B01-002), işin başlaması: 01.03.2027'], $this->page('purchases', [], 'buyer'));
+        // The buyer sees the work of the building that has asked.
+        $asked = $this->ask($concrete, '100', ['needed_on' => '2027-03-01', 'for_site_id' => $base['B02']->line()->sole()->site_id]);
+        $this->assertSays(['Bünövrə (B02-002), işin başlaması: 01.03.2027'], $this->page('purchases', [], 'buyer'));
         $this->decide($asked, '0')->assertSessionHasNoErrors();
-        $this->assertSays(['Bünövrə (B01-002), son alış günü: 25.02.2027'], $this->page('purchases', [], 'buyer'));
+        $this->assertSays(['Bünövrə (B02-002), son alış günü: 25.02.2027'], $this->page('purchases', [], 'buyer'));
 
         $this->travelTo('2027-03-08 09:00');
         $told = implode("\n", $this->told('foreman'));

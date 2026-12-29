@@ -381,10 +381,10 @@ class DrawingOrdersTest extends TestCase
         $this->assertSame($first->id, $cellar->work->task->id);
         $this->assertEqualsCanonicalizing([$line->ref(), ExtraMaterial::sole()->ref()], $roof->refs);
         // What is still to be bought is the same purchase under both codes.
-        $this->assertSame(2, count(array_filter((new Schedule($this->project))->toBuy(), fn (WorkMaterial $need) => $need->work->task->title === 'Dam')));
+        $this->assertSame(2, count(array_filter(array_column((new Schedule($this->project))->toBuy(), 0), fn (WorkMaterial $need) => $need->work->task->title === 'Dam')));
         // And the purchases page finds it by any one of them.
         foreach ([$line, ExtraMaterial::sole()] as $item) {
-            $need = Schedule::firstNeeds($this->project, collect([$item]))[$item->ref()];
+            $need = Schedule::firstNeeds($this->project, collect([$item]))[$item->ref()][0];
             $this->assertSame([$roof->day, 'Dam'], [$need->day, $need->work->task->title]);
             $this->assertNumbers(['20', '50'], [$need->missing, $need->coming]);
         }

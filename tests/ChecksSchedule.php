@@ -45,13 +45,13 @@ trait ChecksSchedule
     protected function assertPostConditions(): void
     {
         parent::assertPostConditions();
-        $tell = fn (?WorkMaterial $need) => $need ? [$need->row->id, $need->work->task->id, $need->day, $need->buyBy(), (string) $need->missing, (string) $need->needed, $need->state(), $need->orders] : null;
+        $tell = fn (WorkMaterial $need) => [$need->row->id, $need->work->task->id, $need->day, $need->buyBy(), (string) $need->missing, (string) $need->needed, (string) $need->own, (string) $need->here, (string) $need->asked, $need->state(), $need->orders];
         $say = fn (?Warning $warning) => $warning ? [$warning->key, $warning->title, $warning->risk, $warning->day, $warning->mark, $warning->isProblem] : null;
         foreach (Project::all() as $project) {
             $schedule = new Schedule($project);
             [$needs, $all] = [$schedule->materials(), $schedule->toBuy()];
             foreach ($needs->map(fn (WorkMaterial $need) => $need->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref()) as $item) {
-                $this->assertEquals($tell($all[$item->ref()] ?? null), $tell(Schedule::firstNeeds($project, collect([$item]))[$item->ref()] ?? null), $item->code());
+                $this->assertEquals(array_map($tell, $all[$item->ref()] ?? []), array_map($tell, Schedule::firstNeeds($project, collect([$item]))[$item->ref()] ?? []), $item->code());
             }
             foreach ($needs->groupBy(fn (WorkMaterial $need) => $need->work->task->id) as $id => $own) {
                 $found = $schedule->needsOf($own->map(fn (WorkMaterial $need) => $need->item()))->filter(fn (WorkMaterial $need) => $need->work->task->id === $id)->values();
