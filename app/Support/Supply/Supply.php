@@ -120,7 +120,7 @@ class Supply
     }
 
     /** @return array<string, array<string, BigDecimal>> how much came to a position, by position and by where it came from. There and back is one difference */
-    private static function sources(int $projectId): array
+    public static function sources(int $projectId): array
     {
         $net = [];
         $rows = DB::table('transfers')->where('project_id', $projectId)->where('status', 'confirmed')->where('owner', 'company')

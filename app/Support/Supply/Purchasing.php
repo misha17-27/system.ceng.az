@@ -285,6 +285,33 @@ class Purchasing
         }
     }
 
+    /**
+     * Another building has given some of this material or has taken it back, so the buyer has decided about a stock that is another one now. What he has not ordered yet waits for him again.
+     * What stands in an order or in its draft, and what was handed out, stays as he has decided.
+     *
+     * @param  bool  $isMore  there is more of it than before. Then nobody is asked anew about what all comes from the store: nothing is bought for that anyway
+     */
+    public function reconsider(Project $project, EstimateLine|ExtraMaterial $item, bool $isMore): void
+    {
+        $lines = MaterialRequestLine::with(MaterialRequestLine::ITEM)->ofItem($item)->whereNotNull('stock_quantity')->where('status', '!=', 'cancelled')
+            ->whereIn('request_id', MaterialRequest::where('project_id', $project->id)->whereIn('status', [...MaterialRequest::OPEN, 'done'])->select('id'))->orderBy('id')->get();
+        $settled = fn (array $some): array => array_keys(array_filter($some, fn (BigDecimal $quantity) => $quantity->isPositive()));
+        $lines = $lines->except([
+            ...$isMore ? $lines->filter(fn (MaterialRequestLine $line) => $line->toBuy()->isZero())->modelKeys() : [],
+            ...$settled(Supply::ordered($lines->modelKeys(), withDrafts: true)), ...$settled($this->reserves->handedOutOf($lines->modelKeys())),
+        ]);
+        if ($lines->isEmpty()) {
+            return;
+        }
+        $this->free($project, $lines, 'Binalar arası köçürmə: qərar yenidən verilməlidir');
+        MaterialRequestLine::whereKey($lines->modelKeys())->update(['stock_quantity' => null]);
+        $this->refresh($requestIds = $lines->pluck('request_id')->unique()->values()->all());
+        foreach (MaterialRequest::findMany($requestIds) as $request) {
+            Notices::tell('request', "request:{$request->id}", $project, $project->inCharge(Role::Buyer), "{$request->title()}: {$item->name}. Binalar arası köçürmədən sonra anbarda qalıq dəyişib, qərarı yenidən verin");
+            journal("{$request->title()}: {$item->code()} üzrə qərar geri götürüldü, çünki material binalar arasında köçürüldü", $project);
+        }
+    }
+
     /** The buyer takes a part from the store, and it is kept for this line; the rest is to be bought. Null takes the decision back. */
     public function decide(MaterialRequestLine $line, ?BigDecimal $fromStock): void
     {

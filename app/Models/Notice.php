@@ -18,6 +18,7 @@ class Notice extends Model
         'approval_ask' => 'Materialı təsdiqləyin', 'approval_due' => 'Sifarişçinin təsdiqi gözlənilir', 'approval_check' => 'Təsdiq sorğusunu yoxlayın', 'approval_back' => 'Təsdiq sorğusu geri qaytarılıb', 'approval_answer' => 'Təsdiq sorğusunun nəticəsi',
         'approval_rule' => 'Təsdiq qaydasını yoxlayın', 'misfit' => 'Gələn material təsdiqlənmiş deyil',
         'handout' => 'Material sahəyə verilməlidir',
+        'transfer_ask' => 'Material köçürməsini təsdiqləyin', 'transfer_answer' => 'Material köçürməsinin nəticəsi',
     ];
 
     /** The right that opens the page it leads to, see User. */
@@ -29,6 +30,7 @@ class Notice extends Model
         'work_start' => 'seesSchedule', 'work_late' => 'seesSchedule', 'work_material' => 'seesSchedule', 'purchase' => 'seesSchedule', 'delivery' => 'seesPurchases', 'surplus' => 'seesPurchases',
         'approval_ask' => 'isOutsider', 'approval_due' => 'seesApprovals', 'approval_check' => 'editsApprovals', 'approval_back' => 'editsApprovals', 'approval_answer' => 'seesApprovals', 'approval_rule' => 'sendsApprovals', 'misfit' => 'seesStock',
         'handout' => 'keepsStock',
+        'transfer_ask' => 'decidesTransfers', 'transfer_answer' => 'seesStock',
     ];
 
     protected $table = 'notifications';
@@ -79,6 +81,7 @@ class Notice extends Model
             'approval_rules' => route('approvals.rules', $id),
             'decision' => route('cabinet.approval', explode('/', $id)),
             'receipt' => route('receipts.show', $id),
+            'transfer' => route('transfers.show', $id),
         };
     }
 }

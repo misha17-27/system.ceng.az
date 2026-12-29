@@ -473,6 +473,10 @@ class Warehouse
     /** Corrects a mistake by the opposite movement. The first one stays as it is. */
     public function reverse(StockMovement $movement, string $reason, User $user): void
     {
+        // One half of it alone would leave the material in both buildings, or in none.
+        if ($movement->transfer_id !== null) {
+            throw ValidationException::withMessages(['reason' => 'Bu, binalar arası köçürmənin bir hissəsidir. Köçürməni öz səhifəsində bütövlükdə ləğv edin.']);
+        }
         $project = Project::findOrFail($movement->project_id);
         $project->exclusively(function () use ($project, $movement, $reason, $user) {
             $this->turnBack($project, $movement->newCollection([$movement]), $reason, $user);
@@ -558,7 +562,8 @@ class Warehouse
         Notices::handouts($project);
     }
 
-    private function oppose(StockMovement $movement, string $reason, User $user): StockMovement
+    /** The same goods the other way round. Whoever calls it has checked that they are still there. */
+    public function oppose(StockMovement $movement, string $reason, User $user): StockMovement
     {
         $back = new StockMovement([
             ...$movement->only(['project_id', 'owner', 'kind', 'quantity', 'unit_price', 'receipt_line_id', 'report_material_id', 'for_site_id', 'transfer_id']),

@@ -290,7 +290,17 @@ class Reserves
     /** How much of what was kept for this line has been handed out already. */
     public function handedOut(MaterialRequestLine $line): BigDecimal
     {
-        return decimal(DB::table('stock_reserves')->join('stock_movements', 'stock_movements.id', '=', 'stock_reserves.movement_id')->where('request_line_id', $line->id)->where('is_claim', true)->where('stock_movements.kind', 'issue')->sum('stock_reserves.quantity'))->negated();
+        return $this->handedOutOf([$line->id])[$line->id] ?? BigDecimal::zero();
+    }
+
+    /**
+     * @param  array<int>  $lineIds
+     * @return array<int, BigDecimal> by line of a request
+     */
+    public function handedOutOf(array $lineIds): array
+    {
+        return DB::table('stock_reserves')->join('stock_movements', 'stock_movements.id', '=', 'stock_reserves.movement_id')->whereIntegerInRaw('request_line_id', $lineIds)->where('is_claim', true)->where('stock_movements.kind', 'issue')
+            ->groupBy('request_line_id')->get(['request_line_id', DB::raw('sum(stock_reserves.quantity) as quantity')])->mapWithKeys(fn (object $row) => [$row->request_line_id => decimal($row->quantity)->negated()])->all();
     }
 
     /**
