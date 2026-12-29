@@ -4,6 +4,7 @@
 <p class="crumb"><a href="{{ route('stock.item', [$project->id, $item->ref()]) }}">{{ $item->code() }} {{ $item->name }}</a></p>
 <h1>Binalara ayır</h1>
 <p>Hər bina üçün anbarda nə qədər saxlanacağını yazın. Bir bina üçün ayrılmış material başqa binaya verilmir.</p>
+@if ($warning)<p class="note warning">{{ $warning->risk }}.</p>@endif
 @foreach ($owners as $owner => $name)
 @if (count($owners) > 1 || $owner === 'customer')<h2>{{ $name }}</h2>@endif
 <dl class="sums small"><div><dt>Anbarda</dt><dd>{{ qty($kept->stock->at('stock', $owner)) }} {{ $item->unit }}</dd></div><div><dt>Binalara ayrılıb</dt><dd>{{ qty($kept->total($owner)) }} {{ $item->unit }}</dd></div><div><dt>Sərbəst</dt><dd>{{ qty($kept->free($owner)) }} {{ $item->unit }}</dd></div></dl>@endforeach

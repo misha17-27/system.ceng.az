@@ -10,6 +10,7 @@ use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
+use App\Models\StockReserve;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\Warning;
 use App\Support\Schedule\Warnings;
@@ -67,6 +68,11 @@ trait ChecksSchedule
                 $found = $schedule->needsOf($own->map(fn (WorkMaterial $need) => $need->item()))->filter(fn (WorkMaterial $need) => $need->work->task->id === $id)->values();
                 $this->assertEquals($own->map($tell), $found->map($tell));
             }
+            $wrong = Warnings::of($project, $schedule)->reserves();
+            foreach (StockReserve::with(StockReserve::ITEM)->where('project_id', $project->id)->where('is_claim', false)->get()->map(fn (StockReserve $row) => $row->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref()) as $item) {
+                $needs = Reserves::queue($project, $item, Kept::ofItem($item, $project->id))->flatMap(fn (object $row) => $row->needs);
+                $this->assertEquals($say($wrong->get($item->ref())), $say(Warnings::ofReserve($project, $item->ref(), $needs)), $item->code());
+            }
             $warnings = Warnings::of($project, $schedule)->deliveries()->keyBy(fn (Warning $warning) => $warning->order->id);
             foreach (PurchaseOrder::with(['project', 'supplier', ...array_map(fn (string $name) => "lines.requestLine.{$name}", MaterialRequestLine::ITEM)])->where('project_id', $project->id)->get() as $order) {
                 $this->assertEquals($say($warnings[$order->id] ?? null), $say(Warnings::ofOrder($order)), $order->title());
@@ -106,7 +112,7 @@ trait ChecksSchedule
     {
         $this->switchTo($who)->get(route('home'));
 
-        return Notice::where('notifiable_id', $this->people[$who]->id)->whereIn('type', ['work_start', 'work_late', 'work_material', 'purchase', 'delivery'])->orderBy('type')->orderBy('subject')->get()
+        return Notice::where('notifiable_id', $this->people[$who]->id)->whereIn('type', ['work_start', 'work_late', 'work_material', 'purchase', 'delivery', 'reserve'])->orderBy('type')->orderBy('subject')->get()
             ->map(fn (Notice $notice) => $notice->type.($notice->read_at ? ' (oxunub)' : '').': '.str_replace("\u{00A0}", ' ', $notice->data['text']))->all();
     }
 

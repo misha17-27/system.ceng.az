@@ -343,6 +343,12 @@ class WorkMaterial
         return collect($this->orders)->contains(fn (?string $day) => $day !== null && $day < today()->format('Y-m-d'));
     }
 
+    /** What will not be there when the work begins: nobody has ordered it, or it comes too late. */
+    public function lacks(): BigDecimal
+    {
+        return $this->missing->plus($this->delayed);
+    }
+
     /** What nobody has asked for yet. */
     public function toAsk(): BigDecimal
     {

@@ -179,6 +179,22 @@ class Warnings
         return new Warning("{$key}{$need->row->id}", "{$need->item()->name} ({$need->item()->code()})", "{$risk}. İş: {$need->work->task->titleBeside($need->item()->site_id)}, {$need->work->task->starts_on->format('d.m.Y')}", $day, $mark, $isProblem, $need->work, $need);
     }
 
+    /** @return Collection<string, Warning> what is put aside for the wrong building, by position, see PutAside */
+    public function reserves(): Collection
+    {
+        return $this->schedule ? PutAside::wrongly($this->project, $this->schedule->materials()) : collect();
+    }
+
+    /**
+     * What reserves() says about one position.
+     *
+     * @param  Collection<int, WorkMaterial>  $needs  what the works need of it, see Reserves::queue()
+     */
+    public static function ofReserve(Project $project, string $ref, Collection $needs): ?Warning
+    {
+        return $project->isGoingOn() ? PutAside::wrongly($project, $needs, $ref)->get($ref) : null;
+    }
+
     /** @return Collection<int, Warning> orders that will come soon or should have come, the first day first */
     public function deliveries(): Collection
     {

@@ -278,25 +278,29 @@ class NoticesTest extends TestCase
         $this->volume($this->drawing(), $line, '120');
         [$order, $works, $materials] = [$this->ordered($line, '10', more: ['excess_reason' => 'Ehtiyat'])->id, "schedule:{$this->project->id}", "materials:{$this->project->id}"];
         [$approval, $draft, $receipt] = [$this->sendToCustomer($this->askCustomer($line))->id, $this->askCustomer($this->line('2', '100'))->id, $this->bring($line, '1', '10')->id];
+        // What general material is for is only asked where there is a second building.
+        $this->line('8', '10', 'B02');
+        $this->bring($cement = $this->line('8', '50', 'UM', ['kind' => 'material', 'name' => 'Sement']), '1', '10');
         // One of every kind for one person, who gets a new role again and again.
         $subjects = ['request' => "request:{$request}", 'report' => "report:{$report}", 'returned' => "report:{$report}", 'due' => "invoice:{$invoice}", 'late' => "invoice:{$invoice}", 'extra' => "extras:{$this->project->id}", 'task' => "task:{$task}",
             'tender' => "tender:{$tender->id}", 'offer' => "offer:{$offer}", 'offer_back' => "offer:{$offer}", 'offer_ok' => "offer:{$offer}", 'contract' => "contract:{$tender->id}", 'difference' => "difference:{$this->project->id}/s{$line->id}", 'preparation' => "preparations:{$this->project->id}/{$this->people['estimator']->id}",
             'work_start' => $works, 'work_late' => $works, 'work_material' => $materials, 'purchase' => $materials, 'delivery' => "order:{$order}", 'surplus' => "order:{$order}",
-            'approval_ask' => "decision:{$this->project->id}/{$approval}", 'approval_due' => "approval:{$approval}", 'approval_check' => "approval:{$draft}", 'approval_back' => "approval:{$draft}", 'approval_answer' => "approval:{$approval}", 'approval_rule' => "approval_rules:{$this->project->id}", 'misfit' => "receipt:{$receipt}"];
+            'approval_ask' => "decision:{$this->project->id}/{$approval}", 'approval_due' => "approval:{$approval}", 'approval_check' => "approval:{$draft}", 'approval_back' => "approval:{$draft}", 'approval_answer' => "approval:{$approval}", 'approval_rule' => "approval_rules:{$this->project->id}", 'misfit' => "receipt:{$receipt}", 'handout' => "handouts:{$this->project->id}",
+            'reserve' => "reserve:{$this->project->id}/{$cement->id}"];
         $this->assertSame(array_keys(Notice::TYPES), array_keys($subjects));
         Notice::query()->delete();
         $person = $this->people['estimator'];
         foreach ($subjects as $type => $subject) {
             Notices::tell($type, $subject, $this->project, [$person], "Söz: {$type}.");
         }
-        $this->assertSame(27, Notice::where('notifiable_id', $person->id)->count());
+        $this->assertSame(29, Notice::where('notifiable_id', $person->id)->count());
         [$offers, $early, $plan] = [['tender', 'offer', 'offer_back', 'offer_ok', 'contract', 'difference'], ['request', 'report', 'returned', 'extra', 'task', 'preparation'], ['work_start', 'work_late', 'work_material', 'purchase']];
         // The question itself goes to the customer alone.
-        [$staff, $answers] = [array_values(array_diff(array_keys($subjects), ['approval_ask'])), ['approval_due', 'approval_answer', 'misfit']];
+        [$staff, $answers] = [array_values(array_diff(array_keys($subjects), ['approval_ask'])), ['approval_due', 'approval_answer', 'misfit', 'handout']];
         foreach ([
             [Role::Director, $staff], [Role::Manager, $staff],
-            [Role::Estimator, [...$early, ...$offers, ...$plan, ...$answers]], [Role::Foreman, [...$early, ...$plan, ...$answers]],
-            [Role::Buyer, ['request', 'due', 'late', 'extra', 'task', 'preparation', 'delivery', 'surplus', 'approval_check', 'approval_back', ...$plan, ...$answers]], [Role::Storekeeper, ['request', 'extra', 'task', 'preparation', 'delivery', 'surplus', ...$plan, ...$answers]], [Role::Finance, ['due', 'late', 'extra', 'task', 'contract', 'preparation', 'delivery', 'surplus', 'misfit', ...$plan]],
+            [Role::Estimator, ['reserve', ...$early, ...$offers, ...$plan, ...$answers]], [Role::Foreman, [...$early, ...$plan, ...$answers]],
+            [Role::Buyer, ['request', 'due', 'late', 'extra', 'task', 'preparation', 'delivery', 'surplus', 'approval_check', 'approval_back', ...$plan, ...$answers]], [Role::Storekeeper, ['request', 'extra', 'task', 'preparation', 'delivery', 'surplus', 'reserve', ...$plan, ...$answers]], [Role::Finance, ['due', 'late', 'extra', 'task', 'contract', 'preparation', 'delivery', 'surplus', 'misfit', 'handout', ...$plan]],
             [Role::Customer, ['approval_ask']],
         ] as [$role, $types]) {
             $person->setRoles([$role->value]);

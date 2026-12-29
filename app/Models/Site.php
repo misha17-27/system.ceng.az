@@ -16,4 +16,10 @@ class Site extends Model
     {
         return $this->code === self::GENERAL;
     }
+
+    /** What something is meant for: "Bina 01 üçün". */
+    public function purpose(): string
+    {
+        return ($this->isGeneral() ? 'Ümumi işlər' : $this->name).' üçün';
+    }
 }
