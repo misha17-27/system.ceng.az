@@ -106,6 +106,24 @@ class ScheduleUseTest extends TestCase
         $this->assertNeed(['50', '0', '0', '50'], $second);
     }
 
+    /** A work of the general area is done in all the buildings, and the report of each of them may count it. */
+    public function test_what_a_building_did_not_need_itself_went_into_the_general_work(): void
+    {
+        $concrete = $this->line('1', '500', 'UM', ['name' => 'Beton', 'unit' => 'm³']);
+        $general = $this->inForce($concrete, '500', '2027-03-01', '2027-03-20');
+        $own = $this->inForce($this->work('2', '40', 'B01', ['name' => 'Bünövrə', 'unit' => 'm³']), '40', '2027-03-08', '2027-03-13');
+        $this->putMaterial($own, $concrete, ['quantity' => '40'])->assertSessionHasNoErrors();
+        $this->line('3', '10', 'B02');
+        $this->poured($this->startReceipt($this->ordered($concrete, '100', '80', ['for_site_id' => 'none'])), '90', ['B01' => '60', 'B02' => '30']);
+        // The foundation of the first building has had its 40, though it begins later. The other 20 and all of the second building went into the general work.
+        $this->assertNeed(null, $own);
+        $this->assertNeed(['450', '0', '10', '440'], $general);
+
+        // The report of the first building says the same, and about the second one there is none yet.
+        $this->approve($this->reported([[$own->line, '40'], [$concrete, '20']]))->assertSessionHasNoErrors();
+        $this->assertNeed(['450', '0', '10', '440'], $general);
+    }
+
     public function test_the_work_that_begins_first_has_had_it_first(): void
     {
         $concrete = $this->line('1', '500', 'B01', ['kind' => 'material', 'name' => 'Beton', 'unit' => 'm³']);

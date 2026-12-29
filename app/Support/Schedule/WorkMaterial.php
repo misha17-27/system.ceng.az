@@ -181,11 +181,15 @@ class WorkMaterial
                 $had[$heaps[$ref]][$site] = $quantity->plus($had[$heaps[$ref]][$site] ?? 0);
             }
         }
-        foreach ($had ? $needs->sortBy(fn (self $need) => [$need->day, $need->buyBy, $need->row->id]) : [] as $need) {
-            [$heap, $site] = [$heaps[$need->row->ref()], $need->work->task->line->site_id];
-            if (isset($had[$heap][$site])) {
-                $had[$heap][$site] = $had[$heap][$site]->minus($part = BigDecimal::min($need->needed, $had[$heap][$site]));
-                $need->needed = $need->missing = $need->needed->minus($part);
+        foreach ($had ? $needs->sortBy(fn (self $need) => [$need->work->task->line->site->isGeneral(), $need->day, $need->buyBy, $need->row->id]) : [] as $need) {
+            [$heap, $site] = [$heaps[$need->row->ref()], $need->work->task->line->site];
+            // A work of the general area is done in all the buildings, and any of their reports may count it. So it has had what their own works did not need.
+            foreach ($site->isGeneral() ? array_keys($had[$heap] ?? []) : [$site->id] as $from) {
+                $part = BigDecimal::min($need->needed, $had[$heap][$from] ?? 0);
+                if ($part->isPositive()) {
+                    $had[$heap][$from] = $had[$heap][$from]->minus($part);
+                    $need->needed = $need->missing = $need->needed->minus($part);
+                }
             }
         }
 
