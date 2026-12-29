@@ -44,7 +44,7 @@ class ControlTest extends TestCase
         return $this->switchTo($who)->get(route('control', $period))->assertOk();
     }
 
-    /** @return array<string> what one person's line of the table says, without the name and the roles */
+    /** @return array<string> what one person's line of the table says without the name and the roles: the score, then the numbers */
     private function numbers(string $name, array $period = [], string $who = 'director'): array
     {
         preg_match_all('/<tr>.*?<\/tr>/s', $this->control($who, $period)->getContent(), $rows);
@@ -78,11 +78,11 @@ class ControlTest extends TestCase
         $this->travelTo('2026-12-21 09:00');
         $this->dutiesSince('2026-12-18');
         $this->control()->assertSee('Hesabat verməyənlər, 19.12.2026');
-        // Friday and Saturday. Sunday is free, and Monday is not over yet.
-        $this->assertSame('0 / 2', $this->numbers('Foreman', ['bas' => '2026-12-14', 'son' => '2026-12-21'])[0]);
+        // The Friday. Sunday is free, and what was done on Saturday can be sent until Monday is over.
+        $this->assertSame('0 / 1', $this->numbers('Foreman', ['bas' => '2026-12-14', 'son' => '2026-12-21'])[1]);
         $this->travelTo('2026-12-22 09:00');
         $this->control()->assertSee('Hesabat verməyənlər, 21.12.2026');
-        $this->assertSame('0 / 3', $this->numbers('Foreman', ['bas' => '2026-12-14', 'son' => '2026-12-31'])[0]);
+        $this->assertSame('0 / 2', $this->numbers('Foreman', ['bas' => '2026-12-14', 'son' => '2026-12-31'])[1]);
     }
 
     public function test_reports_are_expected_only_while_a_foreman_has_a_project_in_progress(): void
@@ -114,11 +114,13 @@ class ControlTest extends TestCase
         $save(['projects' => [$this->project->id]]);
         $this->travelTo('2026-12-23 09:00');
         $save(['is_active' => 0, 'projects' => [$this->project->id]]);
-        // The 16th, 17th and 18th, then the 21st and 22nd.
-        $this->assertSame('0 / 5', $this->numbers('Elvin')[0]);
+        // The 16th, 17th and 18th, then the 21st. The 22nd can still be sent today.
+        $this->assertSame(['məlumat azdır', '0 / 4', '0', '0', '0'], $this->numbers('Elvin'));
         $this->control()->assertSee('deaktiv')->assertDontSee('+994');
         $page = $this->get(route('control.show', [$elvin->id, 'bas' => '2026-12-01', 'son' => '2026-12-23']))->assertOk();
-        $page->assertSeeInOrder(['Hesabat verib: 0 / 5', '16.12.2026', '17.12.2026', '18.12.2026', '21.12.2026', '22.12.2026', 'Vaxtında görülən tapşırıq']);
+        $page->assertSeeInOrder(['Elvin', 'indi 4 var', '0 / 4', 'Balı azaldanlar', '21.12.2026', '18.12.2026', '17.12.2026', '16.12.2026', 'Vaxtında görülənlər', 'Bu dövrdə yoxdur.']);
+        // Without anything to show for the days that were chosen, whoever has left is not in the table.
+        $this->control(period: ['bas' => '2026-12-01', 'son' => '2026-12-15'])->assertDontSee('>Elvin</a>', false)->assertSee('>Buyer</a>', false);
     }
 
     public function test_the_manager_is_not_asked_about_reports_of_other_projects(): void
@@ -152,14 +154,14 @@ class ControlTest extends TestCase
         $this->approve($report)->assertSessionHasNoErrors();
         $correct($report, 'manager');
         $this->control()->assertSeeInOrder(['Hesabat verməyənlər, 22.12.2026', 'Manager', 'Vaxtı keçmiş tapşırıqlar']);
-        $this->assertSame(['0 / 2', '1 / 2'], [$this->numbers('Manager')[0], $this->numbers('Foreman')[0]]);
-        // Their own report, corrected because it was for another day, is a report for that day.
+        $this->assertSame(['0 / 1', '1 / 2'], [$this->numbers('Manager')[1], $this->numbers('Foreman')[1]]);
+        // Their own report, corrected because it was for another day, says that they have reported about that day too.
         $own = $this->report('manager', 'B02', ['work_date' => '2026-12-22']);
         $this->fill($own, [[$this->line('2', '100', 'B02'), '5']]);
         $this->post(route('reports.send', $own->id))->assertSessionHasNoErrors();
         $this->approve($own, 'director')->assertSessionHasNoErrors();
         $correct($own, 'manager', ['work_date' => '2026-12-21']);
-        $this->assertSame('2 / 2', $this->numbers('Manager')[0]);
+        $this->assertSame('1 / 1', $this->numbers('Manager')[1]);
     }
 
     public function test_requests_that_wait_more_than_two_days(): void
@@ -187,7 +189,7 @@ class ControlTest extends TestCase
     }
 
     /**
-     * Eight days are expected, 14.12 to 22.12 without Sunday. Handed in for the 14th, 15th, 16th and 17th, the last one was sent back once.
+     * Seven days count, 14.12 to 21.12 without Sunday: for the 22nd a report can still come. It came for the 14th, 15th, 16th and 17th, the last one was sent back once.
      * Tasks: done on the last day, done early, done a day late, late and open, not due yet, cancelled.
      */
     public function test_the_summary_of_a_period_and_the_lists_behind_it(): void
@@ -195,6 +197,7 @@ class ControlTest extends TestCase
         $line = $this->line('1', '100');
         $this->dutiesSince('2026-12-14');
         foreach (['14', '15', '16', '17', '18'] as $day) {
+            $this->travelTo("2026-12-{$day} 18:00");
             $report = $this->report(more: ['work_date' => "2026-12-{$day}"]);
             if ($day !== '18') {
                 $this->fill($report, [[$line, '5']]);
@@ -219,19 +222,24 @@ class ControlTest extends TestCase
         $this->post(route('tasks.cancel', $tasks['ləğv']->id), ['reason' => 'x', 'version' => $this->switchTo('manager')->versionOf($page)])->assertSessionHasNoErrors();
         $this->travelTo('2026-12-23 10:00');
 
-        $this->assertSame(['4 / 8', '2', '2', '1'], $this->numbers('Foreman'));
-        $this->assertSame(['3 / 3', '1', '1', '0'], $this->numbers('Foreman', ['bas' => '2026-12-14', 'son' => '2026-12-16']));
-        $this->assertSame(['gözlənilmir', '0', '0', '0'], $this->numbers('Buyer'));
+        // In time: three reports and a task. Half: the report sent back and the late task. Nothing: three reports and a task.
+        $this->assertSame(['50', '4 / 7', '1', '2', '1'], $this->numbers('Foreman'));
+        $this->assertSame(['90', '3 / 3', '1', '1', '0'], $this->numbers('Foreman', ['bas' => '2026-12-14', 'son' => '2026-12-16']));
+        $this->assertSame(['məlumat azdır', 'gözlənilmir', '0', '0', '0'], $this->numbers('Buyer'));
+        // Done a week early, a task still belongs to the period in which its last day lies.
+        $this->assertSame(['55', '4 / 7', '2', '2', '1'], $this->numbers('Foreman', ['bas' => '2026-12-01', 'son' => '2026-12-31']));
         $page = $this->switchTo('director')->get(route('control.show', [$this->people['foreman']->id, 'bas' => '2026-12-01', 'son' => '2026-12-23']))->assertOk();
-        $page->assertSeeInOrder([
-            'Hesabat verib: 4 / 8', '18.12.2026', '19.12.2026', '21.12.2026', '22.12.2026',
-            'Vaxtında görülən tapşırıq: 2', 'İş: son gün', 'İş: erkən', 'Gecikən tapşırıq: 2', 'İş: gec', 'İş: açıq', 'Geri qaytarılan hesabat: 1', 'Hesabat 17.12.2026', 'Səbəb: Foto yoxdur',
-        ]);
-        $page->assertDontSee('İş: hələ var')->assertDontSee('İş: ləğv')->assertDontSee('20.12.2026');
+        $this->assertStringContainsString('Bal 50 Hesabat verib 4 / 7 Vaxtında görülən iş 1 Gecikən iş 2 Geri qaytarılan hesabat 1 Vaxtında görülən iş tam,', $said = $this->said($page));
+        $in = fn (string $day) => "{$day}.12.2026, {$this->project->title()}";
+        $this->assertSame("Balı azaldanlar İş: açıq son tarix: {$in('22')} görülməyib Gündəlik hesabat 21.12.2026 göndərilməyib Gündəlik hesabat 19.12.2026 göndərilməyib Gündəlik hesabat 18.12.2026 göndərilməyib"
+            ." Gündəlik hesabat, B01 {$in('17')} geri qaytarılıb İş: gec son tarix: {$in('15')} 1 gün gec görülüb"
+            ." Vaxtında görülənlər Gündəlik hesabat, B01 {$in('16')} Gündəlik hesabat, B01 {$in('15')} İş: son gün son tarix: {$in('15')} Gündəlik hesabat, B01 {$in('14')}", strstr($said, 'Balı azaldanlar'));
         $this->control()->assertSeeInOrder(['Vaxtı keçmiş tapşırıqlar', 'İş: açıq', '1 gün gecikir', '2 gündən çox']);
+        $this->travelTo('2026-12-24 10:00');
+        $this->assertSame(['42', '4 / 8', '1', '3', '1'], $this->numbers('Foreman'));
         // What was open when a project closed is nobody's fault any more. What was late before stays.
         $this->project->update(['status' => 'closed']);
-        $this->assertSame(['4 / 8', '2', '1', '1'], $this->numbers('Foreman'));
+        $this->assertSame(['50', '4 / 8', '1', '1', '1'], $this->numbers('Foreman'));
         $this->control()->assertSee('Vaxtı keçmiş tapşırıq yoxdur.');
     }
 
@@ -247,13 +255,14 @@ class ControlTest extends TestCase
         $this->travelTo('2026-12-23 10:00');
 
         $this->control()->assertSee('Stranger')->assertSee('Hasarı boya');
-        $this->assertSame(['0 / 2', '0', '1', '0'], $this->numbers('Foreman'));
+        $this->assertSame($row = ['məlumat azdır', '0 / 1', '0', '1', '0'], $this->numbers('Foreman'));
         $this->control('manager')->assertDontSee('Stranger')->assertDontSee('Hasarı boya')->assertDontSee('Bağça')->assertDontSee('Admin</a>', false)->assertDontSee('Customer</a>', false);
-        $this->assertSame(['0 / 2', '0', '0', '0'], $this->numbers('Foreman', who: 'manager'));
+        // The numbers do not depend on who asks, only what they are made of is not told.
+        $this->assertSame($row, $this->numbers('Foreman', who: 'manager'));
         $this->get(route('control.show', $this->people['stranger']->id))->assertNotFound();
         $this->get(route('control.show', $this->people['admin']->id))->assertNotFound();
-        $this->get(route('control.show', $this->people['foreman']->id))->assertOk()->assertDontSee('Hasarı boya')->assertDontSee('Bağça');
-        $this->switchTo('director')->get(route('control.show', $this->people['stranger']->id))->assertOk()->assertSee('Hesabat verib: 0 / 2');
+        $this->get(route('control.show', $this->people['foreman']->id))->assertOk()->assertSee('Başqa layihələr: 1')->assertDontSee('Hasarı boya')->assertDontSee('Bağça')->assertDontSee($other->code);
+        $this->switchTo('director')->get(route('control.show', $this->people['stranger']->id))->assertOk()->assertSee('0 / 1')->assertDontSee('Başqa layihələr');
     }
 
     /** @return array<string, string> what the list of the work that nobody does any more says, by the page behind each row */
@@ -372,8 +381,10 @@ class ControlTest extends TestCase
     {
         $this->control(period: ['bas' => '2026-12-20', 'son' => '2026-12-10'])->assertSee('Dövrün sonu əvvəlindən tez ola bilməz.')->assertSee('Hesabat verməyənlər');
         $this->get(route('control', ['bas' => 'dünən']))->assertOk()->assertSee('dünən');
-        $wrong = ['bas' => '2026-12-20', 'son' => '2026-12-10'];
-        $this->get(route('control.show', [$this->people['foreman']->id, ...$wrong]))->assertRedirect(route('control', $wrong));
+        foreach ([route('control.show', [$this->people['foreman']->id, 'bas' => '2026-12-20', 'son' => '2026-12-10']), route('tasks.score', ['bas' => '2026-12-20', 'son' => '2026-12-10'])] as $page) {
+            $this->get($page)->assertOk()->assertSee('Dövrün sonu əvvəlindən tez ola bilməz.')->assertSee('value="2026-12-20"', false)->assertDontSee('Balı azaldanlar')->assertDontSee('Məlumat azdır');
+        }
+        $this->get(route('tasks.score', ['bas' => 'dünən']))->assertOk()->assertSee('dünən')->assertDontSee('Balı azaldanlar');
     }
 
     /** What the browser sends from the card of this person, with other ticks. */

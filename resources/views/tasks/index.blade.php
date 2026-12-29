@@ -3,7 +3,7 @@
 @section('content')
 @include('partials.tabs')
 @php($gives = auth()->user()->editsTasks())
-<div class="head"><h1>Tapşırıqlar</h1>@if ($gives)<a class="btn" href="{{ $chosen && ! $chosen->isClosed() ? route('tasks.create', $chosen->id) : route('tasks.choose') }}">Yeni tapşırıq</a>@endif</div>
+<div class="head"><h1>Tapşırıqlar</h1><div class="actions">@if ($gives)<a class="btn" href="{{ $chosen && ! $chosen->isClosed() ? route('tasks.create', $chosen->id) : route('tasks.choose') }}">Yeni tapşırıq</a>@endif <a class="btn quiet" href="{{ route('tasks.score') }}">Mənim balım</a></div></div>
 @if ($projects->count() > 1)<form class="filter one" method="get"><select name="layihe" aria-label="Layihə"><option value="">Bütün layihələr</option>@foreach ($projects as $project)<option value="{{ $project->id }}" @selected($chosen?->id === $project->id)>{{ $project->title() }}</option>@endforeach</select>
 <button class="btn quiet">Göstər</button></form>@endif
 <section id="menim" style="margin-top:20px"><h2>Mənə verilən</h2>

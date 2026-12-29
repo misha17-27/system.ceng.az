@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\LogEntry;
 use App\Models\Task;
+use App\Support\Control\Mark;
+use App\Support\Control\Score;
 use App\Support\Notices;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\BuildsProject;
@@ -35,7 +37,7 @@ class TasksTest extends TestCase
         $this->get(route('tasks.show', $task->id))->assertSee('İcrada')->assertDontSee('İşə başladım')->assertSee('İşi bitirdim');
         $this->move($task, 'done', answer: 'İki vərəq dəyişdirildi');
         $task->refresh();
-        $this->assertSame(['done', true, 'İki vərəq dəyişdirildi'], [$task->status, $task->isDoneInTime(), $task->answer]);
+        $this->assertSame(['done', true, 'İki vərəq dəyişdirildi'], [$task->status, $task->done_at->isToday(), $task->answer]);
         $this->get(route('tasks.show', $task->id))->assertSee('Yerinə yetirilib')->assertSee('İki vərəq dəyişdirildi')->assertDontSee('İşi bitirdim');
         $this->switchTo('manager')->get(route('tasks'))->assertSeeInOrder(['Bağlanmış', 'Dam örtüyünü yoxla', 'Yerinə yetirilib']);
         $this->assertSame(1, LogEntry::where('text', 'like', 'Tapşırıq verildi: Dam örtüyünü yoxla. Foreman%')->count());
@@ -54,7 +56,8 @@ class TasksTest extends TestCase
         $this->switchTo('foreman')->get(route('tasks'))->assertSeeInOrder(['Boyanı sifariş et', 'Vaxtı keçib']);
         $this->get(route('projects.show', $this->project->id))->assertSee('1 vaxtı keçib');
         $this->move($second, 'done');
-        $this->assertSame([true, false], [$first->fresh()->isDoneInTime(), $second->fresh()->isDoneInTime()]);
+        $score = Score::of([$this->people['foreman']->id], '2026-12-23', '2026-12-23')[$this->people['foreman']->id];
+        $this->assertSame([[$first->id, ''], [$second->id, '1 gün gec görülüb']], array_map(fn (Mark $mark) => [$mark->id, $mark->why], $score->marks));
     }
 
     public function test_only_people_who_work_in_the_project_can_be_chosen(): void

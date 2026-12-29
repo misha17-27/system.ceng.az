@@ -1,0 +1,162 @@
+<?php
+
+namespace App\Support\Control;
+
+use App\Support\Schedule\Workdays;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * Does a person do in time what has a last day? Nothing of it is kept: it is counted anew every time, for all people of a page at once.
+ * It covers all projects of a person and does not depend on who asks. What of it the asking person may read is for the page to decide.
+ */
+readonly class Score
+{
+    /** With fewer marks than these nothing can be said about a person yet. */
+    public const LEAST = 5;
+
+    private const RETURNED = 'geri qaytarılıb';
+
+    /** Whose it is, by which day it had to be done, and when it was. */
+    private const WORKS = ['task' => ['tasks', 'assignee_id', 'due_on', 'done_at'], 'preparation' => ['preparations', 'responsible_id', 'planned_on', 'done_on']];
+
+    /**
+     * @param  list<Mark>  $marks  the newest first
+     * @param  bool  $mustReport  whether a report was expected on some day of the period, today included
+     */
+    public function __construct(public array $marks = [], public bool $mustReport = false) {}
+
+    /** From 0 to 100. Null when there are too few marks. */
+    public function points(): ?int
+    {
+        $count = count($this->marks);
+
+        // In whole numbers, so that a half always goes up.
+        return $count < self::LEAST ? null : intdiv(100 * array_sum(array_column($this->marks, 'halves')) + $count, 2 * $count);
+    }
+
+    /** @return array{days: int, sent: int, inTime: int, late: int, returned: int} for how many days a report counts and has come, and how the works came out */
+    public function numbers(): array
+    {
+        [$reports, $works] = collect($this->marks)->partition(fn (Mark $mark) => $mark->kind === 'report')->all();
+
+        return [
+            'days' => $reports->count(), 'sent' => $reports->whereNotNull('id')->count(),
+            'inTime' => $works->where('halves', 2)->count(), 'late' => $works->where('halves', '<', 2)->count(),
+            'returned' => $reports->where('why', self::RETURNED)->count(),
+        ];
+    }
+
+    /** "4 / 7", or in words why there is nothing to count. */
+    public function reported(): string
+    {
+        ['days' => $days, 'sent' => $sent] = $this->numbers();
+
+        return $days ? "{$sent} / {$days}" : ($this->mustReport ? 'hələ sayılmır' : 'gözlənilmir');
+    }
+
+    /**
+     * @param  list<int>  $people
+     * @return array<int, self> by person, for each of them
+     */
+    public static function of(array $people, string $from, string $to): array
+    {
+        $expected = array_intersect_key(Duties::days($from, $to), array_flip($people));
+        $marks = array_fill_keys($people, []);
+        foreach ([self::reports($expected, $from, $to), self::works('task', $people, $from, $to), self::works('preparation', $people, $from, $to)] as $found) {
+            foreach ($found as $person => $mark) {
+                $marks[$person][] = $mark;
+            }
+        }
+        $scores = [];
+        foreach ($marks as $person => $some) {
+            usort($some, fn (Mark $one, Mark $other) => $other->day <=> $one->day);
+            $scores[$person] = new self($some, isset($expected[$person]));
+        }
+
+        return $scores;
+    }
+
+    /**
+     * One mark for a person and a day.
+     *
+     * @param  array<int, list<string>>  $expected  days by person
+     * @return iterable<int, Mark> by person
+     */
+    private static function reports(array $expected, string $from, string $to): iterable
+    {
+        [$sent, $moved] = self::sent(array_keys($expected), $from, $to);
+        [$today, $until] = [today()->format('Y-m-d'), []];
+        foreach ($expected as $person => $days) {
+            foreach ($days as $day) {
+                $until[$day] ??= Duties::until($day);
+                if (isset($sent[$person][$day])) {
+                    yield $person => self::worst($sent[$person][$day], $day, $until[$day]);
+                } elseif ($until[$day] < $today && ! isset($moved[$person][$day])) {
+                    yield $person => new Mark('report', null, $day, 0, 'göndərilməyib', 'Gündəlik hesabat', null);
+                }
+            }
+        }
+    }
+
+    /**
+     * Of every building the report that was sent first. A correction is not another report. But if it has moved a report to another day,
+     * its author has reported about that day, only under a wrong date, and must not be blamed for it.
+     *
+     * @param  list<int>  $people
+     * @return array{array<int, array<string, array<int, object>>>, array<int, array<string, true>>} by person, day and building; and the days to which a report was moved
+     */
+    private static function sent(array $people, string $from, string $to): array
+    {
+        $rows = DB::table('daily_reports')->join('sites', 'sites.id', '=', 'daily_reports.site_id')->leftJoin('daily_reports as first', 'first.id', '=', 'daily_reports.corrects_id')
+            ->whereIntegerInRaw(DB::raw('coalesce(first.user_id, daily_reports.user_id)'), $people)->whereNotNull('daily_reports.first_sent_at')
+            ->where('daily_reports.work_date', '>=', $from)->where('daily_reports.work_date', '<', day_after($to))->orderBy('daily_reports.first_sent_at')->orderBy('daily_reports.id')
+            ->get(['daily_reports.id', 'daily_reports.project_id', 'daily_reports.site_id', 'sites.code', 'daily_reports.work_date', 'daily_reports.status', 'daily_reports.return_reason', 'daily_reports.first_sent_at', 'daily_reports.corrects_id', DB::raw('coalesce(first.user_id, daily_reports.user_id) as author_id')]);
+        $sent = $moved = [];
+        foreach ($rows as $row) {
+            $day = substr($row->work_date, 0, 10);
+            if (! $row->corrects_id) {
+                $sent[$row->author_id][$day][$row->site_id] ??= $row;
+            } elseif ($row->status !== 'returned') {
+                $moved[$row->author_id][$day] = true;
+            }
+        }
+
+        return [$sent, $moved];
+    }
+
+    /** Of several buildings the one with the worst report says how the day was: sent back, or else the latest. @param array<int, object> $reports */
+    private static function worst(array $reports, string $day, string $until): Mark
+    {
+        $late = fn (object $report): int => $report->return_reason === null ? max(0, Workdays::daysBetween($until, $report->first_sent_at)) : PHP_INT_MAX;
+        $worst = collect($reports)->sortByDesc($late)->first();
+        $why = match ($days = $late($worst)) {
+            0 => '', PHP_INT_MAX => self::RETURNED, default => "{$days} gün gec göndərilib"
+        };
+
+        return new Mark('report', $worst->id, $day, $why === '' ? 2 : 1, $why, "Gündəlik hesabat, {$worst->code}", $worst->project_id);
+    }
+
+    /**
+     * What these people had to do by a day of the period. What was cancelled or is not needed any more counts for nobody.
+     *
+     * @param  list<int>  $people
+     * @return iterable<int, Mark> by person
+     */
+    private static function works(string $kind, array $people, string $from, string $to): iterable
+    {
+        [$table, $person, $last, $done] = self::WORKS[$kind];
+        $rows = DB::table($table)->join('projects', 'projects.id', '=', "{$table}.project_id")->whereIntegerInRaw("{$table}.{$person}", $people)
+            ->where("{$table}.{$last}", '>=', $from)->where("{$table}.{$last}", '<', day_after($to))
+            // What was still open when its project closed is nobody's fault.
+            ->where(fn (Builder $query) => $query->where("{$table}.status", 'done')->orWhere(fn (Builder $query) => $query->whereIn("{$table}.status", ['new', 'working'])->where("{$table}.{$last}", '<', today()->format('Y-m-d'))->where('projects.status', '!=', 'closed')))
+            ->orderBy("{$table}.id")->get(["{$table}.id", "{$table}.project_id", "{$table}.title", "{$table}.status", "{$table}.{$person} as person_id", "{$table}.{$last} as last_day", "{$table}.{$done} as done_day"]);
+        foreach ($rows as $row) {
+            $late = $row->status === 'done' ? max(0, Workdays::daysBetween($row->last_day, $row->done_day)) : null;
+            [$halves, $why] = match ($late) {
+                null => [0, 'görülməyib'], 0 => [2, ''], default => [1, "{$late} gün gec görülüb"]
+            };
+            yield $row->person_id => new Mark($kind, $row->id, substr($row->last_day, 0, 10), $halves, $why, $row->title, $row->project_id);
+        }
+    }
+}
