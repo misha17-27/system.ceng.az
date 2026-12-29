@@ -271,6 +271,12 @@ class Gap
         return $this->isChanged() && ! $this->hasCome && $this->isNeededFor(...Difference::PROVIDED);
     }
 
+    /** It was a shortage, and now nobody can say how much of it is needed: the drawing does not tell the volume any more, or the estimate has got something of that name and nobody has said yet whether that is it. */
+    public function isUnclear(): bool
+    {
+        return $this->isChanged() && ($this->hasCome || $this->isUnknown()) && in_array($this->last()->decision, Difference::PROVIDED, true) && ! $this->isFromVisit();
+    }
+
     /** The same, but the customer provides it. */
     public function isCustomers(): bool
     {

@@ -525,6 +525,28 @@ class ApprovalOrdersTest extends TestCase
         $alone()->assertSee('Marazzi X-300')->assertDontSee('X-200');
     }
 
+    /** The wrong supplier was chosen, and it has orders by both agreements. The right one has brought what was ordered by the former agreement. */
+    public function test_a_corrected_supplier_finds_the_order_of_its_own_product(): void
+    {
+        $item = $this->line('14', '500');
+        $approval = $this->agreed($item, '100');
+        $order = $this->ordered($item, '50');
+        [$right, $this->supplier] = [$this->supplier, Supplier::create(['name' => 'Başqa MMC'])];
+        $this->ordered($item, '10');
+        $this->customerSays($this->sendToCustomer($this->askAgain($approval, ['model' => 'X-300', 'quantity' => '200'])))->assertSessionHasNoErrors();
+        $this->ordered($item, '20');
+        $form = ['source' => 'company', 'supplier_id' => $this->supplier->id, 'waybill_number' => 'Q-1', 'received_on' => today()->format('Y-m-d'), 'form_key' => $this->key()];
+        $this->switchTo('storekeeper')->post(route('receipts.create', $this->project->id), $form)->assertSessionHasNoErrors();
+        $receipt = Receipt::sole();
+        $this->addTo($receipt, $item, '50');
+        $this->assertSame(['50.0000', '0.0000'], $receipt->lines()->pluck('quantity')->all());
+        // Back to the first page, the right one, and on.
+        $this->followingRedirects()->post(route('receipts.create', $this->project->id), [...$form, 'supplier_id' => $right->id])->assertOk()->assertSee('Marazzi X-200')->assertDontSee('X-300');
+        $line = $receipt->lines()->sole();
+        $this->post(route('receipts.save', $receipt->id), ['action' => 'post', 'lines' => [$line->id => ['quantity' => '50', 'fits' => '1', 'agreed' => (string) $approval->id]]])->assertSessionHas('success');
+        $this->assertSame(['received', '50.0000', $approval->id], [$order->fresh()->status, $line->fresh()->quantity, $line->fresh()->approval_id]);
+    }
+
     /** Too much of X-200 fills the other order of X-200. The one of X-300 waits for something else. */
     public function test_a_surplus_does_not_fill_the_order_of_another_product(): void
     {
