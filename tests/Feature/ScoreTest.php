@@ -310,10 +310,10 @@ class ScoreTest extends TestCase
         $this->project = $this->makeProject('Körpü');
         $this->project->members()->attach(array_column($this->people, 'id'));
         $this->task(more: ['due_on' => '2026-12-05']);
-        $said = fn (Score $score) => [$score->points(), count($score->marks), $score->marks[0]->why];
-        $this->assertSame([83, 6, 'görülməyib'], [$this->score('07')->points(), count($this->score('07')->marks), collect($this->score('07')->marks)->pluck('why')->filter()->implode(', ')]);
+        $said = fn (Score $score) => [$score->points(), collect($score->marks)->countBy('why')->all()];
+        $this->assertSame([83, ['' => 5, 'görülməyib' => 1]], $said($this->score('07')));
         $this->closeProject()->assertSessionHas('success');
-        $this->assertSame([100, 5, ''], $said($this->score('07')));
+        $this->assertSame([100, ['' => 5]], $said($this->score('07')));
     }
 
     public function test_from_five_marks_on_there_is_a_score_and_a_half_goes_up(): void
