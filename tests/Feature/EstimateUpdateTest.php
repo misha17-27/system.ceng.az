@@ -10,6 +10,7 @@ use App\Models\MaterialRequestLine;
 use App\Models\PriceChange;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
+use App\Models\StockMovement;
 use App\Support\Estimate\Estimates;
 use App\Support\Estimate\Totals;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -458,6 +459,39 @@ class EstimateUpdateTest extends TestCase
         $this->post(route('requests.create', $this->project->id), $this->requestForm($brick, '5'))->assertSessionHasErrors('excess_reason');
     }
 
+    /** What lies in the store for a building or a request is still there, and somebody waits for it. */
+    public function test_what_is_kept_of_a_removed_line_stays_kept(): void
+    {
+        $cement = $this->line('7', '500', 'UM', $about = ['name' => 'Sement', 'unit' => 'kisə', 'kind' => 'material', 'labor_price' => null]);
+        [$one, $two] = [$this->line('1', '100')->site_id, $this->line('1', '100', 'B02')->site_id];
+        $this->bring($cement, '100', '8');
+        $asked = $this->ask($cement, '30', ['for_site_id' => $two]);
+        $this->decide($asked, '30')->assertSessionHasNoErrors();
+        $reserve = route('stock.reserve', [$this->project->id, $cement->ref()]);
+        $aside = fn (string $quantity) => $this->switchTo('manager')->post($reserve, ['kept' => ['company' => [$one => $quantity]], 'version' => $this->versionOf($reserve), 'reason' => 'Yeni plan', 'form_key' => $this->key()])->assertSessionHas('success', 'Rezerv saxlanıldı.');
+        $aside('40');
+
+        $left = [$this->row('1', '100'), $this->row('1', '100', site: 'B02')];
+        $this->renewed($left);
+        $this->assertTrue($cement->refresh()->isRemoved());
+        $material = route('stock.item', [$this->project->id, $cement->ref()]);
+        $says = fn (string $page) => $this->said($this->switchTo('storekeeper')->get($page)->assertOk());
+        $this->assertStringContainsString('smetadan çıxarılıb', $says($material));
+        $this->assertStringContainsString('Anbarda 100 kisə Binalara ayrılıb 70 kisə Sərbəst 30 kisə', $says($material));
+        $this->assertStringContainsString('Sahəyə verilməlidir', $says(route('stock', $this->project->id)));
+        // What is kept is changed, given and freed as before.
+        $aside('10');
+        $this->move($cement, 'ver', '71', ['for_site_id' => $one])->assertSessionHasErrors(['quantity' => 'Bina B01 üçün ən çox 70 kisə vermək olar. Sərbəst: 60. Ayrılıb: Bina B01 üçün 10, Bina B02 üçün 30.']);
+        $this->move($cement, 'ver', '20', ['for_site_id' => $two])->assertSessionHasNoErrors();
+        $this->switchTo('storekeeper')->post(route('stock.release', $asked->id), ['reason' => 'Lazım deyil'])->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Anbarda 80 kisə Binalara ayrılıb 10 kisə Sərbəst 70 kisə', $says($material));
+
+        // The right file brings the line back, and with it everything that is kept.
+        $this->renewed([...$left, $this->row('7', '500', ['kind' => 'Material'] + $about, 'UM')]);
+        $this->assertFalse($cement->refresh()->isRemoved());
+        $this->assertStringContainsString('Anbarda 80 kisə Binalara ayrılıb 10 kisə Sərbəst 70 kisə', $says($material));
+    }
+
     /** Asked for 500 m² of the roof, and then the estimate fell to 300. */
     public function test_what_is_not_needed_any_more_is_bought_only_with_a_reason(): void
     {
@@ -796,6 +830,28 @@ class EstimateUpdateTest extends TestCase
         $this->post(route('requests.cancel', $asked->request_id), ['reason' => 'Bu yalnız işdir'])->assertSessionHasNoErrors();
         $this->renewed([$this->row('1', '100'), $this->row('2', '5', ['name' => 'Təmizlik', 'kind' => 'İş'])]);
         $this->assertSame('work', $other->refresh()->kind);
+    }
+
+    /** Whatever has lain in the store has its page there for ever, even if it went back to where it had come from. A transfer that nobody has allowed has moved nothing. */
+    public function test_what_another_building_has_given_does_not_become_work(): void
+    {
+        [$from, $to] = [$this->line('1', '100'), $this->line('1', '100', 'B02')];
+        $transfer = DB::table('transfers')->insertGetId([
+            'project_id' => $this->project->id, 'number' => 1, 'site_id' => $from->site_id, 'estimate_line_id' => $from->id, 'to_site_id' => $to->site_id, 'to_line_id' => $to->id,
+            'owner' => 'company', 'quantity' => '5', 'happened_on' => today(), 'reason' => 'Orada lazımdır', 'status' => 'waiting', 'user_id' => $this->people['manager']->id, 'form_key' => $this->key(),
+        ]);
+        foreach (['refused' => [], 'withdrawn' => [], 'waiting' => ['köçürmə'], 'confirmed' => ['köçürmə'], 'cancelled' => ['köçürmə']] as $status => $done) {
+            DB::table('transfers')->where('id', $transfer)->update(['status' => $status]);
+            $this->assertSame(array_filter([$from->id => $done, $to->id => $done]), Estimates::operations([$from->id, $to->id]), $status);
+        }
+        foreach ([[null, 'stock'], ['stock', null]] as [$out, $in]) {
+            (new StockMovement(['project_id' => $this->project->id, 'owner' => 'company', 'kind' => 'transfer', 'from_place' => $out, 'to_place' => $in, 'quantity' => '5', 'transfer_id' => $transfer, 'user_id' => $this->people['manager']->id, 'happened_on' => today()]))->setItem($to)->save();
+        }
+        $page = $this->compared([$this->row('1', '100'), $this->row('1', '100', ['kind' => 'İş'], 'B02')]);
+        $this->assertStringContainsString('B02-001 Dam örtüyü: bu mövqe üzrə material əməliyyatları var (köçürmə). Onun növü “İş” ola bilməz.', $page);
+        $this->keep()->assertSessionHasErrors('project');
+        $this->switchTo('storekeeper')->get(route('stock', $this->project->id))->assertOk()->assertSee($page = route('stock.item', [$this->project->id, $to->ref()]));
+        $this->get($page)->assertOk()->assertSee('Binalar arası köçürmə');
     }
 
     public function test_the_first_loading_and_the_renewal_do_not_get_in_each_others_way(): void

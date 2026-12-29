@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\EstimateLine;
+use App\Models\MaterialRequestLine;
 use App\Models\Project;
 use App\Models\Site;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -197,5 +198,45 @@ class KeptFiguresTest extends TestCase
         $this->decide($line, '50')->assertSessionHasNoErrors();
         $this->move($this->cement, 'ver', '15', ['for_site_id' => $this->two->id])->assertSessionHasNoErrors();
         $this->assertStringContainsString('Sement 70 kisə, Bina B02 üçün, 05.01.2027 tarixinə, qismən təmin olunub (anbardan 50, təchizatçıya sifariş 0, gəlib 0, anbarda bu sifariş üçün ayrılıb 35)', $this->asks('manager', 'requests'));
+    }
+
+    /** Nobody writes the name of a building down: a reserve, a request and what was handed out know the building itself. */
+    public function test_a_renamed_building_has_its_new_name_everywhere(): void
+    {
+        $this->allow('manager', 'buyer');
+        $this->store();
+        [$given, $waiting] = [$this->ask($this->cement, '10', ['for_site_id' => $this->two->id]), $this->ask($this->cement, '70', ['for_site_id' => $this->two->id, 'excess_reason' => 'Bir də lazımdır'])];
+        $this->decide($given, '10')->assertSessionHasNoErrors();
+        $this->renameSite('B02', 'Məktəbin idman zalı')->assertSessionHasNoErrors();
+        $item = [$this->project->id, $this->cement->ref()];
+        foreach ([
+            ['storekeeper', route('stock', $this->project->id)], ['storekeeper', route('stock.item', $item)], ['storekeeper', route('stock.move', [...$item, 'ver'])], ['storekeeper', route('stock.reserve', $item)],
+            ['foreman', route('requests.create', [$this->project->id, 'movqe' => $this->cement->ref()])], ['foreman', route('requests.show', $given->request_id)], ['buyer', route('purchases')],
+        ] as [$who, $page]) {
+            $this->assertStringContainsString('Məktəbin idman zalı', $said = $this->reads($who, $page), $page);
+            $this->assertStringNotContainsString('Bina B02', $said, $page);
+        }
+        $this->assertStringContainsString('Ayrılıb: Bina B01 üçün 50, Məktəbin idman zalı üçün 30.', $this->reads('buyer', route('purchases')));
+        foreach (['stock' => ['material' => 'sement'], 'requests' => [], 'purchases' => []] as $question => $about) {
+            $this->assertStringContainsString('Məktəbin idman zalı üçün', $said = $this->asks($question === 'purchases' ? 'buyer' : 'manager', $question, $about), $question);
+            $this->assertStringNotContainsString('Bina B02', $said, $question);
+        }
+        $this->decide($waiting, '51')->assertSessionHasErrorsIn("line{$waiting->id}", ['stock' => 'Bu sifariş üçün anbardan ən çox 40 kisə götürmək olar. Sərbəst: 20. Ayrılıb: Bina B01 üçün 50, Məktəbin idman zalı üçün 30.']);
+    }
+
+    /** Who has asked for the material or put it aside does not matter: what is kept is kept for a building or a request. */
+    public function test_what_is_kept_does_not_depend_on_people(): void
+    {
+        $this->store();
+        $pages = fn () => array_map(fn (string $page) => preg_replace('/^.*?Axtar /s', '', $this->reads('manager', $page)), [route('stock', $this->project->id), route('stock.item', [$this->project->id, $this->cement->ref()]), route('stock.item', [$this->project->id, $this->roof->ref()])]);
+        $before = $pages();
+        foreach (['foreman', 'buyer', 'storekeeper'] as $who) {
+            $this->people[$who]->forceFill(['is_active' => false])->save();
+            $this->project->members()->detach($this->people[$who]);
+        }
+        $this->assertSame($before, $pages());
+        // Whoever is there goes on with it.
+        $this->switchTo('manager')->post(route('stock.release', MaterialRequestLine::sole()->id), ['reason' => 'Prorab dəyişib'])->assertSessionHasNoErrors();
+        $this->assertStringContainsString('100 m² 0 m² 100 m²', $this->reads('manager', route('stock', $this->project->id)));
     }
 }

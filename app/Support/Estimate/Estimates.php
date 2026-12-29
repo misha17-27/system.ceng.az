@@ -8,7 +8,6 @@ use App\Models\EstimateVersion;
 use App\Models\ImportDraft;
 use App\Models\PriceChange;
 use App\Models\Project;
-use App\Models\Transfer;
 use App\Models\User;
 use App\Support\Drawing\Drawings;
 use App\Support\Files;
@@ -302,8 +301,8 @@ class Estimates
                 'approval_items' => $papers->whereExists(fn (Builder $question) => $question->from('approvals')->whereColumn('approvals.id', 'approval_id')->where('status', '!=', 'cancelled')),
                 // Two long lists for the two columns of one index would make SQLite try every pair of them.
                 'schedule_materials' => $papers->whereExists(fn (Builder $task) => $task->from('schedule_tasks')->whereColumn('schedule_tasks.id', 'task_id')->whereNull('removed_in')),
-                // The place where the material arrives counts as well as the one that it leaves.
-                'transfers' => $papers->whereIn('status', Transfer::ALIVE)->union(DB::table('transfers')->whereIntegerInRaw('to_line_id', $lineIds)->whereIn('status', Transfer::ALIVE)->select('to_line_id')),
+                // The place where the material arrives counts as well as the one that it leaves. What was cancelled has lain there: only what nobody has allowed has moved nothing.
+                'transfers' => $papers->whereNotIn('status', $idle = ['refused', 'withdrawn'])->union(DB::table('transfers')->whereIntegerInRaw('to_line_id', $lineIds)->whereNotIn('status', $idle)->select('to_line_id')),
                 default => null,
             };
             foreach ($papers->distinct()->pluck('estimate_line_id') as $id) {

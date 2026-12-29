@@ -146,6 +146,28 @@ class ProjectsTest extends TestCase
         $this->get($question)->assertOk()->assertDontSee('Bəli, layihəni bağla');
     }
 
+    /** Somebody still waits for what lies in the store for a request, and nothing can be handed out in a closed project. What was only put aside for a building waits for nobody. */
+    public function test_the_question_before_closing_names_what_requests_have_not_got_yet(): void
+    {
+        [$cement, $plaster] = [$this->line('7', '500', 'UM', ['name' => 'Sement', 'unit' => 'kisə', 'kind' => 'material', 'labor_price' => null]), $this->line('2', '100', more: ['name' => 'Suvaq'])];
+        $two = $this->line('1', '100', 'B02')->site_id;
+        $this->bring($cement, '100');
+        $this->bring($plaster, '40');
+        $page = route('projects.show', [$this->project->id, 'bagla' => 1]);
+        $says = fn () => $this->said($this->switchTo('manager')->get($page)->assertOk()->assertSee('Bəli, layihəni bağla'));
+        $reserve = route('stock.reserve', [$this->project->id, $cement->ref()]);
+        $this->post($reserve, ['kept' => ['company' => [$two => '30']], 'version' => $this->versionOf($reserve), 'form_key' => $this->key()])->assertSessionHas('success', 'Rezerv saxlanıldı.');
+        $this->assertStringNotContainsString('Sifarişlər üçün ayrılıb', $says());
+
+        // Two requests for one material are one material, like in the line below it.
+        foreach ([[$cement, '10', $two], [$cement, '20', null], [$plaster, '5', null]] as [$item, $quantity, $site]) {
+            $this->decide($this->ask($item, $quantity, ['for_site_id' => $site ?? 'none']), $quantity)->assertSessionHasNoErrors();
+        }
+        $this->assertStringContainsString('Sifarişlər üçün ayrılıb, hələ sahəyə verilməyib: 2 material Anbarda və sahədə qalıb: 2 material', $says());
+        $this->move($plaster, 'ver', '5')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('hələ sahəyə verilməyib: 1 material Anbarda və sahədə qalıb: 2 material', $says());
+    }
+
     public function test_the_question_before_closing_is_short_when_nothing_is_open(): void
     {
         $line = $this->line('1', '100');
