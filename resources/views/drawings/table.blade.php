@@ -10,7 +10,7 @@
 <li>Smetada olmayan materialı aşağıda yeni sətirdə yazın: “Kod” boş qalsın, bina kodunu, adı, vahidi və həcmi doldurun.</li>
 <li>Faylı saxlayın və bura yükləyin. Sonra düzəliş lazım olsa, cədvəli yenidən götürün.</li></ol>
 <p><a class="btn quiet" href="{{ route('drawings.table.excel', $drawing->id) }}">Cədvəli götür</a></p>
-<form class="narrow left" style="margin-top:28px" method="post" enctype="multipart/form-data">@csrf<input type="hidden" name="version" value="{{ $version }}">
+<form class="narrow left" style="margin-top:28px" method="post" enctype="multipart/form-data">@csrf @include('partials.mark')
 @include('partials.input', ['name' => 'file', 'label' => 'Doldurulmuş cədvəl (.xlsx)', 'type' => 'file', 'extra' => ['accept' => '.xlsx']])
 @if ($count)<label class="check"><input type="checkbox" name="only" value="1" @checked(old('only'))> <span>Cədvəldə olmayan həcmlər bu sənəddən silinsin</span></label><p class="hint">Bu sənəddə indi {{ $count }} həcm var. Qutunu işarələməsəniz, cədvəldə olmayanlar qalacaq.</p>@endif
 <button class="btn">Cədvəli yüklə</button></form>

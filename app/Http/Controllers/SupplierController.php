@@ -89,9 +89,10 @@ class SupplierController extends Controller
             'note' => 'nullable|string|max:300',
             'form_key' => $supplier->exists ? 'exclude' : 'required|uuid',
         ], ['payment_days.integer' => 'Günlərin sayını yazın. Məsələn: 30']);
-        $this->guardVersion($request, $supplier);
         if ($supplier->exists) {
-            all_or_nothing(function () use ($supplier, $data) {
+            all_or_nothing(function () use ($request, $supplier, $data) {
+                $this->hold($supplier);
+                $this->guardVersion($request, $supplier->refresh());
                 $supplier->update($data);
                 if ($supplier->wasChanged('name')) {
                     // It is named in the reminders of what it has to bring, see Project::exclusively(), and of what it has to be paid.

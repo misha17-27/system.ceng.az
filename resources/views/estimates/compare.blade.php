@@ -30,7 +30,7 @@
 @if ($sites = $changes->newSites())<p>Yeni binalar yaradılacaq: @foreach ($sites as $code => $name)<span class="code">{{ $code }}</span> {{ $name }}{{ $loop->last ? '' : ', ' }}@endforeach</p>@endif
 @if ($doubtful = $changes->doubtful())<p class="note warning">{{ $doubtful }} yeni mövqe əvvəlkilərdən biri ola bilər. <a href="#yeni">Siyahıda yoxlayın</a>: əvvəlki mövqedirsə, onu seçin. Onda sifariş, qəbul və hesabatlar onunla qalacaq.</p>@endif
 @if ($guesses = $changes->guesses())<p class="note warning">{{ $guesses }} mövqenin adı smetada təkrarlanır, sistem onları nömrəsinə və miqdarına görə tapıb. Aşağıdakı siyahılarda “Bu, əvvəlki hansı mövqedir?” xanalarını yoxlayın.</p>@endif
-<form method="post" action="{{ route('estimates.compare', [$estimate->id, ...request()->only(array_keys($names))]) }}">@csrf<button class="first" name="action" value="link" tabindex="-1" aria-hidden="true">Seçimləri tətbiq et</button><input type="hidden" name="version" value="{{ $changes->mark() }}">
+<form method="post" action="{{ route('estimates.compare', [$estimate->id, ...request()->only(array_keys($names))]) }}">@csrf<button class="first" name="action" value="link" tabindex="-1" aria-hidden="true">Seçimləri tətbiq et</button>@include('partials.mark', ['version' => $changes->mark()])
 @if ($errors->has('links.*'))<p class="note error" role="alert">Qırmızı xanaları düzəldin.</p>@endif
 @foreach ($names as $name => $title)@php($list = $lists[$name])
 @if ($counts[$name])<section id="{{ $name }}"><h2>{{ $title }}: {{ $counts[$name] }}</h2>

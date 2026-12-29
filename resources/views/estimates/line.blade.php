@@ -3,7 +3,7 @@
 @section('title', $new ? 'Yeni mövqe' : $line->code())
 @section('content')
 <div class="narrow"><p class="crumb"><a href="{{ route('estimates.show', $estimate->id) }}">Smeta {{ $estimate->number }}</a></p><h1>{{ $new ? 'Yeni mövqe' : $line->code() }}</h1><p class="hint">{{ $project->title() }}</p>
-<form method="post" action="{{ $new ? route('estimates.line', $estimate->id) : route('estimates.line.edit', [$estimate->id, $line->id]) }}">@csrf @unless ($new) @method('put')<input type="hidden" name="version" value="{{ $version }}">@endunless
+<form method="post" action="{{ $new ? route('estimates.line', $estimate->id) : route('estimates.line.edit', [$estimate->id, $line->id]) }}">@csrf @unless ($new) @method('put')@include('partials.mark')@endunless
 @include('partials.input', ['name' => 'name', 'label' => 'İşin və ya materialın adı', 'value' => $line->name, 'extra' => ['maxlength' => 300, 'placeholder' => 'Məsələn: Dam örtüyü']])
 @include('partials.input', ['name' => 'spec', 'label' => 'Marka, xüsusiyyət', 'value' => $line->spec, 'optional' => true, 'extra' => ['maxlength' => 300]])
 @include('partials.input', ['name' => 'kind', 'label' => 'Növ', 'value' => $line->kind, 'options' => App\Models\EstimateLine::KINDS])

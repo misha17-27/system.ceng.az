@@ -2,7 +2,7 @@
 @section('title', 'Təchizatçı')
 @section('content')
 <div class="narrow"><p class="crumb"><a href="{{ route('suppliers') }}">Təchizatçılar</a></p><h1>{{ $supplier->name ?? 'Yeni təchizatçı' }}</h1>
-<form method="post" action="{{ $supplier->exists ? route('suppliers.update', $supplier->id) : route('suppliers.store') }}">@csrf @if ($supplier->exists) @method('put')<input type="hidden" name="version" value="{{ App\Http\Controllers\Controller::version($supplier) }}">@else @include('partials.once') @endif
+<form method="post" action="{{ $supplier->exists ? route('suppliers.update', $supplier->id) : route('suppliers.store') }}">@csrf @if ($supplier->exists) @method('put')@include('partials.mark', ['version' => App\Http\Controllers\Controller::version($supplier)])@else @include('partials.once') @endif
 @include('partials.input', ['name' => 'name', 'label' => 'Ad', 'value' => $supplier->name])
 @include('partials.input', ['name' => 'categories', 'label' => 'Nə satır?', 'value' => $supplier->categories, 'optional' => true, 'hint' => 'Məsələn: sement, armatur, boya'])
 @include('partials.input', ['name' => 'contact', 'label' => 'Əlaqə şəxsi', 'value' => $supplier->contact, 'optional' => true])

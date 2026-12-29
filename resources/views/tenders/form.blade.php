@@ -5,7 +5,7 @@
 <p class="crumb"><a href="{{ $new ? route('tenders') : route('tenders.show', $project->id) }}">{{ $new ? 'Tenderlər' : $project->title() }}</a></p>
 <div class="narrow"><h1>{{ $new ? 'Yeni tender' : 'Tenderi düzəlt' }}</h1>
 <form method="post" action="{{ $new ? route('tenders.create') : route('tenders.edit', $project->id) }}">@csrf
-@if ($new)@include('partials.once')@else @method('put')<input type="hidden" name="version" value="{{ $version }}">@endif
+@if ($new)@include('partials.once')@else @method('put')@include('partials.mark')@endif
 @include('partials.input', ['name' => 'name', 'label' => 'Obyektin adı', 'value' => $project->name, 'extra' => ['maxlength' => 200]])
 @include('partials.input', ['name' => 'customer_id', 'label' => 'Sifarişçi', 'value' => $project->customer_id, 'options' => ['' => 'Seçin'] + $customers->all(), 'hint' => 'Siyahıda yoxdursa, əvvəlcə “Sifarişçilər” bölməsində əlavə edin.'])
 @include('partials.input', ['name' => 'representative', 'label' => 'Sifarişçinin nümayəndəsi', 'value' => $tender->representative, 'optional' => true, 'extra' => ['maxlength' => 200], 'hint' => 'Ad, vəzifə və telefon.'])

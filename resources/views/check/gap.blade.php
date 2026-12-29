@@ -29,7 +29,7 @@
 @if ($gap->kind === 'unit')<p>Cizgidə və smetada vahid fərqlidir. Neçə {{ $gap->unit() }} olduğunu təsdiqləyənə qədər həcmlər müqayisə olunmur.</p>
 @else<p>Təsdiqlənib: @foreach ($units as [$unit, $per, $factor]){{ $factor === null ? '?' : qty($per) }} {{ $unit }} = {{ $factor === null ? '?' : qty($factor) }} {{ $gap->unit() }}{{ $loop->last ? '.' : ', ' }}@endforeach</p>@endif
 @if ($edits)@if ($gap->kind !== 'unit')<details class="more" @if ($errors->has('lines.*')) open @endif><summary class="btn quiet">Vahidi düzəlt</summary>@endif
-<form class="narrow left" style="margin-bottom:0" method="post" action="{{ route('gaps.convert', [$project->id, $gap->ref]) }}">@csrf<input type="hidden" name="version" value="{{ $gap->mark() }}">
+<form class="narrow left" style="margin-bottom:0" method="post" action="{{ route('gaps.convert', [$project->id, $gap->ref]) }}">@csrf @include('partials.mark', ['version' => $gap->mark()])
 @foreach ($units as $index => [$unit, $per, $factor])<div class="equal">@include('partials.cell', ['key' => "lines.{$index}.per", 'label' => "Cizgidə, {$unit}", 'value' => box($per ?? 1)])<b>=</b>@include('partials.cell', ['key' => "lines.{$index}.factor", 'label' => "Smetada, {$gap->unit()}", 'value' => box($factor)])</div>@endforeach
 <p class="hint">Məsələn, bir boru 6 metrdirsə: 6 m = 1 ədəd.</p>
 <button class="btn {{ $gap->kind === 'unit' ? '' : 'quiet' }}">Vahidi təsdiqlə</button></form>@if ($gap->kind !== 'unit')</details>@endif @endif</section>@endif
@@ -46,7 +46,7 @@
 
 @if ($decides)<section id="qerar-yaz"><h2>{{ $last ? 'Qərarı dəyiş' : 'Qərar' }}</h2>
 @if (array_keys($gap->decisions()) === [App\Models\Difference::OPEN])<p>Həcm məlum olana qədər yekun qərar yazılmır. Kimin və hansı tarixə qədər dəqiqləşdirəcəyini yazın.</p>@endif
-<form class="narrow left" style="margin-bottom:0" method="post">@csrf<input type="hidden" name="version" value="{{ $gap->mark() }}">
+<form class="narrow left" style="margin-bottom:0" method="post">@csrf @include('partials.mark', ['version' => $gap->mark()])
 @include('partials.input', ['name' => 'decision', 'label' => 'Qərar', 'value' => $last?->decision, 'options' => count($gap->decisions()) > 1 ? ['' => 'Seçin'] + $gap->decisions() : $gap->decisions()])
 @include('partials.input', ['name' => 'responsible_id', 'label' => 'Məsul şəxs', 'value' => $last?->responsible_id ?? $user->id, 'options' => ['' => 'Seçin'] + $people->mapWithKeys(fn ($person) => [$person->id => "{$person->full_name}, {$person->roleNames()}"])->all()])
 @include('partials.input', ['name' => 'due_on', 'label' => 'Son tarix', 'type' => 'date', 'optional' => true, 'value' => $last?->due_on?->format('Y-m-d'), 'hint' => 'Dəqiqləşmə gözlənilirsə, mütləq yazın.'])

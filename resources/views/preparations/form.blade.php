@@ -5,7 +5,7 @@
 <div class="narrow"><p class="crumb"><a href="{{ $new ? route('preparations', $project->id) : route('preparations.show', $work->id) }}">{{ $new ? 'Hazırlıq işləri' : $work->title }}</a></p>
 <h1>{{ $new ? 'Hazırlıq işi əlavə et' : 'Hazırlıq işini düzəlt' }}</h1><p class="hint">{{ $project->title() }}</p>
 <form method="post" action="{{ $new ? route('preparations.create', $project->id) : route('preparations.edit', $work->id) }}">@csrf
-@if ($new)@include('partials.once')@else @method('put')<input type="hidden" name="version" value="{{ $version }}">@endif
+@if ($new)@include('partials.once')@else @method('put')@include('partials.mark')@endif
 @include('partials.input', ['name' => 'title', 'label' => 'Nə hazır olmalıdır?', 'value' => $work->title, 'extra' => ['maxlength' => 200, 'placeholder' => 'Məsələn: sahənin ətrafına hasar çəkmək']])
 @include('partials.input', ['name' => 'area', 'label' => 'Hansı sahəyə aiddir?', 'value' => $work->area, 'options' => ['' => 'Seçin'] + $work::AREAS])
 @include('partials.input', ['name' => 'responsible_id', 'label' => 'Məsul şəxs', 'value' => $work->responsible_id, 'options' => ['' => 'Seçin'] + $people->mapWithKeys(fn ($person) => [$person->id => "{$person->full_name}, {$person->roleNames()}"])->all()])

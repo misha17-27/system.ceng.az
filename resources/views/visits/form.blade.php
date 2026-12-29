@@ -4,7 +4,7 @@
 @section('content')
 <div class="narrow"><p class="crumb"><a href="{{ $new ? route('preparations', $project->id).'#baxis' : route('visits.show', $visit->id) }}">{{ $new ? $project->title() : $visit->title() }}</a></p><h1>{{ $new ? 'Əraziyə baxış yaz' : 'Baxışı düzəlt' }}</h1>
 <form method="post" action="{{ $new ? route('visits.create', $project->id) : route('visits.edit', $visit->id) }}">@csrf
-@if ($new)@include('partials.once')@else @method('put')<input type="hidden" name="version" value="{{ $version }}">@endif
+@if ($new)@include('partials.once')@else @method('put')@include('partials.mark')@endif
 @include('partials.input', ['name' => 'dated_on', 'label' => 'Baxış tarixi', 'type' => 'date', 'value' => ($visit->dated_on ?? today())->format('Y-m-d'), 'extra' => ['max' => today()->format('Y-m-d')]])
 @include('partials.input', ['name' => 'participants', 'label' => 'İştirakçılar', 'textRows' => 2, 'value' => $visit->participants, 'extra' => ['maxlength' => 500, 'placeholder' => 'Məsələn: Əli Həsənov (bizdən), Rəşad Quliyev (sifarişçidən)']])
 @include('partials.input', ['name' => 'state', 'label' => 'Obyektin vəziyyəti', 'textRows' => 4, 'value' => $visit->state, 'extra' => ['maxlength' => 3000, 'placeholder' => 'Məsələn: köhnə tikili sökülməyib, torpaq quru, elektrik dirəyi 30 m aralıdadır']])

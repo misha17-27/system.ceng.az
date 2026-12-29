@@ -10,7 +10,7 @@
 @if ($work)<p class="hint"><span class="code">{{ $work->code() }}</span> {{ $work->hint() }}. Smetada: {{ qty($work->plan()) }} {{ $work->unit }}</p>@endif
 @if ($known->isNotEmpty())<div class="note warning">Bu mövqe artıq yazılıb. Yazdığınız həcm onun üzərinə əlavə olunacaq.<ul>@foreach ($known->take(5) as $other)<li>{{ $other->source() }}: {{ $other->said() }}</li>@endforeach @if ($known->count() > 5)<li>və daha {{ $known->count() - 5 }}</li>@endif</ul></div>@endif
 <form method="post" action="{{ $new ? route('drawings.line', $drawing->id) : route('drawings.line.edit', [$drawing->id, $line->id]) }}">@csrf
-@if ($new)@include('partials.once')@else @method('put')<input type="hidden" name="version" value="{{ $version }}">@endif
+@if ($new)@include('partials.once')@else @method('put')@include('partials.mark')@endif
 @if ($work)@if ($new)<input type="hidden" name="movqe" value="{{ $work->ref() }}">@endif
 @else
 @include('partials.input', ['name' => 'name', 'label' => $found ? 'Hansı iş?' : 'Ad', 'value' => $line->name, 'extra' => ['maxlength' => 300, 'placeholder' => $found ? 'Məsələn: köhnə hasarın sökülməsi' : 'Məsələn: hidroizolyasiya']])

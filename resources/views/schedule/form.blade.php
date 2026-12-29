@@ -8,7 +8,7 @@
 @if ($done->isPositive())<p class="note">Artıq görülüb, amma qrafikdə yoxdur: {{ qty($done) }} {{ $line->unit }}. Bütün həcmi və ya yalnız qalan hissəni yaza bilərsiniz: sistem görülən işi nəzərə alacaq.</p>@endif
 @if ($new && $left->isZero())<p class="note warning">Bu mövqenin bütün həcmi artıq qrafikdədir. Onu bölmək üçün əvvəlcə mövcud işin həcmini azaldın.</p>@endif
 <form method="post" action="{{ $new ? route('schedule.create', $project->id) : route('schedule.edit', $task->id) }}">@csrf
-@if ($new)@include('partials.once')<input type="hidden" name="movqe" value="{{ $line->ref() }}">@else @method('put')<input type="hidden" name="version" value="{{ $version }}">@endif
+@if ($new)@include('partials.once')<input type="hidden" name="movqe" value="{{ $line->ref() }}">@else @method('put')@include('partials.mark')@endif
 @include('partials.input', ['name' => 'title', 'label' => 'İşin adı', 'value' => $task->title ?? $line->name, 'extra' => ['maxlength' => 300], 'hint' => 'Mövqeni bölürsünüzsə, hansı hissə olduğunu yazın. Məsələn: 1-ci mərtəbə.'])
 @include('partials.input', ['name' => 'quantity', 'label' => "Həcm, {$line->unit}", 'value' => $new ? ($left->isZero() ? '' : box($left)) : box($task->wanted('quantity')), 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
 @include('partials.input', ['name' => 'starts_on', 'label' => 'Nə vaxt başlayır?', 'type' => 'date', 'value' => $day('starts_on')])

@@ -4,7 +4,7 @@
 @section('content')
 <div class="narrow"><p class="crumb"><a href="{{ route('preparations.templates') }}">Hazırlıq işlərinin siyahıları</a></p><h1>{{ $new ? 'Yeni siyahı' : $template->name }}</h1>
 <p>Hər sətirdə bir iş yazın. Dəyişiklik artıq götürülmüş layihələrə toxunmur.</p>
-<form method="post">@csrf @unless ($new)@method('put')<input type="hidden" name="version" value="{{ $version }}">@endunless
+<form method="post">@csrf @unless ($new)@method('put')@include('partials.mark')@endunless
 @include('partials.input', ['name' => 'name', 'label' => 'Siyahının adı', 'value' => $template->name, 'extra' => ['maxlength' => 100, 'placeholder' => 'Məsələn: şəhərdə ofis binası']])
 @foreach (App\Models\Preparation::AREAS as $area => $name)@include('partials.input', ['name' => "rows.{$area}", 'label' => $name, 'textRows' => 5, 'optional' => true, 'value' => implode("\n", $template->works[$area] ?? [])])
 @endforeach
