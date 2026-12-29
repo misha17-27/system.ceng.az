@@ -117,6 +117,7 @@ class LargeEstimateTest extends TestCase
         // The search goes through all of it and keeps its words from page to page.
         $page(['q' => 'sement'])->assertSee('201 mövqe')->assertSee('(burada 1–200)')->assertSee('402,00 AZN')->assertSee('q=sement&amp;sehife=2', false);
         $page(['q' => 'B01-451'])->assertSee('1 mövqe')->assertDontSee('burada')->assertDontSee('səhifə');
-        $page(['sehife' => 9])->assertSee('Uyğun mövqe tapılmadı.');
+        // An old address, and the estimate has become shorter since: the last page that is left.
+        $page(['sehife' => 9])->assertSee('(burada 401–451)')->assertSee('B01-451')->assertDontSee('Uyğun mövqe tapılmadı.');
     }
 }

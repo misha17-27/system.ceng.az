@@ -43,6 +43,29 @@ class ApprovalOrdersTest extends TestCase
         return $this->put(route('orders.update', $order->id), $this->orderForm($lines, ['version' => $version, ...$more]));
     }
 
+    private function cancel(Approval $approval): void
+    {
+        $this->switchTo('manager')->post(route('approvals.cancel', $approval->id), ['reason' => 'İstehsaldan çıxıb'])->assertSessionHasNoErrors();
+    }
+
+    /** A minute later the customer has agreed to the next version. @param array $more what is different from the last one */
+    private function agreedNext(Approval $approval, array $more = []): Approval
+    {
+        $this->travel(1)->minutes();
+        $next = $this->sendToCustomer($this->askAgain($approval, $more));
+        $this->customerSays($next)->assertSessionHasNoErrors();
+
+        return $next->refresh();
+    }
+
+    /** Which agreement this page names beside a line, as the browser sends it back: "0" if there was none. */
+    private function agreedOn(string $url, int $line): ?string
+    {
+        preg_match("/name=\"lines\[{$line}\]\[agreed\]\" value=\"(\d+)\"/", $this->get($url)->getContent(), $found);
+
+        return $found[1] ?? null;
+    }
+
     private function state(EstimateLine|ExtraMaterial $item): string
     {
         return Clearance::in($this->project, [$item])->state($item);
@@ -121,6 +144,21 @@ class ApprovalOrdersTest extends TestCase
         $this->placeDraft(PurchaseOrder::sole(), [[$lines[0], '10', '1'], [$lines[1], '10', '1']])->assertSessionHasNoErrors();
     }
 
+    /** The list of what still has to be asked has everything that an order would be refused for, and nothing else: whoever has worked it off can buy. */
+    public function test_the_list_of_missing_questions_is_what_an_order_is_refused_for(): void
+    {
+        $this->represent('customer');
+        [$refused, $withdrawn, $free] = [$this->line('14', '100'), $this->line('15', '100'), $this->line('16', '100')];
+        // No rule asks for anything. But the customer did not want the first one, and that stays so when the question is cancelled.
+        $approval = $this->sendToCustomer($this->askCustomer($refused));
+        $this->customerSays($approval, 'refused', ['comment' => 'Rəngi uyğun deyil'])->assertSessionHasNoErrors();
+        array_map($this->cancel(...), [$approval, $this->sendToCustomer($this->askCustomer($withdrawn))]);
+        $lines = array_map(fn (EstimateLine $item) => $this->decided($item, '10'), [$refused, $withdrawn, $free]);
+        $this->place(array_map(fn (MaterialRequestLine $line) => [$line, '10', '10'], $lines))->assertSessionHasErrors("lines.{$lines[0]->id}.approval")->assertSessionDoesntHaveErrors(["lines.{$lines[1]->id}.approval", "lines.{$lines[2]->id}.approval"]);
+        $this->assertSame([$lines[0]->id], Clearance::lacking($this->project)->pluck('line.id')->all());
+        $this->get(route('projects.show', $this->project->id))->assertSee('1 sorğu hazırlanmalıdır');
+    }
+
     // ---- how much
 
     public function test_agreed_100_ordered_80_then_20_more_and_not_21(): void
@@ -187,6 +225,19 @@ class ApprovalOrdersTest extends TestCase
         $this->placeDraft(PurchaseOrder::sole(), [[$line, '40', '10']])->assertSessionHasNoErrors();
     }
 
+    /** The question proposes all that is needed, by the drawings and by the requests too: whoever leaves the number as it is can buy everything and does not have to ask a second time. */
+    public function test_a_question_proposes_all_that_is_needed(): void
+    {
+        [$plain, $drawn, $more] = [$this->line('14', '100'), $this->line('14', '480', 'B02'), $this->line('14', '100', 'B03')];
+        $this->volume($this->drawing(), $drawn, '520');
+        $this->decideGap($this->gap($drawn), 'extra')->assertSessionHasNoErrors();
+        $this->decided($more, '130', ['excess_reason' => 'Ehtiyat üçün']);
+        $page = $this->switchTo('buyer')->get(route('approvals.create', [$this->project->id, 'movqe' => $plain->ref()]))->assertOk()->getContent();
+        foreach (['quantity' => '100', "lines[{$drawn->ref()}][quantity]" => '520', "lines[{$more->ref()}][quantity]" => '130'] as $box => $quantity) {
+            $this->assertMatchesRegularExpression('/ name="'.preg_quote($box).'"[^>]* value="'.$quantity.'"/', $page, $box);
+        }
+    }
+
     // ---- which product, and for how much
 
     /** Q21: the model that was agreed to may be bought, another one needs another agreement, and the old decision is kept. */
@@ -229,20 +280,119 @@ class ApprovalOrdersTest extends TestCase
         $this->assertSame($approval->id, $this->ordered($item, '10')->lines->sole()->approval_id);
     }
 
+    /** Whoever has read X-200 on the page orders X-200. If the customer has answered since then, the order waits until that has been read too. */
+    public function test_an_order_is_for_the_product_that_stood_on_its_page(): void
+    {
+        $this->demandApproval();
+        $item = $this->line('14', '100');
+        $this->represent('customer');
+        $approval = $this->sendToCustomer($this->askCustomer($item));
+        $line = $this->decided($item, '50');
+        $said = fn (string $model) => ["lines.{$line->id}.approval" => "Bu səhifə açıq ikən sifarişçi cavab verib. İndi təsdiqlənmiş məhsul: Kafel, Marazzi {$model}. Onu alırsınızsa, yenidən “Sifariş ver” düyməsini basın."];
+        $read = fn (string $page) => ['lines' => [$line->id => ['agreed' => $this->switchTo('buyer')->agreedOn($page, $line->id)]]];
+        $before = $read(route('orders.create', $this->project->id));
+        $this->customerSays($approval)->assertSessionHasNoErrors();
+        $this->place([[$line, '50', '10']], $before)->assertSessionHasErrors($said('X-200'));
+        $order = PurchaseOrder::sole();
+        $before = $read($page = route('orders.show', $order->id));
+        $next = $this->agreedNext($approval, ['model' => 'X-300']);
+        $this->placeDraft($order, [[$line, '50', '10']], $before)->assertSessionHasErrors($said('X-300'));
+        $this->assertSame('draft', $order->refresh()->status);
+        $this->placeDraft($order, [[$line, '50', '10']], $read($page))->assertSessionHasNoErrors();
+        $this->assertSame(['ordered', $next->id], [$order->refresh()->status, $order->lines->sole()->approval_id]);
+    }
+
+    /** When one material holds the order up, all that was typed and ticked is still there. But "I buy the former product" was ticked for one product, and is not taken for the next one. */
+    public function test_what_was_typed_stays_and_a_tick_is_for_one_product(): void
+    {
+        $this->demandApproval();
+        [$first, $second, $third] = [$this->line('14', '100'), $this->line('15', '100'), $this->line('16', '100')];
+        $approval = $this->agreed($first, '100');
+        $next = $this->sendToCustomer($this->askAgain($approval, ['model' => 'X-300']));
+        [$one, $two, $three] = [$this->decided($first, '50'), $this->decided($second, '50'), $this->decided($third, '50')];
+        $typed = [[$one, '50', '10'], [$two, '50', '10']];
+        // The third one was typed too, and its own tick was forgotten.
+        $form = ['lines' => [$one->id => ['former' => '1', 'agreed' => (string) $approval->id], $three->id => ['quantity' => '40', 'price' => '4,75']]];
+        $page = $this->switchTo('buyer')->followingRedirects()->post(route('orders.store', $this->project->id), $this->orderForm($typed, $form))->assertOk()->assertSee('Bunu almaq üçün əvvəlcə sifarişçinin təsdiqi lazımdır.');
+        $ticked = "/name=\"lines\[{$one->id}\]\[former\]\" value=\"1\"\s+checked/";
+        $this->assertMatchesRegularExpression($ticked, $page->getContent());
+        $this->assertMatchesRegularExpression("/name=\"lines\[{$three->id}\]\[quantity\]\"[^>]* value=\"40\".* name=\"lines\[{$three->id}\]\[price\]\"[^>]* value=\"4,75\"/s", $page->getContent());
+
+        // Now X-300 is the former product, and X-400 is waited for.
+        $this->travel(1)->minutes();
+        $this->customerSays($next)->assertSessionHasNoErrors();
+        $this->sendToCustomer($this->askAgain($next, ['model' => 'X-400']));
+        $order = PurchaseOrder::sole();
+        $form['version'] = $this->switchTo('buyer')->versionOf(route('orders.show', $order->id));
+        $page = $this->followingRedirects()->put(route('orders.update', $order->id), $this->orderForm([$typed[0]], $form))->assertOk()->assertSee('İndi təsdiqlənmiş məhsul: Kafel, Marazzi X-300.')->assertSee('Əvvəl təsdiqlənmiş məhsulu alıram: Kafel, Marazzi X-300');
+        $this->assertDoesNotMatchRegularExpression($ticked, $page->getContent());
+        $this->assertSame('draft', $order->refresh()->status);
+    }
+
     public function test_a_cancelled_agreement_brings_nothing_back(): void
     {
         $item = $this->line('14', '200');
         $approval = $this->agreed($item, '100');
         $order = $this->ordered($item, '10');
-        $next = $this->sendToCustomer($this->askAgain($approval, ['model' => 'X-300']));
-        $this->customerSays($next)->assertSessionHasNoErrors();
-        $this->switchTo('manager')->post(route('approvals.cancel', $next->id), ['reason' => 'İstehsaldan çıxıb'])->assertSessionHasNoErrors();
+        $next = $this->agreedNext($approval, ['model' => 'X-300']);
+        $other = $this->ordered($item, '10');
+        $this->cancel($next);
         $this->assertSame('cancelled', $this->state($item));
         $line = $this->decided($item, '10');
         $this->place([[$line, '10', '10']])->assertSessionHasErrors(["lines.{$line->id}.approval" => 'Təsdiq sorğusu ləğv edilib. Bunu almaq üçün yeni sorğu lazımdır.']);
-        // What was ordered before stays, and its page tells.
-        $this->assertSame('ordered', $order->refresh()->status);
-        $this->get(route('orders.show', $order->id))->assertSee('Bu təsdiq daha qüvvədə deyil.');
+        // What was ordered before stays, and its page tells, each time of the agreement by which it was ordered: only one of them was cancelled.
+        $this->assertSame(['ordered', 'ordered'], [$order->refresh()->status, $other->refresh()->status]);
+        $this->get(route('orders.show', $order->id))->assertSee('Bu təsdiq daha qüvvədə deyil.')->assertDontSee('ləğv edilib');
+        $this->get(route('orders.show', $other->id))->assertSee('Bu təsdiq sonra ləğv edilib.');
+    }
+
+    /** What the customer has said last counts, whichever question was written first: otherwise a product is bought that they have already replaced. */
+    public function test_the_last_answer_counts_and_not_the_last_question(): void
+    {
+        [$first, $second, $third] = [$this->line('14', '100'), $this->line('14', '50', 'B02'), $this->line('14', '70', 'B03')];
+        $older = $this->askCustomer($first, '100', ['model' => 'X-300']);
+        $newer = $this->agreed($third, '70', ['lines' => [$second->ref() => ['on' => '1', 'quantity' => '50']]]);
+        // The next version leaves B02 out. It may still be bought by the first one, and goes into the question that was written before both.
+        $this->agreedNext($newer, ['lines' => []]);
+        $this->travel(1)->minutes();
+        $version = $this->switchTo('buyer')->versionOf($page = route('approvals.edit', $older->id));
+        $this->put($page, $this->approvalForm($first, '100', ['version' => $version, 'model' => 'X-300', 'lines' => [$second->ref() => ['on' => '1', 'quantity' => '50']]]))->assertSessionHasNoErrors();
+        $this->sendToCustomer($older);
+        $line = $this->decided($second, '10');
+        $this->place([[$line, '10', '10']])->assertSessionHasErrors("lines.{$line->id}.former");
+        $this->customerSays($older)->assertSessionHasNoErrors();
+        $this->placeDraft($order = PurchaseOrder::sole(), [[$line, '10', '10']])->assertSessionHasNoErrors();
+        $this->assertSame(['ordered', $older->id], [$order->refresh()->status, $order->lines->sole()->approval_id]);
+        $use = Clearance::usage($this->project, collect([$newer, $older]));
+        $this->assertNumbers(['0', '150', '140'], [$use[$newer->id]->agreed, $use[$older->id]->agreed, $use[$older->id]->left]);
+    }
+
+    /** A new version goes on with whatever is not asked about elsewhere. If nothing is left, the page says where it goes on, or the button is pressed again and again. */
+    public function test_a_new_version_leaves_out_what_is_asked_about_elsewhere(): void
+    {
+        [$first, $second] = [$this->line('14', '100'), $this->line('14', '50', 'B02')];
+        $approval = $this->agreed($first, '100', ['lines' => [$second->ref() => ['on' => '1', 'quantity' => '50']]]);
+        $draft = $this->askAgain($approval, ['lines' => []]);
+        $other = $this->askCustomer($second, '50', ['model' => 'X-300']);
+        $this->dropQuestion($draft)->assertSessionHasNoErrors();
+        $next = $this->askAgain($approval);
+        $this->assertSame([2, [$first->id]], [$next->version, $next->items->pluck('estimate_line_id')->all()]);
+
+        // The other question was taken back, and B02 is asked about in a third one.
+        $this->cancel($this->sendToCustomer($other));
+        $this->askCustomer($second, '50', ['model' => 'X-400']);
+        $this->from(route('approvals.show', $other->id))->followingRedirects()->post(route('approvals.renew', $other->id))->assertOk()->assertSee('Bu material üzrə sorğu artıq var, № 3. Davamını orada yazın.');
+        $this->assertSame(1, $other->versions()->count());
+    }
+
+    /** One estimate may have m² for one building and m2 for the other. That is one unit, and one question is enough for both. */
+    public function test_the_same_unit_written_differently_is_one_unit(): void
+    {
+        [$first, $second] = [$this->line('14', '100'), $this->line('14', '50', 'B02', ['unit' => 'm2'])];
+        $page = $this->switchTo('buyer')->get(route('approvals.create', [$this->project->id, 'movqe' => $first->ref()]))->assertOk();
+        $this->assertMatchesRegularExpression("/name=\"lines\[{$second->ref()}\]\[on\]\" value=\"1\"\s+checked/", $page->getContent());
+        $approval = $this->agreed($first, '100', ['lines' => [$second->ref() => ['on' => '1', 'quantity' => '50']]]);
+        $this->assertCount(2, $this->askAgain($approval)->items);
     }
 
     public function test_agreed_for_25_is_bought_for_25_and_no_dearer(): void
@@ -391,6 +541,47 @@ class ApprovalOrdersTest extends TestCase
         $this->assertSame(1, substr_count(Notice::where('type', 'misfit')->first()->data['text'], 'Dam örtüyü'));
     }
 
+    /** "This is the product" was said about the product that stood on the page. If another one has been agreed to since then, the goods are compared again. */
+    public function test_goods_are_compared_again_after_another_agreement(): void
+    {
+        $item = $this->line('14', '100');
+        $approval = $this->agreed($item, '100');
+        $receipt = $this->startReceipt(null);
+        $this->post(route('receipts.line', $receipt->id), ['movqe' => $item->ref(), 'quantity' => '10', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        [$line, $page, $ticked] = [$receipt->lines()->sole(), route('receipts.show', $receipt->id), '/\[fits\]" value="1"\s+checked/'];
+        $save = fn (string $action, ?string $agreed) => $this->switchTo('storekeeper')->from($page)->followingRedirects()->post(route('receipts.save', $receipt->id), ['action' => $action, 'lines' => [$line->id => ['quantity' => '10', 'fits' => '1', 'agreed' => $agreed]]])->assertOk();
+        $before = $this->agreedOn($page, $line->id);
+        $this->assertMatchesRegularExpression($ticked, $save('keep', $before)->getContent());
+        $next = $this->agreedNext($approval, ['model' => 'X-300']);
+        $this->assertDoesNotMatchRegularExpression($ticked, $this->switchTo('storekeeper')->get($page)->assertSee('Marazzi X-300')->getContent());
+        // Neither does the page that has been open all the time answer for X-300.
+        $answer = $save('post', $before)->assertSee('Gələn materialı təsdiqlənmiş məhsulla müqayisə edin və cavabı seçin.');
+        $this->assertDoesNotMatchRegularExpression($ticked, $answer->getContent());
+        $this->assertNull($receipt->refresh()->posted_at);
+        $save('post', $this->agreedOn($page, $line->id))->assertSee('Qəbul təsdiqləndi.');
+        $this->assertSame([true, $next->id], [$line->refresh()->fits, $line->approval_id]);
+    }
+
+    /** More has come than was ordered, and beside it something that the customer has not agreed to. Both are asked about at once, and whatever has been answered stays answered. */
+    public function test_a_receipt_asks_about_all_doubts_at_once(): void
+    {
+        [$item, $other] = [$this->line('14', '100'), $this->line('20', '100', more: ['section' => 'Divar işləri'])];
+        $this->demandApproval('Divar işləri');
+        $approval = $this->agreed($item, '100');
+        $receipt = $this->startReceipt($this->ordered($item, '50'));
+        $this->post(route('receipts.line', $receipt->id), ['movqe' => $other->ref(), 'quantity' => '10', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        [$first, $second] = $receipt->lines()->pluck('id')->all();
+        $form = ['action' => 'post', 'lines' => [$first => ['quantity' => '60', 'fits' => '1', 'agreed' => (string) $approval->id], $second => ['quantity' => '10']]];
+        $this->post($save = route('receipts.save', $receipt->id), $form)->assertSessionHasErrors(['over', 'unagreed']);
+        $page = $this->from(route('receipts.show', $receipt->id))->followingRedirects()->post($save, ['confirm_over' => '1', ...$form])->assertOk()->getContent();
+        foreach (['\[fits\]" value="1"\s+checked', '"confirm_over" value="1"\s+checked', '"confirm_unagreed" value="1"\s*>'] as $box) {
+            $this->assertMatchesRegularExpression("/{$box}/", $page);
+        }
+        $this->assertNull($receipt->refresh()->posted_at);
+        $this->post($save, ['confirm_over' => '1', 'confirm_unagreed' => '1', ...$form])->assertSessionHasNoErrors();
+        $this->assertSame(['60', '10'], [$this->stockOf($item), $this->stockOf($other)]);
+    }
+
     public function test_goods_without_an_order_and_without_an_agreement_are_received_and_told_of(): void
     {
         $this->demandApproval();
@@ -442,5 +633,32 @@ class ApprovalOrdersTest extends TestCase
             $page->assertSee('Təsdiqlənib: Kafel, Marazzi X-200');
         }
         $this->get(route('orders.create', $this->project->id))->assertSee('Təsdiqlənən miqdardan qalıb: 100 m²');
+    }
+
+    /** "Agreed" alone says that more may be bought. When everything that was agreed to is ordered, the pages of the material say that nothing is left. */
+    public function test_a_page_says_when_nothing_is_left_to_buy(): void
+    {
+        $item = $this->line('14', '200');
+        $this->agreed($item, '100');
+        $this->ordered($item, '100');
+        $line = $this->decided($item, '20');
+        foreach ([route('stock.item', [$this->project->id, $item->ref()]), route('requests.show', $line->request_id), route('orders.create', $this->project->id)] as $url) {
+            $this->switchTo('buyer')->get($url)->assertOk()->assertSee('Təsdiqlənib: Kafel, Marazzi X-200')->assertSee('Təsdiqlənən miqdardan qalıb: 0 m²');
+        }
+    }
+
+    /** The buyer has the materials of all projects on one page. Every project goes by its own rules, although their sections have the same names. */
+    public function test_the_rules_of_several_projects_do_not_mix(): void
+    {
+        $other = $this->makeProject('Bağça');
+        $other->members()->attach(array_column($this->people, 'id'));
+        foreach (['Dam işləri' => $this->project, 'Divar işləri' => $other] as $section => $project) {
+            $this->project = $project;
+            $items = [$this->line('14', '100', more: ['name' => "Kafel {$project->name}"]), $this->line('20', '100', more: ['name' => "Boya {$project->name}", 'section' => 'Divar işləri'])];
+            $this->demandApproval($section);
+            array_map(fn (EstimateLine $item) => $this->decided($item, '10'), $items);
+        }
+        $rows = array_filter(explode('<a class="row"', $this->switchTo('buyer')->get(route('purchases'))->assertOk()->getContent()), fn (string $row) => str_contains($row, 'Sorğu göndərilməyib'));
+        $this->assertSame(['Boya Bağça', 'Kafel Məktəb'], collect($rows)->map(fn (string $row) => preg_replace('/^.*?<\/span> (.*?)<\/strong>.*$/s', '$1', $row))->sort()->values()->all());
     }
 }

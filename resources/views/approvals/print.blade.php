@@ -16,7 +16,8 @@
 <p class="brand"><img src="{{ versioned('img/logo.png') }}" alt="Caspian Engineering Group" width="146" height="54"></p>
 <h1>Materialın təsdiqi, sorğu № {{ $approval->number }}{{ $approval->version > 1 ? ", versiya {$approval->version}" : '' }}</h1>
 @if ($approval->status === 'cancelled')<p><strong>Ləğv edilib: bu sorğu artıq qüvvədə deyil.</strong></p>
-@elseif ($isReplaced)<p><strong>Bu təsdiq artıq qüvvədə deyil: sifarişçi sonra başqasını təsdiqləyib.</strong></p>@endif
+@elseif ($isReplaced)<p><strong>Bu təsdiq artıq qüvvədə deyil: sifarişçi sonra başqasını təsdiqləyib.</strong></p>
+@elseif ($approval->isWaiting() && $project->isClosed())<p><strong>Layihə bağlanıb: cavab lazım deyil.</strong></p>@endif
 <dl class="facts"><div><dt>Layihə</dt><dd>{{ $project->title() }}</dd></div><div><dt>Sifarişçi</dt><dd>{{ $project->customer->name }}</dd></div>
 @if (auth()->user()->seesContracts() && $project->contract)<div><dt>Müqavilə</dt><dd>№ {{ $project->contract->number }}, {{ $project->contract->dated_on->format('d.m.Y') }}</dd></div>@endif
 <div><dt>Cavab lazımdır</dt><dd>{{ $approval->decide_by->format('d.m.Y') }} tarixinə qədər</dd></div>
@@ -30,7 +31,7 @@
 @if ($option->photos()->isNotEmpty())<ul class="album">@foreach ($option->photos() as $photo)<li><img src="{{ route('files.show', $photo->id) }}" alt="{{ $option->label() }}, foto {{ $loop->iteration }}"></li>@endforeach</ul>@endif</section>@endforeach
 <section><h2>Sifarişçinin qərarı</h2>
 @if ($approval->answer)<p><strong>{{ $approval::STATUSES[$approval->answer] }}{{ $approval->answer === 'approved' ? ": {$approval->name()}" : '' }}</strong><br>{{ $approval->decidedText() }}</p>@if ($approval->comment)<p class="lines">{{ $approval->comment }}</p>@endif
-@elseif ($approval->status !== 'cancelled')<p>☐ Təsdiq edirəm{{ $approval->options->count() > 1 ? ', variant № ________' : '' }}</p><p>☐ Dəyişiklik istəyirəm</p><p>☐ Rədd edirəm</p>
+@elseif ($approval->status !== 'cancelled' && ! $project->isClosed())<p>☐ Təsdiq edirəm{{ $approval->options->count() > 1 ? ', variant № ________' : '' }}</p><p>☐ Dəyişiklik istəyirəm</p><p>☐ Rədd edirəm</p>
 <dl class="facts sign"><div><dt>Şərh</dt><dd></dd></div><div><dt>Ad, soyad, vəzifə</dt><dd></dd></div><div><dt>İmza</dt><dd></dd></div><div><dt>Tarix</dt><dd></dd></div></dl>@endif</section>
 </main>
 </body>
