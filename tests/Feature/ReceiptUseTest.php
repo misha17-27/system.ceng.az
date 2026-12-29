@@ -618,6 +618,7 @@ class ReceiptUseTest extends TestCase
         $stock = $this->stock($this->concrete);
         $this->assertNumbers(['90', '0', '0', '0', '0'], [$stock->used('customer'), $stock->used('company'), $stock->onHand(), $stock->usedValue(), (new ProjectMoney($this->project))->used()]);
         $this->assertSame(['customer'], StockMovement::distinct()->pluck('owner')->all());
+        $this->assertStringContainsString('Dərhal istifadə olundu Bina 01, sifarişçinin materialı Qəbula bax −60 m³', $this->said($this->get(route('stock.item', [$this->project->id, $this->concrete->ref()]))));
         $report = $this->report();
         $this->assertStringContainsString('Birbaşa istifadə: Beton, 60 m³', $this->said($this->get(route('reports.show', $report->id))));
         $this->cancel($receipt)->assertSessionHasNoErrors();
