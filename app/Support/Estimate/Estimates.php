@@ -11,6 +11,7 @@ use App\Models\Project;
 use App\Models\User;
 use App\Support\Drawing\Drawings;
 use App\Support\Files;
+use App\Support\Notices;
 use App\Support\Tender\Tenders;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -244,6 +245,7 @@ class Estimates
             Files::remove([$draft->file]);
             journal("Smeta {$estimate->number}: versiya {$estimate->version} saxlanıldı. {$changes->summary()}".($about['note'] ? ". {$about['note']}" : ''), $estimate->project);
             Drawings::follow($estimate->project);
+            Notices::surplus($estimate->project, $changes->smaller());
 
             return $changes;
         });

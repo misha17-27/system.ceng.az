@@ -13,6 +13,7 @@ use App\Support\Schedule\Warnings;
 use App\Support\Supply\ItemStock;
 use App\Support\Supply\Purchasing;
 use App\Support\Supply\Supply;
+use App\Support\Supply\Surplus;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -80,9 +81,9 @@ class PurchaseController extends Controller
         }
         $order->load(['receipts', 'lines.approval.options', 'lines.requestLine.request', ...array_map(fn ($name) => "lines.requestLine.{$name}", MaterialRequestLine::ITEM)]);
         Notices::seen($request->user(), "order:{$id}");
-        $warning = $order->isOpen() && ! $order->project->isClosed() ? Warnings::ofOrder($order) : null;
+        [$warning, $surplus] = $order->isOpen() && ! $order->project->isClosed() ? [Warnings::ofOrder($order), Surplus::in($order)] : [null, []];
 
-        return view('purchases.show', ['order' => $order, 'clearance' => $order->isOpen() ? Clearance::ofRequests($order->lines->pluck('requestLine')->toBase()) : null, 'received' => Supply::received($order->lines->pluck('id')->all()), 'warning' => $warning?->isProblem ? $warning : null]);
+        return view('purchases.show', ['order' => $order, 'surplus' => $surplus, 'clearance' => $order->isOpen() ? Clearance::ofRequests($order->lines->pluck('requestLine')->toBase()) : null, 'received' => Supply::received($order->lines->pluck('id')->all()), 'warning' => $warning?->isProblem ? $warning : null]);
     }
 
     public function create(Request $request, int $id)
@@ -100,8 +101,8 @@ class PurchaseController extends Controller
         $inOrder = $order?->lines->keyBy('request_line_id') ?? collect();
         // Of what is done nothing is left to buy.
         $asked = $this->purchasing->asked($request->user())->whereNotNull('stock_quantity')->whereRelation('request', 'project_id', $project->id)->where(fn (Builder $query) => $query->where('status', '!=', 'done')->orWhereIn('id', $inOrder->keys()));
-        $lines = $this->purchasing->toOrder($asked->orderBy('needed_on')->orderBy('id')->get(), $order?->id)
-            ->filter(fn ($line) => $line->left->isPositive() || $inOrder->has($line->id))->values();
+        $lines = $this->purchasing->stillNeeded($project, $this->purchasing->toOrder($asked->orderBy('needed_on')->orderBy('id')->get(), $order?->id)
+            ->filter(fn ($line) => $line->left->isPositive() || $inOrder->has($line->id))->values());
 
         $clearance = Clearance::ofRequests($lines->toBase());
 

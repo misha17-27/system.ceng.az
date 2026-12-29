@@ -122,6 +122,7 @@ class ProjectController extends Controller
             Duties::sync();
             if ($project->wasChanged('status')) {
                 Notices::warnings($project);
+                Notices::surplus($project);
             }
             journal('Layihə dəyişdirildi', $project);
         });
