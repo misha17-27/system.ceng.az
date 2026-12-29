@@ -135,10 +135,12 @@ class Notices
      * Called again after everything that can put an end to it: what somebody has not read yet is brought up to date, or rests while there is nothing to read.
      *
      * @param  array<int>  $smaller  lines of which a new version of the estimate has less
+     * @param  array<int>  $again  orders that had come by mistake and are on their way again
      */
-    public static function surplus(Project $project, array $smaller = []): void
+    public static function surplus(Project $project, array $smaller = [], array $again = []): void
     {
         $known = Notice::where('type', 'surplus')->where('project_id', $project->id)->get();
+        $about = fn (Notice $notice) => (int) substr($notice->subject, 6);
         $isPaused = fn (Notice $notice) => $notice->data['paused'] ?? false;
         $told = $known->filter(fn (Notice $notice) => $notice->read_at === null || $isPaused($notice));
         // A new version makes the notice of an order new again. It names whatever is too much there, also what somebody has read of before.
@@ -152,12 +154,15 @@ class Notices
             $more = ['lines' => $lines, 'open' => array_keys(array_filter($found[$order->id], fn (array $one) => $one['isOpen']))];
             $mine = $known->where('subject', $subject);
             $before = $mine->first()?->data;
+            $grown = array_filter($lines, fn (string $now, int $id) => BigDecimal::of($now)->isGreaterThan($before['lines'][$id] ?? 0), ARRAY_FILTER_USE_BOTH);
             // What was ordered last has come, and nobody has called it off. Then it is the order before it that brings what is too much. One that was placed later was meant to.
-            $isNext = $known->contains(fn (Notice $notice) => (int) substr($notice->subject, 6) > $order->id && array_intersect_key($lines, $notice->data['lines']))
-                && array_filter($lines, fn (string $now, int $id) => BigDecimal::of($now)->isGreaterThan($before['lines'][$id] ?? 0), ARRAY_FILTER_USE_BOTH);
+            $isNext = $known->contains(fn (Notice $notice) => $about($notice) > $order->id && array_intersect_key($grown, $notice->data['lines']));
+            // It was here when somebody was told of another order. Now it is this one that brings what was too much there.
+            $isBack = in_array($order->id, $again, true) && $known->contains(fn (Notice $notice) => array_filter(array_intersect_key($notice->data['lines'], $grown),
+                fn (string $was, int $id) => BigDecimal::of($was)->isGreaterThan($found[$about($notice)][$id]['more'] ?? 0), ARRAY_FILTER_USE_BOTH));
             // Until now it was only said that it may be too much.
             $isSure = array_diff(array_intersect($before['open'] ?? [], array_keys($lines)), $more['open']) !== [];
-            $isNew = array_intersect(array_keys($lines), $smaller) || $isNext || $isSure;
+            $isNew = array_intersect(array_keys($lines), $smaller) || $isNext || $isBack || $isSure;
             // Whoever has loaded the file knows as little of the orders as everybody else.
             foreach ($isNew ? $people : [] as $user) {
                 $rows[] = self::row('surplus', $subject, $project->id, $user, $text, $more);

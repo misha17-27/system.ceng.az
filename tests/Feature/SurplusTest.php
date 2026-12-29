@@ -175,6 +175,22 @@ class SurplusTest extends TestCase
     }
 
     /** One more order that is too much must not cost one more query. */
+    /** One receipt is turned back as a whole, the other one by its only movement. */
+    public function test_when_the_last_order_has_come_by_mistake_it_is_too_much_again(): void
+    {
+        $brick = $this->line('2', '480', more: ['name' => 'Kərpic']);
+        $receipts = [];
+        foreach ([$this->plaster, $brick] as $line) {
+            $this->ordered($line, '300');
+            $receipts[] = $this->receive($this->ordered($line, '180'), '180');
+        }
+        $this->renewEstimate([$this->row('1', 'Fasad suvağı', '400'), $this->row('2', 'Kərpic', '400')]);
+        $this->assertSame(['Sifariş № 1, Metal MMC. Fasad suvağı (B01-001): 80 m² artıqdır, indi cəmi 400 m² lazımdır', 'Sifariş № 3, Metal MMC. Kərpic (B01-002): 80 m² artıqdır, indi cəmi 400 m² lazımdır'], array_values($this->surplus()));
+        $this->switchTo('storekeeper')->post(route('receipts.cancel', $receipts[0]->id), ['reason' => 'Səhv yazılıb'])->assertSessionHasNoErrors();
+        $this->post(route('stock.reverse', $receipts[1]->lines()->first()->movement->id), ['reason' => 'Səhv yazılıb'])->assertSessionHasNoErrors();
+        $this->assertSame(['Sifariş № 2, Metal MMC. Fasad suvağı (B01-001): 80 m² artıqdır, indi cəmi 400 m² lazımdır', 'Sifariş № 4, Metal MMC. Kərpic (B01-002): 80 m² artıqdır, indi cəmi 400 m² lazımdır'], array_values($this->surplus()));
+    }
+
     public function test_many_orders_that_are_too_much_are_told_with_as_many_queries_as_two(): void
     {
         $count = function (int $orders): int {

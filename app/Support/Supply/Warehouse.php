@@ -430,11 +430,11 @@ class Warehouse
     }
 
     /** What only goes from the store to the site or back is still there, and no work lacks more or less of it than before, see WorkMaterial. */
-    private static function watch(Project $project, StockMovement $movement): void
+    private static function watch(Project $project, StockMovement $movement, ?PurchaseOrder $again = null): void
     {
         if ($movement->from_place === null || $movement->to_place === null) {
             Project::mustWarn();
-            Notices::surplus($project);
+            Notices::surplus($project, again: $again ? [$again->id] : []);
         }
     }
 
@@ -477,7 +477,7 @@ class Warehouse
                 $this->remind($movement->receiptLine->receipt);
                 Notices::extrasChecked($project->id);
             }
-            self::watch($project, $movement);
+            self::watch($project, $movement, $order);
         }, warns: false);
     }
 
@@ -503,8 +503,8 @@ class Warehouse
                 throw ValidationException::withMessages(['reason' => 'Bu qəbul artıq ləğv edilib.']);
             }
             $this->turnBack($movements, $reason, $user);
-            $this->purchasing->received(self::ordersOf($receipt));
-            Notices::surplus($receipt->project);
+            $this->purchasing->received($orders = self::ordersOf($receipt));
+            Notices::surplus($receipt->project, again: $orders->modelKeys());
             $this->remind($receipt);
             Notices::extrasChecked($receipt->project_id);
             Notices::settle("receipt:{$receipt->id}");
