@@ -3,8 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\DailyReport;
-use App\Models\Preparation;
+use App\Models\Project;
 use App\Models\Task;
+use App\Models\User;
 use App\Support\Control\Duties;
 use App\Support\Control\Mark;
 use App\Support\Control\Score;
@@ -329,25 +330,193 @@ class ScoreTest extends TestCase
         $this->assertSame([13, 88], [$points(1, 0, 7), $points(7, 0, 1)]);
     }
 
-    public function test_thirty_people_cost_as_many_queries_as_three(): void
+    public function test_more_people_and_projects_do_not_ask_the_database_more_often(): void
     {
         $this->reportsSince('14');
-        $count = function (int $number): int {
-            $people = [];
-            foreach (range(1, $number) as $one) {
-                $people[] = $this->person("f{$number}-{$one}", [Role::Foreman])->id;
-            }
-            $this->project->members()->attach($people);
-            Duties::sync();
-            $this->travelTo('2026-12-18 10:00');
+        $report = $this->sendReport('14', '14 18:00');
+        [$task, $work] = [$this->task(more: ['due_on' => '2026-12-15']), $this->preparation(more: ['planned_on' => '2026-12-15'])];
+        $this->travelTo('2026-12-18 10:00');
+        $foreman = $this->people['foreman'];
+        $count = function (string $who, string $url): int {
+            // What a new day brings up to date is asked about only once, with the first page.
+            $this->switchTo($this->people[$who]->fresh())->withSession(array_fill_keys(['reminded_on', 'tenders_on', 'warned_on'], '2026-12-18'));
             DB::enableQueryLog();
             DB::flushQueryLog();
-            $scores = Score::of($people, '2026-12-01', '2026-12-18');
+            $this->get($url)->assertOk();
             DB::disableQueryLog();
-            $this->assertSame([$number, $people], [count($scores), array_keys($scores)]);
 
             return count(DB::getQueryLog());
         };
-        $this->assertSame([4, 4], [$count(3), $count(30)]);
+        $asked = fn () => [$count('director', route('control')), $count('manager', route('control')), $count('manager', route('control.show', $foreman->id)), $count('foreman', route('tasks.score'))];
+        $few = $asked();
+        foreach (range(1, 10) as $number) {
+            $project = $this->makeProject("Obyekt {$number}");
+            $more = array_map(fn (int $one) => $this->person("usta{$number}{$one}", [Role::Foreman]), [1, 2, 3]);
+            $project->members()->attach([$this->people['manager']->id, $foreman->id, ...array_column($more, 'id')]);
+            $new = ['project_id' => $project->id, 'site_id' => $project->sites()->value('id')];
+            foreach ([$foreman, ...$more] as $person) {
+                $report->replicate()->forceFill([...$new, 'user_id' => $person->id, 'form_key' => $this->key()])->save();
+                $task->replicate()->forceFill([...$new, 'assignee_id' => $person->id, 'form_key' => $this->key()])->save();
+                $work->replicate()->forceFill(['project_id' => $project->id, 'responsible_id' => $person->id, 'form_key' => $this->key()])->save();
+            }
+        }
+        // Since the same day as the first foreman.
+        $this->travelTo('2026-12-14 07:00');
+        Duties::sync();
+        $this->travelTo('2026-12-18 10:00');
+        $this->assertSame($few, $asked());
+        $this->assertSame([['20', '1 / 3', '0', '2', '0'], ['4', '1 / 3', '0', '22', '0']], [$this->row('manager', 'Usta103'), $this->row('director', 'Foreman')]);
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        Score::of(User::pluck('id')->all(), '2026-12-01', '2026-12-31');
+        // The people themselves, and then who had to report, the reports, the tasks and the preparations.
+        $this->assertCount(1 + 4, DB::getQueryLog());
+        DB::disableQueryLog();
+    }
+
+    /** Everything was to be done by the 4th. @param array<string, ?string> $tasks title => the day on which it was done */
+    private function giveForeman(Project $project, array $tasks): void
+    {
+        foreach ($tasks as $title => $day) {
+            $this->travelTo('2026-12-01 08:00');
+            $form = ['title' => $title, 'assignee_id' => $this->people['foreman']->id, 'due_on' => '2026-12-04', 'site_id' => $project->sites()->value('id'), 'form_key' => $this->key()];
+            $this->switchTo('director')->post(route('tasks.create', $project->id), $form)->assertSessionHasNoErrors();
+            if ($day) {
+                $this->travelTo("2026-12-{$day} 18:00");
+                $this->switchTo('foreman')->post(route('tasks.move', Task::where('title', $title)->value('id')), ['action' => 'done'])->assertSessionHasNoErrors();
+            }
+        }
+    }
+
+    /** @return list<string> what the table of all people says about one of them: the score first */
+    private function row(string $viewer, string $name): array
+    {
+        preg_match_all('/<tr><td class="what">.*?<\/tr>/s', $this->switchTo($viewer)->get(route('control'))->assertOk()->getContent(), $rows);
+        preg_match_all('/<td class="n".*?<\/td>/s', collect($rows[0])->sole(fn (string $row) => str_contains($row, ">{$name}</a>")), $cells);
+
+        return array_map($this->said(...), $cells[0]);
+    }
+
+    /** The foreman works in a second project, too, and the manager does not see that one. */
+    public function test_everybody_sees_the_same_score_and_of_foreign_projects_only_a_number(): void
+    {
+        $bridge = $this->makeProject('Gizli körpü');
+        $bridge->members()->attach($this->people['foreman']);
+        $this->giveForeman($this->project, ['Dam' => '04', 'Divar' => '03', 'Döşəmə' => '06']);
+        $this->giveForeman($bridge, ['Körpü dayağı' => null, 'Körpü tiri' => null, 'Körpü yolu' => '05', 'Körpü işığı' => '04']);
+        $this->travelTo('2026-12-07 10:00');
+        [$theirs, $own] = [route('control.show', $this->people['foreman']->id), route('tasks.score')];
+        $part = fn (string $who, string $page): string => strstr($this->said($this->switchTo($who)->get($page)->assertOk()), 'Bal ');
+        $numbers = 'Bal 57 Hesabat verib gözlənilmir Vaxtında görülən iş 3 Gecikən iş 4 Geri qaytarılan hesabat 0 Vaxtında görülən iş tam, gecikən və ya geri qaytarılan yarım, görülməyən sıfır sayılır. Bal 100-dən hesablanır.';
+        $task = fn (string $title, ?Project $project = null, string $why = '') => "{$title} son tarix: 04.12.2026, ".($project ?? $this->project)->title().($why ? " {$why}" : '');
+        $whole = "{$numbers} Balı azaldanlar {$task('Döşəmə', why: '2 gün gec görülüb')} {$task('Körpü dayağı', $bridge, 'görülməyib')} {$task('Körpü tiri', $bridge, 'görülməyib')} {$task('Körpü yolu', $bridge, '1 gün gec görülüb')}"
+            ." Vaxtında görülənlər {$task('Dam')} {$task('Divar')} {$task('Körpü işığı', $bridge)}";
+        $elsewhere = fn (int $count) => "Başqa layihələr: {$count} Bu layihələr sizə açıq deyil, ona görə yalnız hesabat və işlərin sayı göstərilir.";
+        $some = "{$numbers} Balı azaldanlar {$task('Döşəmə', why: '2 gün gec görülüb')} {$elsewhere(3)} Vaxtında görülənlər {$task('Dam')} {$task('Divar')} {$elsewhere(1)}";
+        $this->assertSame([$whole, $some, $whole], [$part('director', $theirs), $part('manager', $theirs), $part('foreman', $own)]);
+        $row = ['57', 'gözlənilmir', '3', '4', '0'];
+        $this->assertSame([$row, $row], [$this->row('director', 'Foreman'), $this->row('manager', 'Foreman')]);
+        // Not even where nobody looks.
+        foreach ([$theirs, route('control')] as $page) {
+            $html = $this->switchTo('manager')->get($page)->getContent();
+            $this->assertSame([false, false], [mb_stripos($html, 'körpü'), strpos($html, $bridge->code)]);
+        }
+        // Out of the team, one knows no more about it oneself, and the score stays what it was.
+        $bridge->members()->detach($this->people['foreman']);
+        $this->assertSame([$whole, $some, $some], [$part('director', $theirs), $part('manager', $theirs), $part('foreman', $own)]);
+    }
+
+    public function test_everybody_opens_the_own_score_and_only_who_leads_opens_those_of_others(): void
+    {
+        $this->people['stranger'] = $this->person('stranger', [Role::Foreman]);
+        $this->makeProject('Bağça')->members()->attach($this->people['stranger']);
+        $page = fn (string $person) => route('control.show', $this->people[$person]->id);
+        // The own score, the page of a colleague, that of somebody from another project, the table.
+        $may = ['director' => [200, 200, 200, 200], 'manager' => [200, 200, 404, 200], ...array_fill_keys(['estimator', 'foreman', 'buyer', 'storekeeper', 'finance'], [200, 403, 403, 403]), 'admin' => [403, 403, 403, 403], 'customer' => [403, 403, 403, 403]];
+        $this->assertEqualsCanonicalizing(array_column(Role::cases(), 'value'), array_keys($may));
+        foreach ($may as $who => $answers) {
+            $this->switchTo($who);
+            $this->assertSame($answers, array_map(fn (string $url) => $this->get($url)->getStatusCode(), [route('tasks.score'), $page('foreman'), $page('stranger'), route('control')]), $who);
+            // Not even one's own page is opened by the address of the others.
+            $this->assertSame(in_array($who, ['director', 'manager'], true) ? 200 : 403, $this->get($page($who))->getStatusCode(), $who);
+        }
+        $this->switchTo('director')->get($page('admin'))->assertNotFound();
+        // The way there is a white button, the orange one gives a task.
+        foreach (['manager' => 1, 'foreman' => 0] as $who => $gives) {
+            $tasks = $this->switchTo($who)->get(route('tasks'))->assertSee('<a class="btn quiet" href="'.route('tasks.score').'">Mənim balım</a>', false)->getContent();
+            $this->assertSame($gives, substr_count($tasks, '<a class="btn" '), $who);
+        }
+        // One who has no project at the moment sees the page all the same, and is not in the table of the manager.
+        $this->project->members()->detach($this->people['foreman']);
+        $this->switchTo('foreman')->get(route('tasks.score'))->assertOk()->assertSee('<h1>Mənim balım</h1>', false)->assertSeeInOrder(['aria-label="Bölmələr"', 'aria-current="page" >Tapşırıqlar</a>'], false);
+        $this->switchTo('manager')->get($page('foreman'))->assertNotFound();
+        $this->get(route('control'))->assertDontSee('>Foreman</a>', false)->assertSee('>Buyer</a>', false);
+    }
+
+    public function test_only_what_the_person_may_open_is_a_link(): void
+    {
+        $this->reportsSince('14');
+        $report = $this->sendReport('14', '14 18:00');
+        [$task, $work] = [$this->task(more: ['due_on' => '2026-12-14']), $this->preparation(more: ['planned_on' => '2026-12-14'])];
+        $this->travelTo('2026-12-17 10:00');
+        $links = function (string $who, string $url): array {
+            preg_match_all('/<a class="row" href="([^"]+)"/', $this->switchTo($who)->get($url)->assertOk()->assertSee('Gündəlik hesabat, B01')->assertSee('göndərilməyib')->getContent(), $found);
+            array_map(fn (string $page) => $this->get($page)->assertOk(), $found[1]);
+
+            return $found[1];
+        };
+        $all = [route('tasks.show', $task->id), route('preparations.show', $work->id), route('reports.show', $report->id)];
+        $this->assertSame([$all, $all], [$links('foreman', route('tasks.score')), $links('manager', route('control.show', $this->people['foreman']->id))]);
+        // As a storekeeper the same person does not open reports any more.
+        $this->people['foreman']->setRoles([Role::Storekeeper->value]);
+        $this->assertSame(array_slice($all, 0, 2), $links('foreman', route('tasks.score')));
+    }
+
+    public function test_the_page_says_how_much_is_missing_and_when_nothing_is_counted_yet(): void
+    {
+        $this->reportsSince('22');
+        // In the first days of a month nothing has come and nothing is missing, but a report is expected all the same.
+        $this->travelTo('2026-12-23 10:00');
+        $this->assertSame([['məlumat azdır', 'hələ sayılmır', '0', '0', '0'], ['məlumat azdır', 'gözlənilmir', '0', '0', '0']], [$this->row('manager', 'Foreman'), $this->row('manager', 'Buyer')]);
+        $none = 'Məlumat azdır: bal üçün ən azı 5 hesabat və ya iş lazımdır, indi 0 var. Hesabat verib hələ sayılmır Vaxtında görülən iş 0 Gecikən iş 0 Geri qaytarılan hesabat 0 Vaxtında görülən iş tam,';
+        $page = $this->said($this->switchTo('foreman')->get(route('tasks.score'))->assertOk());
+        $this->assertStringContainsString($none, $page);
+        $this->assertStringEndsWith('Balı azaldanlar Balı azaldan iş yoxdur. Vaxtında görülənlər Bu dövrdə yoxdur.', $page);
+        $this->travelTo('2026-12-26 10:00');
+        $this->switchTo('foreman')->get(route('tasks.score'))->assertSee('Məlumat azdır: bal üçün ən azı 5 hesabat və ya iş lazımdır, indi 3 var.')->assertSee('0 / 3');
+        $this->assertSame(['məlumat azdır', '0 / 3', '0', '0', '0'], $this->row('manager', 'Foreman'));
+        $this->get(route('control'))->assertSee('Hesabat hər iş günü gözlənilir: bazar ertəsindən şənbəyə qədər. Onu növbəti iş gününün sonuna qədər göndərmək olar, ona görə son iş gününün göndərilməmiş hesabatı hələ sayılmır.');
+    }
+
+    /** Each list has pages of its own, and leafing in one keeps the page of the other and the days that were chosen. */
+    public function test_long_lists_come_page_by_page(): void
+    {
+        $this->giveForeman($this->project, ['Dam' => '04']);
+        $first = Task::sole();
+        $this->travelTo('2026-12-23 10:00');
+        foreach (range(1, 60) as $days) {
+            foreach (['Tez' => today()->subDays($days), 'Gec' => today()] as $title => $done) {
+                $first->replicate()->forceFill(['title' => "{$title} {$days}", 'due_on' => today()->subDays($days), 'done_at' => $done, 'form_key' => $this->key()])->save();
+            }
+        }
+        $first->delete();
+        $period = ['bas' => '2026-10-01', 'son' => '2026-12-23'];
+        $shown = function (array $pages) use ($period): array {
+            $page = $this->switchTo('foreman')->get(route('tasks.score', [...$period, ...$pages]))->assertOk()->assertSee('<dt>Bal</dt><dd>75</dd>', false)->getContent();
+
+            return array_map(function (string $title) use ($page): array {
+                preg_match_all("/<strong>{$title} (\d+)<\/strong>/", $page, $found);
+
+                return [reset($found[1]), end($found[1]), count($found[1])];
+            }, ['Gec', 'Tez']);
+        };
+        $this->assertSame([['1', '50', 50], ['1', '50', 50]], $shown([]));
+        $this->assertSame([['51', '60', 10], ['1', '50', 50]], $shown(['azaldan' => 2]));
+        $this->assertSame([['51', '60', 10], ['51', '60', 10]], $shown(['azaldan' => 2, 'vaxtinda' => 2]));
+        $this->get(route('tasks.score', [...$period, 'vaxtinda' => 2]))->assertSee(route('tasks.score', [...$period, 'vaxtinda' => 2, 'azaldan' => 2]).'#azaldan')->assertSee(route('tasks.score', [...$period, 'vaxtinda' => 1]).'#vaxtinda');
+        // What is only counted stands below the last of them.
+        Task::where('title', 'Gec 1')->update(['project_id' => $this->makeProject('Körpü')->id]);
+        $this->get(route('tasks.score', $period))->assertSee('Gec 2')->assertDontSee('Başqa layihələr');
+        $this->get(route('tasks.score', [...$period, 'azaldan' => 2]))->assertSeeInOrder(['Gec 60', 'Başqa layihələr: 1', 'Vaxtında görülənlər']);
     }
 }
