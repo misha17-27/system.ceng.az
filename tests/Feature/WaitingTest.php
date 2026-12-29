@@ -15,6 +15,7 @@ use App\Models\User;
 use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 use Tests\BuildsProject;
 use Tests\TestCase;
 
@@ -288,6 +289,31 @@ class WaitingTest extends TestCase
         $page = $this->said($this->part('manager'));
         $this->assertStringContainsString('Gündəlik hesabatlar: 22 Hesabat 07.12.2026, B01', $page);
         $this->assertStringContainsString('Hesabat 26.12.2026, B01', $page);
+    }
+
+    public function test_more_of_every_kind_does_not_ask_the_database_more_often(): void
+    {
+        $counts = function (): array {
+            foreach (['manager', 'director', 'estimator'] as $who) {
+                // What a new day brings up to date is asked about only with the first page.
+                $this->part($who);
+                DB::flushQueryLog();
+                DB::enableQueryLog();
+                $this->get(route('tasks'))->assertOk();
+                $asked[$who] = count(DB::getQueryLog());
+            }
+
+            return $asked;
+        };
+        $this->everything();
+        $few = $counts();
+        $this->reported([[$this->roof, '5']], daysAgo: 1);
+        $this->handIn($this->askCustomer($this->other));
+        $this->give($this->roof, $this->line('1', '400', 'B03'), '10', who: 'storekeeper');
+        $this->sentOffer($this->tender(['name' => 'Körpü']));
+        $this->newMaterial('Qayka');
+        $this->assertSame($few, $counts());
+        $this->assertSame([2, 2, 2, 2, 2], array_map(fn (string $kind) => (int) Str::between($this->said($this->part('manager')).$this->said($this->part('director')).$this->said($this->part('estimator')), "{$kind}: ", ' '), ['Gündəlik hesabatlar', 'Sifarişçiyə göndəriləcək sorğular', 'Binalar arası köçürmələr', 'Qiymət təklifləri', 'Smetadan kənar materiallar']));
     }
 
     public function test_one_project_can_be_chosen_here_too(): void

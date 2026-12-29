@@ -789,8 +789,11 @@ class TransfersTest extends TestCase
         EstimateLine::whereKey([$this->here->id, $this->there->id])->update(['removed_in' => 2]);
         $this->assertSame([$this->here->id], Items::leftBehind($this->project));
         EstimateLine::whereKey([$this->here->id, $this->there->id])->update(['removed_in' => null]);
+        // Even if it went back: it has lain there. Only what nobody has allowed has moved nothing.
         $this->decideAs('manager', $transfer, 'legv', ['reason' => 'Səhv'])->assertSessionHasNoErrors();
-        $this->assertSame([['qəbul'], []], $done($this->here, $this->there));
+        $this->assertSame([['qəbul', 'material köçürməsi'], ['material köçürməsi']], $done($this->here, $this->there));
+        $this->decideAs('manager', $this->give($this->here, $third = $this->line('1', '400', 'B03'), '10', who: 'storekeeper'), 'imtina', ['reason' => 'Lazım deyil'])->assertSessionHasNoErrors();
+        $this->assertSame([], Estimates::operations([$third->id])[$third->id] ?? []);
 
         // A new material that goes on to the next building is named by both papers.
         $this->switchTo('storekeeper')->post("/layihe/{$this->project->id}/anbar/{$this->here->id}/kocurme", $this->transferForm($this->there, '40', ['movqe' => null, 'esas' => 'yox', 'name' => 'Dam plitəsi']))->assertSessionHasNoErrors();

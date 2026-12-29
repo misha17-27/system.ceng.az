@@ -75,11 +75,14 @@ class SpeedTest extends TestCase
         $line = $this->line((string) $number, '100', more: ['name' => "Boru {$number}"]);
         $other = $this->line("{$number}.1", '80', 'B02', ['name' => "Kərpic {$number}"]);
         $third = $this->line("{$number}.2", '60', 'B03', ['name' => "Qazıntı {$number}", 'kind' => 'work', 'purchase_price' => null]);
+        $same = $this->line("{$number}.3", '20', 'B02', ['name' => "Boru {$number}"]);
 
         $order = $this->ordered($line, '40');
         $receipt = $this->receive($order, '30');
         $this->move($line, 'ver', '20')->assertSessionHasNoErrors();
         $this->move($line, 'silinme', '1', ['reason' => 'Qırılıb', 'place' => 'stock', 'sure' => 1])->assertSessionHasNoErrors();
+        $this->give($line, $same, '3');
+        $offered = $this->give($line, $same, '2', who: 'storekeeper');
         $new = ['esas' => 'yox', 'name' => "Vint {$number}", 'unit' => 'ədəd', 'quantity' => '9', 'site_id' => $line->site_id, 'extra_reason' => 'Bərkitmək üçün', 'needed_on' => $day(5), 'form_key' => $this->key()];
         $this->switchTo('foreman')->post(route('requests.create', $project->id), $new)->assertSessionHasNoErrors();
         $extra = ExtraMaterial::where('project_id', $project->id)->latest('id')->firstOrFail();
@@ -134,7 +137,7 @@ class SpeedTest extends TestCase
         $this->places = [
             '' => [], 'layihe/{id}' => [$project->id], 'panel/{project}' => [$project->id, 'maya'], 'kabinet/{id}' => [$project->id],
             'layihe/{id}/anbar/{item}' => [$project->id, $line->ref(), 'ver'], 'layihe/{id}/bina/{line}' => [$project->id, $line->site_id], 'layihe/{id}/ferq' => [$project->id, $gap->ref], 'layihe/{id}/ferq/{ref}/movqe' => [$project->id, "c{$outside->root()}"], 'layihe/{id}/muqavile' => [$signed->id], 'layihe/{id}/muqavile/yeni' => [$won->id],
-            'sifaris/{id}' => [$waiting->request_id], 'sifaris/{id}/material' => [$draft->request_id], 'satinalma/{id}' => [$order->id], 'qebul/{id}' => [$receipt->id], 'qebul/{id}/material' => [$draftReceipt->id],
+            'sifaris/{id}' => [$waiting->request_id], 'sifaris/{id}/material' => [$draft->request_id], 'satinalma/{id}' => [$order->id], 'qebul/{id}' => [$receipt->id], 'qebul/{id}/material' => [$draftReceipt->id], 'kocurme/{id}' => [$offered->id],
             'hesabat/{id}' => [$report->id], 'hesabat/{id}/duzelis' => [$draftReport->id], 'hesabat/{id}/is' => [$draftReport->id], 'hesabat/{id}/material' => [$draftReport->id],
             'invoys/{id}' => [$invoice->id], 'invoys/{id}/duzelis' => [$draftInvoice->id], 'invoys/{id}/material' => [$draftInvoice->id, $project->id], 'odenis/{id}' => [$payment->id], 'xerc/{id}' => [$expense->id], 'kassa/{form}' => ['kocurme'],
             'tapsiriq/{id}' => [$task->id], 'bildiris/{notice}' => [Notice::where('notifiable_id', $this->people['foreman']->id)->value('id')], 'emekdaslar' => [$this->people['foreman']->id], 'sifarisciler' => [$project->customer_id], 'techizatci' => [$this->supplier->id],
@@ -261,6 +264,10 @@ class SpeedTest extends TestCase
             'a material on its way to the site and back' => function () use ($line): void {
                 $this->move($line, 'ver', '20')->assertSessionHasNoErrors();
                 $this->move($line, 'qaytar', '5')->assertSessionHasNoErrors();
+            },
+            'a transfer that waits and is refused' => function () use ($line): void {
+                $offered = $this->give($line, $this->line('1', '100', 'B02'), '5', who: 'storekeeper');
+                $this->switchTo('manager')->post(route('transfers.refuse', $offered->id), ['reason' => 'Orada lazım deyil'])->assertSessionHasNoErrors();
             },
             'a visit' => fn () => $this->visit(),
             'a new work' => function () use ($other, &$next): void {

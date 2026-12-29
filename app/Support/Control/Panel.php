@@ -51,8 +51,9 @@ class Panel
      * Everything is counted when it is asked for: whoever opens one figure does not wait for the other six.
      *
      * @param  ?Overdue  $overdue  if there are other projects on the page, too
+     * @param  ?array  $sources  the same, see Supply::sourcesOf()
      */
-    public function __construct(public readonly Project $project, ?Overdue $overdue = null)
+    public function __construct(public readonly Project $project, ?Overdue $overdue = null, private readonly ?array $sources = null)
     {
         $this->overdue = $overdue ?? new Overdue([$project->id]);
     }
@@ -69,7 +70,7 @@ class Panel
 
     public function money(): ProjectMoney
     {
-        return $this->money ??= new ProjectMoney($this->project);
+        return $this->money ??= new ProjectMoney($this->project, $this->sources);
     }
 
     /** What should have happened already. */
