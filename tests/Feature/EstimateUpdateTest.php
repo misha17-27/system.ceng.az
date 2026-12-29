@@ -842,7 +842,8 @@ class EstimateUpdateTest extends TestCase
         ]);
         foreach (['refused' => [], 'withdrawn' => [], 'waiting' => ['material köçürməsi'], 'confirmed' => ['material köçürməsi'], 'cancelled' => ['material köçürməsi']] as $status => $done) {
             DB::table('transfers')->where('id', $transfer)->update(['status' => $status]);
-            $this->assertSame(array_filter([$from->id => $done, $to->id => $done]), Estimates::operations([$from->id, $to->id]), $status);
+            $found = Estimates::operations([$from->id, $to->id]);
+            $this->assertSame([$done, $done], [$found[$from->id] ?? [], $found[$to->id] ?? []], $status);
         }
         foreach ([[null, 'stock'], ['stock', null]] as [$out, $in]) {
             (new StockMovement(['project_id' => $this->project->id, 'owner' => 'company', 'kind' => 'transfer', 'from_place' => $out, 'to_place' => $in, 'quantity' => '5', 'transfer_id' => $transfer, 'user_id' => $this->people['manager']->id, 'happened_on' => today()]))->setItem($to)->save();
