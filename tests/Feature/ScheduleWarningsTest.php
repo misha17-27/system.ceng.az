@@ -568,14 +568,13 @@ class ScheduleWarningsTest extends TestCase
         $this->assertSame(['03-19'], array_keys($news['foreman'] ?? []));
     }
 
-    /** What nobody expects any more warns nobody: a project that is closed or handed over, and one that is still a tender. */
     /** A reminder that nobody can answer is soon read by nobody. */
     public function test_the_new_day_of_a_supplier_answers_the_reminder(): void
     {
         $task = $this->inForce($line = $this->line('5', '100'), '100', '2027-03-15', '2027-03-20', ['delivery_days' => '5']);
         $order = $this->buy([[$this->decided($line, '100'), '100', '10']], ['expected_on' => '2027-03-02']);
         $this->travelTo('2027-03-04 08:00');
-        $late = ['delivery: Sifariş № 1, Metal MMC: 02.03.2027 tarixində gəlməli idi. “Dam örtüyü” işi üçün 15.03.2027 tarixinə qədər lazımdır'];
+        $late = ['delivery: Sifariş № 1, Metal MMC: 02.03.2027 tarixində gəlməli idi. “Dam örtüyü” işi üçün Dam örtüyü 100 m² 15.03.2027 tarixinə qədər lazımdır'];
         $this->assertSame([$late, $late], [$this->told('buyer'), $this->told('storekeeper')]);
         $this->assertSame('delayed', $this->needs($task)->state());
         $url = route('orders.show', $order->id);
@@ -587,6 +586,7 @@ class ScheduleWarningsTest extends TestCase
         $this->assertSame(['delivery: Sifariş № 1, Metal MMC: sabah gəlməlidir'], $this->told('storekeeper'));
     }
 
+    /** What nobody expects any more warns nobody: a project that is closed or handed over, and one that is still a tender. */
     public function test_a_project_that_is_over_is_quiet(): void
     {
         $task = $this->inForce($line = $this->line('5', '100'), '100', '2027-03-01', '2027-03-06');

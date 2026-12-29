@@ -111,7 +111,7 @@ class ReportsTest extends TestCase
         // 5 500,00 of 11 000,00 and nothing of 9 240,00: together 27,17 %.
         $said = $page('manager');
         $this->assertStringContainsString('27,2%', $said);
-        $this->assertStringContainsString('B01 Bina B01 1 mövqe, icra faizi 50% 1 iş geri qalır 11 000,00 AZN B02 Bina B02 1 mövqe, icra faizi 0% 9 240,00 AZN UM Ümumi (bütün layihə üçün) 1 mövqe 0,00 AZN', $said);
+        $this->assertStringContainsString('B01 Bina B01 1 mövqe, icra faizi 50% 1 iş geri qalır Adını dəyiş 11 000,00 AZN B02 Bina B02 1 mövqe, icra faizi 0% Adını dəyiş 9 240,00 AZN UM Ümumi (bütün layihə üçün) 1 mövqe 0,00 AZN', $said);
         $this->get(route('projects.show', $this->project->id))->assertSee(e(route('schedule', [$this->project->id, 'bina' => 'B01', 'natamam' => 1])), false);
         $this->assertStringContainsString('B01 Bina B01 1 mövqe, icra faizi 50% 1 iş geri qalır B02 Bina B02 1 mövqe, icra faizi 0% UM Ümumi (bütün layihə üçün) 1 mövqe Komanda', $page('foreman'));
     }
