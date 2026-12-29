@@ -6,6 +6,7 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
+use App\Models\Notice;
 use App\Models\PurchaseOrderLine;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\WorkMaterial;
@@ -69,6 +70,56 @@ class DrawingOrdersTest extends TestCase
         $this->get(route('requests.create', [$this->project->id, 'ferq' => 'c1 or 1']))->assertNotFound();
     }
 
+    /** Between the decision in the tender and the work there are months. What still has to be ordered is seen without opening every difference. */
+    public function test_a_decided_shortage_says_how_much_of_it_is_still_to_be_ordered(): void
+    {
+        $drawing = $this->drawing();
+        $this->volume($drawing, $this->plaster, '520');
+        $screws = $this->volume($drawing, 'Şurup', '5000', ['unit' => 'ədəd']);
+        $film = $this->volume($drawing, 'Hidroizolyasiya', '150');
+        $list = fn (string $who = 'manager') => $this->page('check', $this->project->id, $who);
+        $tag = function (string $who = 'manager'): string {
+            $page = $this->switchTo($who)->get(route('projects.show', $this->project->id))->assertOk()->getContent();
+
+            return preg_match('/Smeta və cizgilər<.*?<span class="tag \w+">([^<]*)</s', $page, $found) ? $found[1] : '';
+        };
+        $this->assertStringNotContainsString('Sifariş edilməlidir', $list());
+        foreach ([[$this->plaster, 'extra'], [$screws, 'included'], [$film, 'customer']] as [$line, $decision]) {
+            $this->assertStringContainsString('açıq sual', $tag());
+            $this->decideGap($this->gap($line), $decision)->assertSessionHasNoErrors();
+        }
+        foreach (['manager', 'estimator'] as $who) {
+            foreach (['Smetada 480 m², cizgidə 520 m² AR-12 Dam planı Sifariş edilməlidir: 40 m² Əlavə iş', 'cizgidə 5 000 ədəd AR-12 Dam planı Sifariş edilməlidir: 5 000 ədəd Mövcud qiymətə daxildir', 'cizgidə 150 m² AR-12 Dam planı Sifarişçi təmin edir'] as $text) {
+                $this->assertStringContainsString($text, $list($who), $who);
+            }
+            $this->assertSame('2 material sifariş edilməlidir', $tag($who));
+        }
+        // The same number stands on the page of the difference, whatever has been ordered since.
+        $this->orderFrom($this->gap($screws), more: ['quantity' => '1000'])->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Sifariş edilməlidir: 5 000 ədəd', $list(), 'a draft is not sent yet');
+        $this->buyAll();
+        $this->assertStringContainsString('Sifariş edilməlidir: 4 000 ədəd', $list());
+        $this->assertStringContainsString('5 000 ədəd lazımdır, 1 000 ədəd artıq sifariş olunub', $this->gapPage($screws, 'manager'));
+        $this->ordered($this->plaster, '520', '12');
+        $this->orderFrom($this->gap($screws))->assertSessionHasNoErrors();
+        $this->buyAll();
+        $this->assertStringNotContainsString('Sifariş edilməlidir', $list());
+        $this->assertSame('açıq sual yoxdur', $tag());
+
+        // It turns out to be in boxes. How many of them there are already only a person can say, and the page of the difference says that.
+        $this->correctVolume($screws, ['quantity' => '60', 'unit' => 'qutu'])->assertSessionHasNoErrors();
+        $this->decideGap($this->gap($screws), 'included')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Orada ölçü vahidi başqadır', $this->gapPage($screws, 'manager'));
+        $this->assertStringNotContainsString('Sifariş edilməlidir', $list());
+        // The film is ours after all, and then nobody orders anything any more.
+        $this->decideGap($this->gap($film), 'extra')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Sifariş edilməlidir: 150 m²', $list());
+        $this->assertSame('1 material sifariş edilməlidir', $tag());
+        $this->project->update(['status' => 'closed']);
+        $this->assertStringNotContainsString('Sifariş edilməlidir', $list());
+        $this->assertSame('açıq sual yoxdur', $tag());
+    }
+
     /** 520 m² in the drawing, 480 m² in the estimate: whatever is bought first, in the end there are 520. */
     public function test_the_shortage_and_the_estimate_are_bought_together(): void
     {
@@ -92,6 +143,19 @@ class DrawingOrdersTest extends TestCase
         $this->decideGap($this->gap($this->plaster), 'customer')->assertSessionHasNoErrors();
         $this->assertNull($this->need($this->plaster)->beyond);
         $this->assertNumbers(['-40'], [$this->need($this->plaster)->toBuy()]);
+    }
+
+    /** The estimate has only 400 m² of it now, and the drawing still 480. What the company provides because of the drawing is needed all the same. */
+    public function test_an_order_is_not_too_much_when_the_drawings_need_it(): void
+    {
+        $this->volume($this->drawing(), $this->plaster, '480');
+        $order = $this->ordered($this->plaster, '480');
+        $this->renewEstimate([$this->row('1', 'Fasad suvağı', '400')]);
+        $said = fn () => Notice::where('type', 'surplus')->whereNull('read_at')->distinct()->pluck('data')->map(fn (array $data) => str_replace("\u{00A0}", ' ', $data['text']))->all();
+        $this->assertSame(["Sifariş № {$order->number}, Metal MMC. Fasad suvağı (B01-001): 80 m² artıqdır, indi cəmi 400 m² lazımdır"], $said());
+        $this->decideGap($this->gap($this->plaster), 'included')->assertSessionHasNoErrors();
+        $this->assertSame([], $said());
+        $this->assertStringNotContainsString('artıqdır', $this->page('orders.show', $order->id, 'buyer'));
     }
 
     /** The manager and the director order the same 40 m² from the same question. */
@@ -284,6 +348,8 @@ class DrawingOrdersTest extends TestCase
         $this->assertNumbers(['170', '20', '150'], [$this->need($line)->total(), $this->need($line)->toBuy(), $this->need($line)->elsewhere()]);
         $page = $this->page('requests.create', [$this->project->id, 'movqe' => $line->ref()], 'foreman');
         $this->assertStringContainsString('Başqa kodla sifariş olunub və ya alınıb 150 m² Alınmalıdır 20 m²', $page);
+        // How much of those 150 is used up already is not known here, so nothing is said about what is left.
+        $this->assertStringNotContainsString('Qalan ehtiyac', $page);
         $this->post(route('requests.create', $this->project->id), $this->requestForm($line, '170'))->assertSessionHasErrors('excess_reason');
         // The other way round it is the same.
         $material = ExtraMaterial::sole();

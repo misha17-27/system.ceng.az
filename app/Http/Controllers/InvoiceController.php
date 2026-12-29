@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\PicksItems;
+use App\Http\Controllers\Concerns\TakesFiles;
 use App\Models\Attachment;
 use App\Models\Invoice;
 use App\Models\InvoiceLine;
@@ -24,7 +25,7 @@ use Illuminate\Validation\ValidationException;
 
 class InvoiceController extends Controller
 {
-    use PicksItems;
+    use PicksItems, TakesFiles;
 
     /** Address => name in the filter */
     public const FILTERS = ['' => 'Bütün invoyslar', 'borc' => 'Ödənilməyib', 'gecikir' => 'Vaxtı keçib'];
@@ -252,10 +253,27 @@ class InvoiceController extends Controller
         return redirect()->route('invoices')->with('success', 'Qaralama silindi.');
     }
 
-    public function cancel(Request $request, int $id)
+    /** Whoever does not see every project of it neither adds a paper to it nor takes it back. */
+    private function whole(Request $request, int $id): Invoice
     {
         $invoice = $this->find($request, $id);
         abort_if($invoice->isDraft() || ! $invoice->isWholeFor($request->user()), 404);
+
+        return $invoice;
+    }
+
+    /** One more page of it. What it was paid by stays: no file of a posted invoice is taken away. */
+    public function attach(Request $request, int $id)
+    {
+        $invoice = $this->whole($request, $id);
+        $added = $this->billing->attach($invoice, $this->paper($request), $request->user());
+
+        return redirect()->route('invoices.show', $id)->with(...$added ? ['success', 'Fayl əlavə edildi.'] : ['warning', 'Bu fayl artıq əlavə edilib.']);
+    }
+
+    public function cancel(Request $request, int $id)
+    {
+        $invoice = $this->whole($request, $id);
         $reason = $this->reason($request, 'cancel');
         $this->billing->cancel($invoice, $reason);
 

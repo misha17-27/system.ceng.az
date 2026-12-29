@@ -8,6 +8,7 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderLine;
 use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\ReportMaterial;
@@ -20,6 +21,7 @@ use App\Support\Role;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Collection as Rows;
 use Illuminate\Validation\ValidationException;
 
 /** Receipts and every movement of material. The balance is checked inside the transaction. */
@@ -79,13 +81,39 @@ class Warehouse
                 return false;
             }
             $this->mustBeDraft($receipt);
+            if (is_array($item)) {
+                Items::mustBeNew($receipt->project, $user, $item);
+            }
             $item = is_array($item) ? ExtraMaterial::create([...$item, 'project_id' => $receipt->project_id, 'user_id' => $user->id]) : $item;
             $line = new ReceiptLine($data);
             $line->receipt_id = $receipt->id;
+            if ($order = self::awaited($receipt, [$item->ref()])->except($receipt->lines()->whereNotNull('order_line_id')->pluck('order_line_id'))->first()) {
+                $line->fill(['order_line_id' => $order->id, 'price' => $line->price ?? $order->price]);
+            }
             $line->setItem($item)->save();
 
             return true;
         }, warns: is_array($item));
+    }
+
+    /**
+     * What the open orders of this supplier still wait for, the one that was promised first at the head.
+     *
+     * @param  list<string>  $refs
+     * @return Rows<int, object> by order line, see Supply::arriving()
+     */
+    private static function awaited(Receipt $receipt, array $refs): Rows
+    {
+        return $receipt->supplier_id === null ? collect() : Supply::arriving($receipt->project_id, $refs)
+            ->filter(fn (object $order) => $order->supplier_id === $receipt->supplier_id && $order->left->isPositive())
+            ->each(fn (object $order) => $order->price = $order->price === null ? null : (string) decimal($order->price))
+            ->sortBy(fn (object $order) => [$order->expected_on ?? '9999', $order->order_id])->keyBy('id');
+    }
+
+    /** @return Collection<int, PurchaseOrder> */
+    private static function ordersOf(Receipt $receipt): Collection
+    {
+        return PurchaseOrder::whereIn('id', PurchaseOrderLine::whereIn('id', $receipt->lines()->reorder()->select('order_line_id'))->select('order_id'))->get();
     }
 
     private function mustBeDraft(Receipt $receipt): void
@@ -139,9 +167,9 @@ class Warehouse
      *
      * @return bool false if it was already posted
      */
-    public function post(Receipt $receipt, User $user, array $values, bool $overConfirmed): bool
+    public function post(Receipt $receipt, User $user, array $values, bool $overConfirmed, bool $unagreedConfirmed = false): bool
     {
-        return $receipt->project->exclusively(function () use ($receipt, $user, $values, $overConfirmed) {
+        return $receipt->project->exclusively(function () use ($receipt, $user, $values, $overConfirmed, $unagreedConfirmed) {
             if ($receipt->refresh()->posted_at) {
                 return false;
             }
@@ -149,23 +177,37 @@ class Warehouse
                 throw ValidationException::withMessages(['lines' => 'Təchizatçıya sifariş artıq bağlanıb. Bu qaralamanı silin və sifarişsiz qəbul yaradın.']);
             }
             $this->write($receipt, $values);
-            $lines = $receipt->lines()->with([...ReceiptLine::ITEM, 'orderLine.approval', 'orderLine.requestLine'])->get();
+            $lines = $receipt->lines()->with([...ReceiptLine::ITEM, 'orderLine.approval', 'orderLine.order'])->get();
             $empty = $lines->filter(fn (ReceiptLine $line) => BigDecimal::of($line->quantity)->isZero());
             $lines = $lines->diff($empty);
             if ($lines->isEmpty()) {
                 throw ValidationException::withMessages(['lines' => 'Heç bir material yoxdur. Gələn miqdarı yazın.']);
             }
+            $this->mustBeAwaited($lines);
             $clearance = Clearance::in($receipt->project, $receipt->source === 'company' ? $lines->map(fn (ReceiptLine $line) => $line->item()) : []);
-            $this->mustBeCompared($lines->each(fn (ReceiptLine $line) => $line->approval_id = $clearance->ofReceipt($line)?->id));
-            if (! $overConfirmed) {
-                $this->warnAboutExcess($lines);
+            $this->mustBeCompared($lines->each(function (ReceiptLine $line) use ($clearance) {
+                $approval = $clearance->ofReceipt($line)?->id;
+                if ($line->approval_id !== null && $line->approval_id !== $approval) {
+                    $line->fits = $line->misfit = null;
+                }
+                $line->approval_id = $approval;
+            }));
+            // Both are asked at once: somebody stands beside the goods and waits.
+            $doubts = $overConfirmed ? [] : $this->excess($receipt, $lines);
+            $unagreed = $unagreedConfirmed ? collect() : $lines->filter(fn (ReceiptLine $line) => $clearance->lacksFor($line));
+            if ($unagreed->isNotEmpty()) {
+                $doubts['unagreed'] = 'Sifarişçinin təsdiqi olmadan gəlib: '.$unagreed->map(fn (ReceiptLine $line) => $line->item()->name)->unique()->implode(', ').'. Yoxlayın, qəbul edirsinizsə, aşağıda təsdiq edin.';
+            }
+            if ($doubts) {
+                throw ValidationException::withMessages($doubts);
             }
             foreach ($empty as $line) {
                 $line->delete();
                 $line->extraMaterial?->dropIfUnused();
             }
-            $goods = [];
-            $wanted = $lines->pluck('orderLine.requestLine')->filter();
+            $this->shareOut($receipt, $lines);
+            // Some of them have found another order by now.
+            [$goods, $wanted] = [[], $lines->load(['orderLine.approval', 'orderLine.requestLine'])->pluck('orderLine.requestLine')->filter()];
             $before = $this->purchasing->provided($wanted->pluck('id')->all());
             foreach ($lines as $line) {
                 $line->save();
@@ -183,9 +225,8 @@ class Warehouse
             Notices::handouts($receipt->project);
             $receipt->posted_at = now();
             $receipt->save();
-            if ($receipt->order) {
-                $this->purchasing->received($receipt->order);
-            }
+            self::ordersOf($receipt)->each($this->purchasing->received(...));
+            Notices::surplus($receipt->project);
             journal("{$receipt->title()} təsdiqləndi: {$receipt->sourceText()}, {$lines->count()} sətir", $receipt->project);
             $this->remind($receipt);
             Notices::extras($receipt->project, $lines->pluck('extraMaterial'));
@@ -193,6 +234,53 @@ class Warehouse
 
             return true;
         });
+    }
+
+    /** A line that was added to the receipt has found an order of its own, and that one may have been closed since then. */
+    private function mustBeAwaited(Collection $lines): void
+    {
+        if ($line = $lines->first(fn (ReceiptLine $line) => $line->orderLine && ! $line->orderLine->order->isOpen())) {
+            throw ValidationException::withMessages(['lines' => "{$line->item()->code()}: sifariş № {$line->orderLine->order->number} artıq bağlanıb. Material həqiqətən gəlibsə, bu sətri silin və materialı yenidən əlavə edin."]);
+        }
+    }
+
+    /**
+     * One waybill may be about several orders, and each of them has to know what has come: the order of the line first, then the others of this supplier.
+     * What nobody waits for stays where it was typed. Somebody has confirmed it.
+     *
+     * @param  Collection<int, ReceiptLine>  $lines  before they are saved. What is split off from them is added here
+     */
+    private function shareOut(Receipt $receipt, Collection $lines): void
+    {
+        $waiting = self::awaited($receipt, $lines->map(fn (ReceiptLine $line) => $line->ref())->unique()->values()->all());
+        $give = function (?object $order, BigDecimal $quantity): BigDecimal {
+            $part = BigDecimal::min($order->left ?? 0, $quantity);
+            if ($order) {
+                $order->left = $order->left->minus($part);
+            }
+
+            return $part;
+        };
+        $rest = [];
+        foreach ($lines as $line) {
+            $rest[$line->id] = BigDecimal::of($line->quantity)->minus($give($waiting->get($line->order_line_id ?? 0), BigDecimal::of($line->quantity)));
+        }
+        foreach ($lines->all() as $line) {
+            // A price that somebody has typed stays, one that came from an order goes with the order.
+            $typed = $line->price !== $line->orderLine?->price;
+            // An order that was placed by another agreement of the customer waits for another product.
+            foreach ($waiting->filter(fn (object $order) => Supply::ref($order) === $line->ref() && ($order->approval_id === null || $order->approval_id === $line->approval_id)) as $order) {
+                $part = $give($order, $rest[$line->id]);
+                $rest[$line->id] = $rest[$line->id]->minus($part);
+                $there = ['order_line_id' => $order->id, 'price' => $typed ? $line->price : $order->price];
+                if ($part->isPositive() && $part->isEqualTo($line->quantity)) {
+                    $line->fill($there);
+                } elseif ($part->isPositive()) {
+                    $line->quantity = (string) BigDecimal::of($line->quantity)->minus($part);
+                    $lines->push($line->replicate(['form_key'])->fill([...$there, 'quantity' => (string) $part]));
+                }
+            }
+        }
     }
 
     /** Whoever receives it has the goods and the agreement before their eyes at the same moment, and nobody after them. */
@@ -218,13 +306,18 @@ class Warehouse
             $line->fits === false => "{$line->item()->name}: təsdiqlənmiş məhsuldan fərqlənir ({$line->misfit})",
             $clearance->lacksFor($line) => "{$line->item()->name}: sifarişçinin təsdiqi yoxdur",
             default => null,
-        })->filter();
+        })->filter()->unique();
         if ($others->isNotEmpty()) {
             Notices::tell('misfit', "receipt:{$receipt->id}", $receipt->project, [...$receipt->project->inCharge(Role::Buyer), ...$receipt->project->inCharge(Role::Manager)], "{$receipt->title()}. {$others->implode('; ')}");
         }
     }
 
-    private function warnAboutExcess(iterable $lines): void
+    /**
+     * Whether so much has really come or a digit has slipped in, only the storekeeper knows.
+     *
+     * @return array<string, string> what is said about more than was ordered or is needed
+     */
+    private function excess(Receipt $receipt, Collection $lines): array
     {
         $received = Supply::received($lines->pluck('order_line_id')->filter()->all());
         $problems = [];
@@ -236,9 +329,39 @@ class Warehouse
                 }
             }
         }
-        if ($problems) {
-            throw ValidationException::withMessages([...$problems, 'over' => 'Sifariş ediləndən çox yazılıb. Miqdarı düzəldin və ya aşağıda təsdiq edin.']);
+        $than = $problems ? 'Sifariş ediləndən' : 'Lazım olandan';
+        $problems += $this->beyondTheEstimate($receipt, $lines);
+
+        return $problems ? [...$problems, 'over' => "{$than} çox yazılıb. Miqdarı düzəldin və ya aşağıda təsdiq edin."] : [];
+    }
+
+    /**
+     * What was ordered was compared with the estimate when it was asked for. What comes without an order is compared now, added up by material:
+     * two lines may be right one by one and too much together.
+     *
+     * @return array<string, string> texts by the box of the last such line
+     */
+    private function beyondTheEstimate(Receipt $receipt, Collection $lines): array
+    {
+        $loose = $lines->whereNull('order_line_id')->keyBy(fn (ReceiptLine $line) => $line->ref());
+        if ($loose->isEmpty()) {
+            return [];
         }
+        $needs = Supply::needs($receipt->project, $loose->map(fn (ReceiptLine $line) => $line->item())->values());
+        $awaited = self::awaited($receipt, $loose->keys()->all());
+        $sum = fn (Rows $rows, string $ref, string $what) => $rows->filter(fn (object $row) => Supply::ref($row) === $ref)->reduce(fn (BigDecimal $sum, object $row) => $sum->plus($row->$what), BigDecimal::zero());
+        $problems = [];
+        foreach ($loose as $line) {
+            [$need, $unit] = [$needs[$line->ref()], $line->item()->unit];
+            // What the orders of this supplier wait for is on its way no more: here it is.
+            [$came, $ordered] = [$sum($lines, $line->ref(), 'quantity'), $sum($awaited, $line->ref(), 'left')];
+            if ($need->toBuy() && $came->minus($ordered)->isGreaterThan(BigDecimal::max($need->toBuy(), 0))) {
+                $onWay = $need->onWay->minus($ordered);
+                $problems["lines.{$line->id}.quantity"] = 'Smeta üzrə daha '.qty(BigDecimal::max($need->toBuy()->plus($ordered), 0))." {$unit} lazımdır".($onWay->isPositive() ? ' ('.qty($onWay)." {$unit} yoldadır)" : '').', siz '.qty($came).' yazmısınız.';
+            }
+        }
+
+        return $problems;
     }
 
     /**
@@ -286,17 +409,18 @@ class Warehouse
             if ($kind === 'supplier_return') {
                 $this->remind($source->receipt);
             }
-            self::watch($movement);
+            self::watch($project, $movement);
 
             return $movement;
         }, warns: false);
     }
 
     /** What only goes from the store to the site or back is still there, and no work lacks more or less of it than before, see WorkMaterial. Of general material it matters which building has it. */
-    private static function watch(StockMovement $movement): void
+    private static function watch(Project $project, StockMovement $movement): void
     {
         if ($movement->from_place === null || $movement->to_place === null || $movement->item()->site->isGeneral()) {
             Project::mustWarn();
+            Notices::surplus($project);
         }
     }
 
@@ -352,7 +476,7 @@ class Warehouse
         $project = Project::findOrFail($movement->project_id);
         $project->exclusively(function () use ($project, $movement, $reason, $user) {
             $this->turnBack($project, $movement->newCollection([$movement]), $reason, $user);
-            $order = $movement->kind === 'receipt' ? $movement->receiptLine->receipt->order : null;
+            $order = $movement->kind === 'receipt' ? $movement->receiptLine->orderLine?->order : null;
             if ($order) {
                 $this->purchasing->received($order);
             }
@@ -362,7 +486,7 @@ class Warehouse
                 $this->remind($movement->receiptLine->receipt);
                 Notices::extrasChecked($project->id);
             }
-            self::watch($movement);
+            self::watch($project, $movement);
         }, warns: false);
     }
 
@@ -388,9 +512,8 @@ class Warehouse
                 throw ValidationException::withMessages(['reason' => 'Bu qəbul artıq ləğv edilib.']);
             }
             $this->turnBack($receipt->project, $movements, $reason, $user);
-            if ($receipt->order) {
-                $this->purchasing->received($receipt->order);
-            }
+            self::ordersOf($receipt)->each($this->purchasing->received(...));
+            Notices::surplus($receipt->project);
             $this->remind($receipt);
             Notices::extrasChecked($receipt->project_id);
             Notices::settle("receipt:{$receipt->id}");

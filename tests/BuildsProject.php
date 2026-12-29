@@ -5,6 +5,7 @@ namespace Tests;
 use App\Models\Account;
 use App\Models\Approval;
 use App\Models\ApprovalItem;
+use App\Models\ApprovalRule;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\DailyReport;
@@ -136,6 +137,39 @@ trait BuildsProject
         return $last ? array_pop($found[1]) : $found[1][0] ?? null;
     }
 
+    /** The card of the project as it stands on the page, some of it typed anew. */
+    protected function projectForm(array $typed = [], string $who = 'director'): array
+    {
+        $card = $this->switchTo($who)->project->refresh();
+
+        return [...$card->only(['name', 'customer_id', 'address', 'status']), ...array_map(fn ($day) => $day?->format('Y-m-d'), $card->only(['handed_on', 'starts_on', 'ends_on'])), 'version' => $this->versionOf(route('projects.edit', $card->id)), ...$typed];
+    }
+
+    /** Opens the card first, as a person does. */
+    protected function saveProject(array $typed, string $who = 'director'): TestResponse
+    {
+        return $this->put(route('projects.update', $this->project->id), $this->projectForm($typed, $who));
+    }
+
+    protected function closeProject(User|string $who = 'director'): TestResponse
+    {
+        return $this->switchTo($who)->post(route('projects.close', $this->project->id));
+    }
+
+    protected function reopenProject(string $reason = 'Zəmanət işi var', User|string $who = 'director'): TestResponse
+    {
+        return $this->switchTo($who)->post(route('projects.reopen', $this->project->id), ['reason' => $reason]);
+    }
+
+    /** Opens the page of the building first, as a person does. */
+    protected function renameSite(string $code, string $name, ?Project $project = null, User|string $who = 'manager'): TestResponse
+    {
+        $project ??= $this->project;
+        $page = [$project->id, $project->sites()->where('code', $code)->sole()->id];
+
+        return $this->switchTo($who)->put(route('sites.edit', $page), ['name' => $name, 'version' => $this->versionOf(route('sites.edit', $page))]);
+    }
+
     /** Somebody opens the page of a volume and says that it is not that line of the estimate. */
     protected function unlinkVolume(DrawingLine $line, string $who = 'manager'): TestResponse
     {
@@ -253,7 +287,7 @@ trait BuildsProject
     {
         $receipt = $this->startReceipt(null, $source, 'pricer');
         $this->post(route('receipts.line', $receipt->id), ['movqe' => $item->ref(), 'quantity' => $quantity, 'price' => $price, 'form_key' => $this->key()])->assertSessionHasNoErrors();
-        $this->postReceipt($receipt, [$quantity])->assertSessionHasNoErrors();
+        $this->postReceipt($receipt, [$quantity], ['confirm_over' => '1', 'confirm_unagreed' => '1'])->assertSessionHasNoErrors();
 
         return $receipt->refresh();
     }
@@ -261,6 +295,11 @@ trait BuildsProject
     /** @param string $action ver, qaytar, techizatciya or silinme */
     protected function move(EstimateLine|ExtraMaterial $item, string $action, string $quantity, array $more = []): TestResponse
     {
+        // Of general material a project with several buildings asks which one it is for. A test that does not care answers that nobody knows yet.
+        if ($this->project->fresh()->shares($item)) {
+            $action === 'silinme' ? $more['place'] = ['stock' => 'stock:free', 'site' => 'site:none'][$more['place']] ?? $more['place'] : $more += ['for_site_id' => 'none'];
+        }
+
         return $this->switchTo('storekeeper')->post(route('stock.move', [$this->project->id, $item->ref(), $action]), [
             'owner' => 'company', 'quantity' => $quantity, 'happened_on' => today()->format('Y-m-d'), 'given_by' => 'Anbardar', 'taken_by' => 'Usta Əli', 'form_key' => $this->key(), ...$more,
         ]);
@@ -686,7 +725,26 @@ trait BuildsProject
     /** These of the customer's people may answer in the project, and nobody else. */
     protected function represent(User|string ...$people): void
     {
-        $this->switchTo('manager')->post(route('approvals.people', $this->project->id), ['ticked' => array_map(fn (User|string $person) => (is_string($person) ? $this->people[$person] : $person)->id, $people)])->assertSessionHasNoErrors();
+        $this->representIn($this->project, ...$people);
+    }
+
+    /** What the customer has to agree to is saved with the same button, and stays as it is. */
+    protected function representIn(Project $project, User|string ...$people): void
+    {
+        $version = $this->switchTo('manager')->versionOf($url = route('approvals.rules', $project->id));
+        $rules = $project->approvalRules()->get();
+        $this->post($url, [
+            'version' => $version, 'named' => '1', 'people' => array_map(fn (User|string $person) => (is_string($person) ? $this->people[$person] : $person)->id, $people),
+            'ticked' => $rules->pluck('section')->filter()->values()->all(), ...$rules->contains(fn (ApprovalRule $rule) => $rule->isWhole()) ? ['whole' => '1'] : [],
+        ])->assertSessionHasNoErrors();
+    }
+
+    /** A question that nobody has sent yet is deleted by the button on its page. */
+    protected function dropQuestion(Approval $approval, string $who = 'buyer'): TestResponse
+    {
+        $version = $this->switchTo($who)->versionOf(route('approvals.show', $approval->id));
+
+        return $this->delete(route('approvals.drop', [$approval->project_id, $approval->id]), ['version' => $version]);
     }
 
     /** The customer wants to agree to what is bought for these sections of the estimate, or, without sections, for the whole project. */

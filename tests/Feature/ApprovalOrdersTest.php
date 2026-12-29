@@ -9,6 +9,7 @@ use App\Models\MaterialRequestLine;
 use App\Models\Notice;
 use App\Models\PurchaseOrder;
 use App\Models\ReceiptLine;
+use App\Models\Supplier;
 use App\Support\Approval\Clearance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
@@ -236,12 +237,12 @@ class ApprovalOrdersTest extends TestCase
         $next = $this->sendToCustomer($this->askAgain($approval, ['model' => 'X-300']));
         $this->customerSays($next)->assertSessionHasNoErrors();
         $this->switchTo('manager')->post(route('approvals.cancel', $next->id), ['reason' => 'İstehsaldan çıxıb'])->assertSessionHasNoErrors();
-        $this->assertSame('none', $this->state($item));
+        $this->assertSame('cancelled', $this->state($item));
         $line = $this->decided($item, '10');
-        $this->place([[$line, '10', '10']])->assertSessionHasErrors("lines.{$line->id}.approval");
+        $this->place([[$line, '10', '10']])->assertSessionHasErrors(["lines.{$line->id}.approval" => 'Təsdiq sorğusu ləğv edilib. Bunu almaq üçün yeni sorğu lazımdır.']);
         // What was ordered before stays, and its page tells.
         $this->assertSame('ordered', $order->refresh()->status);
-        $this->get(route('orders.show', $order->id))->assertSee('Bu təsdiq sonra ləğv edilib.');
+        $this->get(route('orders.show', $order->id))->assertSee('Bu təsdiq daha qüvvədə deyil.');
     }
 
     public function test_agreed_for_25_is_bought_for_25_and_no_dearer(): void
@@ -276,7 +277,7 @@ class ApprovalOrdersTest extends TestCase
         $this->switchTo('buyer')->post(route('approvals.create', $this->project->id), [...$this->approvalForm($main, '50'), 'movqe' => '', 'esas' => $main->ref(), 'name' => 'Vint M6', 'unit' => 'ədəd', 'site_id' => $main->site_id, 'extra_reason' => 'Bərkitmə', 'product' => ''])->assertSessionHasNoErrors();
         $extra = ExtraMaterial::where('name', 'Vint M6')->sole();
         $this->assertSame(['Vint M6, Marazzi X-200', 'draft'], [Approval::sole()->name(), $this->state($extra)]);
-        $this->switchTo('buyer')->delete(route('approvals.drop', [$this->project->id, Approval::sole()->id]))->assertSessionHasNoErrors();
+        $this->dropQuestion(Approval::sole())->assertSessionHasNoErrors();
         $this->assertNull($extra->fresh(), 'nobody else has asked for it');
         $this->assertSame(0, Approval::count());
     }
@@ -360,10 +361,34 @@ class ApprovalOrdersTest extends TestCase
         $this->customerSays($this->sendToCustomer($this->askAgain($approval, ['model' => 'X-300'])))->assertSessionHasNoErrors();
         $receipt = $this->startReceipt($order);
         $this->get(route('receipts.show', $receipt->id))->assertSee('Marazzi X-200')->assertDontSee('X-300');
-        // Without an order it is what may be bought now.
-        $other = $this->startReceipt(null);
-        $this->post(route('receipts.line', $other->id), ['movqe' => $item->ref(), 'quantity' => '5', 'form_key' => $this->key()])->assertSessionHasNoErrors();
-        $this->get(route('receipts.show', $other->id))->assertSee('Marazzi X-300')->assertDontSee('X-200');
+        $alone = function () use ($item) {
+            $receipt = $this->startReceipt(null);
+            $this->post(route('receipts.line', $receipt->id), ['movqe' => $item->ref(), 'quantity' => '5', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+
+            return $this->get(route('receipts.show', $receipt->id));
+        };
+        // Nobody has named the order, but this supplier has one that waits for just this.
+        $alone()->assertSee('Marazzi X-200')->assertDontSee('X-300');
+        // From somebody else, without any order, it is what may be bought now.
+        $this->supplier = Supplier::create(['name' => 'Başqa MMC']);
+        $alone()->assertSee('Marazzi X-300')->assertDontSee('X-200');
+    }
+
+    /** Too much of X-200 fills the other order of X-200. The one of X-300 waits for something else. */
+    public function test_a_surplus_does_not_fill_the_order_of_another_product(): void
+    {
+        $item = $this->line('14', '500');
+        $approval = $this->agreed($item, '100');
+        [$first, $second] = [$this->ordered($item, '50'), $this->ordered($item, '50')];
+        $this->customerSays($this->sendToCustomer($this->askAgain($approval, ['model' => 'X-300', 'quantity' => '200'])))->assertSessionHasNoErrors();
+        $third = $this->ordered($item, '40');
+        $receipt = $this->startReceipt($first);
+        $line = $receipt->lines()->sole();
+        $this->post(route('receipts.save', $receipt->id), ['action' => 'post', 'confirm_over' => 1, 'lines' => [$line->id => ['quantity' => '120', 'fits' => '0', 'misfit' => 'Rəng tünd']]])->assertSessionHas('success');
+        $this->assertSame(['received', 'received', 'ordered'], array_map(fn (PurchaseOrder $order) => $order->fresh()->status, [$first, $second, $third]));
+        $this->assertSame([['70.0000', $approval->id, 'Rəng tünd'], ['50.0000', $approval->id, 'Rəng tünd']], $receipt->lines()->get()->map(fn (ReceiptLine $line) => [$line->quantity, $line->approval_id, $line->misfit])->all());
+        // It is one thing that has come, so it is told of once.
+        $this->assertSame(1, substr_count(Notice::where('type', 'misfit')->first()->data['text'], 'Dam örtüyü'));
     }
 
     public function test_goods_without_an_order_and_without_an_agreement_are_received_and_told_of(): void
@@ -373,7 +398,8 @@ class ApprovalOrdersTest extends TestCase
         $receipt = $this->startReceipt(null);
         $this->post(route('receipts.line', $receipt->id), ['movqe' => $item->ref(), 'quantity' => '5', 'form_key' => $this->key()])->assertSessionHasNoErrors();
         $this->get(route('receipts.show', $receipt->id))->assertSee('Sifarişçi bu materialı təsdiqləməyib. Qəbul etmək olar, amma layihə rəhbərinə xəbər gedəcək.');
-        $this->postReceipt($receipt, ['5'])->assertSessionHasNoErrors();
+        $this->postReceipt($receipt, ['5'])->assertSessionHasErrors('unagreed');
+        $this->postReceipt($receipt, ['5'], ['confirm_unagreed' => '1'])->assertSessionHasNoErrors();
         $this->assertSame('5', $this->stockOf($item));
         $this->assertStringContainsString('Dam örtüyü: sifarişçinin təsdiqi yoxdur', Notice::where('type', 'misfit')->first()->data['text']);
     }

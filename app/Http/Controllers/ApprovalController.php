@@ -20,9 +20,11 @@ use App\Support\Notices;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use App\Support\Text;
+use Brick\Math\BigDecimal;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -34,6 +36,9 @@ class ApprovalController extends Controller
     /** Pages of a signed paper. */
     private const PAPERS = 5;
 
+    /** So much of what still has to be asked about stands above the questions at a time. */
+    private const LACKING = 20;
+
     public function __construct(private Approvals $approvals) {}
 
     public function index(Request $request, int $id)
@@ -43,8 +48,8 @@ class ApprovalController extends Controller
 
         return view('approvals.index', [
             'project' => $project, 'edits' => $edits && ! $project->isClosed(), 'sets' => $request->user()->sendsApprovals(),
-            'lacking' => $edits && ! $project->isClosed() ? Clearance::lacking($project) : collect(),
-            'approvals' => Approval::visibleTo($request->user())->where('project_id', $id)->newest(sent: ! $edits)->with(['options', 'items.site', ...self::items()])->inOrder()->simplePaginate(self::PAGE, pageName: 'sehife'),
+            'lacking' => $this->paged($edits && ! $project->isClosed() ? Clearance::lacking($project) : collect(), 'sorgusuz', self::LACKING)->fragment('sorgusuz'),
+            'approvals' => Approval::visibleTo($request->user())->where('project_id', $id)->newest(sent: ! $edits)->with(['options', 'items.site', ...self::items()])->inOrder()->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()->fragment('sorgular'),
             'isRuled' => $project->approvalRules()->exists(), 'lost' => $project->isClosed() ? collect() : ApprovalRules::lost($project), 'people' => $project->representatives(),
         ]);
     }
@@ -105,7 +110,7 @@ class ApprovalController extends Controller
 
         return $this->pick($request, $project, [
             ...$page, 'quantity' => self::wanted($project, collect([$item]))[$item->ref()], 'rows' => $rows,
-            'approval' => new Approval(['decide_by' => Approvals::deadline($need), 'effect' => $need ? "“{$need->work->task->title}” işi: material {$need->neededOn()->format('d.m.Y')} tarixinə sahədə olmalıdır" : null]),
+            'approval' => new Approval(['decide_by' => Approvals::deadline($need), 'effect' => $need ? '“'.Str::limit($need->work->task->title, 200)."” işi: material {$need->neededOn()->format('d.m.Y')} tarixinə sahədə olmalıdır" : null]),
             'product' => new ApprovalOption(['name' => $item->name, 'spec' => $item instanceof EstimateLine ? $item->spec : null]),
         ]);
     }
@@ -134,11 +139,11 @@ class ApprovalController extends Controller
      */
     private static function wanted(Project $project, Collection $items): array
     {
-        $extras = $items->whereInstanceOf(ExtraMaterial::class);
-        $needs = $extras->isEmpty() ? [] : Supply::needs($project, $extras);
+        $needs = $items->isEmpty() ? [] : Supply::needs($project, $items);
 
         return $items->mapWithKeys(function (EstimateLine|ExtraMaterial $item) use ($needs) {
-            $all = $item instanceof EstimateLine ? $item->plan() : $needs[$item->ref()]->provided()->plus($needs[$item->ref()]->asked());
+            $need = $needs[$item->ref()];
+            $all = BigDecimal::max($need->total() ?? 0, $need->provided()->plus($need->asked()));
 
             return [$item->ref() => $all->isPositive() ? box($all) : ''];
         })->all();
@@ -173,7 +178,7 @@ class ApprovalController extends Controller
 
         return [
             [...$rules, 'quantity' => ['required', new Amount], 'lines' => 'array', 'decide_by' => 'required|'.self::DAY.'|after_or_equal:today', 'effect' => 'nullable|string|max:300', 'note' => 'nullable|string|max:1000'],
-            [...$texts, 'quantity.required' => 'Bütün layihəyə nə qədər lazımdır? Yazın.', 'decide_by.required' => 'Qərar hansı günə qədər lazımdır? Yazın.', 'decide_by.after_or_equal' => 'Bu gün keçib. Sifarişçiyə vaxt qalsın.'],
+            [...$texts, 'quantity.required' => 'Bu mövqe üçün cəmi nə qədər lazımdır? Yazın.', 'decide_by.required' => 'Qərar hansı günə qədər lazımdır? Yazın.', 'decide_by.after_or_equal' => 'Bu tarix keçib. Bugünkü və ya sonrakı tarixi seçin, sifarişçiyə vaxt qalsın.'],
         ];
     }
 
@@ -262,7 +267,7 @@ class ApprovalController extends Controller
         $this->openProject($request, $id);
         // Pressing the button twice is no mistake.
         if ($approval = Approval::visibleTo($request->user())->with('project')->where('project_id', $id)->find($line)) {
-            $this->approvals->drop($approval, $request->user());
+            $this->approvals->drop($approval, $request->user(), fn () => $this->mustBeSeen($request, $approval, 'Yoxlayın, sonra silin.'));
         }
 
         return redirect()->route('approvals', $id)->with('success', 'Qaralama silindi.');
@@ -319,7 +324,7 @@ class ApprovalController extends Controller
         $approval = $this->find($request, $id);
         $this->mustBeOpen($approval->project);
         $reason = $this->reason($request, 'legv');
-        $this->inBag('legv', fn () => $this->approvals->cancel($approval, $reason));
+        $this->inBag('legv', fn () => $this->approvals->cancel($approval, $reason, $request->input('version')));
 
         return redirect()->route('approvals.show', $id)->with('success', 'Sorğu ləğv edildi. O, tarixçədə qalır.');
     }
@@ -345,6 +350,6 @@ class ApprovalController extends Controller
     /** For a customer who wants a paper, and for a PDF. */
     public function print(Request $request, int $id)
     {
-        return view('approvals.print', ['approval' => $approval = $this->find($request, $id), 'project' => $approval->project->load(['customer', 'contract']), 'prices' => $request->user()->seesAgreedPrices()]);
+        return view('approvals.print', ['approval' => $approval = $this->find($request, $id), 'project' => $approval->project->load(['customer', 'contract']), 'prices' => $request->user()->seesAgreedPrices(), 'isReplaced' => Clearance::isReplaced($approval), 'already' => $approval->isInside() || $approval->isWaiting() ? Clearance::already($approval) : null]);
     }
 }

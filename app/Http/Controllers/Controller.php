@@ -101,10 +101,10 @@ abstract class Controller
         return $said === '' ? '' : ' Yazdığınız mövqe saxlanılmadı: '.Str::limit($said, 400).'.';
     }
 
-    /** A page of a list that was put together here and not by the database. */
+    /** A page of a list that was put together here and not by the database. If the list has become shorter since, it is the last page that is left. */
     protected function paged(Collection $items, string $name = 'sehife', int $size = self::PAGE): Paginator
     {
-        $page = Paginator::resolveCurrentPage($name);
+        $page = min(Paginator::resolveCurrentPage($name), max(1, (int) ceil($items->count() / $size)));
 
         return (new Paginator($items->slice(($page - 1) * $size, $size + 1)->values(), $size, $page, ['path' => Paginator::resolveCurrentPath(), 'pageName' => $name]))->withQueryString();
     }

@@ -228,6 +228,23 @@ class TasksTest extends TestCase
         $this->switchTo('manager')->post(route('tasks.reopen', $second->id), ['reason' => 'x'])->assertSessionHasErrors('project');
     }
 
+    public function test_a_task_that_was_opened_again_says_why_to_everybody(): void
+    {
+        $task = $this->task();
+        $reads = fn (string $who, string $words) => str_contains($this->switchTo($who)->get(route('tasks.show', $task->id))->assertOk()->getContent(), $words);
+        foreach (['Qapı bağlanmır', 'Açar yoxdur'] as $reason) {
+            $this->move($task, 'done', answer: 'Bitdi')->assertSessionHasNoErrors();
+            $this->assertFalse($reads('manager', 'Yenidən açılıb'), 'the reason is over once the work has been done');
+            $form = $this->reason($reason, $task);
+            $this->post(route('tasks.reopen', $task->id), $form)->assertSessionHasNoErrors();
+            $this->assertSame([true, true, true], array_map(fn (string $who) => $reads($who, "Yenidən açılıb. Səbəb: {$reason}"), ['foreman', 'manager', 'estimator']));
+        }
+        // A task that is cancelled has a reason of its own.
+        $form = $this->reason('Artıq lazım deyil', $task);
+        $this->post(route('tasks.cancel', $task->id), $form)->assertSessionHasNoErrors();
+        $this->assertSame([true, false], [$reads('foreman', 'Ləğv edilib. Səbəb: Artıq lazım deyil'), $reads('foreman', 'Yenidən açılıb')]);
+    }
+
     public function test_an_old_page_does_not_overwrite_a_colleague(): void
     {
         $task = $this->task();

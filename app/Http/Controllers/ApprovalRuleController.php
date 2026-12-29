@@ -22,7 +22,7 @@ class ApprovalRuleController extends Controller
 
     private static function mark(Project $project): string
     {
-        return seen($project->approvalRules()->get(['id', 'section'])->toArray());
+        return seen([...$project->approvalRules()->get(['id', 'section'])->toArray(), $project->representatives()->modelKeys()]);
     }
 
     /** @return Collection<int, User> who of the customer is in this project */
@@ -48,8 +48,10 @@ class ApprovalRuleController extends Controller
     public function update(Request $request, int $id)
     {
         $project = $this->openProject($request, $id);
-        $data = $request->validate(['ticked' => 'array', 'ticked.*' => 'required|string|max:200']);
-        $this->rules->save($project, $request->user(), $request->boolean('whole'), array_values($data['ticked'] ?? []), function () use ($request, $project) {
+        $data = $request->validate(['ticked' => 'array', 'ticked.*' => 'required|string|max:200', 'people' => 'array', 'people.*' => 'integer']);
+        // Without anybody of the customer in the project the page has nobody to tick.
+        $people = $request->boolean('named') ? [self::customers($project), array_map(intval(...), array_values($data['people'] ?? []))] : null;
+        $this->rules->save($project, $request->user(), $request->boolean('whole'), array_values($data['ticked'] ?? []), $people, function () use ($request, $project) {
             if ($request->input('version') !== self::mark($project)) {
                 throw ValidationException::withMessages(['project' => 'Bu arada başqa əməkdaş siyahını dəyişib. Sizin seçiminiz aşağıda qalıb: yoxlayın və yenidən saxlayın.']);
             }
@@ -93,14 +95,5 @@ class ApprovalRuleController extends Controller
         }
 
         return $this->toPart(route('approvals.rules', $id), 'movqeler')->with('success', 'Siyahıdan çıxarıldı.');
-    }
-
-    public function appoint(Request $request, int $id)
-    {
-        $project = $this->openProject($request, $id);
-        $data = $request->validate(['ticked' => 'array', 'ticked.*' => 'integer']);
-        $this->rules->appoint($project, self::customers($project), array_map(intval(...), array_values($data['ticked'] ?? [])));
-
-        return $this->toPart(route('approvals.rules', $id), 'numayende')->with('success', 'Saxlanıldı.');
     }
 }

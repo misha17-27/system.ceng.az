@@ -399,6 +399,14 @@ class EstimateChanges
         return $this->lines->except(array_values($this->pairs));
     }
 
+    /** @return list<int> lines of which the estimate has less from now on, or nothing any more */
+    public function smaller(): array
+    {
+        $less = array_filter($this->pairs, fn (int $id, int $index) => $this->line($index)->plan()->isGreaterThan($this->after($index)['quantity']), ARRAY_FILTER_USE_BOTH);
+
+        return [...$this->removed()->modelKeys(), ...$less];
+    }
+
     /** The file says just what is here already. Another order or a price that the contract does not let in changes nothing. */
     public function isEmpty(): bool
     {

@@ -1,15 +1,18 @@
 @extends('layout')
 @section('title', $project->title())
 @section('content')
+@php($edits = auth()->user()->editsProjects() && ! $project->isClosed())
 <p class="crumb"><a href="{{ route('home') }}">Layihələr</a></p>
 <div class="head"><div><span class="code">{{ $project->code }}</span> <span class="tag {{ $project->status }}">{{ $project::STATUSES[$project->status] }}</span><h1>{{ $project->name }}</h1>
-<p class="hint">{{ collect([$project->customer->name, $project->address])->filter()->implode(', ') }}@if ($project->starts_on)<br>{{ $project->starts_on->format('d.m.Y') }}@if ($project->ends_on) – {{ $project->ends_on->format('d.m.Y') }}@endif @endif</p></div>
-@can('edit-projects')<a class="btn quiet" href="{{ route('projects.edit', $project->id) }}">Düzəliş et</a>@endcan</div>
+<p class="hint">{{ collect([$project->customer->name, $project->address])->filter()->implode(', ') }}@if ($project->starts_on)<br>{{ $project->starts_on->format('d.m.Y') }}@if ($project->ends_on) – {{ $project->ends_on->format('d.m.Y') }}@endif @endif @if ($project->handed_on)<br>Təhvil verilib: {{ $project->handed_on->format('d.m.Y') }}@endif</p></div>
+@if ($edits)<a class="btn quiet" href="{{ route('projects.edit', $project->id) }}">Düzəliş et</a>@endif</div>
 @can('see-estimates')
 @can('see-sale')@include('partials.totals')@endcan
+@if ($check && auth()->user()->seesCosts())@include('check.included')@endif
+
 @php($asks = auth()->user()->editsRequests() && ! $project->isClosed())
 @php($writes = auth()->user()->writesReports() && ! $project->isClosed())
-@php($first = match (true) { $writes && ! auth()->user()->editsProjects() => 'report', $asks && ($estimates->isNotEmpty() || auth()->user()->cannot('import-estimates')) => 'request', auth()->user()->can('import-estimates') => 'estimate', default => 'money' })
+@php($first = match (true) { $writes && ! auth()->user()->editsProjects() => 'report', $asks && ($estimates->isNotEmpty() || auth()->user()->cannot('import-estimates')) => 'request', $estimates->isEmpty() && auth()->user()->can('import-estimates') => 'estimate', default => 'money' })
 @php($percent = $progress->percent())
 <section><h2>İcra faizi</h2><div class="progress">@if ($percent === null)<p>{{ $total->count ? 'Faiz hesablanmır: smetaların satış dəyəri sıfırdır.' : 'Faiz hesablanmır: bu layihədə hələ smeta yoxdur.' }}</p>
 @else<b>{{ qty($percent) }}%</b><progress max="100" value="{{ $percent }}" aria-label="İcra faizi"></progress><p class="hint">@can('see-sale')Görülən iş: {{ azn($progress->done) }} AZN, smetalar üzrə: {{ azn($progress->plan) }} AZN. @endcan Təsdiqlənmiş gündəlik hesabatlara görə.</p>@endif</div></section>
@@ -33,18 +36,26 @@
 <a class="row" href="{{ route('expenses', ['q' => $project->code]) }}"><strong>Əlavə xərclər</strong><span class="hint">İş haqqı, nəqliyyat, icarə və başqaları</span></a></section>@endcan
 @can('see-cabinet')<section><h2>Sifarişçi</h2>
 <a class="row" href="{{ route('cabinet.show', $project->id) }}"><strong>Sifarişçinin kabineti</strong><span class="hint">Sifarişçinin gördüyü faiz, fotolar və sənədlər</span></a></section>@endcan
-@can('see-contracts')@php($contract = $project->contract)<section><div class="head"><h2>Müqavilə</h2>@if (! $contract && auth()->user()->editsProjects() && ! $project->isClosed())<a class="btn quiet" href="{{ route('contracts.create', $project->id) }}">Müqavilə yaz</a>@endif</div>
+@can('see-contracts')@php($contract = $project->contract)<section><div class="head"><h2>Müqavilə</h2>@if (! $contract && $edits)<a class="btn quiet" href="{{ route('contracts.create', $project->id) }}">Müqavilə yaz</a>@endif</div>
 @if ($contract)<a class="row" href="{{ route('contracts.show', $project->id) }}"><strong>{{ $contract->title() }}</strong><span class="hint">{{ $contract->dated_on->format('d.m.Y') }}, işin müddəti {{ $contract->starts_on->format('d.m.Y') }} – {{ $contract->ends_on->format('d.m.Y') }}</span><b>{{ azn($contract->amount) }} AZN</b></a>@else<p class="empty">Hələ müqavilə yazılmayıb.</p>@endif
 @if ($project->tender && auth()->user()->seesTenders())<a class="row" href="{{ route('tenders.show', $project->id) }}"><strong>Tender və qiymət təklifləri</strong><span class="hint">Sifarişçiyə göndərilən versiyalar və tenderin faylları</span></a>@endif</section>@endcan
-<section><div class="head"><h2>Smetalar</h2>@can('import-estimates')<a class="btn {{ $first === 'estimate' ? '' : 'quiet' }}" href="{{ route('estimates.create', $project->id) }}">Smeta yüklə</a>@endcan</div>
+<section><div class="head"><h2>Smetalar</h2>@if (auth()->user()->can('import-estimates') && ! $project->isClosed())<a class="btn {{ $first === 'estimate' ? '' : 'quiet' }}" href="{{ route('estimates.create', $project->id) }}">Smeta yüklə</a>@endif</div>
 @forelse ($estimates as ['estimate' => $estimate, 'total' => $sum])
 <a class="row" href="{{ route('estimates.show', $estimate->id) }}"><strong>Smeta {{ $estimate->number }}</strong><span class="hint">{{ collect([$estimate->dated_on?->format('d.m.Y'), $sum->count.' mövqe', $estimate->vat])->filter()->implode(', ') }}</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</a>
 @empty<p class="empty">Bu layihədə hələ smeta yoxdur.</p>@endforelse</section>
 @include('check.section')
-<section><div class="head"><h2>Binalar və sahələr</h2>@can('edit-projects')<a class="btn quiet" href="{{ route('sites.create', $project->id) }}">Bina əlavə et</a>@endcan</div>
-@foreach ($sites as ['site' => $site, 'total' => $sum])<div class="row"><strong><span class="code">{{ $site->code }}</span> {{ $site->name }}</strong><span class="hint">{{ $sum->count }} mövqe</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</div>@endforeach</section>
+<section><div class="head"><h2>Binalar və sahələr</h2>@if ($edits)<a class="btn quiet" href="{{ route('sites.create', $project->id) }}">Bina əlavə et</a>@endif</div>
+@php($lateIn = $schedule?->late()->countBy(fn ($work) => $work->task->line->site_id))
+@foreach ($sites as ['site' => $site, 'total' => $sum])@php($part = $progress->percentOf($site->id, $sum))<div class="row"><strong><span class="code">{{ $site->code }}</span> {{ $site->name }}</strong><span class="hint">{{ $sum->count }} mövqe{{ $part === null ? '' : ', icra faizi '.qty($part).'%' }}@if ($lateIn?->has($site->id))<br><a class="loss" href="{{ route('schedule', [$project->id, 'bina' => $site->code, 'natamam' => 1]) }}">{{ $lateIn[$site->id] }} iş geri qalır</a>@endif @if ($edits && $site->code !== $site::GENERAL)<br><a href="{{ route('sites.edit', [$project->id, $site->id]) }}" aria-label="{{ $site->code }}: adını dəyiş">Adını dəyiş</a>@endif</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</div>@endforeach</section>
 <section><h2>Komanda</h2>
+@if (! $project->isClosed())@can('manage-users')<p class="hint">Əməkdaşı layihəyə əlavə etmək üçün onu <a href="{{ route('users') }}">“Əməkdaşlar” bölməsində</a> açın və bu layihəni seçin.</p>
+@elsecan('edit-projects')<p class="hint">Əməkdaşları rəhbər və ya administrator “Əməkdaşlar” bölməsində əlavə edir.</p>@endcan @endif
 @forelse ($project->members->sortBy('id') as $person)<div class="row"><strong>{{ $person->full_name }}</strong><span class="hint">{{ $person->roleNames() }}</span></div>@empty<p class="empty">Bu layihəyə hələ əməkdaş təyin edilməyib.</p>@endforelse</section>
+@can('edit-projects')<div class="actions" style="margin-top:28px">
+@if ($project->isClosed())@include('partials.danger', ['bag' => 'ac', 'action' => route('projects.reopen', $project->id), 'text' => 'Layihəni yenidən aç', 'question' => 'Layihənin məlumatlarını yenidən dəyişmək mümkün olacaq. Niyə açırsınız?', 'yes' => 'Bəli, yenidən aç'])
+@elseif ($unfinished === null)<a class="btn quiet" href="{{ route('projects.show', [$project->id, 'bagla' => 1]) }}#bagla">Layihəni bağla</a>
+@else @include('partials.danger', ['bag' => 'bagla', 'action' => route('projects.close', $project->id), 'text' => 'Layihəni bağla', 'yes' => 'Bəli, layihəni bağla', 'noReason' => true, 'isAsked' => true, 'points' => $unfinished,
+  'question' => 'Bağlanmış layihəyə yalnız baxmaq olar: hesabat, sifariş, qəbul, invoys, xərc və tapşırıq yazmaq, hesabatı təsdiqləmək mümkün olmayacaq. Borcu ödəmək və sifarişçidən gələn pulu yazmaq isə olar. Lazım olsa, layihəni yenidən açmaq mümkündür.'.($unfinished ? ' Layihədə hələ açıq qalıb:' : '')])@endif</div>@endcan
 @else
 <p class="empty">Bu layihə üzrə sizə açılmış məlumat hələ yoxdur.</p>
 @endcan

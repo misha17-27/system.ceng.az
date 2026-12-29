@@ -5,13 +5,16 @@ namespace App\Support\Schedule;
 use App\Models\Approval;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
+use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
+use App\Models\ScheduleTask;
 use App\Models\User;
 use App\Support\Approval\Clearance;
 use App\Support\Supply\Supply;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 
@@ -23,6 +26,9 @@ class Warnings
 {
     /** Everyone is reminded this many days before. Each of these days makes the reminder new again, and once the last day has passed, every day does. */
     private const DAYS = [0, 1, 3, 7];
+
+    /** @var ?Collection<int, Preparation> what should be ready on the site by today and is not, the longest late first */
+    private ?Collection $unprepared = null;
 
     /** @param ?Schedule $schedule null for a project whose works do not matter any more: only what was ordered may still come */
     private function __construct(private readonly Project $project, private readonly ?Schedule $schedule) {}
@@ -113,11 +119,34 @@ class Warnings
     private function lacks(PlannedWork $work): array
     {
         $isToday = $work->task->starts_on->isToday();
-        $previous = collect($work->previous)->filter(fn (PlannedWork $before) => $before->isOpen() && ($isToday || $before->ends >= $work->start))->map(fn (PlannedWork $before) => "“{$before->task->title}” bitməyib");
+        $previous = collect($work->previous)->filter(fn (PlannedWork $before) => $before->isOpen() && ($isToday || $before->ends >= $work->start))->map(fn (PlannedWork $before) => "“{$before->task->titleBeside($work->task->line->site_id)}” bitməyib");
         $materials = $this->schedule->materials()->filter(fn (WorkMaterial $need) => $need->work === $work && ! in_array($need->state(), $isToday ? ['ready'] : ['ready', 'coming'], true))
             ->map(fn (WorkMaterial $need) => "{$need->item()->name} ".qty($need->needed->minus($need->here))." {$need->item()->unit} sahədə yoxdur");
 
-        return [...$previous->values(), ...$materials->values()];
+        return [...$this->siteLacks($work), ...$previous->values(), ...$materials->values()];
+    }
+
+    /** @return list<string> what holds back a work that nothing goes before: it waits for the site itself. A long list would hide everything else, so those that wait longest stand for it. */
+    private function siteLacks(PlannedWork $work): array
+    {
+        if ($work->previous) {
+            return [];
+        }
+        $this->unprepared ??= Preparation::open()->with('responsible')->where('project_id', $this->project->id)->where('planned_on', '<', day_after(today()->format('Y-m-d')))->orderBy('planned_on')->orderBy('id')->get();
+        $open = $this->unprepared->filter(fn (Preparation $one) => $work->task->starts_on->isToday() || $one->state() === 'late');
+        $said = $open->take(3)->map(fn (Preparation $one) => "{$one->title} ({$one->responsible->full_name})")->implode(', ');
+
+        return $open->isEmpty() ? [] : ["hazırlıq işləri bitməyib: {$said}".($open->count() > 3 ? ' və daha '.($open->count() - 3).' iş' : '')];
+    }
+
+    /** Something is ready on the site, or has to be made ready. The schedule is read again only while a work that waits for the site begins soon, see siteLacks(). */
+    public static function siteChanged(Project $project): void
+    {
+        $last = today()->addDays(max(self::DAYS))->format('Y-m-d');
+        if (ScheduleTask::present()->where('project_id', $project->id)->where('starts_on', '>=', today()->format('Y-m-d'))->where('starts_on', '<', day_after($last))
+            ->whereDoesntHave('previous', fn (Builder $query) => $query->whereNotNull('quantity'))->exists()) {
+            Project::mustWarn();
+        }
     }
 
     /** @return Collection<int, Warning> what nobody has ordered and what has to be bought soon, the last day first */
@@ -147,7 +176,7 @@ class Warnings
 
     private static function about(WorkMaterial $need, string $key, string $risk, CarbonInterface $day, string $mark, bool $isProblem): Warning
     {
-        return new Warning("{$key}{$need->row->id}", "{$need->item()->name} ({$need->item()->code()})", "{$risk}. İş: {$need->work->task->title}, {$need->work->task->starts_on->format('d.m.Y')}", $day, $mark, $isProblem, $need->work, $need);
+        return new Warning("{$key}{$need->row->id}", "{$need->item()->name} ({$need->item()->code()})", "{$risk}. İş: {$need->work->task->titleBeside($need->item()->site_id)}, {$need->work->task->starts_on->format('d.m.Y')}", $day, $mark, $isProblem, $need->work, $need);
     }
 
     /** @return Collection<int, Warning> orders that will come soon or should have come, the first day first */
@@ -223,10 +252,10 @@ class Warnings
         return new Warning("due{$approval->id}", "{$approval->title()}, {$approval->name()}", implode(', ', $said).'. '.($phones === '' ? 'Cavab verəcək nümayəndə seçilməyib' : "Nümayəndə: {$phones}"), $day, $mark, $isLate);
     }
 
-    /** A rule of the customer's that has stopped working, and nothing else would show it. */
+    /** A rule of the customer's that may have stopped working, and nothing else would show it. */
     public static function idleRule(string $section): Warning
     {
-        return new Warning("rule{$section}", "“{$section}”", 'bu bölmə smetada yoxdur, ona görə sifarişçinin təsdiqi daha tələb olunmur. Yeni bölməni seçin', today(), 'lost', true);
+        return new Warning("rule{$section}", "“{$section}”", 'bu bölmə smetada yoxdur. Adı dəyişibsə, sifarişçinin təsdiqi üçün yeni adı ilə seçilməlidir', today(), 'lost', true);
     }
 
     /** "bu gün", "sabaha qədər", "28.12.2026 tarixinə qədər" */
@@ -258,7 +287,10 @@ class Warnings
             $order->expected_on === null => 'çatdırılma tarixi yazılmayıb',
             $order->expected_on->isBefore(today()) => "{$order->expected_on->format('d.m.Y')} tarixində gəlməli idi",
             default => self::when($order->expected_on).' gəlməlidir',
-        }.($need && ($isLate || $order->expected_on === null) ? ". “{$need->work->task->title}” işi üçün {$need->arriveBy()->format('d.m.Y')} tarixinə qədər lazımdır" : '');
+        };
+        if ($need && ($isLate || $order->expected_on === null)) {
+            $risk .= ". “{$need->work->task->titleBeside($need->item()->site_id)}” işi üçün {$need->item()->name} ".($need->delayed->isPositive() ? qty($need->delayed)." {$need->item()->unit} " : '')."{$need->arriveBy()->format('d.m.Y')} tarixinə qədər lazımdır";
+        }
 
         return new Warning("order{$order->id}", "Sifariş № {$order->number}, {$order->supplier->name}", $risk, $day, $mark, $isLate, $need?->work, $need, $order);
     }

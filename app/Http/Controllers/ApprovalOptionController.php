@@ -22,7 +22,7 @@ class ApprovalOptionController extends Controller
 
     private function find(Request $request, int $id): Approval
     {
-        $approval = Approval::visibleTo($request->user())->with(['project', 'options'])->findOrFail($id);
+        $approval = Approval::visibleTo($request->user())->with(['project', 'options', 'items.estimateLine', 'items.extraMaterial'])->findOrFail($id);
         $this->mustBeOpen($approval->project);
         if (! $approval->canBeEditedBy($request->user())) {
             throw new HttpResponseException(redirect()->route('approvals.show', $id)->with('warning', 'Sorğunun vəziyyəti: '.Approval::STATUSES[$approval->status].'. Onu indi dəyişmək olmaz.'));
@@ -43,6 +43,12 @@ class ApprovalOptionController extends Controller
         return $this->form($approval, $approval->options->find($line) ?? abort(404));
     }
 
+    /** What the estimate calls it, for a product that has no name of its own. */
+    private static function material(Approval $approval): string
+    {
+        return $approval->items->first()->item()->name;
+    }
+
     private function form(Approval $approval, ApprovalOption $option)
     {
         return view('approvals.option', ['approval' => $approval, 'project' => $approval->project, 'product' => $option, 'version' => self::version($option)]);
@@ -53,7 +59,7 @@ class ApprovalOptionController extends Controller
         $approval = $this->find($request, $id);
         [$rules, $texts] = ApprovalController::productRules();
         $data = $request->validate([...$rules, 'form_key' => 'required|uuid'], $texts);
-        $option = $this->approvals->saveOption($approval, $request->user(), null, [...ApprovalController::product($data, $approval->options->first()->name, $request->user()), 'form_key' => $data['form_key']]);
+        $option = $this->approvals->saveOption($approval, $request->user(), null, [...ApprovalController::product($data, self::material($approval), $request->user()), 'form_key' => $data['form_key']]);
 
         return $this->toPart(route('approvals.show', $id), "variant{$option->id}")->with(...$option->wasRecentlyCreated ? ['success', 'Variant əlavə edildi. İndi fotosunu və ya sənədini əlavə edin.'] : ['warning', 'Bu variant artıq əlavə edilib.']);
     }
@@ -62,7 +68,7 @@ class ApprovalOptionController extends Controller
     {
         $approval = $this->find($request, $id);
         $option = $approval->options->find($line) ?? abort(404);
-        $data = ApprovalController::product($request->validate(...ApprovalController::productRules()), $approval->options->first()->name, $request->user());
+        $data = ApprovalController::product($request->validate(...ApprovalController::productRules()), self::material($approval), $request->user());
         $this->approvals->saveOption($approval, $request->user(), $option, $data, fn () => $this->guardVersion($request, $option->refresh()));
 
         return $this->toPart(route('approvals.show', $id), "variant{$line}")->with('success', 'Saxlanıldı.');
@@ -95,7 +101,7 @@ class ApprovalOptionController extends Controller
     }
 
     /**
-     * The customer reads the name of the product and not that of the file.
+     * The customer reads the name of the product and not that of the file. A name with a slash in it could not be saved by the browser.
      *
      * @return array{name: string, content: string}
      */
@@ -105,7 +111,7 @@ class ApprovalOptionController extends Controller
         set_time_limit(60);
         $content = Photo::shrink($file->getRealPath()) ?? throw ValidationException::withMessages(['files' => "«{$file->getClientOriginalName()}» açılmır. Başqa foto seçin."]);
 
-        return ['name' => mb_substr($option->label(), 0, 190).'.jpg', 'content' => $content];
+        return ['name' => mb_substr(strtr($option->label(), '/\\', '--'), 0, 190).'.jpg', 'content' => $content];
     }
 
     public function detach(Request $request, int $id, int $line)

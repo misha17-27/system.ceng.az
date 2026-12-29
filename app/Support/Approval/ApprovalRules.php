@@ -7,6 +7,7 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 /** What the customer wants to agree to before it is bought, and who of the customer may answer. */
@@ -19,29 +20,33 @@ class ApprovalRules
      */
     public static function sections(Project $project): Collection
     {
-        return EstimateLine::whereIn('estimate_id', $project->estimates()->reorder()->select('id'))->whereNull('removed_in')->where('kind', '!=', 'work')->whereNotNull('section')->where('section', '!=', '')
+        return EstimateLine::whereIn('estimate_id', $project->estimates()->reorder()->select('id'))->whereNull('removed_in')->where(fn (Builder $query) => $query->where('kind', '!=', 'work')->orWhereIn('id', ExtraMaterial::where('project_id', $project->id)->whereNotNull('parent_line_id')->select('parent_line_id')))->whereNotNull('section')->where('section', '!=', '')
             ->toBase()->groupBy('section')->selectRaw('section, count(*) as lines, min(estimate_id) as estimate, min(position) as place')->orderBy('estimate')->orderBy('place')->get();
     }
 
     /**
-     * The sections of the rules in which no material stands any more, perhaps because the estimate calls them otherwise now. Such a rule asks for nothing.
+     * The sections of the rules that the estimate does not have any more, perhaps because it calls them otherwise now. Beside a rule for the whole project that does not matter.
      *
      * @return Collection<int, string>
      */
     public static function lost(Project $project): Collection
     {
-        $ruled = $project->approvalRules()->whereNotNull('section')->pluck('section');
+        $rules = $project->approvalRules()->get();
+        $ruled = $rules->contains(fn (ApprovalRule $rule) => $rule->isWhole()) ? collect() : $rules->pluck('section')->filter()->toBase();
 
         return $ruled->isEmpty() ? $ruled : $ruled->diff(self::sections($project)->pluck('section'))->values();
     }
 
     /**
+     * Both lists of the page at once: what has to be agreed to, and who of the customer may answer.
+     *
      * @param  list<string>  $sections  those that are ticked
-     * @param  callable  $unchanged  refuses if someone else has changed the rules in the meantime
+     * @param  ?array{Collection<int, User>, list<int>}  $people  of the customer in this project, and the ids of those who are ticked. Null leaves them as they are
+     * @param  callable  $unchanged  refuses if someone else has changed one of the lists in the meantime
      */
-    public function save(Project $project, User $user, bool $whole, array $sections, callable $unchanged): void
+    public function save(Project $project, User $user, bool $whole, array $sections, ?array $people, callable $unchanged): void
     {
-        $project->exclusively(function () use ($project, $user, $whole, $sections, $unchanged) {
+        $project->exclusively(function () use ($project, $user, $whole, $sections, $people, $unchanged) {
             $unchanged();
             $rules = $project->approvalRules()->get()->reject(fn (ApprovalRule $rule) => $rule->isOfPosition());
             // A section that has left the estimate can stay in the rules: the next version may bring it back.
@@ -61,6 +66,9 @@ class ApprovalRules
                 if ($names) {
                     journal("Sifarişçinin təsdiqi lazım olanlar, {$done}: {$said($names)}", $project);
                 }
+            }
+            if ($people) {
+                $this->appoint($project, ...$people);
             }
         });
     }
@@ -96,17 +104,15 @@ class ApprovalRules
      * @param  Collection<int, User>  $people  of the customer in this project
      * @param  list<int>  $ids  those who are ticked
      */
-    public function appoint(Project $project, Collection $people, array $ids): void
+    private function appoint(Project $project, Collection $people, array $ids): void
     {
-        $project->exclusively(function () use ($project, $people, $ids) {
-            $now = $project->representatives()->modelKeys();
-            foreach ($people as $person) {
-                $may = in_array($person->id, $ids, true);
-                if ($may !== in_array($person->id, $now, true)) {
-                    $project->members()->updateExistingPivot($person->id, ['may_approve' => $may]);
-                    journal("{$person->full_name}: ".($may ? 'layihədə material təsdiq edə bilər' : 'layihədə artıq material təsdiq etmir'), $project);
-                }
+        $now = $project->representatives()->modelKeys();
+        foreach ($people as $person) {
+            $may = in_array($person->id, $ids, true);
+            if ($may !== in_array($person->id, $now, true)) {
+                $project->members()->updateExistingPivot($person->id, ['may_approve' => $may]);
+                journal("{$person->full_name}: ".($may ? 'layihədə material təsdiq edə bilər' : 'layihədə artıq material təsdiq etmir'), $project);
             }
-        });
+        }
     }
 }

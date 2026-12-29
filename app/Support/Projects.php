@@ -1,0 +1,136 @@
+<?php
+
+namespace App\Support;
+
+use App\Models\DailyReport;
+use App\Models\Project;
+use App\Models\PurchaseOrder;
+use App\Models\Site;
+use App\Models\User;
+use App\Support\Control\Duties;
+use App\Support\Estimate\Estimates;
+use App\Support\Money\Coverage;
+use App\Support\Money\ProjectMoney;
+use App\Support\Supply\ItemStock;
+use App\Support\Supply\Supply;
+use Brick\Math\BigDecimal;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Throwable;
+
+/** The card of a project: from the day it is opened until it is closed, and opened again. */
+class Projects
+{
+    /** Pressing the button twice makes one project. */
+    public function open(User $user, array $data): Project
+    {
+        // Two projects made at the same moment would get the same code, so the second one tries again.
+        return retry(3, fn () => DB::transaction(function () use ($user, $data) {
+            // First a write that changes nothing: SQLite refuses one that comes after reading if somebody else has written since.
+            DB::table('users')->where('id', $user->id)->update(['username' => DB::raw('username')]);
+            if ($known = isset($data['form_key']) ? Project::firstWhere('form_key', $data['form_key']) : null) {
+                return $known;
+            }
+            $project = Project::create($data);
+            $project->members()->attach($user);
+            Duties::sync();
+            journal('Layihə yaradıldı', $project);
+
+            return $project;
+        }), 100, fn (Throwable $error) => $error instanceof UniqueConstraintViolationException);
+    }
+
+    /** @param callable(): void $unchanged refuses if someone else has saved this card in the meantime */
+    public function save(Project $project, array $data, callable $unchanged): void
+    {
+        $project->exclusively(function () use ($project, $data, $unchanged) {
+            $project->refresh();
+            $unchanged();
+            $was = self::stage($project);
+            $project->update($data);
+            if ($project->wasChanged('status')) {
+                Duties::sync();
+                Project::mustWarn();
+            }
+            $now = self::stage($project);
+            journal('Layihə dəyişdirildi'.($now === $was ? '' : ". Status: {$now}. Əvvəl: {$was}"), $project);
+        }, warns: false);
+    }
+
+    /** The status and, if it is known, the day of the handover. */
+    private static function stage(Project $project): string
+    {
+        return Project::STATUSES[$project->status].($project->handed_on ? ", {$project->handed_on->format('d.m.Y')}" : '');
+    }
+
+    /**
+     * The code stands in the number of every line and stays. The former name is in the journal, because older papers still say it.
+     *
+     * @param  callable(): void  $unchanged  refuses if someone else has renamed it in the meantime
+     */
+    public function renameSite(Project $project, Site $site, string $name, callable $unchanged): void
+    {
+        Estimates::open($project, function () use ($project, $site, $name, $unchanged) {
+            // The second press finds it done.
+            if (($former = $site->refresh()->name) === $name) {
+                return;
+            }
+            $unchanged();
+            $site->update(['name' => $name]);
+            journal("Binanın adı dəyişdirildi: {$site->code} {$former} → {$name}", $project);
+        }, warns: false);
+    }
+
+    /**
+     * What the question before the closing names: most of it cannot be done in a closed project any more. In a big project it takes a while to find out.
+     *
+     * @return list<string>
+     */
+    public function unfinished(Project $project, User $user): array
+    {
+        $unbilled = array_filter(Coverage::load([$project->id]), fn (Coverage $goods) => collect($goods->open)->contains(fn (BigDecimal $rest) => $rest->isPositive()));
+        $counts = array_filter([
+            // Two suppliers may have brought the same material.
+            'Gəlib, amma invoysu yoxdur: %d material' => collect($unbilled)->keys()->unique(fn (string $key) => Str::afterLast($key, '.'))->count(),
+            'Təsdiq gözləyir: %d hesabat' => DailyReport::where('project_id', $project->id)->where('status', 'sent')->count(),
+            'Təchizatçıdan hələ tam gəlməyib: %d sifariş' => PurchaseOrder::where('project_id', $project->id)->whereIn('status', PurchaseOrder::OPEN)->count(),
+            'Anbarda və sahədə qalıb: %d material' => count(array_filter(Supply::amounts($project->id), fn (ItemStock $item) => $item->onHand()->isPositive())),
+        ]);
+        $debt = (new ProjectMoney($project))->debt;
+
+        return [
+            ...array_map('sprintf', array_keys($counts), $counts),
+            ...$debt->isPositive() ? ['Ödənilməmiş borc'.($user->seesCash() ? ': '.azn($debt).' AZN' : ' var').'. Borc ödənilənə qədər layihəni “Təhvil verilib” statusunda saxlamaq daha yaxşıdır.'] : [],
+        ];
+    }
+
+    /** Nothing can be written in it any more, see Project::exclusively(), but debts can still be paid. */
+    public function close(Project $project): void
+    {
+        $project->exclusively(function () use ($project) {
+            $was = self::stage($project->refresh());
+            $project->update(['status' => 'closed']);
+            Duties::sync();
+            Notices::close($project);
+            journal("Layihə bağlandı. Əvvəl: {$was}", $project);
+        });
+    }
+
+    /** With a day of the handover it goes back to handed over, and otherwise to work. Pressing the button twice opens it once. */
+    public function reopen(Project $project, string $reason): bool
+    {
+        return all_or_nothing(function () use ($project, $reason) {
+            if (! Project::whereKey($project->id)->where('status', 'closed')->update(['status' => DB::raw("case when handed_on is null then 'active' else 'handed' end")])) {
+                return false;
+            }
+            // From here on it is open, so the rest is done like everything else in a project, and the warnings are counted at the end of it.
+            $project->refresh()->exclusively(function () use ($project, $reason) {
+                Duties::sync();
+                journal('Layihə yenidən açıldı. Status: '.self::stage($project).". Səbəb: {$reason}", $project);
+            });
+
+            return true;
+        });
+    }
+}

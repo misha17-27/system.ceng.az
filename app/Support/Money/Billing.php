@@ -12,6 +12,7 @@ use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\User;
 use App\Support\Notices;
+use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use App\Support\Text;
 use Brick\Math\BigDecimal;
@@ -80,6 +81,7 @@ class Billing
             }
             $this->mustBeDraft($invoice);
             if (is_array($item)) {
+                Items::mustBeNew($project, $user, $item);
                 $item = ExtraMaterial::create([...$item, 'project_id' => $project->id, 'user_id' => $user->id]);
                 // See ExtraMaterial::dropIfUnused().
                 Project::mustWarn($project->id);
@@ -265,6 +267,21 @@ class Billing
         $projects = $lines->pluck('project')->unique('id');
 
         return $projects->count() === 1 ? $projects->first() : null;
+    }
+
+    /** @return bool false if the same file is there already */
+    public function attach(Invoice $invoice, UploadedFile $file, User $user): bool
+    {
+        return Money::exclusively(function () use ($invoice, $file, $user) {
+            if ($invoice->refresh()->status !== 'posted') {
+                throw ValidationException::withMessages(['project' => 'Bu invoys ləğv edilib. Ona fayl əlavə edilmir.']);
+            }
+            if ($added = Attachment::keep($file, $invoice, $user)) {
+                journal("{$invoice->title()}: fayl əlavə edildi: {$file->getClientOriginalName()}", $this->onlyProject($invoice->lines()->with('project')->get()));
+            }
+
+            return $added;
+        });
     }
 
     /** The debt and the prices it gave go away. What was paid for it becomes an advance. */

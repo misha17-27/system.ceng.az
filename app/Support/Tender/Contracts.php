@@ -187,6 +187,17 @@ class Contracts
         }, warns: false);
     }
 
+    public function detach(Contract $contract, int $id, string $reason): void
+    {
+        $contract->project->exclusively(function () use ($contract, $id, $reason) {
+            // The second press of the button finds nothing, and that is no mistake.
+            if ($file = $contract->attachments()->find($id)) {
+                $file->delete();
+                journal("{$contract->title()}: fayl silindi: {$file->original_name}. Səbəb: {$reason}", $contract->project);
+            }
+        }, warns: false);
+    }
+
     private static function said(string $field, mixed $value): string
     {
         return match (true) {

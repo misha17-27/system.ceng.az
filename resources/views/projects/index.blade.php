@@ -18,7 +18,9 @@
   </a>
 @empty
   @if ($projects->onFirstPage())<div class="empty"><h2>Hələ layihə yoxdur</h2>
-  <p>@can('edit-projects')İlk layihəni yaradın, sonra smetanı Excel-dən yükləyin.@else Sizə layihə təyin ediləndə burada görünəcək.@endcan</p></div>@endif
+  @can('edit-projects')<p>İlk layihəni yaradın{{ auth()->user()->importsEstimates() ? ', sonra smetanı Excel-dən yükləyin' : '' }}.</p>
+  @elsecan('manage-users')<p>Əməkdaşlara hesab açmaqdan başlayın.</p><a class="btn" href="{{ route('users') }}">Əməkdaşlar</a>
+  @else<p>Sizə layihə təyin ediləndə burada görünəcək.</p>@endcan</div>@endif
 @endforelse
 </div>
 @include('partials.pages', ['list' => $projects])

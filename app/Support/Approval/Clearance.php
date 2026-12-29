@@ -23,22 +23,20 @@ use Illuminate\Support\Facades\DB;
  */
 class Clearance
 {
-    /** "free" stands for what nobody has to ask the customer about. */
-    public const STATES = ['none' => 'Sorğu göndərilməyib', 'draft' => 'Sorğu hazırlanır', 'sent' => 'Cavab gözlənilir', 'refused' => 'Rədd edilib', 'changes' => 'Düzəliş tələb olunur', 'approved' => 'Təsdiqlənib'];
+    /** "free" stands for what nobody has to ask the customer about, "cancelled" for what the customer has answered to and that answer was taken back. */
+    public const STATES = ['none' => 'Sorğu göndərilməyib', 'cancelled' => 'Sorğu ləğv edilib', 'draft' => 'Sorğu hazırlanır', 'sent' => 'Cavab gözlənilir', 'refused' => 'Rədd edilib', 'changes' => 'Düzəliş tələb olunur', 'approved' => 'Təsdiqlənib', 'used' => 'Təsdiqlənən miqdar çatmır, yeni versiya lazımdır'];
 
     /** The classes of their marks on a page. */
-    public const TONES = ['none' => 'preparing', 'draft' => 'preparing', 'sent' => 'preparing', 'refused' => 'loss', 'changes' => 'loss', 'approved' => 'active'];
+    public const TONES = ['none' => 'preparing', 'cancelled' => 'preparing', 'draft' => 'preparing', 'sent' => 'preparing', 'refused' => 'loss', 'changes' => 'loss', 'approved' => 'active', 'used' => 'loss'];
 
     private const REFUSALS = [
         'none' => 'Bunu almaq üçün əvvəlcə sifarişçinin təsdiqi lazımdır.',
+        'cancelled' => 'Təsdiq sorğusu ləğv edilib. Bunu almaq üçün yeni sorğu lazımdır.',
         'draft' => 'Təsdiq sorğusu hələ sifarişçiyə göndərilməyib.',
         'sent' => 'Sifarişçi hələ cavab verməyib.',
         'refused' => 'Sifarişçi bu məhsulu rədd edib. Başqa məhsulla yeni versiya hazırlayın.',
         'changes' => 'Sifarişçi düzəliş istəyib. Yeni versiya hazırlayın.',
     ];
-
-    /** From this many positions on it is quicker to read every question of the project. */
-    private const MANY = 200;
 
     /** @var array<int, array{whole: bool, sections: array<string, true>, refs: array<string, true>}> by project */
     private array $rules = [];
@@ -106,11 +104,12 @@ class Clearance
     /**
      * What stands in open requests and has to be agreed to, while nobody has begun to ask the customer.
      *
-     * @return Collection<int, MaterialRequestLine> one line for each position, the first needed first
+     * @return Collection<int, object{line: MaterialRequestLine, state: string}> one line for each position, the first needed first
      */
     public static function lacking(Project $project): Collection
     {
-        if (ApprovalRule::where('project_id', $project->id)->doesntExist()) {
+        // Without a rule only an answer that was taken back leaves something to ask for.
+        if (ApprovalRule::where('project_id', $project->id)->doesntExist() && Approval::where('project_id', $project->id)->where('status', 'cancelled')->whereNotNull('answer')->doesntExist()) {
             return collect();
         }
         $lines = MaterialRequestLine::with(['request', ...MaterialRequestLine::ITEM])->whereNotIn('status', ['cancelled', 'done'])
@@ -118,11 +117,11 @@ class Clearance
             ->unique(fn (MaterialRequestLine $line) => $line->ref());
         $clearance = self::in($project, $lines->map(fn (MaterialRequestLine $line) => $line->item()));
 
-        return $lines->filter(fn (MaterialRequestLine $line) => $clearance->state($line->item()) === 'none')->values();
+        return $lines->map(fn (MaterialRequestLine $line) => (object) ['line' => $line, 'state' => $clearance->state($line->item())])->filter(fn (object $row) => in_array($row->state, ['none', 'cancelled'], true))->values();
     }
 
     /**
-     * A rule about a work is about everything that is bought for it: the materials that belong to it, and those that the schedule names.
+     * A rule about a work is about everything that is bought for it: the materials that belong to it, and those that the schedule in force names.
      *
      * @param  Collection<int, int>  $works
      * @param  Collection<int, ExtraMaterial>  $extras  with something that they belong to
@@ -132,7 +131,7 @@ class Clearance
         if ($works->isEmpty()) {
             return;
         }
-        $this->ofWorks = DB::table('schedule_materials')->join('schedule_tasks', 'schedule_tasks.id', '=', 'schedule_materials.task_id')->whereIntegerInRaw('schedule_tasks.estimate_line_id', $works)
+        $this->ofWorks = DB::table('schedule_materials')->join('schedule_tasks', 'schedule_tasks.id', '=', 'schedule_materials.task_id')->whereIntegerInRaw('schedule_tasks.estimate_line_id', $works)->whereNull('schedule_tasks.removed_in')->whereNotNull('schedule_tasks.quantity')
             ->get(['schedule_materials.estimate_line_id', 'schedule_materials.extra_material_id'])->mapWithKeys(fn (object $row) => [Supply::ref($row) => true])->all();
         foreach ($extras->whereIn('parent_line_id', $works) as $extra) {
             $this->ofWorks[$extra->ref()] = true;
@@ -142,9 +141,9 @@ class Clearance
     /** @param list<string> $refs */
     private function readApprovals(array $refs): void
     {
-        $rows = DB::table('approval_items')->join('approvals', 'approvals.id', '=', 'approval_items.approval_id')->whereIntegerInRaw('project_id', $this->projectIds)
-            ->tap(fn (Builder $query) => Supply::only($query, 'approval_items', count($refs) > self::MANY ? null : $refs))
-            ->orderByDesc('approval_id')->get(['approval_id', 'estimate_line_id', 'extra_material_id', 'status', 'answer']);
+        $rows = DB::table('approval_items')->join('approvals', 'approvals.id', '=', 'approval_items.approval_id')->whereIntegerInRaw(aside('project_id'), $this->projectIds)
+            ->tap(fn (Builder $query) => Supply::only($query, 'approval_items', $refs))
+            ->orderByRaw('case when answer is null then 0 else 1 end')->orderByDesc('decided_at')->orderByDesc('approval_id')->get(['approval_id', 'estimate_line_id', 'extra_material_id', 'status', 'answer']);
         foreach ($rows->groupBy(Supply::ref(...)) as $ref => $questions) {
             foreach ($questions as $question) {
                 // Whatever the customer has once said about it, from then on it is not bought without them. A question that was taken back before the answer asks for nothing.
@@ -195,9 +194,21 @@ class Clearance
         return match (true) {
             ! $this->isNeeded($item) => 'free',
             isset($this->inForce[$ref]) => 'approved',
-            isset($this->newer[$ref]) => in_array($this->newer[$ref]->status, Approval::INSIDE, true) ? 'draft' : $this->newer[$ref]->status,
-            default => 'none',
+            default => $this->stateOfNewer($ref) ?? (isset($this->asked[$ref]) ? 'cancelled' : 'none'),
         };
+    }
+
+    /** Where more of it is needed than the customer has agreed to: only another answer can lead to that. */
+    public function stateOfMore(EstimateLine|ExtraMaterial $item): string
+    {
+        return $this->stateOfNewer($item->ref()) ?? 'used';
+    }
+
+    private function stateOfNewer(string $ref): ?string
+    {
+        $status = $this->newer[$ref]->status ?? null;
+
+        return in_array($status, Approval::INSIDE, true) ? 'draft' : $status;
     }
 
     /** "Təsdiqlənib: Kafel, Marazzi X-200", "Cavab gözlənilir, son tarix 12.01.2027" */
@@ -235,6 +246,27 @@ class Clearance
         return $this->approval($this->newer[$item->ref()]->approval_id ?? null);
     }
 
+    /** Where to go on with it: for what may be bought it is the agreement, and for everything else the last question. */
+    public function questionId(EstimateLine|ExtraMaterial $item, string $state): ?int
+    {
+        [$inForce, $newer] = [$this->inForce[$item->ref()] ?? null, $this->newer[$item->ref()]->approval_id ?? null];
+
+        return $state === 'approved' ? $inForce : $newer ?? $inForce;
+    }
+
+    /**
+     * All positions that the customer has agreed to together with these.
+     *
+     * @param  iterable<EstimateLine|ExtraMaterial>  $items
+     * @return list<string>
+     */
+    public function alongside(iterable $items): array
+    {
+        $ids = collect($items)->map(fn (EstimateLine|ExtraMaterial $item) => $this->inForce[$item->ref()] ?? null)->filter()->unique();
+
+        return $ids->isEmpty() ? [] : DB::table('approval_items')->whereIntegerInRaw('approval_id', $ids)->get(['estimate_line_id', 'extra_material_id'])->map(Supply::ref(...))->unique()->values()->all();
+    }
+
     /** Where this position stands now: the last question about it. */
     public function question(EstimateLine|ExtraMaterial $item): ?Approval
     {
@@ -245,7 +277,7 @@ class Clearance
      * What stands in the way of an order. Only what was agreed to is bought: this product, not more of it, and not dearer than it was agreed.
      *
      * @param  Collection<int, MaterialRequestLine>  $wanted  by id
-     * @param  array<int, array{quantity: string, price: ?string, former: bool}>  $lines  by request line
+     * @param  array<int, array{quantity: string, price: ?string, former: bool, agreed?: ?int}>  $lines  by request line. "agreed": the agreement that stood on the page, 0 if there was none
      * @param  bool  $priced  whether the agreed price may be named, see User::seesAgreedPrices()
      * @return array<string, string> by the field of the form
      */
@@ -261,6 +293,9 @@ class Clearance
                 $problems["lines.{$id}.approval"] = self::REFUSALS[$state];
 
                 continue;
+            }
+            if (($lines[$id]['agreed'] ?? $approval->id) !== $approval->id) {
+                $problems["lines.{$id}.approval"] = "Bu səhifə açıq ikən sifarişçi cavab verib. İndi təsdiqlənmiş məhsul: {$approval->name()}. Onu alırsınızsa, yenidən “Sifariş ver” düyməsini basın.";
             }
             $ordered[$approval->id] = ($ordered[$approval->id] ?? BigDecimal::zero())->plus($lines[$id]['quantity']);
             [$agreed, $price] = [$approval->product()->price, $lines[$id]['price']];
@@ -279,21 +314,28 @@ class Clearance
             if ($use->left->isGreaterThanOrEqualTo($ordered[$id])) {
                 continue;
             }
-            foreach ($wanted as $line => $need) {
-                if (($this->inForce[$need->ref()] ?? null) === $id) {
-                    $unit = $need->item()->unit;
-                    $problems["lines.{$line}.quantity"] = 'Sifarişçi cəmi '.qty($use->agreed)." {$unit} təsdiqləyib, ondan ".qty(BigDecimal::max($use->left, 0))." {$unit} qalıb. Çox lazımdırsa, təsdiqin yeni versiyasını hazırlayın.";
-                }
+            $together = $wanted->filter(fn (MaterialRequestLine $need) => ($this->inForce[$need->ref()] ?? null) === $id);
+            foreach ($together as $line => $need) {
+                $unit = $need->item()->unit;
+                $problems["lines.{$line}.quantity"] = 'Sifarişçi cəmi '.qty($use->agreed)." {$unit} təsdiqləyib, ondan ".qty(BigDecimal::max($use->left, 0))." {$unit} qalıb."
+                    .($together->count() > 1 ? ' Bu sifarişdə cəmi '.qty($ordered[$id])." {$unit} yazılıb." : '').' Çox lazımdırsa, təsdiqin yeni versiyasını hazırlayın.';
             }
         }
 
         return $problems;
     }
 
-    /** @return array<int, BigDecimal> how much may still be bought of what is agreed to for these positions, by approval */
-    public function left(Project $project): array
+    /**
+     * How much may still be bought of what is agreed to for these positions.
+     *
+     * @param  ?iterable<EstimateLine|ExtraMaterial>  $items  null for all
+     * @return array<int, BigDecimal> by approval
+     */
+    public function left(Project $project, ?iterable $items = null): array
     {
-        return array_map(fn (object $use) => BigDecimal::max($use->left, 0), self::usage($project, collect($this->inForce)->unique()->values()->map($this->approval(...))));
+        $inForce = $items === null ? collect($this->inForce) : collect($items)->map(fn (EstimateLine|ExtraMaterial $item) => $this->inForce[$item->ref()] ?? null)->filter();
+
+        return array_map(fn (object $use) => BigDecimal::max($use->left, 0), self::usage($project, $inForce->unique()->values()->map($this->approval(...))));
     }
 
     /** What has been bought for the places of this question or is on its way there already, whatever it is. The customer has to know: only the rest will be the product in question. */
@@ -302,6 +344,12 @@ class Clearance
         $refs = $approval->items->map(fn (ApprovalItem $row) => $row->ref())->all();
 
         return collect([Supply::bought($approval->project_id, $refs), Supply::onWay($approval->project_id, $refs)])->flatten(1)->reduce(fn (BigDecimal $sum, BigDecimal $some) => $sum->plus($some), BigDecimal::zero());
+    }
+
+    /** The customer has agreed to it, and later to something else for every one of its places. */
+    public static function isReplaced(Approval $approval): bool
+    {
+        return $approval->status === 'approved' && self::usage($approval->project, collect([$approval]))[$approval->id]->agreed->isZero();
     }
 
     /**
@@ -317,15 +365,16 @@ class Clearance
             return [];
         }
         $rows = ApprovalItem::whereIntegerInRaw('approval_id', $approvals->pluck('id'))->get()->toBase();
-        $later = ApprovalItem::whereIn('approval_id', Approval::where('project_id', $project->id)->where('id', '>', $approvals->min('id'))->where('answer', 'approved')->select('id'))->get()->toBase()
-            ->groupBy(fn (ApprovalItem $row) => $row->ref())->map(fn (Collection $rows) => $rows->max('approval_id'));
-        $rows = $rows->reject(fn (ApprovalItem $row) => $later->get($row->ref(), 0) > $row->approval_id);
+        $last = DB::table('approval_items')->join('approvals', 'approvals.id', '=', 'approval_items.approval_id')->where(aside('project_id'), $project->id)->where('answer', 'approved')
+            ->tap(fn (Builder $query) => Supply::only($query, 'approval_items', $rows->map(fn (ApprovalItem $row) => $row->ref())->unique()->values()->all()))
+            ->orderBy('decided_at')->orderBy('approval_id')->get(['approval_id', 'estimate_line_id', 'extra_material_id'])->mapWithKeys(fn (object $row) => [Supply::ref($row) => $row->approval_id]);
+        $rows = $rows->filter(fn (ApprovalItem $row) => $last->get($row->ref()) === $row->approval_id);
         $refs = $rows->map(fn (ApprovalItem $row) => $row->ref())->unique()->values()->all();
         [$bought, $coming] = [Supply::bought($project->id, $refs), Supply::onWay($project->id, $refs)];
-        $use = [];
+        [$use, $rows] = [[], $rows->groupBy('approval_id')];
         foreach ($approvals as $approval) {
             [$agreed, $came, $comes] = array_fill(0, 3, BigDecimal::zero());
-            foreach ($rows->where('approval_id', $approval->id) as $row) {
+            foreach ($rows->get($approval->id, []) as $row) {
                 [$agreed, $came, $comes] = [$agreed->plus($row->quantity), $came->plus($bought[$row->ref()] ?? 0), $comes->plus($coming[$row->ref()] ?? 0)];
             }
             $use[$approval->id] = (object) ['agreed' => $agreed, 'bought' => $came, 'coming' => $comes, 'left' => $agreed->minus($came)->minus($comes)];

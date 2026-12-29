@@ -3,12 +3,15 @@
 /**
  * Works in a process of its own, so that two people really press the button at the same moment.
  * Usage: php at-once.php <folder for signals> <own number> <project> <user> issue <quantity>:<position>[:<form key>] ...
+ *        php at-once.php <folder for signals> <own number> <project> <user> staff <whose card>:<tick> ...
  *        php at-once.php <folder for signals> <own number> <project> <user> approve <report> ...
- *        ... pay <amount>:<account>[:<form key>], settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
- *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>
+ *        ... pay <amount>:<account>[:<form key>], refund <amount>:<account>, settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
+ *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>, card <staff member>:<tick>
  *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
+ *        ... open <form key> (a new project), tender <form key>
  */
 
+use App\Http\Controllers\UserController;
 use App\Models\AssistantKey;
 use App\Models\DailyReport;
 use App\Models\Estimate;
@@ -27,6 +30,7 @@ use App\Support\Estimate\EstimateChanges;
 use App\Support\Estimate\Estimates;
 use App\Support\Money\Billing;
 use App\Support\Money\Money;
+use App\Support\Projects;
 use App\Support\Report\Reporting;
 use App\Support\Schedule\Planning;
 use App\Support\Schedule\Schedule;
@@ -36,6 +40,7 @@ use App\Support\Tender\Offers;
 use App\Support\Tender\Tenders;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
+use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -67,6 +72,17 @@ $prepare = [
 
         return fn () => app(Warehouse::class)->attach($receipt, new UploadedFile("{$signals}/photo.jpg", 'photo.jpg', test: true), $user);
     },
+    // The tick is put where it is missing and taken away where it stands.
+    'staff' => function (string $what) use ($user): Closure {
+        [$id, $tick] = explode(':', $what);
+        $person = User::findOrFail($id);
+        $had = [...$person->roles()->pluck('role'), 'is_active'];
+        $has = in_array($tick, $had, true) ? array_diff($had, [$tick]) : [...$had, $tick];
+        $card = Request::create('/', 'PUT', ['full_name' => $person->full_name, 'username' => $person->username, 'roles' => array_values(array_diff($has, ['is_active'])), 'is_active' => in_array('is_active', $has, true), 'had_ticks' => implode(',', $had)]);
+        $card->setUserResolver(fn () => $user);
+
+        return fn () => app(UserController::class)->update($card, $person);
+    },
     'approve' => function (string $what) use ($user): Closure {
         $report = DailyReport::findOrFail($what);
 
@@ -77,6 +93,12 @@ $prepare = [
         [$supplier, $projects] = [Supplier::firstOrFail(), $user->visibleProjects()->get()];
 
         return fn () => app(Money::class)->paySupplier($supplier, $user, ['from_account_id' => (int) $account, 'amount' => $amount, 'happened_on' => date('Y-m-d'), 'document' => null, 'form_key' => $key], [], $project->id, $projects);
+    },
+    'refund' => function (string $what) use ($project, $user): Closure {
+        [$amount, $account] = explode(':', $what);
+        $supplier = Supplier::firstOrFail();
+
+        return fn () => app(Money::class)->takeBack($supplier, $project, $user, ['to_account_id' => (int) $account, 'amount' => $amount, 'happened_on' => date('Y-m-d'), 'document' => null, 'form_key' => (string) Str::uuid()]);
     },
     'settle' => function (string $what) use ($user): Closure {
         [$amount, $account, $id] = explode(':', $what);
@@ -129,6 +151,8 @@ $prepare = [
             }
         });
     },
+    'open' => fn (string $what) => fn () => app(Projects::class)->open($user, ['name' => 'x', 'customer_id' => $project->customer_id, 'status' => 'preparing', 'form_key' => $what]),
+    'tender' => fn (string $what) => fn () => app(Tenders::class)->open($user, ['name' => 'x', 'customer_id' => $project->customer_id, 'responsible_id' => $user->id, 'form_key' => $what]),
     'key' => fn (string $what) => fn () => AssistantKey::issue($user, ['form_key' => $what, 'name' => 'x', 'months' => 1]),
     'plan' => function (string $what) use ($project, $user): Closure {
         [$quantity, $id] = explode(':', $what);
@@ -150,10 +174,10 @@ $prepare = [
     },
 ][$action];
 // Every second round has a pause between reading the balance and writing the movement:
-// without a lock both people then read the same 40. Rounds without it catch a database that is busy.
+// without a lock both people then read the same 40, or the same last code of a project. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments)"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|user_roles)"|"code" from "projects"/', $query->sql)) {
         usleep($pause);
     }
 });

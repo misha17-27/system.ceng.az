@@ -12,10 +12,12 @@ use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Notice;
 use App\Models\Offer;
+use App\Models\Project;
 use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
 use App\Models\StockMovement;
 use App\Support\Estimate\Estimates;
+use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -187,6 +189,19 @@ class TwoPeopleTest extends TestCase
         $this->assertSame([self::ROUNDS, '640.00'], [MoneyOperation::count(), $this->balance($bank)]);
     }
 
+    public function test_one_advance_written_as_given_back_by_two_at_once_comes_back_once(): void
+    {
+        $bank = $this->account(balance: '63');
+        $this->paid($bank, '63', more: ['advance_project_id' => $this->project->id]);
+        // Every round takes more than a half of what is left: 32 of 63, 16 of 31 and so on.
+        [1 => $first, 2 => $second] = $this->together('finance', 'refund', array_map(fn (int $round) => 2 ** (self::ROUNDS - $round).":{$bank->id}", range(1, self::ROUNDS)));
+        foreach ($first as $round => $answer) {
+            $this->assertNotSame($answer, $second[$round]);
+        }
+        $this->assertSame([1 + self::ROUNDS, '63.00'], [MoneyOperation::count(), $this->balance($bank)]);
+        $this->assertNumbers(['0', '0'], [$this->debt()->advance, $this->debt()->paid]);
+    }
+
     public function test_one_expense_paid_by_two_at_once_is_paid_once(): void
     {
         $bank = $this->account(balance: '1000');
@@ -277,6 +292,19 @@ class TwoPeopleTest extends TestCase
         $this->assertSame([self::ROUNDS, self::ROUNDS, 2], [Contract::count(), DB::table('estimate_versions')->count(), (int) DB::table('estimates')->max('version')]);
     }
 
+    #[TestWith(['open'])]
+    #[TestWith(['tender'])]
+    public function test_projects_and_tenders_opened_at_once_have_codes_of_their_own_and_a_second_press_opens_none(string $action): void
+    {
+        // In the first rounds it is one form that was sent twice, in the others each of them has one of their own.
+        $keys = array_map(fn () => $this->key(), range(1, self::ROUNDS));
+        $others = array_map(fn (int $round) => $round > self::ROUNDS / 2 ? $this->key() : $keys[$round - 1], range(1, self::ROUNDS));
+        $passed = array_fill(0, self::ROUNDS, 'passed');
+        $this->assertSame([1 => $passed, 2 => $passed], $this->together(['manager', 'director'], $action, $keys, $others));
+        $codes = array_map(fn (int $number) => sprintf('L-%03d', $number), range(1, 1 + self::ROUNDS * 3 / 2));
+        $this->assertSame($codes, Project::orderBy('code')->pluck('code')->all());
+    }
+
     public function test_a_key_of_the_assistant_made_twice_at_once_is_one_key_and_nobody_gets_a_sixth(): void
     {
         $forms = array_map(fn () => $this->key(), range(1, 4));
@@ -286,6 +314,21 @@ class TwoPeopleTest extends TestCase
         $answers = array_column($this->together('director', 'key', [$forms[0], $this->key()], [$forms[0], $this->key()]), 1);
         $this->assertEqualsCanonicalizing(['passed', 'refused'], $answers);
         $this->assertSame(5, AssistantKey::count());
+    }
+
+    /** In the last round two directors switch each other off. */
+    public function test_staff_cards_saved_by_two_at_once_lose_nothing_and_leave_a_director(): void
+    {
+        $this->people['second'] = $this->person('second', [Role::Director]);
+        $people = array_map(fn (int $round) => $this->person("foreman{$round}", [Role::Foreman]), range(1, self::ROUNDS - 1));
+        $cards = fn (string $tick, string $other) => [...array_map(fn ($person) => "{$person->id}:{$tick}", $people), "{$this->people[$other]->id}:is_active"];
+        [1 => $first, 2 => $second] = $this->together(['director', 'second'], 'staff', $cards('buyer', 'second'), $cards('storekeeper', 'director'));
+        foreach ($people as $round => $person) {
+            $this->assertSame(['passed', 'passed'], [$first[$round], $second[$round]]);
+            $this->assertEqualsCanonicalizing(['foreman', 'buyer', 'storekeeper'], $person->roles()->pluck('role')->all());
+        }
+        $this->assertEqualsCanonicalizing(['passed', 'refused'], [end($first), end($second)]);
+        $this->assertSame(1, $this->people['director']->fresh()->is_active + $this->people['second']->fresh()->is_active);
     }
 
     public function test_of_two_new_versions_saved_at_once_the_second_has_to_be_looked_at_again(): void

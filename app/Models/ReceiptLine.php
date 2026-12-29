@@ -14,7 +14,7 @@ class ReceiptLine extends Model
 
     public $timestamps = false;
 
-    protected $fillable = ['order_line_id', 'quantity', 'price', 'form_key', 'fits', 'misfit', 'used_up'];
+    protected $fillable = ['order_line_id', 'quantity', 'price', 'form_key', 'fits', 'misfit', 'approval_id', 'used_up'];
 
     protected function casts(): array
     {

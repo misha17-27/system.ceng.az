@@ -12,7 +12,7 @@
 @foreach ($list as $number => $row)<label class="check"><input type="checkbox" name="ticked[]" value="{{ $number }}" @checked($again ? in_array((string) $number, (array) old('ticked'), true) : ! $row->here)><span>{{ $row->title }}@if ($row->here)<span class="hint"> (siyahıda artıq var)</span>@endif</span></label>
 @endforeach
 <div style="margin-top:12px">@include('partials.input', ['name' => "lines.{$area}.responsible_id", 'label' => 'Məsul şəxs', 'options' => $persons])
-@include('partials.input', ['name' => "lines.{$area}.planned_on", 'label' => 'Hansı tarixə hazır olmalıdır?', 'type' => 'date', 'value' => $day, 'optional' => true])</div></section>@endif
+@include('partials.input', ['name' => "lines.{$area}.planned_on", 'label' => 'Hansı tarixə hazır olmalıdır?', 'type' => 'date', 'value' => $day, 'optional' => true, 'hint' => 'Bu sahədə iş seçilibsə, mütləq yazın.'])</div></section>@endif
 @endforeach
 <button class="btn wide">Siyahıya əlavə et</button></form></div>
 @endsection

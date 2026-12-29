@@ -181,7 +181,10 @@ class Panel
             ->get()->toBase()->sortByDesc(fn (PaymentAllocation $part) => [$part->operation->happened_on->format('Y-m-d'), $part->id])->values()->map(fn (PaymentAllocation $part) => [
                 'title' => self::hint($part->operation->title(), $part->operation->supplier?->name ?? $part->expense?->payee),
                 'hint' => self::hint($part->operation->happened_on->format('d.m.Y'), $part->invoice?->title() ?? ($part->expense ? "{$part->expense->title()}, {$part->expense->category->name}" : 'Avans')),
-                'url' => route('payments.show', $part->operation_id), 'value' => BigDecimal::of($part->amount),
+                // What a supplier has given back is no payment of ours and takes off what was paid.
+                ...$part->operation->isPayment()
+                    ? ['url' => route('payments.show', $part->operation_id), 'value' => BigDecimal::of($part->amount)]
+                    : ['url' => route('cash', ['hesab' => $part->operation->to_account_id]).'#emeliyyatlar', 'value' => BigDecimal::of($part->amount)->negated()],
             ]);
     }
 

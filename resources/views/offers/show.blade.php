@@ -13,6 +13,8 @@
 @if ($costs)<div><dt>Plan maya dəyəri</dt><dd>{{ azn($total->cost) }} AZN</dd></div>
 <div><dt>Plan mənfəəti</dt><dd class="{{ $total->profit->isNegative() ? 'loss' : '' }}">{{ azn($total->profit) }} AZN</dd></div>
 <div><dt>Marja (mənfəət ÷ satış)</dt><dd>{{ $total->margin() === null ? '–' : azn($total->margin()).'%' }}</dd></div>@endif</dl>
+@if ($costs && $check)@include('check.included')@endif
+
 @if ($total->unpriced)<p class="note warning">{{ $total->unpriced }} mövqenin satış qiyməti yoxdur, satış dəyərinə{{ $costs ? ' və mənfəətə' : '' }} daxil edilməyib. @if ($edits)<button class="link" form="qiymetler" name="action" value="missing">Onları göstər</button>@else<a href="{{ route('offers.show', [$offer->id, 'natamam' => 1]) }}">Onları göstər</a>@endif</p>@endif
 @if ($costs && $total->incomplete)<p class="note warning">Natamam hesab: {{ $total->incomplete }} mövqenin alış və ya işçilik qiyməti məlum deyil. Onlar maya dəyərinə və mənfəətə daxil edilməyib.</p>@endif
 

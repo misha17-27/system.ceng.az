@@ -9,6 +9,7 @@ use App\Models\LogEntry;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
 use App\Models\Notice;
+use App\Models\PreparationTemplate;
 use App\Models\Receipt;
 use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
@@ -33,7 +34,7 @@ class ScheduleWarningsTest extends TestCase
     use ChecksSchedule, OrdersFromDrawings, RefreshDatabase;
 
     /** What this work needs of this material, as it is counted today. */
-    private function needs(ScheduleTask $task, ?EstimateLine $item = null): WorkMaterial
+    private function needs(ScheduleTask $task, EstimateLine|ExtraMaterial|null $item = null): WorkMaterial
     {
         return (new Schedule($this->project->fresh()))->materials()->sole(fn (WorkMaterial $need) => $need->work->task->id === $task->id && (! $item || $need->row->ref() === $item->ref()));
     }
@@ -142,6 +143,87 @@ class ScheduleWarningsTest extends TestCase
         $this->dropMaterial($task, $row)->assertSessionHas('success', 'Material bu işdən çıxarıldı.');
         $this->delete(route('schedule.material.drop', [$task->id, $row->id]))->assertSessionHasNoErrors();
         $this->assertSame(0, ScheduleMaterial::count());
+    }
+
+    /** Opens the form of a material that stands in no list and sends it. */
+    private function describe(ScheduleTask $task, string $name, array $more = [], string $who = 'manager'): TestResponse
+    {
+        $page = route('schedule.material', [$task->id, 'elave' => 1, 'esas' => $more['esas'] ?? 'yox']);
+        $version = $this->switchTo($who)->versionOf($page);
+
+        return $this->from($page)->post(route('schedule.material', $task->id), [
+            'esas' => 'yox', 'name' => $name, 'unit' => 'ədəd', 'site_id' => $task->line()->sole()->site_id, 'extra_reason' => 'Smetada yoxdur', 'quantity' => '4000', 'version' => $version, ...$more,
+        ]);
+    }
+
+    /** Screws and tape stand in no estimate, and nobody has asked for them yet. Whoever plans the work knows of them first. */
+    public function test_a_material_that_the_estimate_does_not_have_can_be_described_for_a_work(): void
+    {
+        $board = $this->line('6', '400', 'B02', ['kind' => 'material', 'name' => 'Alçipan']);
+        $task = $this->inForce($this->work('5', '200', 'B02'), '200', '2027-03-15', '2027-03-20');
+        $list = route('schedule.material', $task->id);
+        $this->switchTo('manager')->get(route('schedule.material', [$task->id, 'q' => 'şrup']))->assertOk()->assertSee('Uyğun material tapılmadı')->assertSee("{$list}?elave=1");
+        $this->get("{$list}?elave=1")->assertOk()->assertSee('Bu əlavə detaldır?');
+        $this->get("{$list}?elave=1&esas=sec")->assertOk()->assertSee('Əsas materialı seçin')->assertSee(e("{$list}?elave=1&esas={$board->ref()}"), false);
+        // The material of a work is nearly always for the building of that work.
+        $form = $this->get("{$list}?elave=1&esas={$board->ref()}")->assertOk()->assertSee('Əsas material: B02-006 Alçipan')->assertSee('Bütün işə nə qədər lazımdır?');
+        $form->assertSee("<option value=\"{$board->site_id}\" selected>", false);
+
+        $this->describe($task, '', ['unit' => '', 'extra_reason' => '', 'quantity' => ''])->assertSessionHasErrors(['name', 'unit', 'extra_reason', 'quantity']);
+        $this->describe($task, 'Şrup 3,5x25', ['delivery_days' => '-1'])->assertSessionHasErrors(['delivery_days']);
+        $this->assertSame([0, 0], [ExtraMaterial::count(), ScheduleMaterial::count()]);
+        $this->assertSaidIn('materiallar', 'Yazıldı: Şrup 3,5x25.', $this->describe($task, 'Şrup 3,5x25', ['esas' => $board->ref(), 'delivery_days' => '3']));
+        $this->describe($task, 'Lent', ['unit' => 'm', 'quantity' => '300'], 'director')->assertSessionHasNoErrors()->assertSessionHas('success', 'Yazıldı: Lent.');
+        [$screws, $tape] = ExtraMaterial::orderBy('id')->get()->all();
+        $this->assertSame(['ədəd', 'Smetada yoxdur', $board->id, $board->site_id, $this->people['manager']->id], array_values($screws->only(['unit', 'reason', 'parent_line_id', 'site_id', 'user_id'])));
+        $this->assertSame(['m', null, $this->people['director']->id], array_values($tape->only(['unit', 'parent_line_id', 'user_id'])));
+
+        // From now on they are like any other material of the work.
+        $this->assertSays(['B02-ƏM1 Şrup 3,5x25', 'Bütün işə: 4 000 ədəd. Çatdırılma: 3 iş günü.', 'B02-ƏM2 Lent', 'Bütün işə: 300 m.'], $this->page('schedule.show', $task->id));
+        $this->assertSays(['Şrup 3,5x25', 'Lent'], $this->schedule('materiallar'));
+        $this->assertSame(['11.03.2027', 'short'], [$this->needs($task, $screws)->buyBy()->format('d.m.Y'), $this->needs($task, $screws)->state()]);
+        $this->switchTo('foreman')->get($this->needs($task, $screws)->askUrl($this->project))->assertOk()->assertSee('value="4000"', false);
+        // The estimator has to look at it as soon as somebody asks for it.
+        $isTold = fn () => Notice::where('type', 'extra')->where('notifiable_id', $this->people['estimator']->id)->exists();
+        $this->assertFalse($isTold());
+        $this->buy([[$this->decided($screws, '4000'), '4000', '0.05']], ['expected_on' => '2027-03-10']);
+        $this->assertTrue($isTold());
+        $this->assertSame(['coming', ['0', '4000', '0', '0']], $this->supplied($this->needs($task, $screws)));
+        // What nobody has asked for goes with the work that needed it.
+        $this->dropMaterial($task, $task->materials()->where('extra_material_id', $tape->id)->sole())->assertSessionHasNoErrors();
+        $this->assertSame([$screws->id], ExtraMaterial::pluck('id')->all());
+    }
+
+    /** The second work needs the same screws, and a button may be pressed twice. One material must not get two codes: it would be bought for each of them. */
+    public function test_a_material_that_is_described_again_stays_one(): void
+    {
+        [$walls, $ceiling] = [$this->planned($this->work('1', '100'), '100', '2027-03-15', '2027-03-20'), $this->planned($this->work('2', '50'), '50', '2027-03-22', '2027-03-25')];
+        $this->describe($walls, 'Şrup 3,5x25')->assertSessionHasNoErrors();
+        $counts = fn () => [ExtraMaterial::count(), ScheduleMaterial::count()];
+        $entries = LogEntry::count();
+        $this->describe($walls, 'Şrup 3,5x25')->assertSessionHasNoErrors()->assertSessionHas('success', 'Yazıldı: Şrup 3,5x25.');
+        $this->assertSame([[1, 1], $entries], [$counts(), LogEntry::count()]);
+        // Whoever types it once more with something else has not seen that it stands there.
+        $this->describe($walls, ' şrup  3,5x25.', ['quantity' => '5000'])->assertSessionHasErrors(['name' => 'Bu material bu işə artıq yazılıb. Miqdarını və ya müddətlərini dəyişmək üçün işin səhifəsində onun “Müddətləri dəyiş” düyməsini basın.']);
+        $this->describe($ceiling, 'ŞRUP 3,5x25', ['quantity' => '2000'])->assertSessionHasNoErrors();
+        $this->assertSame([1, 2], $counts());
+        // Another unit or another building is another material.
+        $this->describe($ceiling, 'Şrup 3,5x25', ['unit' => 'kq'])->assertSessionHasNoErrors();
+        $this->describe($ceiling, 'Şrup 3,5x25', ['site_id' => $this->line('3', '1', 'B02')->site_id])->assertSessionHasNoErrors();
+        $this->assertSame([3, 4], $counts());
+        // The amount is meant for a volume. If that has become another one meanwhile, nothing is written, not even the name.
+        $seen = $this->switchTo('manager')->versionOf(route('schedule.material', [$walls->id, 'elave' => 1, 'esas' => 'yox']));
+        $this->change($walls, ['quantity' => '80'], 'director')->assertSessionHasNoErrors();
+        $this->describe($walls, 'Lent', ['version' => $seen])->assertSessionHasErrors('project');
+        $this->assertSame([3, 4], $counts());
+        // The foreman has it in a request that he has not sent yet. Once he sends it, the work knows that its screws are asked for.
+        $form = ['esas' => 'yox', 'name' => 'Lent', 'unit' => 'm', 'site_id' => $walls->line()->sole()->site_id, 'extra_reason' => 'Lazımdır', 'quantity' => '300', 'needed_on' => '2027-03-01', 'form_key' => $this->key()];
+        $this->switchTo('foreman')->post(route('requests.create', $this->project->id), $form)->assertSessionHasNoErrors();
+        $this->describe($walls, 'Lent', ['unit' => 'm', 'quantity' => '300'])->assertSessionHasNoErrors();
+        $this->assertSame([4, 5], $counts());
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        $this->switchTo('foreman')->post(route('requests.send', MaterialRequestLine::where('form_key', $form['form_key'])->sole()->request_id))->assertSessionHasNoErrors();
+        $this->assertNumbers(['300'], [$this->needs($walls, ExtraMaterial::where('name', 'Lent')->sole())->asked]);
     }
 
     /** What somebody has written is meant for the volume that the work had then: 300 kq for 100 m² are 900 kq for 300 m². */
@@ -350,6 +432,49 @@ class ScheduleWarningsTest extends TestCase
         $this->assertSame([], $this->told('manager'));
     }
 
+    /** No other work holds back the first one, but the site may. What is late there is named, and on the day itself all that should be ready by then. */
+    public function test_a_work_that_nothing_goes_before_waits_for_the_site(): void
+    {
+        $power = $this->preparation('storekeeper', ['title' => 'Müvəqqəti elektrik və su', 'area' => 'utilities', 'planned_on' => '2027-02-24']);
+        $this->preparation('buyer', ['title' => 'Hasar', 'planned_on' => '2027-03-01']);
+        $this->preparation('buyer', ['title' => 'Kamera', 'planned_on' => '2027-03-02']);
+        [$first, $second] = [$this->planned($this->work('1', '300', more: ['name' => 'Hörgü']), '300', '2027-03-01', '2027-03-06'), $this->planned($this->work('2', '300', more: ['name' => 'Suvaq']), '300', '2027-03-08', '2027-03-13')];
+        $this->after($second, $first)->assertSessionHasNoErrors();
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        $begins = fn (string $lacks) => "work_start: Hörgü (B01-001): 01.03.2027 tarixində başlamalıdır. Hazır deyil: hazırlıq işləri bitməyib: {$lacks}";
+        $asPlanned = [['work_start: Hörgü (B01-001): 01.03.2027 tarixində başlamalıdır'], []];
+        $told = fn () => [$this->told('foreman'), $this->told('manager')];
+
+        // On its last day the preparation still goes by its plan.
+        $this->travelTo('2027-02-24 09:00');
+        $this->assertSame($asPlanned, $told());
+        $this->travelTo('2027-02-27 09:00');
+        $this->assertSame([[$begins('Müvəqqəti elektrik və su (Storekeeper)')], [$begins('Müvəqqəti elektrik və su (Storekeeper)')]], $told());
+
+        // Whatever is said about the preparation changes it at once, and not only on the next day.
+        $this->finish($power)->assertSessionHasNoErrors();
+        $this->assertSame($asPlanned, $told());
+        $send = fn (string $route, array $data) => $this->switchTo('manager')->post(route($route, $power->id), ['version' => $this->versionOf(route('preparations.show', $power->id)), ...$data])->assertSessionHasNoErrors();
+        $send('preparations.reopen', ['reason' => 'Su yoxdur']);
+        $this->assertSame([[$begins('Müvəqqəti elektrik və su (Storekeeper)')], [$begins('Müvəqqəti elektrik və su (Storekeeper)')]], $told());
+        $this->put($url = route('preparations.edit', $power->id), [...$this->preparationForm('buyer', ['title' => 'Su xətti', 'area' => 'utilities', 'planned_on' => '2027-02-25']), 'version' => $this->switchTo('manager')->versionOf($url)])->assertSessionHasNoErrors();
+        $this->assertSame([$begins('Su xətti (Buyer)')], $this->told('foreman'));
+        $send('preparations.skip', ['reason' => 'Sifarişçi verir']);
+        $this->assertSame($asPlanned, $told());
+
+        // The next work waits for this one, and not for the site.
+        $this->travelTo('2027-03-01 08:00');
+        $this->assertSame(['work_start: Cəmi 2. Hörgü (B01-001): bu gün başlamalıdır. Hazır deyil: hazırlıq işləri bitməyib: Hasar (Buyer); Suvaq (B01-002): 08.03.2027 tarixində başlamalıdır'], $this->told('foreman'));
+        // A long list would hide everything else, so those that wait longest stand for it.
+        foreach (['Yol' => '2027-02-26', 'Anbar yeri' => '2027-02-25', 'Növbə otağı' => '2027-02-27'] as $title => $day) {
+            $this->preparation('buyer', ['title' => $title, 'planned_on' => $day]);
+        }
+        $this->assertStringContainsString('hazırlıq işləri bitməyib: Anbar yeri (Buyer), Yol (Buyer), Növbə otağı (Buyer) və daha 1 iş; Suvaq', $this->told('foreman')[0]);
+        $taken = ['siyahi' => PreparationTemplate::sole()->id, 'form_key' => $this->key(), 'ticked' => ['0'], 'lines' => ['site' => ['responsible_id' => $this->people['buyer']->id, 'planned_on' => '2027-03-01']]];
+        $this->post(route('preparations.pick', $this->project->id), [...$this->marksOf(PreparationTemplate::sole()), ...$taken])->assertSessionHas('success');
+        $this->assertStringContainsString('və daha 2 iş', $this->told('foreman')[0]);
+    }
+
     /** Whoever answers for a work and is not in the project any more cannot see to it. */
     public function test_where_nobody_answers_for_a_work_the_manager_is_told(): void
     {
@@ -443,6 +568,24 @@ class ScheduleWarningsTest extends TestCase
         $this->assertSame(['03-19'], array_keys($news['foreman'] ?? []));
     }
 
+    /** A reminder that nobody can answer is soon read by nobody. */
+    public function test_the_new_day_of_a_supplier_answers_the_reminder(): void
+    {
+        $task = $this->inForce($line = $this->line('5', '100'), '100', '2027-03-15', '2027-03-20', ['delivery_days' => '5']);
+        $order = $this->buy([[$this->decided($line, '100'), '100', '10']], ['expected_on' => '2027-03-02']);
+        $this->travelTo('2027-03-04 08:00');
+        $late = ['delivery: Sifariş № 1, Metal MMC: 02.03.2027 tarixində gəlməli idi. “Dam örtüyü” işi üçün Dam örtüyü 100 m² 15.03.2027 tarixinə qədər lazımdır'];
+        $this->assertSame([$late, $late], [$this->told('buyer'), $this->told('storekeeper')]);
+        $this->assertSame('delayed', $this->needs($task)->state());
+        $url = route('orders.show', $order->id);
+        $this->switchTo('buyer')->post(route('orders.expect', $order->id), ['expected_on' => '2027-03-12', 'version' => $this->versionOf($url)])->assertSessionHas('success');
+        $this->assertSame([[], []], [$this->told('buyer'), $this->told('storekeeper')]);
+        $this->assertSame('coming', $this->needs($task)->state());
+        // The next reminder is about the new day.
+        $this->travelTo('2027-03-11 08:00');
+        $this->assertSame(['delivery: Sifariş № 1, Metal MMC: sabah gəlməlidir'], $this->told('storekeeper'));
+    }
+
     /** What nobody expects any more warns nobody: a project that is closed or handed over, and one that is still a tender. */
     public function test_a_project_that_is_over_is_quiet(): void
     {
@@ -450,8 +593,7 @@ class ScheduleWarningsTest extends TestCase
         $order = $this->buy([[$this->decided($line, '50'), '50', '10']], ['expected_on' => '2027-03-01']);
         $this->travelTo('2027-03-08 08:00');
         $this->assertNotSame([], $this->told('foreman'));
-        $save = fn (string $status) => $this->switchTo('director')->put(route('projects.update', $this->project->id), ['name' => $this->project->name, 'customer_id' => $this->project->customer_id, 'status' => $status, 'version' => $this->versionOf(route('projects.edit', $this->project->id))])->assertSessionHasNoErrors();
-        $save('handed');
+        $this->saveProject(['status' => 'handed', 'handed_on' => '2027-03-08'])->assertSessionHas('success');
         $this->assertSays(['Tamamlanmayıb'], $page = $this->schedule());
         $this->assertStringNotContainsString('gözlənilən bitmə', $page);
         $this->assertStringNotContainsString('plan üzrə', $this->page('projects.show', $this->project->id));
@@ -459,7 +601,7 @@ class ScheduleWarningsTest extends TestCase
         $this->assertSame([[], ["delivery: Sifariş № {$order->number}, Metal MMC: 01.03.2027 tarixində gəlməli idi"]], [$this->told('foreman'), $this->told('storekeeper')]);
         $this->assertStringNotContainsString('Diqqət tələb edir', $this->schedule());
         $this->assertSame([0, 0], [(new Schedule($this->project->fresh()))->delay(), (new Schedule($this->project->fresh()))->late()->count()]);
-        $save('active');
+        $this->saveProject(['status' => 'active'])->assertSessionHas('success');
         $this->assertNotSame([], $this->told('foreman'));
         MaterialRequestLine::query()->update(['status' => 'cancelled']);
         $this->project->forceFill(['status' => 'closed'])->save();
@@ -660,6 +802,13 @@ class ScheduleWarningsTest extends TestCase
         );
     }
 
+    /** Not even the work has to be in force. */
+    public function test_a_new_material_of_a_work_counts_at_once(): void
+    {
+        $task = $this->planned($this->work('3', '100'), '100', '2027-03-08', '2027-03-12');
+        $this->glueWrittenByHand(fn (array $form) => $this->describe($task, $form['name'], $form), fn () => $this->dropMaterial($task, $task->materials()->sole()));
+    }
+
     /** The draft of an invoice locks the money and not the project. */
     public function test_a_new_material_in_an_invoice_counts_with_whatever_happens_next(): void
     {
@@ -694,12 +843,11 @@ class ScheduleWarningsTest extends TestCase
         DB::listen(function (QueryExecuted $query) use (&$counted) {
             $counted += (int) str_contains($query->sql, 'from "schedule_links"');
         });
-        $card = ['customer_id' => $this->project->customer_id, 'status' => 'active'];
-        $this->switchTo('director')->put(route('projects.update', $this->project->id), ['name' => 'Yeni məktəb', ...$card])->assertSessionHasNoErrors();
+        $this->saveProject(['name' => 'Yeni məktəb'])->assertSessionHas('success');
         $this->assertSame(0, $counted);
-        $this->put(route('projects.update', $this->project->id), ['name' => 'Yeni məktəb', ...$card, 'status' => 'closed'])->assertSessionHasNoErrors();
+        $this->closeProject()->assertSessionHas('success');
         $this->assertSame([], $this->told('foreman'));
-        $this->switchTo('director')->put(route('projects.update', $this->project->id), ['name' => 'Yeni məktəb', ...$card])->assertSessionHasNoErrors();
+        $this->reopenProject()->assertSessionHas('success');
         $this->assertCount(1, $this->told('foreman'));
     }
 }

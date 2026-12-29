@@ -7,6 +7,7 @@ use App\Models\ExtraMaterial;
 use App\Models\MaterialRequest;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
+use App\Models\User;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Drawing\Gap;
 use App\Support\Drawing\Shares;
@@ -250,7 +251,7 @@ class Supply
      * What the suppliers still have to bring, line by line.
      *
      * @param  ?array<string>  $refs  null for the whole project
-     * @return Collection<int, object{order_id: int, expected_on: ?string, estimate_line_id: ?int, extra_material_id: ?int, left: BigDecimal}>
+     * @return Collection<int, object{id: int, order_id: int, supplier_id: int, expected_on: ?string, estimate_line_id: ?int, extra_material_id: ?int, price: int|float|string|null, approval_id: ?int, left: BigDecimal}>
      */
     public static function arriving(int $projectId, ?array $refs): Collection
     {
@@ -258,7 +259,7 @@ class Supply
             ->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_lines.order_id')
             ->join('material_request_lines', 'material_request_lines.id', '=', 'purchase_order_lines.request_line_id')
             ->where(aside('purchase_orders.project_id', $refs !== null), $projectId)->whereIn('purchase_orders.status', PurchaseOrder::OPEN)
-            ->select('purchase_order_lines.id', 'purchase_order_lines.quantity', 'estimate_line_id', 'extra_material_id', 'order_id', 'expected_on');
+            ->select('purchase_order_lines.id', 'purchase_order_lines.quantity', 'purchase_order_lines.price', 'purchase_order_lines.approval_id', 'estimate_line_id', 'extra_material_id', 'order_id', 'supplier_id', 'expected_on');
         $rows = self::only($query, 'material_request_lines', $refs)->get();
         $received = self::received($rows->pluck('id')->all());
 
@@ -319,14 +320,64 @@ class Supply
      * What is still to be ordered because of a question about the drawings: never more than the question needs, and never more than everything together that the material is there for.
      *
      * @param  EstimateLine|ExtraMaterial|null  $item  under what it is ordered, if it has a code already
+     * @param  ?array<string, Need>  $needs  of both, if they are known already
      * @return array{Need, BigDecimal, bool} the figures that decide it, how much it is, and whether they are about more than this question
      */
-    public static function lacking(Gap $gap, EstimateLine|ExtraMaterial|null $item, DrawingCheck $check): array
+    public static function lacking(Gap $gap, EstimateLine|ExtraMaterial|null $item, DrawingCheck $check, ?array $needs = null): array
     {
-        $needs = self::needs($check->project, array_filter([$gap->isOutside() ? $gap : null, $item]), $check);
-        $own = array_shift($needs);
-        $all = reset($needs) ?: $own;
+        $needs ??= self::needs($check->project, self::both($gap, $item), $check);
+        $own = $needs[($gap->isOutside() ? $gap : $item)->ref()];
+        $all = $needs[($item ?? $gap)->ref()];
 
         return $gap->toOrder($all)->isLessThan($gap->toOrder($own)) ? [$all, $gap->toOrder($all), true] : [$own, $gap->toOrder($own), false];
+    }
+
+    /** @return list<EstimateLine|ExtraMaterial|Gap> what the estimate does not have is a question of its own, whatever is ordered because of it */
+    private static function both(Gap $gap, EstimateLine|ExtraMaterial|null $item): array
+    {
+        return array_values(array_filter([$gap->isOutside() ? $gap : null, $item]));
+    }
+
+    /**
+     * Under which code each of these differences is ordered, and how much of it is still to be ordered.
+     *
+     * @param  Collection<string, Gap>  $gaps  see Gap::isShortage()
+     * @param  User  $user  a draft is known to its author alone
+     * @return Collection<string, array{item: EstimateLine|ExtraMaterial|null, isAsked: bool, isOther: bool, need: ?Need, left: BigDecimal, isTogether: bool}>
+     */
+    public static function shortages(Collection $gaps, DrawingCheck $check, User $user): Collection
+    {
+        $goods = $gaps->map(fn (Gap $gap) => $gap->isOutside() ? $check->materials($gap) : collect());
+        $known = ExtraMaterial::visibleTo($user)->findMany($goods->collapse()->map(fn (ExtraMaterial $material) => $material->id), ['id'])->modelKeys();
+        $asked = ExtraMaterial::wanted(withDrafts: true)->findMany($known, ['id'])->modelKeys();
+        $isAsked = fn (ExtraMaterial $material) => in_array($material->id, $asked, true);
+        $items = $gaps->map(function (Gap $gap, string $ref) use ($goods, $known, $isAsked) {
+            [$same, $others] = $goods[$ref]->whereIn('id', $known)->partition(fn (ExtraMaterial $material) => $gap->isIn($material->unit));
+
+            // Asked for already, by whoever it was. What has been cancelled can be asked for once more, and it stays the same material.
+            return $gap->isOutside() ? $same->first($isAsked) ?? $others->first($isAsked) ?? $same->first() : $gap->line;
+        });
+        $needs = $gaps->isEmpty() ? [] : self::needs($check->project, $gaps->flatMap(fn (Gap $gap, string $ref) => self::both($gap, $items[$ref])), $check);
+
+        return $gaps->map(function (Gap $gap, string $ref) use ($items, $isAsked, $needs, $check) {
+            $item = $items[$ref];
+            // Square metres have been asked for, and now it is rolls: how much of them is there already, only a person can say.
+            $isOther = $item !== null && ! $gap->isIn($item->unit);
+            [$need, $left, $isTogether] = $isOther ? [null, BigDecimal::zero(), false] : self::lacking($gap, $item, $check, $needs);
+
+            return ['item' => $item, 'isAsked' => $item instanceof ExtraMaterial && $isAsked($item), 'isOther' => $isOther, 'need' => $need, 'left' => $left, 'isTogether' => $isTogether];
+        });
+    }
+
+    /**
+     * What the company provides because of the drawings and nobody has ordered yet.
+     *
+     * @return Collection<string, BigDecimal> by question
+     */
+    public static function unasked(DrawingCheck $check, User $user): Collection
+    {
+        $gaps = $check->project->isTender() || $check->project->isClosed() ? collect() : $check->decided()->filter(fn (Gap $gap) => $gap->isShortage());
+
+        return self::shortages($gaps, $check, $user)->map(fn (array $shortage) => $shortage['left'])->filter(fn (BigDecimal $left) => $left->isPositive());
     }
 }

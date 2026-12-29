@@ -13,6 +13,7 @@ use App\Support\Tender\Offers;
 use App\Support\Tender\OfferSheet;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Testing\TestResponse;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\BuildsProject;
@@ -218,6 +219,40 @@ class OffersTest extends TestCase
         $this->get(route('offers.print', $this->offer($tender)->id))->assertSee('Başqa MMC')->assertSee('Başqa obyekt');
     }
 
+    /** What the customer reads above the table of the first building. @return array{string, string} in print and in Excel */
+    private function firstSite(Offer $offer): array
+    {
+        preg_match('/<h3><span class="code">(\w+)<\/span> ([^<]+)<\/h3>/', $this->get(route('offers.print', $offer->id))->assertOk()->getContent(), $print);
+        file_put_contents($path = $this->tempFile(), $this->get(route('offers.excel', $offer->id))->assertOk()->streamedContent());
+
+        return ["{$print[1]} {$print[2]}", collect(IOFactory::load($path)->getActiveSheet()->toArray())->flatten()->first(fn (?string $cell) => str_starts_with((string) $cell, 'B01 '))];
+    }
+
+    public function test_an_approved_version_calls_its_buildings_as_it_did(): void
+    {
+        $offer = $this->mixed();
+        $tender = $offer->project;
+        $this->renameSite('B01', 'Yataqxana', $tender)->assertSessionHas('success');
+        $this->assertSame(['B01 Bina B01', 'B01 Bina B01'], $this->firstSite($offer));
+        // Our own page of this version says the same as the paper.
+        $this->page($offer, '?q=yoxdur')->assertSee('B01 Bina B01')->assertDontSee('Yataqxana');
+        // The next one is made with the name of today.
+        $this->assertSame(['B01 Yataqxana', 'B01 Yataqxana'], $this->firstSite($this->offer($tender, null)));
+    }
+
+    public function test_versions_approved_before_the_names_could_change_keep_them(): void
+    {
+        $offer = $this->mixed();
+        $draft = $this->draftOffer($this->tender(['name' => 'Körpü']));
+        $update = require database_path('migrations/2026_12_25_000003_let_projects_be_closed_and_opened_again.php');
+        $update->down();
+        $this->assertSame([false, false, false], [Schema::hasColumn('offers', 'site_names'), Schema::hasColumn('projects', 'form_key'), Schema::hasColumn('projects', 'handed_on')]);
+        $update->up();
+        $this->assertNull($draft->refresh()->site_names);
+        $this->renameSite('B01', 'Yataqxana', $offer->project)->assertSessionHas('success');
+        $this->assertSame(['B01 Bina B01', 'B01 Bina B01'], $this->firstSite($offer));
+    }
+
     public function test_the_sale_price_of_a_typed_line_is_written_in_one_place(): void
     {
         $tender = $this->tender();
@@ -265,6 +300,26 @@ class OffersTest extends TestCase
             $line->forceFill([$field => $was])->save();
         }
         $this->approveOffer($offer)->assertSessionHasNoErrors();
+    }
+
+    public function test_the_director_approves_the_names_of_the_buildings_that_were_on_the_page(): void
+    {
+        $tender = $this->tender();
+        $offer = $this->draftOffer($tender);
+        $this->post(route('offers.save', $offer->id), [...$this->priceForm($offer), 'action' => 'send'])->assertSessionHasNoErrors();
+        $this->switchTo('manager')->post(route('sites.store', $tender->id), ['code' => 'B09', 'name' => 'Bnia 9'])->assertSessionHas('success');
+        $see = fn (): string => $this->switchTo('director')->versionOf(route('offers.show', $offer->id));
+        $approve = fn (string $seen): TestResponse => $this->switchTo('director')->post(route('offers.approve', $offer->id), ['version' => $seen]);
+
+        $seen = $see();
+        $this->renameSite('B01', 'Yataqxana', $tender)->assertSessionHas('success');
+        $approve($seen)->assertSessionHasErrors('project');
+        $this->assertSame('sent', $offer->refresh()->status);
+        // A building without works is not in the offer at all.
+        $seen = $see();
+        $this->renameSite('B09', 'Bina 9', $tender)->assertSessionHas('success');
+        $approve($seen)->assertSessionHas('success');
+        $this->assertSame('approved', $offer->refresh()->status);
     }
 
     /** Lines that say the same, only their numbers go on. */

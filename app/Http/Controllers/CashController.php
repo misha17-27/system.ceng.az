@@ -4,9 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Models\Account;
 use App\Models\MoneyOperation;
+use App\Models\Project;
+use App\Models\Supplier;
 use App\Rules\Amount;
 use App\Support\Money\Cash;
+use App\Support\Money\Debts;
 use App\Support\Money\Money;
+use App\Support\Money\SupplierDebt;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
@@ -15,7 +20,7 @@ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 class CashController extends Controller
 {
     /** Address => kind of the operation */
-    public const FORMS = ['daxilolma' => 'customer_income', 'kocurme' => 'transfer', 'duzelis' => 'correction'];
+    public const FORMS = ['daxilolma' => 'customer_income', 'qaytarma' => 'supplier_refund', 'kocurme' => 'transfer', 'duzelis' => 'correction'];
 
     public function __construct(private Money $money) {}
 
@@ -61,17 +66,43 @@ class CashController extends Controller
         return redirect()->route('cash')->with(...$account->wasRecentlyCreated ? ['success', "«{$account->name}» hesabı açıldı."] : ['warning', "«{$account->name}» hesabı artıq açılıb, təkrar yazılmadı."]);
     }
 
+    public function renameAccount(Request $request, int $id)
+    {
+        $account = Account::findOrFail($id);
+        $name = $request->validate(['name' => ['required', 'string', 'max:100', Rule::unique('accounts')->ignore($account)]], ['name.unique' => 'Belə adlı hesab artıq var.'])['name'];
+        $this->money->rename($account, $name);
+
+        return $this->toPart(route('cash', ['hesab' => $id]), 'emeliyyatlar')->with('success', "«{$name}» adı yadda saxlanıldı.");
+    }
+
     public function create(Request $request, string $form)
     {
         $accounts = Cash::choices();
         if (count($accounts) < ($form === 'kocurme' ? 2 : 1)) {
             return redirect()->route('cash.account')->with('warning', $accounts ? 'Köçürmə üçün iki hesab lazımdır. İkinci hesabı açın.' : 'Əvvəlcə kassa və ya bank hesabı açın.');
         }
+        $projects = $request->user()->visibleProjects()->with('customer')->orderBy('code')->get()->keyBy('id');
+        $advances = $form === 'qaytarma' ? $this->advances($projects) : [];
+        if ($form === 'qaytarma' && ! $advances) {
+            return redirect()->route('cash')->with('warning', 'Təchizatçılarda avans yoxdur. Material geri verilibsə, əvvəlcə anbarda onun qaytarılması yazılmalıdır.');
+        }
 
         return view('cash.form', [
-            'form' => $form, 'kind' => self::FORMS[$form], 'accounts' => $accounts,
-            'projects' => $request->user()->visibleProjects()->with('customer')->orderBy('code')->get()->mapWithKeys(fn ($project) => [$project->id => "{$project->title()} ({$project->customer->name})"])->all(),
+            'form' => $form, 'kind' => self::FORMS[$form], 'accounts' => $accounts, 'advances' => $advances,
+            'projects' => $projects->map(fn (Project $project) => "{$project->title()} ({$project->customer->name})")->all(),
         ]);
+    }
+
+    /**
+     * @param  Collection<int, Project>  $projects
+     * @return array<string, string> suppliers who have been given more than they have brought, by "supplier-project"
+     */
+    private function advances(Collection $projects): array
+    {
+        $found = collect(Debts::totals($projects->modelKeys()))->filter(fn (SupplierDebt $debt) => $debt->advance->isPositive());
+        $names = Supplier::findMany($found->pluck('supplierId')->unique())->pluck('name', 'id');
+
+        return $found->mapWithKeys(fn (SupplierDebt $debt) => ["{$debt->supplierId}-{$debt->projectId}" => "{$names[$debt->supplierId]}, {$projects[$debt->projectId]->title()}, avans: ".azn($debt->advance).' AZN'])->sort()->all();
     }
 
     public function store(Request $request, string $form)
@@ -81,21 +112,29 @@ class CashController extends Controller
         $data = $request->validate([
             ...match ($kind) {
                 'customer_income' => ['project_id' => ['required', 'integer', Rule::in($this->mine($request))], 'to_account_id' => $account, 'document' => 'nullable|string|max:100'],
+                // The advance itself is checked behind the lock: after the first press there may be none any more, and the second press is no mistake.
+                'supplier_refund' => ['advance' => ['required', 'regex:/^\d{1,15}-\d{1,15}$/'], 'to_account_id' => $account, 'document' => 'nullable|string|max:100'],
                 'transfer' => ['from_account_id' => $account, 'to_account_id' => $account, 'document' => 'nullable|string|max:100'],
                 'correction' => ['account_id' => $account, 'direction' => 'required|in:up,down', 'reason' => 'required|string|max:300'],
             },
             'amount' => ['required', new Amount(scale: 2)],
             'happened_on' => 'required|'.self::DAY.'|before_or_equal:today',
             'form_key' => 'required|uuid',
-        ], ['reason.required' => 'Səbəbi yazın.']);
+        ], ['reason.required' => 'Səbəbi yazın.', 'advance.regex' => 'Siyahıdan seçin.']);
         if ($kind === 'correction') {
             $data[$data['direction'] === 'up' ? 'to_account_id' : 'from_account_id'] = $data['account_id'];
         }
-        $operation = $this->money->operate($request->user(), [
+        $values = [
             ...array_map(intval(...), array_intersect_key($data, array_flip(['project_id', 'from_account_id', 'to_account_id']))),
             ...array_intersect_key($data, array_flip(['happened_on', 'document', 'reason', 'form_key'])),
             'kind' => $kind, 'amount' => (string) Amount::parse($data['amount']),
-        ]);
+        ];
+        if ($kind === 'supplier_refund') {
+            [$supplier, $project] = explode('-', $data['advance']);
+            $operation = $this->money->takeBack(Supplier::findOrFail($supplier), $request->user()->visibleProjects()->findOrFail($project), $request->user(), $values);
+        } else {
+            $operation = $this->money->operate($request->user(), $values);
+        }
 
         return redirect()->route('cash')->with(PaymentController::told($operation, $this->money));
     }

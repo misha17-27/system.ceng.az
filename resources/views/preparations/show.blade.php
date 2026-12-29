@@ -24,7 +24,7 @@
 @if ($work->attachments->isNotEmpty() || $moves && ! $work->isOpen())<section id="fayllar"><h2>Sübut sənədləri</h2>
 @include('partials.said', ['at' => 'fayllar'])
 @forelse ($work->attachments as $file)<div class="row"><strong><a href="{{ route('files.show', $file->id) }}" target="_blank" rel="noopener">{{ $file->original_name }}</a></strong><span class="hint">{{ $file->created_at->format('d.m.Y') }}</span>
-@if ($moves)<div class="actions">@include('partials.danger', ['bag' => "sil{$file->id}", 'action' => route('preparations.detach', [$work->id, $file->id]), 'text' => 'Sil', 'question' => 'Fayl sistemdən silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])</div>@endif</div>
+@if ($moves)@include('partials.danger', ['bag' => "sil{$file->id}", 'action' => route('preparations.detach', [$work->id, $file->id]), 'text' => 'Sil', 'question' => 'Fayl sistemdən silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])@endif</div>
 @empty<p class="empty">Fayl əlavə edilməyib.</p>@endforelse
 @if ($moves && ! $work->isOpen())@php($wrong = collect($errors->getBag('fayllar')->all())->unique())
 <form class="narrow left" style="margin-top:20px" method="post" action="{{ route('preparations.attach', $work->id) }}" enctype="multipart/form-data">@csrf

@@ -75,7 +75,7 @@ class StockController extends Controller
         $kept = Kept::of($id, [$found->ref() => $stock])[$found->ref()];
 
         return view('stock.item', [
-            'project' => $project, 'item' => $found, 'clearance' => Clearance::in($project, [$found]), 'stock' => $stock, 'need' => Supply::needs($project, [$found])[$found->ref()],
+            'project' => $project, 'item' => $found, 'clearance' => $clearance = Clearance::in($project, [$found]), 'use' => $clearance->left($project), 'stock' => $stock, 'need' => Supply::needs($project, [$found])[$found->ref()],
             'kept' => $kept, 'isShared' => $project->shares($found), 'handed' => $project->shares($found) ? Handed::of($id, [$found->ref() => $stock])[$found->ref()] : null,
             'claims' => $kept->claims(), 'asked' => MaterialRequestLine::with('request')->findMany(array_keys($kept->claims()))->keyBy('id'),
             'movements' => StockMovement::with(['user', 'reversal', 'receiptLine', 'reportMaterial', 'forSite'])->where('project_id', $id)->where($column, $found->id)->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->fragment('hereketler'),
@@ -141,7 +141,11 @@ class StockController extends Controller
         $names = $project->sites->pluck('name', 'id')->all();
         $kepts = array_map(fn (int $site) => $say(fn (string $owner) => $kept->forSite($site, $owner)), array_combine(array_keys($names), array_keys($names)));
         if ($kind === 'issue') {
-            return ['' => 'Binanı seçin'] + array_map(fn (string $name, string $some) => $some === '' ? $name : "{$name} (ayrılıb: {$some})", $names, $kepts) + ['none' => 'Hələ bilinmir'];
+            foreach ($kepts as $site => $some) {
+                $names[$site] .= $some === '' ? '' : " (ayrılıb: {$some})";
+            }
+
+            return ['' => 'Binanı seçin'] + $names + ['none' => 'Hələ bilinmir'];
         }
         $handed = Handed::of($project->id, [$item->ref() => $kept->stock])[$item->ref()];
         $parts = [];

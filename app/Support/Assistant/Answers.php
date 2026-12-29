@@ -249,7 +249,7 @@ class Answers
         $found = $all->clone()->with(['project', 'user', ...self::within('lines', MaterialRequestLine::ITEM)])->orderByRaw("case when status in ('sent', 'partial') then 0 when status = 'draft' then 1 else 2 end")->orderByDesc('id')->limit(self::LINES)->get();
 
         $ids = $found->flatMap(fn (MaterialRequest $request) => $request->lines->modelKeys())->all();
-        [$ordered, $arrived] = [Supply::ordered($ids, withDrafts: false, withSurplus: false), (new Purchasing)->provided($ids)];
+        [$ordered, $arrived] = [Supply::ordered($ids, withDrafts: false, withSurplus: false), app(Purchasing::class)->provided($ids)];
         $given = fn (MaterialRequestLine $line) => $line->stock_quantity === null || $line->status === 'cancelled' ? '' : ' (anbardan '.qty($line->stock_quantity).', təchizatçıya sifariş '.qty($ordered[$line->id] ?? 0).', gəlib '.qty($arrived[$line->id] ?? 0).')';
 
         return self::answer($project === '' ? route('home') : route('requests', $this->one($project)->id), self::part('Material sifarişləri', $found, fn (MaterialRequest $request) => self::row("{$request->title()}, {$request->project->title()}", [
@@ -272,7 +272,7 @@ class Answers
         ]);
         $parts = [];
         if ($this->user->editsPurchases()) {
-            $purchasing = new Purchasing;
+            $purchasing = app(Purchasing::class);
             $lines = $purchasing->asked($this->user)->whereRelation('request', fn ($query) => $query->whereIn('project_id', $ids))->orderBy('needed_on')->orderBy('id')->get();
             $toBuy = $purchasing->toOrder($lines->filter(fn (MaterialRequestLine $line) => $line->stock_quantity !== null && $line->status !== 'done')->values())->filter(fn (MaterialRequestLine $line) => $line->left->isPositive());
             $waiting = $lines->whereNull('stock_quantity');

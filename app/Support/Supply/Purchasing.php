@@ -47,6 +47,29 @@ class Purchasing
     }
 
     /**
+     * Adds "needed" to what toOrder() has found: since somebody asked, the estimate may have become smaller, and what it does not need any more is bought only with a reason.
+     * Whoever has asked for more than was needed gave the reason already.
+     *
+     * @param  Collection<int, MaterialRequestLine>  $lines  of this project
+     * @param  array<int, string>  $bought  how much of each is bought now, if it is known: the rest is there for the next line of the same material
+     */
+    public function stillNeeded(Project $project, Collection $lines, array $bought = []): Collection
+    {
+        $silent = $lines->filter(fn (MaterialRequestLine $line) => blank($line->excess_reason));
+        $rest = array_map(fn (Need $need) => $need->toBuy(), Supply::needs($project, $silent->map(fn (MaterialRequestLine $line) => $line->item())));
+        $lines->each(fn (MaterialRequestLine $line) => $line->needed = $line->left);
+        foreach ($silent as $line) {
+            // Of a material outside the estimate nobody has said how much is needed.
+            if ($now = $rest[$line->ref()]) {
+                $line->needed = BigDecimal::max(BigDecimal::min($line->left, $now), 0);
+                $rest[$line->ref()] = $now->minus($bought[$line->id] ?? $line->needed);
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
      * What has to be bought first stands first. The schedule knows that best: when it changes, so does this order, whatever day was written in the request.
      * What no schedule asks for goes by that day. Adds "need": what the schedule says about it, or null.
      *
@@ -74,8 +97,12 @@ class Purchasing
             if ($known = MaterialRequestLine::firstWhere('form_key', $data['form_key'])) {
                 return $known;
             }
-            if ($request && $request->fresh()->status !== 'draft') {
+            if ($request && $request->refresh()->status !== 'draft') {
                 throw ValidationException::withMessages(['quantity' => 'Bu sifariş artıq göndərilib. Yeni sifariş yaradın.']);
+            }
+            // What the drawings have has been compared with the estimate already, see missing().
+            if (is_array($item) && $drawn === []) {
+                Items::mustBeNew($project, $user, $item);
             }
             $need = match (true) {
                 ! is_array($item) => Supply::needs($project, [$item])[$item->ref()],
@@ -143,12 +170,28 @@ class Purchasing
     public function removeLine(MaterialRequest $request, MaterialRequestLine $line): void
     {
         $request->project->exclusively(function () use ($request, $line) {
-            if ($request->fresh()->status !== 'draft') {
+            if ($request->refresh()->status !== 'draft') {
                 throw ValidationException::withMessages(['project' => 'Göndərilmiş sifarişdən sətir silinmir. Onu səbəb yazaraq ləğv edin.']);
             }
             $line->attachments->each->delete();
             $line->delete();
             $line->extraMaterial?->dropIfUnused();
+        }, warns: false);
+    }
+
+    public function dropDraft(MaterialRequest $request): void
+    {
+        $request->project->exclusively(function () use ($request) {
+            if (MaterialRequest::whereKey($request->id)->doesntExist()) {
+                return;
+            }
+            if ($request->refresh()->status !== 'draft') {
+                throw ValidationException::withMessages(['project' => 'Bu sifariş artıq göndərilib. Onu səbəb yazaraq ləğv edin.']);
+            }
+            $lines = $request->lines()->with(['attachments', 'extraMaterial'])->get();
+            $lines->pluck('attachments')->flatten()->each->delete();
+            $request->delete();
+            $lines->pluck('extraMaterial')->filter()->each->dropIfUnused();
         }, warns: false);
     }
 
@@ -192,9 +235,9 @@ class Purchasing
     }
 
     /** @param ?MaterialRequestLine $only null cancels the whole request */
-    public function cancel(MaterialRequest $request, ?MaterialRequestLine $only, string $reason): void
+    public function cancel(MaterialRequest $request, ?MaterialRequestLine $only, User $user, string $reason): void
     {
-        $request->project->exclusively(function () use ($request, $only, $reason) {
+        $request->project->exclusively(function () use ($request, $only, $user, $reason) {
             $request->refresh();
             $lines = $request->lines()->when($only, fn ($query) => $query->whereKey($only->id))->whereNotIn('status', ['cancelled', 'done'])->get();
             if (! in_array($request->status, MaterialRequest::OPEN, true) || $lines->isEmpty()) {
@@ -202,7 +245,8 @@ class Purchasing
             }
             $busy = PurchaseOrder::whereIn('status', ['draft', ...PurchaseOrder::OPEN])->whereHas('lines', fn ($query) => $query->whereIn('request_line_id', $lines->pluck('id')));
             if ($number = $busy->value('number')) {
-                throw ValidationException::withMessages(['reason' => "Material artıq təchizatçıya sifariş olunub (№ {$number}). Əvvəlcə həmin sifarişi ləğv edin."]);
+                $advice = $user->editsPurchases() ? 'Əvvəlcə həmin sifarişi ləğv edin.' : 'Həmin sifarişi yalnız satınalma mütəxəssisi və ya şirkət rəhbəri ləğv edə bilər, ona müraciət edin.';
+                throw ValidationException::withMessages(['reason' => "Material artıq təchizatçıya sifariş olunub (№ {$number}). {$advice}"]);
             }
             foreach ($lines as $line) {
                 $line->status = 'cancelled';
@@ -305,9 +349,9 @@ class Purchasing
             if ($order && $unchanged) {
                 $unchanged();
             }
-            $wanted = MaterialRequestLine::with(MaterialRequestLine::ITEM)->whereKey(array_keys($lines))->whereNotNull('stock_quantity')->where('status', '!=', 'cancelled')
-                ->whereHas('request', fn ($query) => $query->where('project_id', $project->id)->whereIn('status', MaterialRequest::OPEN))->get()->keyBy('id');
-            $ordered = Supply::ordered(array_keys($lines), withDrafts: true, exceptOrder: $order?->id);
+            $asked = MaterialRequestLine::with(MaterialRequestLine::ITEM)->whereKey(array_keys($lines))->whereNotNull('stock_quantity')->where('status', '!=', 'cancelled')
+                ->whereHas('request', fn ($query) => $query->where('project_id', $project->id)->whereIn('status', MaterialRequest::OPEN))->orderBy('needed_on')->orderBy('id')->get();
+            $wanted = $this->stillNeeded($project, $this->toOrder($asked, $order?->id), array_map(fn (array $line) => $line['quantity'], $lines))->keyBy('id');
             $problems = [];
             foreach ($lines as $id => $line) {
                 if (! $need = $wanted->get($id)) {
@@ -315,9 +359,8 @@ class Purchasing
 
                     continue;
                 }
-                $left = BigDecimal::max($need->toBuy()->minus($ordered[$id] ?? 0), 0);
-                if (blank($line['excess_reason']) && BigDecimal::of($line['quantity'])->isGreaterThan($left)) {
-                    $problems["lines.{$id}.excess_reason"] = 'Almaq lazımdır: '.qty($left)." {$need->item()->unit}. Artıq alırsınızsa, səbəbini yazın.";
+                if (blank($line['excess_reason']) && BigDecimal::of($line['quantity'])->isGreaterThan($need->needed)) {
+                    $problems["lines.{$id}.excess_reason"] = 'Almaq lazımdır: '.qty($need->needed)." {$need->item()->unit}. Artıq alırsınızsa, səbəbini yazın.";
                 }
             }
             if ($problems) {
@@ -336,7 +379,7 @@ class Purchasing
             $order->save();
             $order->lines()->delete();
             foreach ($lines as $id => $line) {
-                $order->lines()->create(['request_line_id' => $id, 'approval_id' => $place ? $clearance->inForce($wanted[$id]->item())?->id : null, ...Arr::except($line, 'former')]);
+                $order->lines()->create(['request_line_id' => $id, 'approval_id' => $place ? $clearance->inForce($wanted[$id]->item())?->id : null, ...Arr::except($line, ['former', 'agreed'])]);
             }
             if ($place) {
                 journal("{$order->title()} verildi: {$order->supplier()->value('name')}", $project);
@@ -345,6 +388,24 @@ class Purchasing
 
             return $order;
         }, warns: $place);
+    }
+
+    /** The supplier has named another day. Nothing else of a placed order changes, and the schedule and the reminders follow the new day. */
+    public function expect(PurchaseOrder $order, string $day, callable $unchanged): void
+    {
+        $order->project->exclusively(function () use ($order, $day, $unchanged) {
+            if (! $order->refresh()->isOpen()) {
+                throw ValidationException::withMessages(['project' => 'Bu sifariş artıq bağlanıb.']);
+            }
+            // Pressed twice, or a colleague has written the same.
+            if ($order->expected_on?->format('Y-m-d') === $day) {
+                return;
+            }
+            $unchanged();
+            $before = $order->expected_on?->format('d.m.Y') ?? 'yazılmayıb';
+            $order->update(['expected_on' => $day]);
+            journal("{$order->title()}: gəlmə tarixi {$before}, yeni tarix {$order->expected_on->format('d.m.Y')}", $order->project);
+        });
     }
 
     public function cancelOrder(PurchaseOrder $order, string $reason): void
@@ -361,6 +422,7 @@ class Purchasing
             $order->cancel_reason = $reason;
             $order->save();
             $this->refresh($this->requestsOf($order));
+            Notices::surplus($order->project);
             journal("{$order->title()} ləğv edildi: {$reason}", $order->project);
         }, warns: false);
     }

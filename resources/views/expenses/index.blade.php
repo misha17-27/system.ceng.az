@@ -18,5 +18,9 @@
 @empty<p class="empty">{{ $query !== '' || $chosen !== '' ? 'Uyğun xərc tapılmadı.' : 'Hələ xərc yazılmayıb.' }}</p>@endforelse</div>
 @include('partials.pages', ['list' => $expenses])
 @can('direct')<section id="kateqoriya"><h2>Yeni kateqoriya</h2>@include('partials.said', ['at' => 'kateqoriya'])<form class="narrow left" method="post" action="{{ route('expenses.category') }}">@csrf
-@include('partials.input', ['name' => 'name', 'label' => 'Kateqoriyanın adı', 'hint' => 'Siyahıda olmayan xərc növü. Məsələn: Sığorta', 'extra' => ['maxlength' => 100]])<button class="btn quiet">Əlavə et</button></form></section>@endcan
+@include('partials.input', ['name' => 'name', 'label' => 'Kateqoriyanın adı', 'hint' => 'Siyahıda olmayan xərc növü. Məsələn: Sığorta', 'extra' => ['maxlength' => 100]])<button class="btn quiet">Əlavə et</button></form>
+<details class="more" style="margin-top:24px" @if ($errors->hasAny(['category_id', 'new_name'])) open @endif><summary class="btn quiet">Kateqoriyanın adını dəyiş</summary>
+<form class="narrow left" method="post" action="{{ route('expenses.category') }}">@csrf @method('put')
+@include('partials.input', ['name' => 'category_id', 'label' => 'Hansı kateqoriya?', 'options' => ['' => 'Seçin'] + $categories])
+@include('partials.input', ['name' => 'new_name', 'label' => 'Yeni adı', 'hint' => 'Əvvəlki xərclər də bu adla görünəcək.', 'extra' => ['maxlength' => 100]])<button class="btn quiet">Yadda saxla</button></form></details></section>@endcan
 @endsection

@@ -42,10 +42,10 @@ class ApprovalOption extends Model
         return $this->attachments->where('mime', '!=', 'image/jpeg')->values();
     }
 
-    /** "Kafel, Marazzi X-200" */
+    /** "Kafel, Marazzi X-200, ağ, 60 × 60 sm": two products of one question may differ only in the colour. */
     public function label(): string
     {
-        return implode(', ', array_filter([$this->name, trim("{$this->brand} {$this->model}")]));
+        return implode(', ', array_filter([$this->name, trim("{$this->brand} {$this->model}"), $this->colour, $this->size], filled(...)));
     }
 
     /** @return array<string, string> what is known of it, by its name on the page */

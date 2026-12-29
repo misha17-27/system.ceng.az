@@ -9,7 +9,7 @@ class Customer extends Model
 {
     public const SECTORS = ['private' => 'Özəl', 'state' => 'Dövlət'];
 
-    protected $fillable = ['name', 'sector', 'voen', 'contact', 'phone', 'email', 'address'];
+    protected $fillable = ['name', 'sector', 'voen', 'contact', 'phone', 'email', 'address', 'form_key'];
 
     public function projects(): HasMany
     {

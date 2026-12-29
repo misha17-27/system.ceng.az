@@ -61,7 +61,7 @@ class RequestController extends Controller
         Notices::seen($request->user(), "request:{$id}");
 
         return view('requests.show', [
-            'found' => $found, 'project' => $found->project, 'clearance' => Clearance::in($found->project, $found->lines->toBase()->whereNotIn('status', ['cancelled', 'done'])->map(fn (MaterialRequestLine $line) => $line->item())),
+            'found' => $found, 'project' => $found->project, 'clearance' => $clearance = Clearance::in($found->project, $found->lines->toBase()->whereNotIn('status', ['cancelled', 'done'])->map(fn (MaterialRequestLine $line) => $line->item())), 'use' => $clearance->left($found->project),
             'ordered' => Supply::ordered($ids, withDrafts: false, withSurplus: false), 'reserved' => Supply::ordered($ids, withDrafts: true),
             'arrived' => $this->purchasing->provided($ids), 'here' => $found->lines->mapWithKeys(fn (MaterialRequestLine $line) => [$line->id => ($kept[$line->ref()] ?? null)?->claims()[$line->id] ?? null])->filter(),
         ]);
@@ -87,7 +87,8 @@ class RequestController extends Controller
 
         return [
             'quantity' => $left->isPositive() ? box($left) : '', 'needed_on' => max(today()->format('Y-m-d'), $need->arriveBy()->format('Y-m-d')),
-            'note' => mb_substr("İş qrafiki: {$need->work->task->title}, {$need->work->task->starts_on->format('d.m.Y')}", 0, 300), 'for_site_id' => $need->work->task->line->site_id,
+            'note' => mb_substr("İş qrafiki: {$need->work->task->titleBeside($need->item()->site_id)}, {$need->work->task->starts_on->format('d.m.Y')}", 0, 300),
+            'for_site_id' => $need->work->task->line->site_id,
         ];
     }
 
@@ -195,6 +196,17 @@ class RequestController extends Controller
         return redirect()->route('requests.show', $id)->with('success', 'Sətir silindi.');
     }
 
+    public function destroy(Request $request, int $id, int $draft)
+    {
+        $this->openProject($request, $id);
+        // A second press finds nothing, and that is just what was asked for.
+        if (MaterialRequest::where('project_id', $id)->whereKey($draft)->exists()) {
+            $this->purchasing->dropDraft($this->find($request, $draft, draft: true));
+        }
+
+        return redirect()->route('requests', $id)->with('success', 'Qaralama silindi.');
+    }
+
     public function send(Request $request, int $id)
     {
         $found = $this->find($request, $id, draft: true);
@@ -212,7 +224,7 @@ class RequestController extends Controller
         $only = $line ? $found->lines()->findOrFail($line) : null;
         $bag = 'cancel'.$line;
         $reason = $this->reason($request, $bag);
-        $this->inBag($bag, fn () => $this->purchasing->cancel($found, $only, $reason));
+        $this->inBag($bag, fn () => $this->purchasing->cancel($found, $only, $request->user(), $reason));
 
         return redirect()->route('requests.show', $id)->with('success', $only ? 'Sətir ləğv edildi.' : 'Sifariş ləğv edildi.');
     }

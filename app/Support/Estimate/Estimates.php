@@ -12,6 +12,7 @@ use App\Models\Transfer;
 use App\Models\User;
 use App\Support\Drawing\Drawings;
 use App\Support\Files;
+use App\Support\Notices;
 use App\Support\Tender\Tenders;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -116,7 +117,7 @@ class Estimates
 
     private function fill(EstimateLine $line, array $data): EstimateLine
     {
-        return $line->forceFill(collect($data)->only(['site_id', 'section', 'name', 'spec', 'kind', 'unit', 'quantity', 'sale_price', 'purchase_price', 'labor_price'])->all());
+        return $line->forceFill(collect($data)->only(['site_id', 'section', 'name', 'spec', 'kind', 'unit', 'quantity', 'note', 'sale_price', 'purchase_price', 'labor_price'])->all());
     }
 
     /** @param callable $unchanged refuses if someone else has saved this line in the meantime */
@@ -245,6 +246,7 @@ class Estimates
             Files::remove([$draft->file]);
             journal("Smeta {$estimate->number}: versiya {$estimate->version} saxlanıldı. {$changes->summary()}".($about['note'] ? ". {$about['note']}" : ''), $estimate->project);
             Drawings::follow($estimate->project);
+            Notices::surplus($estimate->project, $changes->smaller());
 
             return $changes;
         });

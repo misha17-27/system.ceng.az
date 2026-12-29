@@ -103,9 +103,9 @@ class ApprovalRulesTest extends TestCase
         $this->renewEstimate([$this->row('1', 'Dam örtüyü', '100', ['section' => 'Dam örtüyü işləri'])]);
         $this->assertSame([['Dam işləri'], 'Dam örtüyü işləri', 'free'], [ApprovalRules::lost($this->project)->all(), $item->refresh()->section, $this->state($item)]);
         $notice = Notice::where('type', 'approval_rule')->where('notifiable_id', $this->people['manager']->id)->sole();
-        $this->assertStringContainsString('“Dam işləri”: bu bölmə smetada yoxdur, ona görə sifarişçinin təsdiqi daha tələb olunmur. Yeni bölməni seçin', $notice->data['text']);
+        $this->assertStringContainsString('“Dam işləri”: bu bölmə smetada yoxdur. Adı dəyişibsə, sifarişçinin təsdiqi üçün yeni adı ilə seçilməlidir', $notice->data['text']);
         $this->switchTo('manager')->get(route('approvals', $this->project->id))->assertSee('“Dam işləri”: bu bölmə smetada yoxdur');
-        $this->get($this->rules())->assertSee('smetada yoxdur, qayda işləmir');
+        $this->get($this->rules())->assertSee('smetada yoxdur');
         $this->get(route('notices.open', $notice->id))->assertRedirect($this->rules());
         // The new name is ticked and the old one is taken away.
         $this->save(['ticked' => ['Dam örtüyü işləri']])->assertSessionHasNoErrors();
@@ -121,7 +121,7 @@ class ApprovalRulesTest extends TestCase
         $this->people['customer']->update(['full_name' => 'Rauf Əliyev']);
         $this->switchTo('manager')->get($this->rules())->assertSee('Rauf Əliyev')->assertDontSee('Foreman');
         // Staff who stand in the list by a made-up form get nothing.
-        $this->post(route('approvals.people', $this->project->id), ['ticked' => [$this->people['customer']->id, $this->people['foreman']->id]])->assertSessionHasNoErrors();
+        $this->represent('customer', 'foreman');
         $this->assertSame([$this->people['customer']->id], $this->project->representatives()->modelKeys());
         $this->assertFalse($this->people['foreman']->mayApprove($this->project));
         $this->assertSame(1, LogEntry::where('text', 'Rauf Əliyev: layihədə material təsdiq edə bilər')->count());

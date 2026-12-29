@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\EstimateLine;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Drawing\Gap;
+use App\Support\Supply\Supply;
 use Illuminate\Http\Request;
 
 /** What the drawings say against what the estimate says. */
@@ -23,6 +24,7 @@ class CheckController extends Controller
             'project' => $project, 'check' => $check, 'edits' => $project->isInWork(), 'planned' => EstimateLine::whereNull('removed_in')->whereIn('estimate_id', $project->estimates()->reorder()->select('id'))->exists(),
             'counts' => ['open' => $check->open()->count(), 'decided' => $check->decided()->count(), 'equal' => $check->settled(), 'silent' => $drawn ? $silent->count() : 0],
             'risk' => $sum, 'unknown' => $unknown, 'unread' => $check->unread(),
+            'unasked' => $state === '' ? Supply::unasked($check, $request->user()) : collect(),
         ];
 
         return match ($state) {

@@ -33,6 +33,8 @@
 @case ('project')<p>Müqavilə imzalanıb, iş layihə səhifəsində davam edir.</p>
 <div class="actions"><a class="btn" href="{{ route('projects.show', $project->id) }}">Layihəyə keç</a></div>
 @endswitch
+{{-- It is their turn, and they find no button. What the right shows besides the prices is not named on this page. --}}
+@if (! $prices && $user->hasRole(App\Support\Role::Estimator) && (in_array($next, ['estimate', 'offer'], true) || ($next === 'version' && $offer->isOpen())))<p class="note warning">Bunun üçün qiymətləri görmək icazəniz olmalıdır. Onu rəhbər “Əməkdaşlar” bölməsində verir.</p>@endif
 
 <section><div class="head"><h2>Qiymət təklifi</h2><div class="actions">@if ($open && $offer?->isApproved() && $prices)<form method="post" action="{{ route('offers.start', $project->id) }}">@csrf @include('partials.once')<button class="btn quiet">Yeni versiya hazırla</button></form>@endif
 @if ($open && $next !== 'outcome' && $runs)<a class="btn quiet" href="{{ route('tenders.outcome', $project->id) }}">Nəticəni yaz</a>@endif</div></div>
@@ -50,7 +52,7 @@
 <section id="fayllar"><h2>Fayllar</h2>
 @include('partials.said', ['at' => 'fayllar'])
 @forelse ($tender->attachments as $file)<div class="row"><strong><a href="{{ route('files.show', $file->id) }}" target="_blank" rel="noopener">{{ $file->original_name }}</a></strong><span class="hint">{{ $file->user->full_name }}, {{ $file->created_at->format('d.m.Y') }}</span>
-@if ($open)<div class="actions">@include('partials.danger', ['bag' => "sil{$file->id}", 'action' => route('tenders.detach', [$project->id, $file->id]), 'text' => 'Sil', 'question' => 'Fayl sistemdən silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])</div>@endif</div>
+@if ($open)@include('partials.danger', ['bag' => "sil{$file->id}", 'action' => route('tenders.detach', [$project->id, $file->id]), 'text' => 'Sil', 'question' => 'Fayl sistemdən silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])@endif</div>
 @empty<p class="empty">Sifarişçinin göndərdiyi faylları burada saxlayın: tender sənədləri, smeta, yazışma. Cizgilərin yeri “Cizgi ilə yoxlama” bölməsidir.</p>@endforelse
 @if (! $project->isClosed())@php($wrong = collect($errors->getBag('fayllar')->all())->unique())
 <form class="narrow left" style="margin-top:20px" method="post" action="{{ route('tenders.attach', $project->id) }}" enctype="multipart/form-data">@csrf
@@ -58,7 +60,7 @@
 @foreach ($wrong as $message)<p class="wrong" role="alert">{{ $message }}</p>@endforeach @if ($errors->getBag('fayllar')->has('files.*'))<p class="wrong">Heç bir fayl əlavə edilmədi. Uyğun faylları yenidən seçin.</p>@endif</div><button class="btn quiet">Faylları əlavə et</button></form>@endif</section>
 
 <section><div class="head"><h2>Binalar və sahələr</h2>@if ($open && $runs)<a class="btn quiet" href="{{ route('sites.create', $project->id) }}">Bina əlavə et</a>@endif</div>
-@foreach ($project->sites as $site)<div class="row"><strong><span class="code">{{ $site->code }}</span> {{ $site->name }}</strong></div>@endforeach</section>
+@foreach ($project->sites as $site)<div class="row"><strong><span class="code">{{ $site->code }}</span> {{ $site->name }}</strong>@if ($open && $runs && $site->code !== $site::GENERAL)<span class="hint"><a href="{{ route('sites.edit', [$project->id, $site->id]) }}" aria-label="{{ $site->code }}: adını dəyiş">Adını dəyiş</a></span>@endif</div>@endforeach</section>
 <section><h2>Komanda</h2>
 @foreach ($project->members->sortBy('id') as $person)<div class="row"><strong>{{ $person->full_name }}</strong><span class="hint">{{ $person->roleNames() }}</span></div>@endforeach</section>
 @if (! $open && $project->isTender() && $runs)<div class="actions" style="margin-top:28px">@include('partials.danger', ['bag' => 'ac', 'action' => route('tenders.reopen', $project->id), 'text' => 'Tenderi yenidən aç', 'question' => 'Nəticə silinəcək və tender yenidən işə qayıdacaq. Əvvəlki nəticə jurnalda qalacaq. Niyə açırsınız?', 'yes' => 'Bəli, yenidən aç'])</div>@endif

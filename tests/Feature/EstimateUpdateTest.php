@@ -9,6 +9,7 @@ use App\Models\LogEntry;
 use App\Models\MaterialRequestLine;
 use App\Models\PriceChange;
 use App\Models\Project;
+use App\Models\PurchaseOrder;
 use App\Support\Estimate\Estimates;
 use App\Support\Estimate\Totals;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -457,6 +458,70 @@ class EstimateUpdateTest extends TestCase
         $this->post(route('requests.create', $this->project->id), $this->requestForm($brick, '5'))->assertSessionHasErrors('excess_reason');
     }
 
+    /** Asked for 500 m² of the roof, and then the estimate fell to 300. */
+    public function test_what_is_not_needed_any_more_is_bought_only_with_a_reason(): void
+    {
+        $board = ['name' => 'Taxta', 'unit' => 'm³'];
+        [$roof, $wood] = [$this->line('1', '500'), $this->line('2', '100', more: $board)];
+        [$asked, $explained] = [$this->decided($roof, '500'), $this->decided($wood, '120', ['excess_reason' => 'Tullantı üçün'])];
+        $this->renewed([$this->row('1', '300'), $this->row('2', '90', $board)]);
+        $form = route('orders.create', $this->project->id);
+        $this->switchTo('buyer')->get($form)->assertOk()->assertSee('data-l="Almaq lazımdır">300 m²', false)->assertSee('value="300"', false)->assertSee('Sifariş üzrə 500 m² qalıb, amma indi cəmi 300 m² lazımdır.')
+            // Whoever has asked for more than the estimate said why, and nobody asks again.
+            ->assertSee('data-l="Almaq lazımdır">120 m³', false)->assertDontSee('Sifariş üzrə 120');
+        $reason = "lines.{$asked->id}.excess_reason";
+        $this->from($form)->followingRedirects()->post(route('orders.store', $this->project->id), $this->orderForm([[$asked, '500', '12'], [$explained, '120', '3']]))
+            ->assertOk()->assertSee('Almaq lazımdır: 300 m². Artıq alırsınızsa, səbəbini yazın.')->assertSee('value="500"', false);
+        $this->assertSame(0, PurchaseOrder::count());
+        $this->buy([[$asked, '300', '12'], [$explained, '120', '3']]);
+
+        // The rest of the request is still open, and nobody needs it.
+        $this->get($form)->assertOk()->assertSee('data-l="Almaq lazımdır">0 m²', false)->assertSee('Sifariş üzrə 200 m² qalıb, amma bu daha lazım deyil.');
+        $this->post(route('orders.store', $this->project->id), $this->orderForm([[$asked, '1', '12']]))->assertSessionHasErrors([$reason => 'Almaq lazımdır: 0 m². Artıq alırsınızsa, səbəbini yazın.']);
+        $more = $this->buy([[$asked, '10', '12']], ['lines' => [$asked->id => ['excess_reason' => 'Bütöv rulon']]]);
+        $this->assertSame('Bütöv rulon', $more->lines()->sole()->excess_reason);
+    }
+
+    public function test_a_draft_order_from_before_the_smaller_estimate_is_not_placed_as_it_is(): void
+    {
+        $asked = $this->decided($this->line('1', '500'), '500');
+        $draft = $this->buy([[$asked, '500', '12']], ['action' => 'draft']);
+        $this->renewed([$this->row('1', '300')]);
+        $form = route('orders.show', $draft->id);
+        $this->switchTo('buyer')->get($form)->assertOk()->assertSee('data-l="Almaq lazımdır">300 m²', false)->assertSee('value="500"', false);
+        $place = fn (string $quantity) => $this->put(route('orders.update', $draft->id), $this->orderForm([[$asked, $quantity, '12']], ['version' => $this->versionOf($form)]));
+        $place('500')->assertSessionHasErrors("lines.{$asked->id}.excess_reason");
+        $this->assertSame('draft', $draft->fresh()->status);
+        $place('300')->assertSessionHasNoErrors();
+        $this->assertSame('ordered', $draft->fresh()->status);
+    }
+
+    public function test_two_requests_for_one_material_do_not_make_it_needed_twice(): void
+    {
+        $roof = $this->line('1', '500');
+        $first = $this->decided($roof, '300');
+        $order = $this->buy([[$first, '300', '12']]);
+        $second = $this->decided($roof, '200');
+        $this->switchTo('buyer')->post(route('orders.cancel', $order->id), ['reason' => 'Təchizatçı gecikir'])->assertSessionHasNoErrors();
+        $this->renewed([$this->row('1', '350')]);
+        $this->switchTo('buyer')->get(route('orders.create', $this->project->id))->assertOk()->assertSeeInOrder(['data-l="Almaq lazımdır">300 m²', 'data-l="Almaq lazımdır">50 m²'], false);
+        $this->post(route('orders.store', $this->project->id), $this->orderForm([[$first, '300', '12'], [$second, '51', '12']]))->assertSessionHasErrors("lines.{$second->id}.excess_reason")->assertSessionDoesntHaveErrors("lines.{$first->id}.excess_reason");
+        // Less for the first one leaves more for the second.
+        $this->assertSame(2, $this->buy([[$first, '150', '12'], [$second, '200', '12']])->lines()->count());
+    }
+
+    public function test_the_comparison_says_what_there_is_already_of_what_gets_another_quantity(): void
+    {
+        $this->receive($this->ordered($this->line('1', '500'), '500'), '100');
+        $this->ordered($this->line('2', '200', more: ['name' => 'Suvaq']), '200');
+        $this->line('3', '80', more: ['name' => 'Boya']);
+        $this->load([$this->row('1', '300'), $this->row('2', '200', ['name' => 'Suvaq', 'section' => 'Divarlar']), $this->row('3', '70', ['name' => 'Boya'])])->assertSessionHasNoErrors();
+        $list = $this->listed('deyisen');
+        $this->assertStringContainsString('Miqdar: 500 → 300 m² (-200) Var: sifariş, qəbul', $list);
+        // Another section takes nothing away from what was ordered, and of the paint there is nothing yet.
+        $this->assertSame(1, substr_count($list, 'Var: '), $list);
+    }
+
     public function test_the_contract_price_stays_and_the_difference_is_shown(): void
     {
         $tender = $this->tender();
@@ -747,6 +812,43 @@ class EstimateUpdateTest extends TestCase
         $this->assertSame([1, 1], [ImportDraft::count(), count(Storage::allFiles('drafts'))]);
         $this->keep()->assertSessionHasNoErrors();
         $this->assertSame([['B01-001' => '130'], ['B01-001' => '5']], $this->project->estimates()->get()->map(fn (Estimate $estimate) => $this->present($estimate))->all());
+    }
+
+    public function test_to_load_an_estimate_is_the_main_thing_only_where_there_is_none(): void
+    {
+        $empty = Project::create(['name' => 'Bağça', 'customer_id' => $this->project->customer_id, 'status' => 'active']);
+        $empty->members()->attach($this->people['estimator']);
+        $button = fn (Project $project, string $look) => '<a class="btn '.$look.'" href="'.route('estimates.create', $project->id).'">Smeta yüklə</a>';
+        $this->switchTo('estimator')->get(route('projects.show', $empty->id))->assertOk()->assertSee($button($empty, ''), false);
+        $this->get(route('projects.show', $this->project->id))->assertOk()->assertSee($button($this->project, 'quiet'), false);
+    }
+
+    /** Loaded as one more estimate, a corrected one stands twice in the sums, in the percent and in what is to be bought. */
+    public function test_a_corrected_file_loaded_as_one_more_estimate_is_shown_the_way_to_the_new_version(): void
+    {
+        [$upload, $renew] = [route('estimates.create', $this->project->id), route('estimates.renew', $this->estimate->id)];
+        // There is nothing to correct yet.
+        $this->switchTo('estimator')->get($upload)->assertOk()->assertDontSee('artıq smeta var');
+        $this->line('1', '500');
+        $this->line('2', '200', more: ['name' => 'Suvaq']);
+        $this->line('4', '9', more: ['name' => 'Köhnə qapı', 'removed_in' => 2]);
+        $this->get($upload)->assertOk()->assertSee('Bu layihədə artıq smeta var.')->assertSee('<a href="'.$renew.'">Smeta S-1</a>', false);
+
+        $checked = function (array $rows, string $number): string {
+            $this->post(route('estimates.upload', $this->project->id), ['file' => $this->workbook($rows, $number)])->assertSessionHasNoErrors();
+
+            return $this->said($this->get(route('estimates.preview', ImportDraft::sole()->id))->assertOk()->assertSee('Səhv tapılmadı'));
+        };
+        // Another estimate begins at 1 too, and what S-1 does not have any more is counted once.
+        $other = [$this->row('1', '300', ['name' => 'Kabel', 'unit' => 'm']), $this->row('4', '9', ['name' => 'Köhnə qapı']), $this->row('2', '200', ['name' => 'Suvaq'], 'B02')];
+        $this->assertStringNotContainsString('artıq var', $checked($other, 'E-1'));
+        // The number and the name are the same, however they are written.
+        $page = $checked([$this->row('001', '520', ['name' => 'DAM ÖRTÜYÜ']), $this->row('2', '200', ['name' => 'Suvaq']), $this->row('3', '5', ['name' => 'Qapı', 'unit' => 'ədəd'])], 'S-1 düzəliş');
+        $this->assertStringContainsString('2 mövqe S-1 smetasında artıq var. Bu fayl onun düzəlişidirsə, onu “Yeni versiya” ilə yükləyin', $page);
+        $this->get(route('estimates.preview', ImportDraft::sole()->id))->assertSee('<a href="'.$renew.'">“Yeni versiya” ilə yükləyin</a>: yoxsa həmin mövqelər iki dəfə hesablanacaq.', false);
+        // A person knows better: the button is still there.
+        $this->post(route('estimates.store', ImportDraft::sole()->id), ['number' => 'S-1 düzəliş', 'vat' => 'ƏDV-siz'])->assertSessionHas('success', 'Smeta saxlanıldı.');
+        $this->assertSame(2, $this->project->estimates()->count());
     }
 
     public function test_new_buildings_come_with_the_file(): void

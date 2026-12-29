@@ -17,12 +17,13 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use RuntimeException;
 use Tests\BuildsProject;
+use Tests\MakesWorkbook;
 use Tests\TestCase;
 
 /** The bell: who is told about what, and when it falls silent. */
 class NoticesTest extends TestCase
 {
-    use BuildsProject, RefreshDatabase;
+    use BuildsProject, MakesWorkbook, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -280,7 +281,7 @@ class NoticesTest extends TestCase
         // One of every kind for one person, who gets a new role again and again.
         $subjects = ['request' => "request:{$request}", 'report' => "report:{$report}", 'returned' => "report:{$report}", 'due' => "invoice:{$invoice}", 'late' => "invoice:{$invoice}", 'extra' => "extras:{$this->project->id}", 'task' => "task:{$task}",
             'tender' => "tender:{$tender->id}", 'offer' => "offer:{$offer}", 'offer_back' => "offer:{$offer}", 'offer_ok' => "offer:{$offer}", 'contract' => "contract:{$tender->id}", 'difference' => "difference:{$this->project->id}/s{$line->id}", 'preparation' => "preparations:{$this->project->id}/{$this->people['estimator']->id}",
-            'work_start' => $works, 'work_late' => $works, 'work_material' => $materials, 'purchase' => $materials, 'delivery' => "order:{$order}",
+            'work_start' => $works, 'work_late' => $works, 'work_material' => $materials, 'purchase' => $materials, 'delivery' => "order:{$order}", 'surplus' => "order:{$order}",
             'approval_ask' => "decision:{$this->project->id}/{$approval}", 'approval_due' => "approval:{$approval}", 'approval_check' => "approval:{$draft}", 'approval_back' => "approval:{$draft}", 'approval_answer' => "approval:{$approval}", 'approval_rule' => "approval_rules:{$this->project->id}", 'misfit' => "receipt:{$receipt}"];
         $this->assertSame(array_keys(Notice::TYPES), array_keys($subjects));
         Notice::query()->delete();
@@ -288,14 +289,14 @@ class NoticesTest extends TestCase
         foreach ($subjects as $type => $subject) {
             Notices::tell($type, $subject, $this->project, [$person], "Söz: {$type}.");
         }
-        $this->assertSame(26, Notice::where('notifiable_id', $person->id)->count());
+        $this->assertSame(27, Notice::where('notifiable_id', $person->id)->count());
         [$offers, $early, $plan] = [['tender', 'offer', 'offer_back', 'offer_ok', 'contract', 'difference'], ['request', 'report', 'returned', 'extra', 'task', 'preparation'], ['work_start', 'work_late', 'work_material', 'purchase']];
         // The question itself goes to the customer alone.
         [$staff, $answers] = [array_values(array_diff(array_keys($subjects), ['approval_ask'])), ['approval_due', 'approval_answer', 'misfit']];
         foreach ([
             [Role::Director, $staff], [Role::Manager, $staff],
             [Role::Estimator, [...$early, ...$offers, ...$plan, ...$answers]], [Role::Foreman, [...$early, ...$plan, ...$answers]],
-            [Role::Buyer, ['request', 'due', 'late', 'extra', 'task', 'preparation', 'delivery', 'approval_check', 'approval_back', ...$plan, ...$answers]], [Role::Storekeeper, ['request', 'extra', 'task', 'preparation', 'delivery', ...$plan, ...$answers]], [Role::Finance, ['due', 'late', 'extra', 'task', 'contract', 'preparation', 'delivery', 'misfit', ...$plan]],
+            [Role::Buyer, ['request', 'due', 'late', 'extra', 'task', 'preparation', 'delivery', 'surplus', 'approval_check', 'approval_back', ...$plan, ...$answers]], [Role::Storekeeper, ['request', 'extra', 'task', 'preparation', 'delivery', 'surplus', ...$plan, ...$answers]], [Role::Finance, ['due', 'late', 'extra', 'task', 'contract', 'preparation', 'delivery', 'surplus', 'misfit', ...$plan]],
             [Role::Customer, ['approval_ask']],
         ] as [$role, $types]) {
             $person->setRoles([$role->value]);
@@ -309,6 +310,75 @@ class NoticesTest extends TestCase
                 $this->followingRedirects()->get(route('notices.open', $notice->id))->assertStatus($listed ? 200 : 404);
             }
         }
+    }
+
+    /** @return array<string, string> what the buyer has not read about orders that are too much, by order */
+    private function surplus(): array
+    {
+        return Notice::where('type', 'surplus')->where('notifiable_id', $this->people['buyer']->id)->whereNull('read_at')->orderBy('subject')->get()->mapWithKeys(fn (Notice $notice) => [$notice->subject => str_replace("\u{00A0}", ' ', $notice->data['text'])])->all();
+    }
+
+    /** Orders are not cancelled by themselves, so those who can still call them off have to hear of it. */
+    public function test_a_smaller_estimate_calls_the_buyer_and_the_manager_about_every_order_that_is_too_much(): void
+    {
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+        [$roof, $brick, $plaster] = [$this->line('1', '500'), $this->line('2', '1000', more: ['name' => 'Kərpic']), $this->line('3', '100', more: ['name' => 'Suvaq'])];
+        $first = $this->ordered($roof, '300');
+        $second = $this->buy([[$this->decided($roof, '200'), '200', '10'], [$this->decided($brick, '1000'), '1000', '1']]);
+        $this->ordered($plaster, '110', more: ['excess_reason' => 'Tullantı üçün']);
+        $this->receive($this->ordered($gone = $this->line('4', '8', more: ['name' => 'Taxta']), '8'), '8');
+        Notice::query()->delete();
+        $this->renewEstimate([$this->row('1', 'Dam örtüyü', '250'), $this->row('3', 'Suvaq', '100')]);
+
+        // What was ordered last is the easiest to call off. The plaster is no smaller than before, and the wood is here already.
+        $this->assertSame(['buyer' => ['surplus', 'surplus'], 'manager' => ['surplus', 'surplus']], $this->unread());
+        $this->assertSame([
+            "order:{$first->id}" => 'Sifariş № 1, Metal MMC. Dam örtüyü (B01-001): 50 m² artıqdır, indi cəmi 250 m² lazımdır',
+            "order:{$second->id}" => 'Sifariş № 2, Metal MMC. Dam örtüyü (B01-001): 200 m² artıqdır, indi cəmi 250 m² lazımdır; Kərpic (B01-002): 1 000 m² artıqdır, bu material daha lazım deyil',
+        ], $this->surplus());
+        // The page that it leads to says the same.
+        $notice = Notice::where('subject', "order:{$first->id}")->where('notifiable_id', $this->people['buyer']->id)->sole();
+        $this->switchTo('buyer')->get(route('notices'))->assertOk()->assertSee('Artıq sifariş');
+        $this->get(route('notices.open', $notice->id))->assertRedirect(route('orders.show', $first->id));
+        $this->assertStringContainsString('Dam örtüyü (B01-001): 50 m² artıqdır, indi cəmi 250 m² lazımdır.', $this->said($this->get(route('orders.show', $first->id))->assertOk()));
+        $this->assertSame(['buyer' => ['surplus'], 'manager' => ['surplus', 'surplus']], $this->unread());
+        $this->get(route('orders.show', $second->id + 1))->assertOk()->assertDontSee('artıqdır');
+        $this->assertTrue($gone->fresh()->isRemoved());
+    }
+
+    public function test_an_order_that_is_not_too_much_any_more_needs_nobody(): void
+    {
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+        [$roof, $brick] = [$this->line('1', '500'), $this->line('2', '1000', more: ['name' => 'Kərpic'])];
+        [$first, $second, $bricks] = [$this->ordered($roof, '300'), $this->ordered($roof, '200'), $this->ordered($brick, '1000')];
+        $renew = fn (string $quantity, string $ofBrick = '1000') => $this->renewEstimate([$this->row('1', 'Dam örtüyü', $quantity), $this->row('2', 'Kərpic', $ofBrick)]);
+        $said = fn (string $number, string $more, string $needed) => "Sifariş № {$number}, Metal MMC. Dam örtüyü (B01-001): {$more} m² artıqdır, indi cəmi {$needed} m² lazımdır";
+        $renew('400');
+        $this->assertSame(["order:{$second->id}" => $said('2', '100', '400')], $this->surplus());
+        // It needs more again, but not all of it.
+        $renew('450');
+        $this->assertSame(["order:{$second->id}" => $said('2', '50', '450')], $this->surplus());
+        // What has come cannot be called off any more.
+        $this->receive($second, '170');
+        $this->assertSame(["order:{$second->id}" => $said('2', '30', '450')], $this->surplus());
+        $this->receive($second, '30');
+        $this->assertSame([], $this->surplus());
+
+        $renew('250', '700');
+        $tooMany = ["order:{$bricks->id}" => 'Sifariş № 3, Metal MMC. Kərpic (B01-002): 300 m² artıqdır, indi cəmi 700 m² lazımdır'];
+        $this->assertSame(["order:{$first->id}" => $said('1', '250', '250'), ...$tooMany], $this->surplus());
+        // What is spoilt has to be bought once more.
+        $this->move($roof, 'silinme', '40', ['place' => 'stock', 'reason' => 'Yağışda korlanıb', 'sure' => 1])->assertSessionHasNoErrors();
+        $this->assertSame(["order:{$first->id}" => $said('1', '210', '250'), ...$tooMany], $this->surplus());
+        $this->switchTo('buyer')->post(route('orders.cancel', $first->id), ['reason' => 'Smeta azaldı'])->assertSessionHasNoErrors();
+        $this->assertSame($tooMany, $this->surplus());
+        $this->get(route('orders.show', $first->id))->assertOk()->assertDontSee('artıqdır');
+        // In a closed project nobody can call anything off.
+        $this->get(route('orders.show', $bricks->id))->assertOk()->assertSee('artıqdır');
+        Notice::where('type', 'surplus')->update(['read_at' => null]);
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->assertSame([], $this->surplus());
+        $this->switchTo('buyer')->get(route('orders.show', $bricks->id))->assertOk()->assertDontSee('artıqdır');
     }
 
     public function test_a_new_task_calls_the_one_who_has_to_do_it(): void

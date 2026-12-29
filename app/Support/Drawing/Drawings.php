@@ -404,6 +404,8 @@ class Drawings
     /** A question that has found its answer waits for nobody any more, and one that is still open is told with the present numbers. */
     private static function settle(Project $project): void
     {
+        // What the company provides because of the drawings is a part of what is needed.
+        Notices::surplus($project);
         $told = Notices::waitingFor('difference', $project);
         if (! $told) {
             return;

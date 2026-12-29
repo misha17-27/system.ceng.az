@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\Controller;
+use App\Models\Attachment;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\Estimate;
@@ -16,6 +17,7 @@ use App\Support\Role;
 use App\Support\Tender\Contracts;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
 use Tests\MakesWorkbook;
@@ -53,7 +55,7 @@ class ContractsTest extends TestCase
         $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
         $this->switchTo('estimator')->post(route('estimates.upload', $tender->id), ['file' => $file])->assertSessionHasNoErrors();
         $draft = ImportDraft::sole();
-        $this->get(route('estimates.preview', $draft->id))->assertOk()->assertSee('1 mövqenin satış qiyməti yoxdur')->assertSee('yazılmayıb');
+        $this->get(route('estimates.preview', $draft->id))->assertOk()->assertSee('1 mövqenin satış qiyməti hələ yoxdur')->assertSee('yazılmayıb');
         $this->post(route('estimates.store', $draft->id), $draft->data['info'])->assertSessionHasNoErrors();
         $estimate = $tender->estimates()->sole();
         $this->get(route('estimates.show', $estimate->id))->assertOk()->assertSee('1 mövqenin satış qiyməti hələ yoxdur')->assertSee('qiymət yoxdur');
@@ -324,6 +326,43 @@ class ContractsTest extends TestCase
         $this->get($url)->assertNotFound();
     }
 
+    public function test_a_wrong_file_of_the_contract_is_taken_away_with_a_reason(): void
+    {
+        $this->line('1', '100');
+        $this->sign($this->project)->assertSessionHasNoErrors();
+        $attach = fn (string $name) => $this->switchTo('manager')->post(route('contracts.attach', $this->project->id), ['file' => $this->picture($name)])->assertSessionHas('success');
+        $attach('Başqa müqavilə.jpg');
+        $attach('İmzalı.jpg');
+        [$wrong, $right] = Contract::sole()->attachments()->get()->all();
+        $page = route('contracts.show', $this->project->id);
+        $drop = fn (string $reason, string $who = 'manager', int $line = 0) => $this->switchTo($who)->from($page)->post(route('contracts.detach', [$this->project->id, $line ?: $wrong->id]), ['reason' => $reason]);
+        $this->assertSame(2, substr_count($this->get($page)->assertOk()->getContent(), 'Bəli, sil'));
+        $drop('')->assertRedirect("{$page}#sil{$wrong->id}")->assertSessionHasErrorsIn("sil{$wrong->id}", ['reason' => 'Səbəbi yazın.']);
+        foreach (['estimator', 'finance'] as $who) {
+            $this->switchTo($who)->get($page)->assertOk()->assertSee('İmzalı.jpg')->assertDontSee('Bəli, sil');
+            $drop('Səhvdir', $who)->assertForbidden();
+        }
+        $this->assertSame(2, Contract::sole()->attachments()->count());
+
+        $drop('Başqa layihənindir')->assertRedirect($page)->assertSessionHas('success', 'Fayl silindi.');
+        $this->assertSame([[$right->id], false, true], [Contract::sole()->attachments()->pluck('id')->all(), Storage::disk('local')->exists($wrong->path), Storage::disk('local')->exists($right->path)]);
+        $said = 'Müqavilə № M-15: fayl silindi: Başqa müqavilə.jpg. Səbəb: Başqa layihənindir';
+        $this->assertSame($said, LogEntry::latest('id')->value('text'));
+        // The button was pressed twice.
+        $drop('Başqa layihənindir')->assertRedirect($page)->assertSessionHas('success');
+        $this->assertSame(1, LogEntry::where('text', $said)->count());
+
+        // The file of something else is not taken away here, and neither is one of a closed project.
+        $photo = $this->spend('5', ['photo' => $this->picture()])->attachments()->sole();
+        $drop('Səhvdir', line: $photo->id);
+        $this->project->update(['status' => 'closed']);
+        $drop('Səhvdir', line: $right->id)->assertRedirect(route('projects.show', $this->project->id));
+        $this->get($page)->assertOk()->assertDontSee('Bəli, sil');
+        $this->project->members()->detach($this->people['manager']);
+        $drop('Səhvdir', line: $right->id)->assertNotFound();
+        $this->assertSame([$right->id, $photo->id], Attachment::orderBy('id')->pluck('id')->all());
+    }
+
     public function test_the_planned_cost_is_seen_only_by_those_who_see_costs(): void
     {
         $this->line('1', '100', more: ['purchase_price' => '17.35', 'labor_price' => '6.47']);
@@ -332,6 +371,43 @@ class ContractsTest extends TestCase
             $page = $this->switchTo($who)->get(route('contracts.show', $this->project->id))->assertOk()->getContent();
             $this->assertSame([$sees, $sees], [str_contains($page, azn('2382')), str_contains($page, 'maya')], $who);
         }
+    }
+
+    public function test_what_the_customer_still_has_to_pay_stands_on_the_contract(): void
+    {
+        $this->line('1', '1000', more: ['sale_price' => '200']);
+        $this->sign($this->project, ['amount' => '200000'])->assertSessionHasNoErrors();
+        $said = fn (string $who) => $this->said($this->switchTo($who)->get(route('contracts.show', $this->project->id))->assertOk());
+        $left = 'Hələ görülməmiş işlərin pulu da bu qalığa daxil ola bilər.';
+        $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN Sifarişçidən gəlib 0,00 AZN Müqavilə üzrə qalıq 200 000,00 AZN', $said('finance'));
+
+        $bank = $this->account();
+        $this->income($bank, '20000');
+        $this->income($bank, '15000');
+        // What was turned back has not come, and the money of another project is not about this contract.
+        $this->reverse($this->income($bank, '700'))->assertSessionHasNoErrors();
+        $other = $this->makeProject('Bağça');
+        $other->members()->attach($this->people['finance']);
+        $this->income($bank, '900', ['project_id' => $other->id]);
+        foreach (['director', 'finance'] as $who) {
+            $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN Sifarişçidən gəlib 35 000,00 AZN Müqavilə üzrə qalıq 165 000,00 AZN', $said($who), $who);
+            $this->assertStringContainsString($left, $said($who), $who);
+        }
+
+        // What has come is told only to those who see the cash. A manager without the right to prices sees the contract as before.
+        foreach (['manager', 'estimator'] as $who) {
+            $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN', $said($who), $who);
+            foreach (['Sifarişçidən gəlib', '35 000,00', '165 000,00', $left] as $secret) {
+                $this->assertStringNotContainsString($secret, $said($who), $who);
+            }
+        }
+        $this->people['manager']->forceFill(['can_view_costs' => true])->save();
+        $this->assertStringContainsString('165 000,00', $said('manager'));
+
+        // More than was agreed is no debt with a minus.
+        $this->income($bank, '165000.01');
+        $this->assertStringContainsString('Sifarişçidən gəlib 200 000,01 AZN Müqavilədən artıq gəlib 0,01 AZN', $page = $said('director'));
+        $this->assertStringNotContainsString($left, $page);
     }
 
     public function test_a_new_purchase_price_does_not_touch_the_contract(): void

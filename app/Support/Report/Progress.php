@@ -17,27 +17,42 @@ class Progress
 
     public BigDecimal $done;
 
+    /** @var array<int, BigDecimal> the same by building: the project is their sum */
+    private array $doneIn;
+
     /** @param ?Totals $estimates of the whole project, if they are counted already */
     public function __construct(Project $project, ?Totals $estimates = null)
     {
         $this->plan = ($estimates ?? Totals::of($project))->sale;
         $volumes = self::approved($project->id, null)->groupBy('estimate_line_id')->select('estimate_line_id')->selectRaw('sum(quantity + extra_quantity) as volume');
         // What went over the estimate does not count. Work on a line that is not in the estimate any more is in neither of the two sums.
-        $done = DB::query()->fromSub($volumes, 'works')->join('estimate_lines', 'estimate_lines.id', '=', 'works.estimate_line_id')->whereNull('removed_in')
-            ->select(Exact::money('case when volume < quantity then volume else quantity end', 'sale_price', 'done'))->first();
-        $this->done = decimal($done->done)->toScale(2);
+        $this->doneIn = DB::query()->fromSub($volumes, 'works')->join('estimate_lines', 'estimate_lines.id', '=', 'works.estimate_line_id')->whereNull('removed_in')
+            ->groupBy('site_id')->get(['site_id', Exact::money('case when volume < quantity then volume else quantity end', 'sale_price', 'done')])
+            ->mapWithKeys(fn (object $row) => [$row->site_id => decimal($row->done)])->all();
+        $this->done = array_reduce($this->doneIn, fn (BigDecimal $sum, BigDecimal $done) => $sum->plus($done), BigDecimal::zero())->toScale(2);
     }
 
     /** Null when there is nothing to divide by: then the page says why, and does not show 0%. */
     public function percent(): ?BigDecimal
     {
-        if (! $this->plan->isPositive()) {
+        return self::part($this->done, $this->plan);
+    }
+
+    /** @param Totals $estimates of this building alone */
+    public function percentOf(int $siteId, Totals $estimates): ?BigDecimal
+    {
+        return self::part($this->doneIn[$siteId] ?? BigDecimal::zero(), $estimates->sale);
+    }
+
+    private static function part(BigDecimal $done, BigDecimal $plan): ?BigDecimal
+    {
+        if (! $plan->isPositive()) {
             return null;
         }
-        $percent = $this->done->multipliedBy(100)->dividedBy($this->plan, 1, RoundingMode::HalfUp);
+        $percent = $done->multipliedBy(100)->dividedBy($plan, 1, RoundingMode::HalfUp);
 
         // 100% is shown only when everything is done.
-        return $percent->isEqualTo(100) && $this->done->isLessThan($this->plan) ? BigDecimal::of('99.9') : $percent;
+        return $percent->isEqualTo(100) && $done->isLessThan($plan) ? BigDecimal::of('99.9') : $percent;
     }
 
     /**

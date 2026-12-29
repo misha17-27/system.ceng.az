@@ -26,6 +26,11 @@ trait PicksItems
     protected function pick(Request $request, Project $project, array $page)
     {
         $page += ['project' => $project, 'url' => $request->url(), 'keep' => [], 'preset' => []];
+        // What was looked for in vain is the name of the new material.
+        if (($name = $this->word($request, 'ad')) !== '') {
+            $page['keep']['ad'] = $name;
+            $page['preset'] += ['name' => $name];
+        }
         $extra = $this->word($request, 'elave') !== '';
         $parent = $this->word($request, 'esas');
         if ($ref = $this->word($request, 'movqe')) {

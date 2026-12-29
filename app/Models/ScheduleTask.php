@@ -147,6 +147,12 @@ class ScheduleTask extends Model
         return $from->format('d.m.Y').' – '.$to->format('d.m.Y');
     }
 
+    /** Beside something of its own building the title is enough. Beside what belongs to another one or to all of them it is said which of the equal works this is: "Bünövrə (B01-002)". */
+    public function titleBeside(int $siteId): string
+    {
+        return $this->line->site_id === $siteId ? $this->title : "{$this->title} ({$this->line->code()})";
+    }
+
     /** In one line for the journal. */
     public function said(): string
     {

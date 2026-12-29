@@ -24,7 +24,7 @@ class CabinetApprovalController extends Controller
         $project = $this->project($request, $id);
 
         return view('cabinet.approvals', [
-            'project' => $project, 'answers' => $request->user()->mayApprove($project), 'approvals' => self::questions($project)->simplePaginate(self::PAGE, pageName: 'sehife'),
+            'project' => $project, 'answers' => ! $project->isClosed() && $request->user()->mayApprove($project), 'approvals' => self::questions($project)->simplePaginate(self::PAGE, pageName: 'sehife'),
         ]);
     }
 
@@ -42,7 +42,7 @@ class CabinetApprovalController extends Controller
 
     private function find(Project $project, int $line): Approval
     {
-        return Approval::where('project_id', $project->id)->whereNotNull('sent_at')->with(['sender', 'decider', 'attachments', 'options.attachments', 'items.site', ...self::items()])->findOrFail($line);
+        return Approval::where('project_id', $project->id)->whereNotNull('sent_at')->with(['sender', 'decider', 'attachments', 'options.attachments', 'items.site', ...self::items()])->findOrFail($line)->setRelation('project', $project);
     }
 
     public function show(Request $request, int $id, int $line)
@@ -55,7 +55,7 @@ class CabinetApprovalController extends Controller
 
         return view('cabinet.approval', [
             'approval' => $approval, 'project' => $project, 'answers' => $approval->isWaiting() && ! $project->isClosed() && $user->mayApprove($project),
-            'already' => $approval->isWaiting() ? Clearance::already($approval) : null,
+            'already' => $approval->isWaiting() ? Clearance::already($approval) : null, 'isReplaced' => Clearance::isReplaced($approval),
             'versions' => Approval::where('project_id', $id)->where('number', $approval->number)->whereNotNull('sent_at')->whereKeyNot($line)->with(['options', 'decider'])->orderByDesc('version')->get(),
         ]);
     }

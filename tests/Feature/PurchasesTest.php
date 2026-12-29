@@ -2,18 +2,23 @@
 
 namespace Tests\Feature;
 
+use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\LogEntry;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
 use App\Models\PurchaseOrder;
+use App\Models\PurchaseOrderLine;
 use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Support\Supply\Supply;
+use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
 use Tests\TestCase;
 
@@ -276,6 +281,74 @@ class PurchasesTest extends TestCase
         $this->assertSame('100.0000', $order->lines()->sole()->quantity);
     }
 
+    public function test_price_in_a_line_without_a_tick_does_not_disappear(): void
+    {
+        [$one, $two] = [$this->decided($this->line('14', '100'), '10'), $this->decided($this->line('15', '100'), '20')];
+        $form = fn (string $price, string $action) => $this->orderForm([[$one, '10', '12']], ['lines' => [$two->id => ['quantity' => '20', 'price' => $price]], 'action' => $action]);
+        $text = 'Qiymət yazmısınız, amma materialı seçməmisiniz. Onu seçin və ya qiyməti silin.';
+        $this->switchTo('buyer')->followingRedirects()->from(route('orders.create', $this->project->id))->post(route('orders.store', $this->project->id), $form('7,5', 'place'))->assertSee($text)->assertSee('value="7,5"', false);
+        $this->assertSame(0, PurchaseOrder::count());
+        // A line leaves a draft without its tick. The price that it was saved with stands in the box then, and nobody has typed it now.
+        $order = $this->buy([[$one, '10', '12'], [$two, '20', '7,5']], ['action' => 'draft']);
+        $save = fn (string $price, string $action) => $this->put(route('orders.update', $order->id), [...$form($price, $action), 'version' => $this->versionOf(route('orders.show', $order->id))]);
+        $save('8', 'draft')->assertSessionHasErrors(["lines.{$two->id}.price" => $text]);
+        $this->assertSame(2, $order->lines()->count());
+        $save('7,5', 'draft')->assertSessionHas('success');
+        $this->assertSame([$one->id], $order->lines()->pluck('request_line_id')->all());
+        // Without a price nothing is said: the quantity is there from the beginning.
+        $save('', 'place')->assertSessionHas('success', 'Təchizatçıya sifariş verildi.');
+    }
+
+    /** Materials and prices of a placed order do not change any more, but a supplier who is late names another day. */
+    public function test_day_of_a_placed_order_can_be_moved(): void
+    {
+        $item = $this->line('14', '500');
+        $day = fn (int $later, string $format = 'Y-m-d') => today()->addDays($later)->format($format);
+        $order = $this->buy([[$this->decided($item, '100'), '100', '10']], ['expected_on' => $day(1)]);
+        $url = route('orders.show', $order->id);
+        $move = fn (?string $day, ?string $version) => $this->from($url)->post(route('orders.expect', $order->id), ['expected_on' => $day, 'version' => $version]);
+        $seen = $this->switchTo('buyer')->versionOf($url);
+        $this->get($url)->assertSee('Təchizatçı başqa tarix deyib?')->assertSee('Yeni tarixi saxla');
+        $move(null, $seen)->assertSessionHasErrors('expected_on');
+        $move($day(-1), $seen)->assertSessionHasErrors(['expected_on' => 'Bu tarix keçib. Bugünkü və ya sonrakı tarixi seçin.']);
+        $move($day(20), $seen)->assertRedirect($url)->assertSessionHas('success', 'Yeni gəlmə tarixi saxlanıldı.');
+        $this->assertDatabaseHas('log_entries', ['text' => "Təchizatçıya sifariş № 1: gəlmə tarixi {$day(1, 'd.m.Y')}, yeni tarix {$day(20, 'd.m.Y')}", 'project_id' => $this->project->id]);
+        // The second press changes nothing, and a colleague with the old page does not overwrite the new day unseen.
+        $move($day(20), $seen)->assertSessionHas('success');
+        $this->assertSame(1, LogEntry::where('text', 'like', '%yeni tarix%')->count());
+        $this->switchTo('director');
+        $this->followingRedirects()->from($url)->post(route('orders.expect', $order->id), ['expected_on' => $day(30), 'version' => $seen])->assertSee('Siz yazarkən başqa əməkdaş bu məlumatı dəyişib.')->assertSee("value=\"{$day(30)}\"", false);
+        $this->assertSame($day(20), $order->fresh()->expected_on->format('Y-m-d'));
+        // An order without a day gets one.
+        $late = $this->ordered($item, '50');
+        $url = route('orders.show', $late->id);
+        $this->get($url)->assertSee('Nə vaxt gələcək?')->assertDontSee('Təchizatçı başqa tarix deyib?');
+        $this->post(route('orders.expect', $late->id), ['expected_on' => $day(5), 'version' => $version = $this->versionOf($url)])->assertSessionHas('success');
+        $this->assertDatabaseHas('log_entries', ['text' => "Təchizatçıya sifariş № 2: gəlmə tarixi yazılmayıb, yeni tarix {$day(5, 'd.m.Y')}"]);
+        // Those who only see the order have no such form, and nobody has it when everything is here.
+        foreach (['manager', 'storekeeper', 'finance'] as $role) {
+            $this->switchTo($role)->get($url)->assertOk()->assertDontSee('Yeni tarixi saxla');
+        }
+        $this->receive($late, '50');
+        $this->switchTo('buyer')->get($url)->assertDontSee('Yeni tarixi saxla');
+        $this->post(route('orders.expect', $late->id), ['expected_on' => $day(9), 'version' => $version])->assertSessionHasErrors(['project' => 'Bu sifariş artıq bağlanıb.']);
+        $this->assertSame($day(5), $late->fresh()->expected_on->format('Y-m-d'));
+    }
+
+    /** Whoever has placed the order alone and has no button to receive it must not be left standing there. */
+    public function test_open_order_says_who_receives_the_goods(): void
+    {
+        $order = $this->ordered($this->line('14', '100'), '100');
+        $url = route('orders.show', $order->id);
+        [$text, $button] = ['Gələn materialı anbardar qəbul edir. Anbardar yoxdursa, şirkət rəhbəri “Əməkdaşlar” bölməsində bu rolu verir.', 'Material gəlib, qəbul et'];
+        foreach (['director', 'manager', 'buyer', 'finance'] as $role) {
+            $this->switchTo($role)->get($url)->assertOk()->assertSee($text)->assertDontSee($button);
+        }
+        $this->switchTo('storekeeper')->get($url)->assertOk()->assertSee($button)->assertDontSee($text);
+        $this->receive($order, '100');
+        $this->switchTo('director')->get($url)->assertOk()->assertDontSee($text);
+    }
+
     public function test_wrong_order_is_refused_and_nothing_is_lost(): void
     {
         $line = $this->ask($this->line('14', '500'), '100');
@@ -341,6 +414,18 @@ class PurchasesTest extends TestCase
         $this->assertTrue(LogEntry::where('text', 'Təchizatçıya sifariş № 1 ləğv edildi: Təchizatçı gecikir')->exists());
     }
 
+    /** The order is closed to the foreman and only shown to the manager: telling them to cancel it leads nowhere. */
+    public function test_who_may_not_cancel_the_order_is_told_who_may(): void
+    {
+        $this->ordered($this->line('14', '100'), '100');
+        $url = route('requests.cancel', MaterialRequestLine::sole()->request_id);
+        $says = fn (string $role, string $text) => $this->switchTo($role)->post($url, ['reason' => 'x'])->assertSessionHasErrorsIn('cancel', ['reason' => "Material artıq təchizatçıya sifariş olunub (№ 1). {$text}"]);
+        $says('foreman', 'Həmin sifarişi yalnız satınalma mütəxəssisi və ya şirkət rəhbəri ləğv edə bilər, ona müraciət edin.');
+        $says('manager', 'Həmin sifarişi yalnız satınalma mütəxəssisi və ya şirkət rəhbəri ləğv edə bilər, ona müraciət edin.');
+        $says('buyer', 'Əvvəlcə həmin sifarişi ləğv edin.');
+        $says('director', 'Əvvəlcə həmin sifarişi ləğv edin.');
+    }
+
     public function test_ordered_material_is_not_cancelled_in_the_request(): void
     {
         $order = $this->ordered($this->line('14', '100'), '100');
@@ -386,6 +471,217 @@ class PurchasesTest extends TestCase
         $this->postReceipt($receipt, ['120'], ['confirm_over' => 1])->assertSessionHasNoErrors();
         $this->assertSame('received', $order->fresh()->status);
         $this->assertNumbers(['120', '0'], [$this->need($item)->onHand, $this->need($item)->onWay]);
+    }
+
+    private function addTo(Receipt $receipt, EstimateLine|ExtraMaterial $item, string $quantity, array $more = []): TestResponse
+    {
+        return $this->post(route('receipts.line', $receipt->id), ['movqe' => $item->ref(), 'quantity' => $quantity, 'form_key' => $this->key(), ...$more])->assertRedirect(route('receipts.show', $receipt->id));
+    }
+
+    /** Ordinary as soon as every building is ordered by itself. */
+    public function test_one_waybill_brings_the_goods_of_two_orders(): void
+    {
+        [$one, $two] = [$this->line('14', '500'), $this->line('14', '300', 'B02')];
+        [$first, $second] = [$this->ordered($one, '100', '12'), $this->ordered($two, '30', '13,57')];
+        $status = fn () => [$first->fresh()->status, $second->fresh()->status];
+        $receipt = $this->startReceipt($first);
+        $this->addTo($receipt, $two, '40');
+        [$page, $line] = [route('receipts.show', $receipt->id), $receipt->lines()->get()->last()];
+        $draft = $this->said($this->get($page));
+        $this->assertStringContainsString('Dam işləri Təchizatçıya sifariş № 2 30 m²', $draft);
+        $this->assertStringNotContainsString('13,57', $draft);
+        $this->postReceipt($receipt, ['100', '40'])->assertSessionHasErrors(["lines.{$line->id}.quantity" => 'Sifarişdə 30 m² qalıb, siz 40 yazmısınız.', 'over']);
+        $this->postReceipt($receipt, ['60', '30'])->assertSessionHas('success');
+
+        // Plan 300, and 30 are here: 270 are left to buy, not 240.
+        $this->assertNumbers(['30', '0', '270', '407.1'], [$this->need($two)->onHand, $this->need($two)->onWay, $this->need($two)->toBuy(), $this->stock($two)->value()]);
+        $this->assertSame(['partial', 'received', 'done'], [...$status(), $second->lines->sole()->requestLine->status]);
+        $posted = $this->get($page)->assertSee(route('orders.show', $first->id))->assertSee(route('orders.show', $second->id));
+        $this->assertStringContainsString('Dam işləri Təchizatçıya sifariş № 2 30 m²', $this->said($posted));
+        foreach ([$first, $second] as $order) {
+            $this->get(route('orders.show', $order->id))->assertSee($page);
+        }
+        $this->switchTo('foreman')->get($page)->assertOk()->assertDontSee('ifariş №');
+
+        // One line is turned back, then the rest: only the order that it is about waits again.
+        $back = fn (string $url) => $this->switchTo('storekeeper')->post($url, ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $back(route('stock.reverse', $line->fresh()->movement->id));
+        $this->assertSame(['partial', 'ordered'], $status());
+        $back(route('receipts.cancel', $receipt->id));
+        $this->assertSame(['ordered', 'ordered'], $status());
+        $this->assertNumbers(['0', '30', '270'], [$this->need($two)->onHand, $this->need($two)->onWay, $this->need($two)->toBuy()]);
+    }
+
+    public function test_goods_received_without_an_order_find_theirs(): void
+    {
+        $item = $this->line('14', '500');
+        $order = $this->ordered($item, '100', '12');
+        $supplier = $this->supplier;
+        // What somebody else has brought is not what this order waits for.
+        $this->supplier = Supplier::create(['name' => 'Başqa MMC']);
+        $this->bring($item, '20', '9');
+        $this->assertSame('ordered', $order->fresh()->status);
+
+        $this->supplier = $supplier;
+        $receipt = $this->startReceipt(null);
+        $this->addTo($receipt, $item, '60');
+        $this->postReceipt($receipt, ['60'])->assertSessionHas('success');
+        // A price that somebody has typed is not replaced by the price of the order.
+        $this->bring($item, '40', '15');
+        $this->assertSame(['received', '12.0000', '15.0000'], [$order->fresh()->status, ...ReceiptLine::where('order_line_id', $order->lines->sole()->id)->orderBy('id')->pluck('price')->all()]);
+        $this->assertNumbers(['120', '0', '380'], [$this->need($item)->onHand, $this->need($item)->onWay, $this->need($item)->toBuy()]);
+    }
+
+    public function test_confirmed_surplus_goes_to_the_other_orders_of_the_supplier(): void
+    {
+        $item = $this->line('14', '500');
+        $order = fn (string $quantity, string $price, int $days) => $this->buy([[$this->decided($item, $quantity), $quantity, $price]], ['expected_on' => today()->addDays($days)->format('Y-m-d')]);
+        $orders = [$order('100', '12', 1), $order('50', '13', 20), $order('40', '14', 5)];
+        $receipt = $this->startReceipt($orders[0]);
+        // The question stays: it may as well be a slip of the finger.
+        $this->postReceipt($receipt, ['160'])->assertSessionHasErrors('over');
+        $this->assertSame(1, $receipt->lines()->count());
+        $this->postReceipt($receipt, ['160'], ['confirm_over' => 1])->assertSessionHas('success');
+        // After its own order the one that was promised first.
+        $this->assertSame(['100.0000 × 12.0000', '20.0000 × 13.0000', '40.0000 × 14.0000'], ReceiptLine::orderBy('order_line_id')->get()->map(fn (ReceiptLine $line) => "{$line->quantity} × {$line->price}")->all());
+        $this->assertSame(['received', 'partial', 'received'], array_map(fn (PurchaseOrder $one) => $one->fresh()->status, $orders));
+        $this->assertNumbers(['160', '30', '310', '2020'], [$this->need($item)->onHand, $this->need($item)->onWay, $this->need($item)->toBuy(), $this->stock($item)->value()]);
+    }
+
+    /** The first order still waits, but for something else. What comes under its name belongs wholly to the second one. */
+    public function test_goods_that_their_order_has_already_go_to_the_next_one(): void
+    {
+        [$roof, $wood] = [$this->line('14', '500'), $this->line('15', '500')];
+        $first = $this->buy([[$this->decided($roof, '100'), '100', '12'], [$this->decided($wood, '10'), '10', '5']]);
+        $this->receive($first, '100', '');
+        $second = $this->ordered($roof, '80', '13');
+        $receipt = $this->startReceipt($first);
+        $this->postReceipt($receipt, ['80', ''], ['confirm_over' => 1])->assertSessionHas('success');
+        $line = $receipt->lines()->sole();
+        $this->assertSame(['80.0000', '13.0000', $second->lines->sole()->id], [$line->quantity, $line->price, $line->order_line_id]);
+        $this->assertSame(['partial', 'received'], [$first->fresh()->status, $second->fresh()->status]);
+        $this->assertNumbers(['180', '0', '320'], [$this->need($roof)->onHand, $this->need($roof)->onWay, $this->need($roof)->toBuy()]);
+    }
+
+    /** Somebody has added the line of the second order and then typed everything into the first one. */
+    public function test_empty_line_does_not_hold_its_order(): void
+    {
+        $item = $this->line('14', '500');
+        [$first, $second] = [$this->ordered($item, '100', '12'), $this->ordered($item, '50', '13')];
+        $receipt = $this->startReceipt($first);
+        $this->addTo($receipt, $item, '1');
+        $this->postReceipt($receipt, ['150', ''], ['confirm_over' => 1])->assertSessionHas('success');
+        $this->assertSame(['received', 'received'], [$first->fresh()->status, $second->fresh()->status]);
+        $this->assertNumbers(['150', '0', '350'], [$this->need($item)->onHand, $this->need($item)->onWay, $this->need($item)->toBuy()]);
+    }
+
+    public function test_line_of_an_order_that_was_closed_is_added_anew(): void
+    {
+        [$one, $two] = [$this->line('14', '500'), $this->line('14', '300', 'B02')];
+        [$first, $second] = [$this->ordered($one, '100'), $this->ordered($two, '30')];
+        foreach (['empty', 'full'] as $name) {
+            $drafts[$name] = $this->startReceipt($first);
+            $this->addTo($drafts[$name], $two, '30');
+        }
+        $this->switchTo('buyer')->post(route('orders.cancel', $second->id), ['reason' => 'Gecikir'])->assertSessionHasNoErrors();
+        $this->switchTo('storekeeper')->postReceipt($drafts['empty'], ['60', ''])->assertSessionHas('success');
+        $this->postReceipt($drafts['full'], ['40', '30'])->assertSessionHasErrors(['lines' => 'B02-014: sifariş № 2 artıq bağlanıb. Material həqiqətən gəlibsə, bu sətri silin və materialı yenidən əlavə edin.']);
+        $this->post(route('receipts.save', $drafts['full']->id), ['action' => 'remove-'.$drafts['full']->lines()->get()->last()->id])->assertSessionHasNoErrors();
+        $this->addTo($drafts['full'], $two, '30');
+        $this->postReceipt($drafts['full'], ['40', '30'])->assertSessionHas('success');
+        $this->assertSame(['received', 'cancelled'], [$first->fresh()->status, $second->fresh()->status]);
+        $this->assertNumbers(['100', '30'], [$this->stock($one)->onHand(), $this->stock($two)->onHand()]);
+    }
+
+    /** What was ordered has been compared with the estimate already. What comes without an order has not. */
+    public function test_more_than_the_estimate_needs_must_be_confirmed(): void
+    {
+        $item = $this->line('14', '100');
+        $receipt = $this->startReceipt(null);
+        $form = $this->said($this->get(route('receipts.line', [$receipt->id, 'movqe' => $item->ref()]))->assertOk());
+        $this->assertStringContainsString('Smeta üzrə 100 m² İstifadə olunub 0 m² Qalan ehtiyac 100 m² Mövcuddur 0 m² Yoldadır 0 m² Artıq sifarişlərdə 0 m² Alınmalıdır 100 m²', $form);
+        $this->assertStringNotContainsString('AZN', $form);
+        $this->addTo($receipt, $item, '60');
+        $this->addTo($receipt, $item, '60');
+        $page = route('receipts.show', $receipt->id);
+        $this->get($page)->assertDontSee('confirm_over', false);
+        // Each of the two lines alone would be right.
+        [$first, $last] = $receipt->lines()->pluck('id')->all();
+        $this->postReceipt($receipt, ['60', '60'])->assertSessionHasErrors(["lines.{$last}.quantity" => 'Smeta üzrə daha 100 m² lazımdır, siz 120 yazmısınız.', 'over' => 'Lazım olandan çox yazılıb. Miqdarı düzəldin və ya aşağıda təsdiq edin.'])->assertSessionDoesntHaveErrors("lines.{$first}.quantity");
+        $this->assertNull($receipt->fresh()->posted_at);
+        $this->from($page)->followingRedirects()->postReceipt($receipt, ['60', '61'])->assertSee('name="confirm_over"', false)->assertSee('Bəli, miqdar düzdür, bu qədər gəlib')->assertSee('value="61"', false);
+        $this->postReceipt($receipt, ['60', '40'])->assertSessionHas('success');
+        // What the customer brings is in the way just the same.
+        $gift = $this->startReceipt(null, 'customer');
+        $this->addTo($gift, $item, '5');
+        $this->postReceipt($gift, ['5'])->assertSessionHasErrors(['over', 'lines.'.$gift->lines()->sole()->id.'.quantity' => 'Smeta üzrə daha 0 m² lazımdır, siz 5 yazmısınız.']);
+        $this->postReceipt($gift, ['5'], ['confirm_over' => 1])->assertSessionHas('success');
+        $this->assertNumbers(['105', '-5'], [$this->need($item)->onHand, $this->need($item)->toBuy()]);
+    }
+
+    public function test_question_names_what_is_still_on_its_way(): void
+    {
+        $item = $this->line('14', '100');
+        $this->ordered($item, '100');
+        $this->supplier = Supplier::create(['name' => 'Başqa MMC']);
+        $receipt = $this->startReceipt(null);
+        $this->addTo($receipt, $item, '100');
+        $line = $receipt->lines()->sole();
+        $this->postReceipt($receipt, ['100'])->assertSessionHasErrors(["lines.{$line->id}.quantity" => 'Smeta üzrə daha 0 m² lazımdır (100 m² yoldadır), siz 100 yazmısınız.']);
+        // The same goods from the supplier who has promised them are no surplus, even when his waybill has them in two rows.
+        $this->supplier = Supplier::where('name', 'Metal MMC')->sole();
+        $receipt = $this->startReceipt(null);
+        $this->addTo($receipt, $item, '60');
+        $this->addTo($receipt, $item, '40');
+        $last = $receipt->lines()->pluck('id')->last();
+        $this->postReceipt($receipt, ['60', '41'])->assertSessionHasErrors(["lines.{$last}.quantity" => 'Smeta üzrə daha 100 m² lazımdır, siz 101 yazmısınız.']);
+        $this->postReceipt($receipt, ['60', '40'])->assertSessionHas('success');
+        $this->assertSame('received', PurchaseOrder::sole()->status);
+        // Of a material outside the estimate nobody has said how much is needed, so there is nothing to ask.
+        $extra = ExtraMaterial::create(['project_id' => $this->project->id, 'site_id' => $item->site_id, 'name' => 'Vint', 'unit' => 'ədəd', 'reason' => 'Bərkitmə', 'user_id' => $this->people['pricer']->id]);
+        $this->bring($extra, '1000');
+        $this->assertNumbers(['1000'], [$this->stock($extra)->onHand()]);
+    }
+
+    /** Two suppliers, two materials, orders and receipts as they come, some of them turned back. */
+    public function test_no_order_waits_for_what_its_supplier_has_brought(): void
+    {
+        mt_srand(7);
+        $items = [$this->line('14', '9000'), $this->line('15', '9000')];
+        $suppliers = [$this->supplier, Supplier::create(['name' => 'Başqa MMC'])];
+        $one = fn (Collection|array $list) => $list[mt_rand(0, count($list) - 1)];
+        for ($step = 1; $step <= 40; $step++) {
+            $this->supplier = $one($suppliers);
+            $open = PurchaseOrder::whereIn('status', PurchaseOrder::OPEN)->where('supplier_id', $this->supplier->id)->orderBy('id')->get();
+            if ($open->isEmpty() || mt_rand(0, 2) === 0) {
+                $this->buy(array_map(fn (EstimateLine $item) => [$this->decided($item, '60'), '60', (string) mt_rand(5, 20)], mt_rand(0, 1) ? $items : [$one($items)]));
+
+                continue;
+            }
+            $receipt = $this->startReceipt(mt_rand(0, 2) ? $one($open) : null);
+            foreach (range(1, mt_rand(1, 2)) as $_) {
+                $this->addTo($receipt, $one($items), '10');
+            }
+            $this->postReceipt($receipt, [(string) mt_rand(1, 150), ...$receipt->lines()->get()->map(fn () => $one(['', (string) mt_rand(1, 150)]))], ['confirm_over' => 1])->assertSessionHas('success');
+            foreach ($receipt->lines()->with('orderLine')->get() as $line) {
+                $waits = Supply::arriving($this->project->id, [$line->ref()])->contains(fn (object $order) => $order->supplier_id === $this->supplier->id && $order->left->isPositive());
+                $isSurplus = ! $line->orderLine || Supply::received([$line->order_line_id])[$line->order_line_id]->isGreaterThan($line->orderLine->quantity);
+                $this->assertFalse($waits && $isSurplus, "Step {$step}: {$line->quantity} of {$line->ref()} is too much, and another order waits for it.");
+            }
+            if (mt_rand(0, 3) === 0) {
+                $this->post(route('receipts.cancel', $receipt->id), ['reason' => 'Səhv'])->assertSessionHas('success');
+            }
+        }
+        foreach (PurchaseOrder::with('lines')->get() as $order) {
+            $came = Supply::received($order->lines->modelKeys());
+            $full = $order->lines->every(fn (PurchaseOrderLine $line) => ($came[$line->id] ?? BigDecimal::zero())->isGreaterThanOrEqualTo($line->quantity));
+            $this->assertSame($full ? 'received' : ($came ? 'partial' : 'ordered'), $order->status, $order->title());
+        }
+        // Whatever has been split, nothing was lost on the way to the store.
+        $this->assertSame(0, StockMovement::where('quantity', '<=', 0)->count());
+        foreach (StockMovement::with('receiptLine')->whereNull('reverses_id')->get() as $movement) {
+            $this->assertSame($movement->quantity, $movement->receiptLine->quantity);
+        }
     }
 
     public function test_material_that_did_not_arrive_is_left_out(): void

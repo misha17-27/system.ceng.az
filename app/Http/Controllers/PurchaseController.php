@@ -14,6 +14,7 @@ use App\Support\Supply\ItemStock;
 use App\Support\Supply\Kept;
 use App\Support\Supply\Purchasing;
 use App\Support\Supply\Supply;
+use App\Support\Supply\Surplus;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -30,7 +31,7 @@ class PurchaseController extends Controller
     {
         $decides = $request->user()->editsPurchases();
         $isNew = fn (MaterialRequestLine $line) => $line->stock_quantity === null;
-        [$new, $decided] = $decides ? $this->purchasing->asked($request->user())->where(fn (Builder $query) => $query->whereNull('stock_quantity')->orWhere('status', '!=', 'done'))->get()->partition($isNew) : [collect(), collect()];
+        [$new, $decided] = $decides ? $this->purchasing->asked($request->user())->with(['extraMaterial.parent.site', 'extraMaterial.user'])->where(fn (Builder $query) => $query->whereNull('stock_quantity')->orWhere('status', '!=', 'done'))->get()->partition($isNew) : [collect(), collect()];
         // The schedule of a project says what is first, so it is counted once for both lists.
         [$undecided, $toBuy] = $this->purchasing->inOrder($new->concat($this->purchasing->toOrder($decided)->filter(fn ($line) => $line->left->isPositive())))->partition($isNew);
         $waiting = $undecided->take(self::UNDECIDED);
@@ -82,11 +83,11 @@ class PurchaseController extends Controller
         if ($order->status === 'draft' && ! $order->project->isClosed()) {
             return $this->form($request, $order->project, $order);
         }
-        $order->load(['receipts', 'lines.approval.options', 'lines.requestLine.request', ...array_map(fn ($name) => "lines.requestLine.{$name}", MaterialRequestLine::ITEM)]);
+        $order->load(['lines.approval.options', 'lines.requestLine.request', ...array_map(fn ($name) => "lines.requestLine.{$name}", MaterialRequestLine::ITEM)]);
         Notices::seen($request->user(), "order:{$id}");
-        $warning = $order->isOpen() && ! $order->project->isClosed() ? Warnings::ofOrder($order) : null;
+        [$warning, $surplus] = $order->isOpen() && ! $order->project->isClosed() ? [Warnings::ofOrder($order), Surplus::in($order)] : [null, []];
 
-        return view('purchases.show', ['order' => $order, 'clearance' => $order->isOpen() ? Clearance::ofRequests($order->lines->pluck('requestLine')->toBase()) : null, 'received' => Supply::received($order->lines->pluck('id')->all()), 'warning' => $warning?->isProblem ? $warning : null]);
+        return view('purchases.show', ['order' => $order, 'surplus' => $surplus, 'receipts' => $order->receipts()->get(), 'clearance' => $order->isOpen() ? Clearance::ofRequests($order->lines->pluck('requestLine')->toBase()) : null, 'received' => Supply::received($order->lines->pluck('id')->all()), 'warning' => $warning?->isProblem ? $warning : null, 'version' => self::version($order->withoutRelations())]);
     }
 
     public function create(Request $request, int $id)
@@ -104,8 +105,8 @@ class PurchaseController extends Controller
         $inOrder = $order?->lines->keyBy('request_line_id') ?? collect();
         // Of what is done nothing is left to buy.
         $asked = $this->purchasing->asked($request->user())->whereNotNull('stock_quantity')->whereRelation('request', 'project_id', $project->id)->where(fn (Builder $query) => $query->where('status', '!=', 'done')->orWhereIn('id', $inOrder->keys()));
-        $lines = $this->purchasing->toOrder($asked->orderBy('needed_on')->orderBy('id')->get(), $order?->id)
-            ->filter(fn ($line) => $line->left->isPositive() || $inOrder->has($line->id))->values();
+        $lines = $this->purchasing->stillNeeded($project, $this->purchasing->toOrder($asked->orderBy('needed_on')->orderBy('id')->get(), $order?->id)
+            ->filter(fn ($line) => $line->left->isPositive() || $inOrder->has($line->id))->values());
 
         $clearance = Clearance::ofRequests($lines->toBase());
 
@@ -143,7 +144,7 @@ class PurchaseController extends Controller
         ]);
         unset($head['lines']);
         $head['delivery_cost'] = isset($head['delivery_cost']) ? (string) Amount::parse($head['delivery_cost']) : null;
-        $lines = $this->orderLines($request->input('lines', []));
+        $lines = $this->orderLines($request->input('lines', []), $order);
         if ($order) {
             unset($head['form_key']);
         }
@@ -151,7 +152,7 @@ class PurchaseController extends Controller
         $saved = $this->purchasing->saveOrder($project, $order, $request->user(), $head, $lines, $place, fn () => $this->guardVersion($request, $order));
 
         if ($saved->objections) {
-            return redirect()->route('orders.show', $saved->id)->withErrors($saved->objections)->with('warning', 'Sifariş hələ verilməyib, qaralama kimi saxlanıldı: sifarişçinin təsdiqi çatmır. Səbəbi materialların altında yazılıb.');
+            return redirect()->route('orders.show', $saved->id)->withErrors($saved->objections)->withInput()->with('warning', 'Sifariş hələ verilməyib, qaralama kimi saxlanıldı: sifarişçinin təsdiqi çatmır. Səbəbi materialların altında yazılıb.');
         }
 
         return redirect()->route('orders.show', $saved->id)->with(...match (true) {
@@ -164,19 +165,28 @@ class PurchaseController extends Controller
         });
     }
 
-    /** Only the ticked lines count. */
-    private function orderLines(array $input): array
+    /** Only the ticked lines count. A price in another one says that its tick was forgotten. */
+    private function orderLines(array $input, ?PurchaseOrder $order): array
     {
         $lines = $problems = [];
+        $saved = $order?->lines->keyBy('request_line_id');
         foreach ($input as $id => $line) {
-            if (! is_int($id) || ! is_array($line) || empty($line['on'])) {
+            if (! is_int($id) || ! is_array($line)) {
                 continue;
             }
             $price = is_string($line['price'] ?? null) && trim($line['price']) !== '' ? $line['price'] : null;
+            if (empty($line['on'])) {
+                // A line that is taken out of a draft still has the price that it was saved with.
+                if ($price !== null && $price !== box($saved?->get($id)?->price)) {
+                    $problems["lines.{$id}.price"] = 'Qiymət yazmısınız, amma materialı seçməmisiniz. Onu seçin və ya qiyməti silin.';
+                }
+
+                continue;
+            }
             $problems["lines.{$id}.quantity"] = (new Amount)->problem($line['quantity'] ?? null);
             $problems["lines.{$id}.price"] = $price === null ? null : (new Amount(allowZero: true))->problem($price);
             $reason = is_string($line['excess_reason'] ?? null) ? trim(mb_substr($line['excess_reason'], 0, 300)) : null;
-            $lines[$id] = ['quantity' => (string) Amount::parse($line['quantity'] ?? null), 'price' => $price === null ? null : (string) Amount::parse($price), 'excess_reason' => $reason ?: null, 'former' => ! empty($line['former'])];
+            $lines[$id] = ['quantity' => (string) Amount::parse($line['quantity'] ?? null), 'price' => $price === null ? null : (string) Amount::parse($price), 'excess_reason' => $reason ?: null, 'former' => ! empty($line['former']), 'agreed' => is_string($line['agreed'] ?? null) && ctype_digit($line['agreed']) ? (int) $line['agreed'] : null];
         }
         if ($problems = array_filter($problems)) {
             throw ValidationException::withMessages($problems);
@@ -186,6 +196,17 @@ class PurchaseController extends Controller
         }
 
         return $lines;
+    }
+
+    /** Whoever is late names another day. */
+    public function expect(Request $request, int $id)
+    {
+        $order = $this->order($request, $id);
+        $this->mustBeOpen($order->project);
+        $day = $request->validate(['expected_on' => 'required|'.self::DAY.'|after_or_equal:today'], ['expected_on.after_or_equal' => 'Bu tarix keçib. Bugünkü və ya sonrakı tarixi seçin.'])['expected_on'];
+        $this->purchasing->expect($order, $day, fn () => $this->guardVersion($request, $order->withoutRelations()));
+
+        return redirect()->route('orders.show', $id)->with('success', 'Yeni gəlmə tarixi saxlanıldı.');
     }
 
     public function cancel(Request $request, int $id)
