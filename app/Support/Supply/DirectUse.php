@@ -164,7 +164,7 @@ class DirectUse
             return [];
         }
         $day = $reports->first()->work_date->format('Y-m-d');
-        $uses = self::standing()->with(['line.receipt', 'line.estimateLine', 'line.extraMaterial'])->whereIntegerInRaw(aside('receipts.project_id'), $reports->pluck('project_id')->unique())
+        $uses = self::standing()->with(['line.receipt', ...array_map(fn (string $name) => "line.{$name}", ReceiptLine::ITEM)])->whereIntegerInRaw(aside('receipts.project_id'), $reports->pluck('project_id')->unique())
             ->where('received_on', '>=', $day)->where('received_on', '<', day_after($day))->orderBy('receipt_uses.id')->get('receipt_uses.*');
         $found = [];
         foreach ($uses as $use) {

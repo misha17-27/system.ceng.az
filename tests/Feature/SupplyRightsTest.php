@@ -90,6 +90,7 @@ class SupplyRightsTest extends TestCase
         [$buys, $asks, $keeps] = [['director', 'buyer'], ['director', 'manager', 'foreman', 'buyer'], ['estimator', 'storekeeper']];
         $id = $this->project->id;
         [$request, $line, $item] = [$this->asked->request_id, $this->asked->id, $this->asked->ref()];
+        $uses = [$this->receipt->id, $this->receipt->lines()->value('id')];
         $actions = [
             ['post', route('suppliers.store'), $buys], ['put', route('suppliers.update', $this->supplier->id), $buys],
             ['post', route('purchases.decide', $line), $buys], ['post', route('orders.store', $id), $buys],
@@ -97,7 +98,7 @@ class SupplyRightsTest extends TestCase
             ['post', route('requests.create', $id), $asks], ['post', route('requests.line', $request), $asks], ['delete', route('requests.remove', [$request, $line]), $asks], ['delete', route('requests.drop', [$id, $request]), $asks],
             ['post', route('requests.send', $request), $asks], ['post', route('requests.cancel', $request), $asks],
             ['post', route('stock.move', [$id, $item, 'ver']), $keeps], ['post', route('stock.reverse', StockMovement::first()->id), $keeps],
-            ['post', route('receipts.create', $id), $keeps], ['post', route('receipts.save', $this->receipt->id), $keeps], ['post', route('receipts.line', $this->receipt->id), $keeps],
+            ['post', route('receipts.create', $id), $keeps], ['post', route('receipts.save', $this->receipt->id), $keeps], ['post', route('receipts.line', $this->receipt->id), $keeps], ['post', route('receipts.uses', $uses), $keeps],
             ['delete', route('receipts.drop', [$id, $this->receipt->id]), $keeps], ['post', route('receipts.attach', $this->receipt->id), $keeps], ['post', route('receipts.cancel', $this->receipt->id), $keeps],
             ['post', route('extras.approve', ExtraMaterial::first()->id), ['estimator']],
         ];
@@ -122,7 +123,7 @@ class SupplyRightsTest extends TestCase
             ['post', route('purchases.decide', $this->asked->id)], ['post', route('orders.store', $id)], ['put', route('orders.update', $this->order->id)], ['post', route('orders.cancel', $this->order->id)], ['post', route('orders.expect', $this->order->id)],
             ['post', route('requests.create', $id)], ['post', route('requests.send', $request)], ['post', route('requests.cancel', $request)], ['post', route('requests.line', $request)],
             ['post', route('stock.move', [$id, $item, 'ver'])], ['post', route('stock.reverse', StockMovement::first()->id)], ['post', route('receipts.create', $id)], ['post', route('receipts.save', $this->receipt->id)],
-            ['post', route('receipts.attach', $this->receipt->id)], ['post', route('receipts.cancel', $this->receipt->id)], ['post', route('extras.approve', ExtraMaterial::first()->id)],
+            ['get', route('receipts.uses', $uses = [$this->receipt->id, $this->receipt->lines()->value('id')])], ['post', route('receipts.uses', $uses)], ['post', route('receipts.attach', $this->receipt->id)], ['post', route('receipts.cancel', $this->receipt->id)], ['post', route('extras.approve', ExtraMaterial::first()->id)],
             ['delete', route('receipts.drop', [$id, $this->receipt->id])], ['delete', route('receipts.drop', [$id, 999])],
             ['delete', route('requests.drop', [$id, $request])], ['delete', route('requests.drop', [$id, 999])],
         ] as [$method, $url]) {
@@ -202,6 +203,7 @@ class SupplyRightsTest extends TestCase
     {
         $extra = ExtraMaterial::first();
         $draft = $this->startReceipt(null);
+        $uses = [$draft->id, $draft->lines()->forceCreate(['site_id' => $extra->site_id, 'estimate_line_id' => $this->asked->estimate_line_id, 'quantity' => '5'])->id];
         $this->ask($this->line('15', '5'), '1', send: false);
         $request = MaterialRequest::latest('id')->first();
         $movements = StockMovement::count();
@@ -217,7 +219,7 @@ class SupplyRightsTest extends TestCase
         $refused = [
             'buyer' => [['get', $this->pages['requests.create']], ['get', $this->pages['orders.create']], ['post', route('orders.store', $id)], ['post', route('orders.cancel', $this->order->id)], ['post', route('orders.expect', $this->order->id)], ['post', route('purchases.decide', $this->asked->id)], ['post', route('requests.cancel', $this->asked->request_id)]],
             'foreman' => [['post', route('requests.create', $id)], ['post', route('requests.send', $request->id)], ['post', route('requests.line', $request->id)], ['delete', route('requests.remove', [$request->id, $request->lines()->first()->id])], ['delete', route('requests.drop', [$id, $request->id])]],
-            'storekeeper' => [['get', $this->pages['receipts.create']], ['get', $this->pages['stock.move']], ['post', route('stock.move', [$id, $this->asked->ref(), 'ver'])], ['post', route('stock.reverse', StockMovement::first()->id)], ['post', route('receipts.create', $id)], ['post', route('receipts.save', $draft->id)], ['post', route('receipts.line', $draft->id)], ['delete', route('receipts.drop', [$id, $draft->id])], ['post', route('receipts.attach', $this->receipt->id)], ['post', route('receipts.cancel', $this->receipt->id)]],
+            'storekeeper' => [['get', $this->pages['receipts.create']], ['get', $this->pages['stock.move']], ['post', route('stock.move', [$id, $this->asked->ref(), 'ver'])], ['post', route('stock.reverse', StockMovement::first()->id)], ['post', route('receipts.create', $id)], ['post', route('receipts.save', $draft->id)], ['post', route('receipts.line', $draft->id)], ['get', route('receipts.uses', $uses)], ['post', route('receipts.uses', $uses)], ['delete', route('receipts.drop', [$id, $draft->id])], ['post', route('receipts.attach', $this->receipt->id)], ['post', route('receipts.cancel', $this->receipt->id)]],
             'estimator' => [['post', route('extras.approve', $extra->id)]],
         ];
         foreach ($refused as $role => $calls) {

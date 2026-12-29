@@ -147,7 +147,11 @@ class ReceiptController extends Controller
             $found === null => $back->with('warning', self::GONE),
             ! $found->item()->isApproved() => $back->with('warning', DirectUse::UNAPPROVED),
             BigDecimal::of($found->quantity)->isZero() => $back->withErrors(["lines.{$line}.quantity" => 'Əvvəlcə gələn miqdarı yazın.']),
-            default => view('receipts.uses', ['receipt' => $receipt, 'line' => $found, 'sites' => DirectUse::sites($receipt->project, $found->item()), 'used' => $found->uses->pluck('quantity', 'site_id')]),
+            default => view('receipts.uses', ['receipt' => $receipt, 'line' => $found, 'sites' => $sites = DirectUse::sites($receipt->project, $found->item()), 'used' => match (true) {
+                // Somebody has ticked all of it already and only has to say how much less it was.
+                $found->used_up && $sites->count() === 1 => [$sites[0]->id => $found->quantity],
+                default => $found->uses->pluck('quantity', 'site_id'),
+            }]),
         };
     }
 

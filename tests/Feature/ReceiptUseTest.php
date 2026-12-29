@@ -203,6 +203,10 @@ class ReceiptUseTest extends TestCase
         $this->assertSame(['1', '1'], $ticks());
         $this->press($receipt, 'keep', [$second->id => ['used_up' => '0']])->assertRedirect(route('receipts.show', $receipt->id));
         $this->assertSame(['1', '0'], $ticks());
+        // Whoever wants to say how much less it was finds all of it there, and until he has said so the tick stays.
+        $boxes = fn (ReceiptLine $line) => preg_match_all('/name="rows\[\d+\]"[^>]*value="([^"]*)"/', $this->get(route('receipts.uses', [$receipt->id, $line->id]))->assertOk()->getContent(), $found) ? $found[1] : [];
+        $this->assertSame([['40'], ['']], [$boxes($first), $boxes($second)]);
+        $this->assertSame(['1', '0'], $ticks());
         // The quantity may change after that: it is all of it, however much it is.
         $this->press($receipt, 'post', [$first->id => ['quantity' => '38']])->assertSessionHas('success', 'Qəbul təsdiqləndi. Dərhal istifadə olunan çıxılıb, qalan material anbardadır.');
         $this->assertStock('0', '0', '38', $plaster);
@@ -303,6 +307,10 @@ class ReceiptUseTest extends TestCase
         $this->ticked($receipt)->assertSessionHasErrors(["lines.{$lines[0]->id}.quantity" => $refusal, "lines.{$lines[1]->id}.quantity" => $refusal]);
         $this->assertSame([0, 0], [ReceiptUse::count(), StockMovement::count()]);
 
+        // Beside a material that may be used up it says why this one may not.
+        ExtraMaterial::where('name', 'Bolt')->update(['approved_at' => now()]);
+        $this->assertStringContainsString('Vint', $page = $this->said($this->get(route('receipts.show', $receipt->id))));
+        $this->assertSame([1, 1], [substr_count($page, 'Hamısı dərhal istifadə olunub'), substr_count($page, 'Smeta mühəndisi bu materialı hələ təsdiqləməyib.')]);
         ExtraMaterial::query()->update(['approved_at' => now()]);
         $this->ticked($receipt)->assertSessionHas('success');
         $this->assertStock('0', '0', '5', ExtraMaterial::firstWhere('name', 'Bolt'));
@@ -418,7 +426,7 @@ class ReceiptUseTest extends TestCase
         $number = "qəbul № {$receipt->id}";
         [$first, $second, $before, $common] = [$this->report(), $this->report(site: 'B02'), $this->report(more: ['work_date' => today()->subDay()->format('Y-m-d')]), $this->report(site: 'UM')];
         $page = fn (int $id) => $this->said($this->get(route('reports.show', $id))->assertOk());
-        $this->assertStringContainsString("Sahədə var Birbaşa istifadə: Beton, 60 m³, {$number} Qəbulda yazılıb, hesabata ikinci dəfə yazmayın.", $page($first->id));
+        $this->assertStringContainsString("Sahədə var UM-001 Birbaşa istifadə: Beton, 60 m³, {$number} Qəbulda yazılıb, hesabata ikinci dəfə yazmayın.", $page($first->id));
         $this->assertStringContainsString("Birbaşa istifadə: Beton, 30 m³, {$number}", $page($second->id));
         foreach ([$before, $common] as $other) {
             $this->assertStringNotContainsString('Birbaşa istifadə', $page($other->id));
@@ -440,7 +448,7 @@ class ReceiptUseTest extends TestCase
         }
         $this->press($more)->assertSessionHas('success');
         $said = $this->switchTo('foreman') ? $page($first->id) : '';
-        $this->assertStringContainsString("Beton, 60 m³, {$number} Birbaşa istifadə: Beton, 8 m³, qəbul, qaimə № Q-7 B01-002 Suvaq", $said);
+        $this->assertStringContainsString("Beton, 60 m³, {$number} UM-001 Birbaşa istifadə: Beton, 8 m³, qəbul, qaimə № Q-7 B01-002 Suvaq", $said);
         $this->cancel($receipt)->assertSessionHasNoErrors();
         $said = $this->switchTo('foreman') ? $page($first->id) : '';
         $this->assertStringNotContainsString($number, $said);
