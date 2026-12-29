@@ -306,10 +306,11 @@ class Purchasing
         $this->free($project, $lines, 'Binalar arası köçürmə: qərar yenidən verilməlidir');
         MaterialRequestLine::whereKey($lines->modelKeys())->update(['stock_quantity' => null]);
         $this->refresh($requestIds = $lines->pluck('request_id')->unique()->values()->all());
-        foreach (MaterialRequest::findMany($requestIds) as $request) {
-            Notices::tell('request', "request:{$request->id}", $project, $project->inCharge(Role::Buyer), "{$request->title()}: {$item->name}. Binalar arası köçürmədən sonra anbarda qalıq dəyişib, qərarı yenidən verin");
-            journal("{$request->title()}: {$item->code()} üzrə qərar geri götürüldü, çünki material binalar arasında köçürüldü", $project);
+        [$requests, $buyers] = [MaterialRequest::findMany($requestIds), $project->inCharge(Role::Buyer)];
+        foreach ($requests as $request) {
+            Notices::tell('request', "request:{$request->id}", $project, $buyers, "{$request->title()}: {$item->name}. Binalar arası köçürmədən sonra anbarda qalıq dəyişib, qərarı yenidən verin");
         }
+        journal($requests->map(fn (MaterialRequest $request) => $request->title())->implode(', ').": {$item->code()} üzrə qərar geri götürüldü, çünki material binalar arasında köçürüldü", $project);
     }
 
     /** The buyer takes a part from the store, and it is kept for this line; the rest is to be bought. Null takes the decision back. */

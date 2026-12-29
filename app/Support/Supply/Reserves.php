@@ -9,6 +9,7 @@ use App\Models\Project;
 use App\Models\Site;
 use App\Models\StockMovement;
 use App\Models\StockReserve;
+use App\Support\Exact;
 use App\Support\Notices;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\WorkMaterial;
@@ -300,7 +301,7 @@ class Reserves
     public function handedOutOf(array $lineIds): array
     {
         return DB::table('stock_reserves')->join('stock_movements', 'stock_movements.id', '=', 'stock_reserves.movement_id')->whereIntegerInRaw('request_line_id', $lineIds)->where('is_claim', true)->where('stock_movements.kind', 'issue')
-            ->groupBy('request_line_id')->get(['request_line_id', DB::raw('sum(stock_reserves.quantity) as quantity')])->mapWithKeys(fn (object $row) => [$row->request_line_id => decimal($row->quantity)->negated()])->all();
+            ->groupBy('request_line_id')->get(['request_line_id', Exact::sum('stock_reserves.quantity', 'quantity')])->mapWithKeys(fn (object $row) => [$row->request_line_id => decimal($row->quantity)->negated()])->all();
     }
 
     /**

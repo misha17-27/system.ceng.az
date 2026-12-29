@@ -423,6 +423,8 @@ class TransfersTest extends TestCase
         // For the second one nothing is bought anyway, so nobody is asked about it again.
         $this->assertSame(['part' => '?'] + $before, ['part' => $this->decisions($lines)['part']] + $this->decisions($lines));
         $this->assertSame(["{$lines['part']->request->title()}: Dam örtüyü. Binalar arası köçürmədən sonra anbarda qalıq dəyişib, qərarı yenidən verin"], $this->news('buyer', 'request'));
+        $told = fn (): array => LogEntry::where('text', 'like', '% üzrə qərar geri götürüldü, çünki material binalar arasında köçürüldü')->orderBy('id')->pluck('text')->map(fn (string $text) => explode(' üzrə ', $text)[0])->all();
+        $this->assertSame(["{$lines['part']->request->title()}: {$this->there->code()}"], $told());
         $this->assertStringContainsString('30', $this->said($this->switchTo('buyer')->get(route('purchases'))));
         $this->decide($lines['part'], '30')->assertSessionHasNoErrors();
         $this->assertSame('30/30', $this->decisions($lines)['part']);
@@ -432,6 +434,7 @@ class TransfersTest extends TestCase
         $this->decideAs('manager', $transfer, 'legv', ['reason' => 'Səhv'])->assertSessionHasNoErrors();
         $this->assertSame(['whole' => '?', 'part' => '?'] + $before, array_merge(['whole' => '', 'part' => ''], $this->decisions($lines)));
         $this->assertSame(['?'], $this->decisions([$waits]));
+        $this->assertSame(["{$lines['whole']->request->title()}, {$lines['part']->request->title()}: {$this->there->code()}", "{$waits->request->title()}: {$this->here->code()}"], array_slice($told(), 1));
         $this->assertNumbers(['200', '65', '10'], [...$this->lies($this->here, $this->there), Kept::ofItem($this->there, $this->project->id)->total()]);
     }
 
