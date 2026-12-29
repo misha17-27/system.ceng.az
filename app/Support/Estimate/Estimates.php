@@ -2,6 +2,7 @@
 
 namespace App\Support\Estimate;
 
+use App\Models\Accrual;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\EstimateVersion;
@@ -28,6 +29,7 @@ class Estimates
     private const OPERATIONS = [
         'material_request_lines' => 'sifariş', 'receipt_lines' => 'qəbul', 'invoice_lines' => 'invoys', 'report_materials' => 'istifadə', 'report_works' => 'görülən iş', 'expenses' => 'xərc',
         'schedule_tasks' => 'qrafik', 'schedule_materials' => 'qrafik', 'approval_items' => 'təsdiq sorğusu', 'transfers' => 'köçürmə',
+        'deals' => 'razılaşma', 'accrual_shares' => 'hesablama', 'invoice_line_labours' => 'montaj',
     ];
 
     /** Somebody has asked for the material, or it has come. */
@@ -302,6 +304,7 @@ class Estimates
                 'approval_items' => $papers->whereExists(fn (Builder $question) => $question->from('approvals')->whereColumn('approvals.id', 'approval_id')->where('status', '!=', 'cancelled')),
                 // Two long lists for the two columns of one index would make SQLite try every pair of them.
                 'schedule_materials' => $papers->whereExists(fn (Builder $task) => $task->from('schedule_tasks')->whereColumn('schedule_tasks.id', 'task_id')->whereNull('removed_in')),
+                'accrual_shares' => $papers->whereNull('replaced_at')->whereExists(fn (Builder $accrual) => $accrual->from('accruals')->whereColumn('accruals.id', 'accrual_id')->whereIn('status', Accrual::LIVE)),
                 // The place where the material arrives counts as well as the one that it leaves.
                 'transfers' => $papers->whereIn('status', Transfer::ALIVE)->union(DB::table('transfers')->whereIntegerInRaw('to_line_id', $lineIds)->whereIn('status', Transfer::ALIVE)->select('to_line_id')),
                 default => null,

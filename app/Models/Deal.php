@@ -17,6 +17,9 @@ class Deal extends Model
     /** Written at the gate: nobody has said yet how he is paid. */
     public const UNKNOWN = 'Şərtlər yazılmayıb';
 
+    /** What the box of the price is called. */
+    public const PRICES = ['month' => 'Aylıq maaş', 'day' => 'Bir günün haqqı', 'volume' => 'Bir vahidin qiyməti', 'fixed' => 'Bütün işin məbləği'];
+
     /** Paid for the time he was there. On one day nobody has two of these in a project. */
     public const TIME = ['month', 'day'];
 
@@ -182,12 +185,12 @@ class Deal extends Model
         return "{$this->performer->name}, {$this->work()}";
     }
 
-    /** "01.12.2026 tarixindən", "01.12.2026 – 12.12.2026" */
+    /** "01.12.2026 tarixindən", "01.12.2026 – 12.12.2026". He may have left, or the project was closed, before his first day. */
     public function days(): string
     {
         return match (true) {
             $this->ends_on === null => "{$this->starts_on->format('d.m.Y')} tarixindən",
-            $this->ends_on->isBefore($this->starts_on) => 'Layihə bağlandığı üçün başlamayıb',
+            $this->ends_on->isBefore($this->starts_on) => 'işə başlamayıb',
             default => ScheduleTask::days($this->starts_on, $this->ends_on),
         };
     }

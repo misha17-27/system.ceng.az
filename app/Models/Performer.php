@@ -51,7 +51,7 @@ class Performer extends Model
     {
         $found = self::orderBy('name')->orderBy('id');
         if ($digits = self::digits($text)) {
-            return $found->where(fn (Builder $query) => $query->whereRaw(self::digitsOf('phone').' like ?', ["%{$digits}"]));
+            return $found->withPhone($digits);
         }
         foreach (Text::words($text) as $word) {
             $found->whereRaw(...Words::in("name || ' ' || coalesce(speciality, '') || ' ' || coalesce(phone, '')", $word));
@@ -83,6 +83,12 @@ class Performer extends Model
     public function isPerson(): bool
     {
         return $this->kind === 'person';
+    }
+
+    /** What he does, in one line beside his name: "Usta, suvaqçı", "Usta, suvaqçı, briqada: Rəşadın dəstəsi". */
+    public function trade(): string
+    {
+        return collect([self::KINDS[$this->kind], $this->speciality, $this->crew ? "briqada: {$this->crew->name}" : null])->filter()->implode(', ');
     }
 
     /** What somebody chooses him by: "Elşən, usta, suvaqçı, 050 123 45 67". */

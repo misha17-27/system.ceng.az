@@ -1,0 +1,282 @@
+<?php
+
+namespace App\Support\Money;
+
+use App\Models\Accrual;
+use App\Support\Exact;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
+use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
+
+/**
+ * What masters, crews and contractors have earned and been paid, for all projects of a page at once. Nothing here is stored.
+ * Of the work that a supplier has put into an invoice already, only what is above the sum there is counted here.
+ */
+class Wages
+{
+    /**
+     * @var array<int, object> the terms by their id, whole, with: rates (how many prices are written), price (of today), accrued, waiting (sums), done (the quantity of both), confirmed, waits, unpriced (how many accruals),
+     *                         deducted (is in an invoice already), held (nobody knows how much of an invoice it is), counted (what is left: the cost and the debt), months (that are over and not confirmed), never (in force on no day)
+     */
+    public array $deals = [];
+
+    /** @var array<int, object> installation in posted invoices by the line of the invoice: id, project_id, invoice_id, number, line (of the estimate), volume, amount (null: nobody knows how much of the price it is), jobs (what was answered) */
+    public array $montage = [];
+
+    /** @var array<int, object> the works that are paid by volume, by job: accepted, accrued, settled, others (the reports give it to somebody else), mounted (by a supplier), free (may still be given to somebody), left (nobody has been paid for it), over (accrued, but not accepted) */
+    public array $jobs = [];
+
+    /** @var array<string, object> by "performer.project": performer, project, deals (his terms there, out of $deals), accrued, waiting, deducted, held, unpriced (all of them together), paid, debt, advance. Whatever page shows a debt takes it from here */
+    public array $debts = [];
+
+    /** @var array<string, true> "deal.invoice line": nobody has said yet whether these are the same work */
+    public array $asked = [];
+
+    /** @param list<int> $projectIds */
+    public function __construct(private readonly array $projectIds)
+    {
+        $this->readDeals();
+        $this->countMonths();
+        $this->readMontage();
+        $this->compare();
+        $this->countJobs();
+        $this->countDebts();
+    }
+
+    private function readDeals(): void
+    {
+        [$zero, $none] = [Debts::sum([]), BigDecimal::zero()];
+        $live = 'from deal_rates where deal_id = deals.id and replaced_at is null';
+        // The first price is that of the first day, so terms that have not begun yet have one, too.
+        $deals = DB::table('deals')->whereIntegerInRaw('project_id', $this->projectIds)->orderBy('id')->select('deals.*')->selectRaw("(select count(*) {$live}) as rates")
+            ->selectRaw("(select price {$live} and (deal_rates.starts_on = deals.starts_on or deal_rates.starts_on < ?) order by deal_rates.starts_on desc limit 1) as price", [day_after(today()->format('Y-m-d'))])->get();
+        foreach ($deals as $deal) {
+            $this->deals[$deal->id] = (object) [
+                ...(array) $deal, 'price' => $deal->price === null ? null : decimal($deal->price), 'accrued' => $zero, 'waiting' => $zero, 'done' => $none, 'confirmed' => 0, 'waits' => 0, 'unpriced' => 0,
+                'deducted' => $zero, 'held' => $zero, 'counted' => $zero, 'months' => 0,
+                // The project was closed before their first day.
+                'never' => $deal->ends_on !== null && $deal->ends_on < $deal->starts_on,
+            ];
+        }
+        $rows = DB::table('accruals')->whereIntegerInRaw('project_id', $this->projectIds)->whereIn('status', Accrual::LIVE)->groupBy('deal_id', 'status')
+            ->get(['deal_id', 'status', Exact::sum('quantity', 'quantity'), Exact::sum('amount', 'amount'), DB::raw('count(*) as entries'), DB::raw('count(amount) as priced')]);
+        foreach ($rows as $row) {
+            $deal = $this->deals[$row->deal_id];
+            $deal->done = $deal->done->plus(decimal($row->quantity));
+            $deal->unpriced += $row->entries - $row->priced;
+            if ($row->status === 'confirmed') {
+                [$deal->accrued, $deal->confirmed] = [decimal($row->amount)->toScale(2), (int) $row->entries];
+            } else {
+                [$deal->waiting, $deal->waits] = [decimal($row->amount)->toScale(2), (int) $row->entries];
+            }
+        }
+    }
+
+    /** Months that nobody has confirmed although they are over, or he has left, and days of those who are paid by the day. */
+    private function countMonths(): void
+    {
+        [$today, $month] = [today()->format('Y-m-d'), today()->startOfMonth()];
+        $days = [];
+        foreach ($this->deals as $deal) {
+            if ($deal->never || $deal->performer_id === null) {
+                continue;
+            }
+            if ($deal->kind === 'month') {
+                [$first, $last] = [Carbon::parse($deal->starts_on), $deal->ends_on !== null && $deal->ends_on < $today ? Carbon::parse($deal->ends_on) : $month->copy()->subDay()];
+                $deal->months = max(0, ($last->year - $first->year) * 12 + $last->month - $first->month + 1 - $deal->confirmed);
+            } elseif ($deal->kind === 'day') {
+                $days[] = $deal->id;
+            }
+        }
+        $unpaid = $days === [] ? [] : DB::table('deals')
+            ->join('attendances', fn ($join) => $join->on('attendances.project_id', '=', 'deals.project_id')->on('attendances.performer_id', '=', 'deals.performer_id')->on('attendances.work_date', '>=', 'deals.starts_on'))
+            ->whereIntegerInRaw('deals.id', $days)->whereNull('attendances.accrual_id')->where('attendances.share', '>', 0)
+            ->where(fn (Builder $end) => $end->whereNull('deals.ends_on')->orWhereColumn('attendances.work_date', '<=', 'deals.ends_on'))
+            ->where(fn (Builder $due) => $due->where('attendances.work_date', '<', $month->format('Y-m-d'))->orWhere('deals.ends_on', '<', $today))->distinct()->pluck('deals.id');
+        foreach ($unpaid as $id) {
+            $this->deals[$id]->months = 1;
+        }
+    }
+
+    private function readMontage(): void
+    {
+        $rows = DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')
+            ->leftJoin('invoice_line_labours as part', fn ($join) => $join->on('part.invoice_line_id', '=', 'invoice_lines.id')->whereRaw('part.id = (select max(id) from invoice_line_labours where invoice_line_id = invoice_lines.id)'))
+            ->whereRaw('invoice_lines.id in (select id from invoice_lines where is_labour union select invoice_line_id from invoice_line_labours)')
+            ->whereIntegerInRaw('invoice_lines.project_id', $this->projectIds)->where('invoices.status', 'posted')->orderBy('invoices.dated_on')->orderBy('invoice_lines.id')
+            ->get([
+                'invoice_lines.id', 'invoice_lines.project_id', 'invoice_lines.invoice_id', 'invoices.number', 'invoice_lines.is_labour', 'invoice_lines.quantity', 'invoice_lines.price', 'part.quantity as part_quantity', 'part.amount as part_amount',
+                DB::raw('case when invoice_lines.is_labour then invoice_lines.estimate_line_id else coalesce(part.estimate_line_id, invoice_lines.estimate_line_id) end as line'),
+            ]);
+        foreach ($rows as $row) {
+            $row->amount = match (true) {
+                (bool) $row->is_labour => decimal($row->quantity)->multipliedBy(decimal($row->price))->toScale(2, RoundingMode::HalfUp),
+                $row->part_amount === null => null,
+                default => decimal($row->part_amount)->toScale(2),
+            };
+            $row->volume = decimal($row->is_labour ? $row->quantity : $row->part_quantity ?? 0);
+            $row->jobs = [];
+            // Zero is a mark that was taken back: there is no installation in this price.
+            if ($row->is_labour || $row->amount === null || $row->amount->isPositive()) {
+                $this->montage[$row->id] = $row;
+            }
+        }
+    }
+
+    /** The same work in an invoice and in the wages of a master is counted once. */
+    private function compare(): void
+    {
+        $answers = $this->montage === [] ? [] : DB::table('montage_answers')->whereIntegerInRaw('invoice_line_id', array_keys($this->montage))->orderBy('id')->get(['deal_id', 'invoice_line_id', 'answer'])
+            ->mapWithKeys(fn (object $row) => ["{$row->deal_id}.{$row->invoice_line_id}" => $row->answer])->all();
+        $byLine = [];
+        foreach (array_filter($this->deals, fn (object $deal) => $deal->estimate_line_id !== null && ! $deal->never) as $deal) {
+            $byLine["{$deal->project_id}.{$deal->estimate_line_id}"][] = $deal;
+        }
+        $unclear = [];
+        foreach ($this->montage as $row) {
+            $left = $row->amount;
+            foreach ($byLine["{$row->project_id}.{$row->line}"] ?? [] as $deal) {
+                $answer = $answers["{$deal->id}.{$row->id}"] ?? null;
+                if ($answer !== null) {
+                    $row->jobs[$deal->job_id ?? 0][$answer] = true;
+                } else {
+                    // Asked as soon as the two meet, whichever came second: until then the metres of the supplier are not free for the master.
+                    $this->asked["{$deal->id}.{$row->id}"] = true;
+                }
+                if ($row->amount === null && ! in_array($answer, ['shared', 'other'], true)) {
+                    $unclear[$deal->id] = true;
+                } elseif ($row->amount !== null && $answer === 'same') {
+                    $part = BigDecimal::min($left, $deal->accrued->minus($deal->deducted));
+                    [$left, $deal->deducted] = [$left->minus($part), $deal->deducted->plus($part)];
+                }
+            }
+        }
+        foreach ($this->deals as $deal) {
+            $rest = $deal->accrued->minus($deal->deducted);
+            [$deal->held, $deal->counted] = isset($unclear[$deal->id]) ? [$rest, Debts::sum([])] : [$deal->held, $rest];
+        }
+    }
+
+    /** How much of a job was accepted in the days of its terms, and how much of that somebody has been paid for. */
+    private function countJobs(): void
+    {
+        $jobs = array_values(array_unique(array_filter(array_column($this->deals, 'job_id'), fn (?int $job) => $job !== null)));
+        if ($jobs === []) {
+            return;
+        }
+        $current = fn (Builder $query) => $query->where('daily_reports.status', 'approved')
+            ->whereNotExists(fn (Builder $newer) => $newer->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'));
+        $whole = 'report_works.quantity + report_works.extra_quantity';
+        $accepted = DB::table('deals')->join('report_works', 'report_works.estimate_line_id', '=', 'deals.estimate_line_id')->join('daily_reports', 'daily_reports.id', '=', 'report_works.report_id')
+            ->whereIntegerInRaw('deals.id', $jobs)->where($current)
+            ->whereExists(fn (Builder $one) => $one->from('deals as one')->whereColumn('one.job_id', 'deals.id')->whereColumn('one.starts_on', '<=', 'daily_reports.work_date')
+                ->where(fn (Builder $end) => $end->whereNull('one.ends_on')->orWhereColumn('one.ends_on', '>=', 'daily_reports.work_date')))
+            ->groupBy('deals.id')->get(['deals.id', Exact::sum($whole, 'volume')])->pluck('volume', 'id');
+        // Whoever wrote the report has said who did the work: the rest of that volume was done by people on salary or by the supplier.
+        $said = DB::table('report_labours')->join('deals', 'deals.id', '=', 'report_labours.deal_id')->join('report_works', 'report_works.id', '=', 'report_labours.report_work_id')->join('daily_reports', 'daily_reports.id', '=', 'report_works.report_id')
+            ->whereIntegerInRaw('deals.job_id', $jobs)->where($current)
+            ->groupBy('deals.job_id', 'report_works.id', 'report_works.quantity', 'report_works.extra_quantity')->select(['deals.job_id', DB::raw("{$whole} - sum(report_labours.quantity) as others")]);
+        $others = DB::query()->fromSub($said, 'said')->groupBy('job_id')->get(['job_id', Exact::sum('others', 'others')])->pluck('others', 'job_id');
+        foreach ($jobs as $job) {
+            $this->jobs[$job] = (object) ['id' => $job, 'accepted' => decimal($accepted[$job] ?? 0), 'accrued' => BigDecimal::zero(), 'settled' => BigDecimal::zero(), 'others' => decimal($others[$job] ?? 0)];
+        }
+        foreach ($this->deals as $deal) {
+            if ($job = $this->jobs[$deal->job_id ?? 0] ?? null) {
+                [$job->accrued, $job->settled] = [$job->accrued->plus($deal->done), $job->settled->plus(decimal($deal->settled_quantity))];
+                [$job->project_id, $job->line, $job->unit] = [$deal->project_id, $deal->estimate_line_id, $deal->unit];
+            }
+        }
+        array_walk($this->jobs, $this->leave(...));
+    }
+
+    /** What is left of a job when everybody has taken his part. */
+    private function leave(object $job): void
+    {
+        $shared = $unknown = BigDecimal::zero();
+        foreach ($this->montage as $row) {
+            $said = $row->jobs[$job->id] ?? [];
+            if ($row->project_id === $job->project_id && $row->line === $job->line && ! isset($said['same']) && ! isset($said['other'])) {
+                $said === [] ? $unknown = $unknown->plus($row->volume) : $shared = $shared->plus($row->volume);
+            }
+        }
+        $job->mounted = $shared->plus($unknown);
+        $rest = $job->accepted->minus($job->accrued)->minus($job->settled);
+        $job->free = $rest->minus($job->mounted);
+        // What the supplier has installed is among what the reports give to others, if they say so at all.
+        $job->left = BigDecimal::max($rest->minus(BigDecimal::max($job->others, $job->mounted)), 0);
+        // Whether the metres of an invoice are the same is asked first: before the answer nobody has taken too much. What was paid for earlier may be written before the reports know of it, and then nobody has taken too much either.
+        $job->over = BigDecimal::max(BigDecimal::min($shared->minus($rest), $job->accrued), 0);
+    }
+
+    /** Every master and every project apart: money given for one of them does not cover the debt of another. */
+    private function countDebts(): void
+    {
+        $terms = [];
+        foreach ($this->deals as $deal) {
+            if ($deal->performer_id !== null) {
+                $terms["{$deal->performer_id}.{$deal->project_id}"][] = $deal;
+            }
+        }
+        $paid = Debts::performersPaid($this->projectIds);
+        foreach (array_keys($terms + $paid) as $key) {
+            [$performer, $project] = array_map(intval(...), explode('.', $key));
+            $this->debts[$key] = self::settle($performer, $project, $terms[$key] ?? [], $paid[$key] ?? Debts::sum([]));
+        }
+    }
+
+    /** @param list<object> $deals */
+    private static function settle(int $performer, int $project, array $deals, BigDecimal $paid): object
+    {
+        $all = fn (string $what) => Debts::sum(array_column($deals, $what));
+        $rest = $all('counted')->minus($paid);
+
+        return (object) [
+            'performer' => $performer, 'project' => $project, 'deals' => $deals, 'accrued' => $all('accrued'), 'waiting' => $all('waiting'), 'deducted' => $all('deducted'), 'held' => $all('held'), 'unpriced' => array_sum(array_column($deals, 'unpriced')),
+            'paid' => $paid, 'debt' => BigDecimal::max($rest, Debts::sum([])), 'advance' => BigDecimal::max($rest->negated(), Debts::sum([])),
+        ];
+    }
+
+    /** One master in one project, see $debts; zeros if there is nothing between them yet. */
+    public function debt(int $performerId, int $projectId): object
+    {
+        return $this->debts["{$performerId}.{$projectId}"] ?? self::settle($performerId, $projectId, [], Debts::sum([]));
+    }
+
+    /**
+     * One project. The cost is its material, its expenses, "accrued" and "montage"; a payment does not change it.
+     *
+     * @return object{accrued: BigDecimal, montage: BigDecimal, paid: BigDecimal, debt: BigDecimal, advance: BigDecimal, twice: BigDecimal, isPart: bool} "twice" may be counted two times until somebody has answered; "isPart": some of it is not known yet
+     */
+    public function of(int $projectId): object
+    {
+        $here = fn (array $rows, string $key = 'project_id') => array_filter($rows, fn (object $row) => $row->{$key} === $projectId);
+        [$deals, $montage, $jobs, $debts] = [$here($this->deals), $here($this->montage), $here($this->jobs), $here($this->debts, 'project')];
+        $twice = [];
+        foreach (array_keys($this->asked) as $pair) {
+            [$deal, $line] = explode('.', $pair);
+            if (isset($deals[$deal]) && $montage[$line]->amount !== null) {
+                $twice[] = BigDecimal::min($deals[$deal]->accrued->minus($deals[$deal]->deducted), $montage[$line]->amount);
+            }
+        }
+
+        return (object) [
+            'accrued' => Debts::sum(array_column($deals, 'counted')), 'montage' => Debts::sum(array_filter(array_column($montage, 'amount'))),
+            'paid' => Debts::sum(array_column($debts, 'paid')), 'debt' => Debts::sum(array_column($debts, 'debt')), 'advance' => Debts::sum(array_column($debts, 'advance')), 'twice' => Debts::sum($twice),
+            'isPart' => array_filter($deals, $this->isPart(...)) !== [] || array_filter($jobs, fn (object $job) => $job->left->isPositive()) !== [],
+        ];
+    }
+
+    /** Something about these terms is not known or not decided yet, so the cost of the project is not all of it. */
+    private function isPart(object $deal): bool
+    {
+        return $deal->waits || $deal->unpriced || $deal->months || $deal->held->isPositive() || self::lacksPrice($deal);
+    }
+
+    /** They have begun, and nobody has written what he is paid. */
+    public static function lacksPrice(object $deal): bool
+    {
+        return ! $deal->rates && ! $deal->never && $deal->performer_id !== null && $deal->starts_on < day_after(today()->format('Y-m-d'));
+    }
+}

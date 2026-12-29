@@ -2,13 +2,17 @@
 
 namespace Tests;
 
+use App\Http\Controllers\DealController;
 use App\Models\Account;
+use App\Models\Accrual;
 use App\Models\Approval;
 use App\Models\ApprovalItem;
 use App\Models\ApprovalRule;
+use App\Models\Attendance;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\DailyReport;
+use App\Models\Deal;
 use App\Models\Drawing;
 use App\Models\DrawingLine;
 use App\Models\Estimate;
@@ -19,11 +23,13 @@ use App\Models\Invoice;
 use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Offer;
+use App\Models\Performer;
 use App\Models\Preparation;
 use App\Models\PreparationTemplate;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Receipt;
+use App\Models\ReportLabour;
 use App\Models\ScheduleTask;
 use App\Models\SiteVisit;
 use App\Models\StockMovement;
@@ -33,9 +39,14 @@ use App\Models\Tender;
 use App\Models\User;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Drawing\Gap;
+use App\Support\Labour\Accruing;
+use App\Support\Labour\Performers;
+use App\Support\Labour\Salary;
 use App\Support\Money\Cash;
 use App\Support\Money\Debts;
+use App\Support\Money\Money;
 use App\Support\Money\SupplierDebt;
+use App\Support\Money\Wages;
 use App\Support\Notices;
 use App\Support\Report\Progress;
 use App\Support\Role;
@@ -48,6 +59,7 @@ use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -666,6 +678,152 @@ trait BuildsProject
     protected function balance(Account $account): string
     {
         return (string) Cash::balances()[$account->id];
+    }
+
+    /** A card without terms. As a rule it comes along with them, see deal(): this is for somebody who stands in the list already. */
+    protected function performer(string $name = 'Elşən', string $kind = 'person', array $more = []): Performer
+    {
+        $this->switchTo('manager');
+
+        return app(Performers::class)->create($this->people['manager'], ['name' => $name, 'kind' => $kind, ...$more]);
+    }
+
+    /**
+     * What the form of the terms sends. Whoever has a card under this name is chosen out of the list, anybody else is typed in.
+     *
+     * @param  string  $kind  month, day, volume or fixed
+     * @param  ?EstimateLine  $line  what the volume is of. A whole sum may have a line, too
+     */
+    protected function dealForm(Performer|string $whom, string $kind, ?string $price = null, ?EstimateLine $line = null, array $more = []): array
+    {
+        $known = is_string($whom) ? Performer::firstWhere('name', $whom) : $whom;
+
+        return [
+            'nov' => array_search($kind, DealController::KINDS, true), 'movqe' => $line?->ref() ?? 'yox', ...$known ? ['performer_id' => $known->id] : ['name' => $whom], 'starts_on' => today()->format('Y-m-d'), 'responsible_id' => $this->people['foreman']->id,
+            ...match ($kind) {
+                'month' => ['month_rule' => 'workdays'], 'day' => [], 'volume' => ['unit' => $line->unit, 'quantity' => ''], 'fixed' => ['title' => 'Darvazanın quraşdırılması'],
+            },
+            ...$price === null ? [] : ['price' => $price], 'form_key' => $this->key(), ...$more,
+        ];
+    }
+
+    /** The terms of a master, a crew or a contractor, written by the director: he may write the price as well. */
+    protected function deal(Performer|string $whom, string $kind, ?string $price = null, ?EstimateLine $line = null, array $more = [], ?Project $project = null, User|string $who = 'director'): Deal
+    {
+        $answer = $this->switchTo($who)->post(route('deals.create', $project->id ?? $this->project->id), $this->dealForm($whom, $kind, $price, $line, $more))->assertSessionHasNoErrors()->assertSessionHas('success');
+
+        return Deal::findOrFail(basename($answer->headers->get('Location')));
+    }
+
+    /** Somebody whom the foreman has written at the gate: nobody has said yet how he is paid. There is no page for it yet. */
+    protected function arrived(string $name = 'Elşən', ?string $day = null, ?Project $project = null): Deal
+    {
+        $deal = Deal::create(['project_id' => $project->id ?? $this->project->id, 'performer_id' => $this->performer($name)->id, 'starts_on' => $day ?? today(), 'user_id' => $this->people['foreman']->id]);
+        $this->mark($deal, $day ?? today()->format('Y-m-d'));
+
+        return $deal->refresh();
+    }
+
+    /** A price from a day on. Opens the page first, as a person does. */
+    protected function price(Deal $deal, string $price, ?string $from = null, array $more = [], User|string $who = 'director'): TestResponse
+    {
+        $version = $this->switchTo($who)->versionOf(route('deals.show', $deal->id));
+
+        return $this->post(route('deals.price', $deal->id), ['price' => $price, 'from' => $from ?? today()->format('Y-m-d'), 'version' => $version, ...$more]);
+    }
+
+    /** "İşdən çıxıb", pressed by the foreman. */
+    protected function leave(Deal $deal, ?string $day = null, User|string $who = 'foreman'): TestResponse
+    {
+        return $this->switchTo($who)->from(route('deals.show', $deal->id))->post(route('deals.leave', $deal->id), ['day' => $day ?? today()->format('Y-m-d')]);
+    }
+
+    /**
+     * "Kim gəlib?": who was there, on one day or on all working days up to another one. There is no page for it yet.
+     *
+     * @param  string  $share  "1", "0.5" or "0"
+     * @param  ?int  $people  only of a crew
+     */
+    protected function mark(Performer|Deal $whom, string $from, ?string $to = null, string $share = '1', ?int $people = null, ?Project $project = null): void
+    {
+        [$who, $where] = $whom instanceof Deal ? [$whom->performer_id, $whom->project_id] : [$whom->id, $project->id ?? $this->project->id];
+        for ($day = Carbon::parse($from); $day->lte($to ?? $from); $day->addDay()) {
+            if ($to === null || ! $day->isSunday()) {
+                Attendance::updateOrCreate(['project_id' => $where, 'performer_id' => $who, 'work_date' => $day->copy()], ['share' => $share, 'people' => $people, 'user_id' => $this->people['foreman']->id]);
+            }
+        }
+    }
+
+    /**
+     * "Bu işi kim görüb?" of a report that is not approved yet. There is no place for it on the page yet.
+     *
+     * @param  array<int, string>  $volumes  by the number of the terms; "0" says that he did not do it
+     */
+    protected function workedBy(DailyReport $report, array $volumes): void
+    {
+        foreach (Deal::findMany(array_keys($volumes)) as $deal) {
+            ReportLabour::updateOrCreate(['report_id' => $report->id, 'deal_id' => $deal->id], ['report_work_id' => $report->works()->where('estimate_line_id', $deal->estimate_line_id)->sole()->id, 'quantity' => $volumes[$deal->id]]);
+        }
+    }
+
+    /**
+     * A report of one work, sent and approved: whoever did it has earned his pay with that. As long as the approval does not write it itself, it is written here.
+     *
+     * @param  array<int, string>  $volumes  see workedBy()
+     */
+    protected function accepted(EstimateLine $line, string $quantity, array $volumes = [], int $daysAgo = 0): DailyReport
+    {
+        $report = $this->reported([[$line, $quantity]], daysAgo: $daysAgo);
+        $this->workedBy($report, $volumes);
+        $this->approve($report)->assertSessionHasNoErrors();
+        Accruing::ofReport($report->refresh(), null, $this->people['manager']);
+
+        return $report;
+    }
+
+    /** "Hesabla": written by hand by the manager. A whole sum has no quantity. There is no page for it yet. */
+    protected function accrue(Deal $deal, ?string $quantity = null, array $more = [], User|string $who = 'manager'): Accrual
+    {
+        $this->switchTo($who);
+
+        return app(Accruing::class)->byHand($deal, auth()->user(), ['quantity' => $quantity, 'day' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more]);
+    }
+
+    /**
+     * "Hamısını təsdiqlə" on the list of salaries as it stands. There is no page for it yet.
+     *
+     * @param  string  $month  any day of it
+     * @param  list<int>  $ticked  terms that need a tick of their own
+     */
+    protected function confirmSalaries(string $month, bool $unmarkedWorked = false, array $ticked = [], ?Project $project = null, User|string $who = 'manager'): object
+    {
+        [$project, $month] = [$project ?? $this->project, Carbon::parse($month)];
+        $this->switchTo($who);
+
+        return app(Salary::class)->confirm($project, auth()->user(), $month, $ticked, $unmarkedWorked, Salary::version(Salary::of($project->id, $month)));
+    }
+
+    /** Paid by finance. More than the debt has to be confirmed. There is no page for it yet. */
+    protected function payPerformer(Performer|Deal $whom, Account $account, string $amount, array $more = [], bool $isConfirmed = false, ?Project $project = null): MoneyOperation
+    {
+        [$performer, $project] = $whom instanceof Deal ? [$whom->performer, $whom->project] : [$whom, $project ?? $this->project];
+        $this->switchTo('finance');
+
+        return app(Money::class)->payPerformer($performer, $project, auth()->user(), ['from_account_id' => $account->id, 'amount' => $amount, 'happened_on' => today()->format('Y-m-d'), 'document' => null, 'form_key' => $this->key(), ...$more], $isConfirmed);
+    }
+
+    protected function wages(?Project $project = null): Wages
+    {
+        return new Wages([$project->id ?? $this->project->id]);
+    }
+
+    /** What stands beside a master in a project: accrued, paid, debt, advance. */
+    protected function owed(Performer|Deal $whom, ?Project $project = null): array
+    {
+        [$who, $where] = $whom instanceof Deal ? [$whom->performer_id, $whom->project_id] : [$whom->id, $project->id ?? $this->project->id];
+        $sums = (new Wages([$where]))->debt($who, $where);
+
+        return array_map(strval(...), [$sums->accrued, $sums->paid, $sums->debt, $sums->advance]);
     }
 
     protected function approvalForm(EstimateLine|ExtraMaterial $item, string $quantity, array $more = []): array

@@ -100,6 +100,22 @@ class Debts
             ->mapWithKeys(fn (object $row) => [$row->expense_id => decimal($row->amount)->toScale(2)])->all();
     }
 
+    /** @return array<int, BigDecimal> paid for expenses, by project */
+    public static function expensesPaid(array $projectIds): array
+    {
+        return self::payments()->whereNotNull('expense_id')->whereIntegerInRaw('payment_allocations.project_id', $projectIds)
+            ->groupBy('payment_allocations.project_id')->get(['payment_allocations.project_id', Exact::sum('payment_allocations.amount', 'amount')])
+            ->mapWithKeys(fn (object $row) => [$row->project_id => decimal($row->amount)->toScale(2)])->all();
+    }
+
+    /** @return array<string, BigDecimal> paid to masters, crews and contractors, by "performer.project" */
+    public static function performersPaid(array $projectIds): array
+    {
+        return self::payments()->whereNotNull('money_operations.performer_id')->whereIntegerInRaw('payment_allocations.project_id', $projectIds)
+            ->groupBy('money_operations.performer_id', 'payment_allocations.project_id')->get(['money_operations.performer_id', 'payment_allocations.project_id', Exact::sum('payment_allocations.amount', 'amount')])
+            ->mapWithKeys(fn (object $row) => ["{$row->performer_id}.{$row->project_id}" => decimal($row->amount)->toScale(2)])->all();
+    }
+
     /** @param iterable<BigDecimal> $parts */
     public static function sum(iterable $parts): BigDecimal
     {

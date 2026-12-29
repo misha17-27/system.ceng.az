@@ -1,0 +1,560 @@
+<?php
+
+namespace App\Support\Labour;
+
+use App\Models\Accrual;
+use App\Models\Deal;
+use App\Models\DealRate;
+use App\Models\DealStage;
+use App\Models\EstimateLine;
+use App\Models\MoneyOperation;
+use App\Models\Performer;
+use App\Models\Project;
+use App\Models\Site;
+use App\Models\User;
+use App\Support\Money\Debts;
+use App\Support\Supply\Items;
+use App\Support\Text;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Query\Builder as Query;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/** The terms of masters, crews and contractors in a project: what each of them does, how he is paid, how much and until when. */
+class Deals
+{
+    /** The answer that this is no work somebody else has terms for, see jobs(). */
+    public const OTHER = 'other';
+
+    public function __construct(private readonly Performers $performers) {}
+
+    /**
+     * The terms, and the card of whoever is new along with them. Somebody who was written at the gate has terms already that nobody has filled in: they get what is written here, from the day he came.
+     *
+     * @param  array{whom: array, kind: string, starts_on: string, site_id?: ?int, responsible_id: ?int, title?: ?string, estimate_line_id?: ?int, unit?: ?string, quantity?: ?string, settled_quantity?: ?string,
+     *     month_rule?: ?string, job?: ?string, price?: ?string, stages?: array<int, array{name: string, amount?: ?string}>, form_key: string}  $data  whom: see Performers::take(); job: the number of the job he shares, or "other"; price: only of somebody who may write it
+     */
+    public function create(Project $project, User $user, array $data): Deal
+    {
+        $data['form_key'] = Labour::key($data);
+
+        return Labour::change($project, function () use ($project, $user, $data) {
+            if ($known = Deal::firstWhere('form_key', $data['form_key'])) {
+                return $known;
+            }
+            $performer = $this->performers->take($user, $data['whom']);
+            $deal = Deal::whereNull('kind')->where('project_id', $project->id)->where('performer_id', $performer->id)->whereNull('ends_on')->orderByDesc('id')->first()
+                ?? new Deal(['project_id' => $project->id, 'user_id' => $user->id, 'starts_on' => $data['starts_on']]);
+            $deal->setRelation('project', $project)->fill(['form_key' => $data['form_key']]);
+            $this->write($deal, $performer, $user, [...$data, 'starts_on' => min($data['starts_on'], $deal->starts_on->format('Y-m-d'))]);
+            journal("Razılaşma yazıldı: {$deal->said()}", $project);
+
+            return $deal;
+        });
+    }
+
+    /**
+     * "Eyni şərtlərlə daha biri": what create() needs to write the same with somebody else. They share the job, and nobody has said yet how much of it is his; in another unit the volume is the limit, so he gets the same one.
+     *
+     * @param  string  $day  his first one
+     */
+    public static function another(Deal $deal, User $user, string $day): array
+    {
+        $price = $deal->priceOn(Carbon::parse(max($day, $deal->starts_on->format('Y-m-d'))));
+
+        return [
+            ...$deal->only(['kind', 'site_id', 'responsible_id', 'title', 'estimate_line_id', 'unit', 'month_rule']), 'starts_on' => $day, 'quantity' => $deal->isCompared() ? null : $deal->quantity, 'job' => $deal->isCompared() ? (string) $deal->job_id : null,
+            'stages' => $deal->stages->map(fn (DealStage $stage) => ['name' => $stage->name, 'amount' => $user->editsPrices() ? $stage->amount : null])->all(), ...$user->editsPrices() ? ['price' => $price === null ? null : (string) $price] : [],
+        ];
+    }
+
+    /**
+     * As long as nothing has been counted by these terms, or nobody has filled them in, everything can be changed. Afterwards only the volume, what was paid for before, who answers for it and the last day.
+     *
+     * @param  callable(): void  $unchanged  refuses if someone else has changed them in the meantime
+     */
+    public function update(Deal $deal, User $user, array $data, callable $unchanged): void
+    {
+        Labour::change($deal->project, function () use ($deal, $user, $data, $unchanged) {
+            $deal->refresh();
+            $unchanged();
+            [$former, $performer] = [clone $deal, $deal->performer];
+            if (self::isFree($deal)) {
+                // Whoever has come through the gate has his marks by now, so he stays the one he is.
+                $this->write($deal, $deal->isUnknown() || ! isset($data['whom']) ? $performer : $this->performers->take($user, $data['whom']), $user, $data);
+            } else {
+                $this->correct($deal, $data);
+            }
+            $this->mustCover($former);
+            journal("Razılaşma dəyişdirildi: {$deal->said()}", $deal->project);
+        });
+    }
+
+    /** Terms that were written by mistake. */
+    public function drop(Deal $deal, callable $unchanged): void
+    {
+        Labour::change($deal->project, function () use ($deal, $unchanged) {
+            $deal->refresh();
+            $unchanged();
+            if (self::isUsed($deal)) {
+                $this->refuse('project', 'Bu razılaşma üzrə hesabat, hesablama və ya ödəniş var, ona görə silinmir. İş bitibsə, son gününü yazın.');
+            }
+            $said = $deal->loadMissing(Deal::NAMED)->said();
+            $this->handOver($deal);
+            $deal->forceFill(['job_id' => null])->save();
+            $deal->delete();
+            $this->mustCover($deal, 'project');
+            journal("Razılaşma silindi: {$said}", $deal->project);
+        });
+    }
+
+    /** Something says what was done by these terms, a draft of a report too, or he has got money in this project. */
+    public static function isUsed(Deal $deal): bool
+    {
+        return $deal->labours()->exists() || $deal->accruals()->exists()
+            || MoneyOperation::where('kind', 'performer_payment')->where('performer_id', $deal->performer_id)->whereNull('reverses_id')->doesntHave('reversal')->whereHas('allocations', fn (Builder $part) => $part->where('project_id', $deal->project_id))->exists();
+    }
+
+    /** Whether everything about these terms can still be changed. */
+    public static function isFree(Deal $deal): bool
+    {
+        return $deal->isUnknown() || ! self::isUsed($deal);
+    }
+
+    /** A mark of what somebody saw who changes something about these terms: they themselves, their prices and their stages. */
+    public static function version(Deal $deal): string
+    {
+        return seen([$deal->getAttributes(), $deal->rates()->toBase()->get(['id', 'starts_on', 'price']), $deal->stages()->toBase()->get(), self::isFree($deal)]);
+    }
+
+    /**
+     * The jobs of a line that somebody has terms for already. Whoever comes to them either shares the accepted work or does something else there.
+     *
+     * @return Collection<int, Collection<int, Deal>> by the number of the job
+     */
+    public static function jobs(int $projectId, int $lineId, ?int $exceptDeal = null): Collection
+    {
+        return Deal::with(Deal::NAMED)->where('project_id', $projectId)->where('estimate_line_id', $lineId)->whereNotNull('job_id')->whereKeyNot($exceptDeal)->orderBy('id')->get()->groupBy('job_id')->toBase();
+    }
+
+    /** All of it, while nothing has been counted by it. */
+    private function write(Deal $deal, Performer $performer, User $user, array $data): void
+    {
+        [$kind, $isVolume] = [$data['kind'], $data['kind'] === 'volume'];
+        if ($kind === 'month' && ! $performer->isPerson()) {
+            $this->refuse('performer_id', "Aylıq maaş yalnız usta üçündür: {$performer->name} siyahıda “".Performer::KINDS[$performer->kind].'” kimi yazılıb.');
+        }
+        $line = in_array($kind, ['volume', 'fixed'], true) && isset($data['estimate_line_id']) ? $this->line($deal, (int) $data['estimate_line_id']) : null;
+        if ($isVolume && $line === null) {
+            $this->refuse('project', 'Əvvəlcə smetanın mövqeyini seçin.');
+        }
+        $unit = $isVolume ? (Text::clean($data['unit'] ?? '') ?: $line->unit) : null;
+        // So much for a metre says nothing about a month.
+        $isAnother = $deal->exists && ($deal->kind !== $kind || Text::plain($deal->unit) !== Text::plain($unit));
+        $isMoved = $deal->estimate_line_id !== $line?->id;
+        $deal->fill([
+            'performer_id' => $performer->id, 'kind' => $kind, 'starts_on' => $data['starts_on'], 'ends_on' => $data['ends_on'] ?? null, 'responsible_id' => $data['responsible_id'], 'title' => $data['title'] ?? null, 'estimate_line_id' => $line?->id,
+            // A line says itself where it is. Whoever works on what belongs to no building works in the whole project.
+            'site_id' => $line !== null && $line->site->code !== Site::GENERAL ? $line->site_id : $this->building($deal, $data['site_id'] ?? null),
+            'unit' => $unit, 'quantity' => $isVolume ? $data['quantity'] ?? null : null, 'settled_quantity' => $isVolume ? $data['settled_quantity'] ?? '0' : '0', 'month_rule' => $kind === 'month' ? $data['month_rule'] ?? 'workdays' : null,
+        ])->setRelation('performer', $performer)->setRelation('line', $line);
+        $this->mustBeInOrder($deal, $isVolume && Text::plain($unit) !== Text::plain($line->unit));
+        $this->mustBeOnly($deal);
+        $deal->save();
+        $this->putJob($deal, $line, $data['job'] ?? null, $isMoved || $isAnother);
+        $this->putPrice($deal, $user, $data, $isAnother);
+        $this->putStages($deal, $user, $kind === 'fixed' ? $data['stages'] ?? [] : [], $data['price'] ?? null);
+    }
+
+    /** What still changes when something has been counted by them. */
+    private function correct(Deal $deal, array $data): void
+    {
+        $deal->fill(['responsible_id' => $data['responsible_id'], 'ends_on' => $data['ends_on'] ?? null]);
+        if ($deal->kind === 'volume') {
+            $deal->fill(['quantity' => $data['quantity'] ?? null, 'settled_quantity' => $data['settled_quantity'] ?? '0']);
+        }
+        $this->mustBeInOrder($deal, $deal->kind === 'volume' && ! $deal->isCompared());
+        if ($deal->isDirty('ends_on')) {
+            $this->mustBeOnly($deal);
+            $this->mustBeAfterWork($deal);
+        }
+        $deal->save();
+    }
+
+    /** The line of a volume, or of a whole sum that belongs to one. A new version of the estimate may have left it out. */
+    private function line(Deal $deal, int $id): EstimateLine
+    {
+        return ($deal->estimate_line_id === $id ? EstimateLine::with(['site', 'estimate'])->find($id) : Items::works($deal->project, $deal->project->sites()->pluck('id')->all())->find($id))
+            ?? $this->refuse('project', 'Bu mövqe artıq smetada yoxdur. Başqa mövqe seçin.');
+    }
+
+    private function building(Deal $deal, ?int $id): ?int
+    {
+        return $id === null ? null : $deal->project->sites()->where('code', '!=', Site::GENERAL)->whereKey($id)->value('id');
+    }
+
+    /** @param bool $isLimit the reports know nothing of this unit, so what was agreed is all there is */
+    private function mustBeInOrder(Deal $deal, bool $isLimit): void
+    {
+        if ($deal->ends_on !== null && $deal->ends_on->isBefore($deal->starts_on)) {
+            $this->refuse('ends_on', "Son gün ilk gündən əvvəl ola bilməz: {$deal->starts_on->format('d.m.Y')}.");
+        }
+        if ($isLimit && $deal->quantity === null) {
+            $this->refuse('quantity', 'Ölçü vahidi smetadakından fərqlidir. Həcmi yazın: bundan çox hesablanmayacaq.');
+        }
+        if ($deal->quantity !== null && BigDecimal::of($deal->settled_quantity)->isGreaterThan($deal->quantity)) {
+            $this->refuse('settled_quantity', 'Əvvəl hesablaşılan həcm razılaşılan həcmdən çoxdur: '.qty($deal->quantity)." {$deal->unit}.");
+        }
+        if ($isLimit && $deal->exists) {
+            $done = Debts::sum($deal->accruals()->live()->pluck('quantity')->filter());
+            if ($done->plus($deal->settled_quantity)->isGreaterThan($deal->quantity)) {
+                $this->refuse('quantity', 'Artıq '.qty($done)." {$deal->unit} hesablanıb. Həcm bundan az ola bilməz.");
+            }
+        }
+    }
+
+    /** One person does not get two wages for a day. In other projects his days are counted there. */
+    private function mustBeOnly(Deal $deal): void
+    {
+        if (! in_array($deal->kind, Deal::TIME, true)) {
+            return;
+        }
+        // Somebody may be confirming his salary in another project, and it depends on this one.
+        Salary::hold([$deal->performer_id]);
+        $other = self::during(Deal::whereIn('kind', Deal::TIME), $deal)->first();
+        if ($other !== null) {
+            $this->refuse($deal->isDirty('ends_on') && ! $deal->isDirty('starts_on') ? 'ends_on' : 'starts_on', "Bu günlərdə onun başqa razılaşması da var: {$other->kindName()}, {$other->days()}. Bir gün üçün iki haqq yazılmır: başqa gün seçin və ya əvvəlkinin son gününü yazın.");
+        }
+    }
+
+    /** Other terms of the same person in the same project that have some of the same days. */
+    private static function during(Builder $others, Deal $deal): Builder
+    {
+        return $others->where('project_id', $deal->project_id)->where('performer_id', $deal->performer_id)->whereKeyNot($deal->id)->orderBy('id')
+            ->when($deal->ends_on, fn (Builder $query) => $query->where('starts_on', '<', day_after($deal->ends_on->format('Y-m-d'))))
+            ->where(fn (Builder $last) => $last->whereNull('ends_on')->orWhere(fn (Builder $end) => $end->where('ends_on', '>=', $deal->starts_on->format('Y-m-d'))->whereColumn('ends_on', '>=', 'starts_on')));
+    }
+
+    /** Those who share a job have one limit, and another job on the same line has its own. In another unit there is nothing to compare. */
+    private function putJob(Deal $deal, ?EstimateLine $line, ?string $answer, bool $isMoved): void
+    {
+        $job = null;
+        if ($deal->kind === 'volume' && Text::plain($deal->unit) === Text::plain($line->unit)) {
+            $others = self::jobs($deal->project_id, $line->id, $deal->id);
+            $answer ??= $isMoved || $deal->job_id === null ? null : (string) $deal->job_id;
+            $job = match (true) {
+                $others->has((int) $answer) => (int) $answer,
+                $others->isEmpty(), $answer === self::OTHER, $answer === (string) $deal->id => $deal->id,
+                default => $this->refuse('job', 'Bu mövqe üzrə artıq razılaşma var. Seçin: eyni işi bölüşürlər, yoxsa bu başqa işdir?'),
+            };
+            if ($job !== $deal->id && self::during(Deal::where('job_id', $job), $deal)->exists()) {
+                $this->refuse('performer_id', "{$deal->performer->name}: bu iş üzrə onunla artıq razılaşma var.");
+            }
+        }
+        // Whoever goes to another line may keep the number, but those who are left there do not go with him.
+        if ($isMoved || $job !== $deal->job_id || $answer === self::OTHER) {
+            $this->handOver($deal);
+            $deal->forceFill(['job_id' => $job])->save();
+        }
+    }
+
+    /** A job has the number of its first terms. If they go, those who share it keep it under the number of the next ones. */
+    private function handOver(Deal $deal): void
+    {
+        $others = Deal::where('job_id', $deal->id)->whereKeyNot($deal->id);
+        if ($next = (clone $others)->min('id')) {
+            $others->update(['job_id' => $next]);
+        }
+    }
+
+    /** The price of the first day. Whoever does not see prices leaves it as it is, unless it was the price of something else. */
+    private function putPrice(Deal $deal, User $user, array $data, bool $isAnother): void
+    {
+        $isWritten = array_key_exists('price', $data) && $user->editsPrices();
+        if ($isAnother || $isWritten && $data['price'] === null) {
+            $deal->rates()->update(['replaced_at' => now()]);
+        }
+        $rates = $deal->rates()->get();
+        $first = $rates->last(fn (DealRate $rate) => $rate->starts_on->lessThanOrEqualTo($deal->starts_on)) ?? $rates->first();
+        $deal->rates()->where('starts_on', '<', $deal->starts_on->format('Y-m-d'))->whereKeyNot($first?->id)->update(['replaced_at' => now()]);
+        if ($first && ! $first->starts_on->equalTo($deal->starts_on)) {
+            $first->update(['starts_on' => $deal->starts_on]);
+        }
+        if ($isWritten && $data['price'] !== null && ! ($first && BigDecimal::of($first->price)->isEqualTo($data['price']))) {
+            $this->enter($deal, $user, $deal->starts_on, BigDecimal::of($data['price']));
+        }
+        $deal->unsetRelation('rates');
+    }
+
+    /** A price that takes the place of another one of the same day leaves it in the history. */
+    private function enter(Deal $deal, User $user, Carbon $from, BigDecimal $price, ?string $reason = null): void
+    {
+        $deal->rates()->where('starts_on', '>=', $from->format('Y-m-d'))->where('starts_on', '<', day_after($from->format('Y-m-d')))->update(['replaced_at' => now()]);
+        DealRate::create(['deal_id' => $deal->id, 'starts_on' => $from, 'price' => (string) $price, 'reason' => $reason, 'user_id' => $user->id]);
+    }
+
+    /** @param array<int, array{name: string, amount?: ?string}> $stages by the row of the form */
+    private function putStages(Deal $deal, User $user, array $stages, ?string $price): void
+    {
+        $former = $deal->stages()->get();
+        if ($user->editsPrices()) {
+            $this->mustAddUp(array_map(fn (array $stage) => $stage['amount'] ?? null, $stages), $price);
+        } elseif ($former->pluck('name')->all() === array_values(array_column($stages, 'name'))) {
+            return;
+        }
+        // Whoever does not see the sums has changed what the stages are, so somebody else has to write anew what each of them costs.
+        $rows = array_values(array_map(fn (array $stage) => ['name' => $stage['name'], 'amount' => $user->editsPrices() && isset($stage['amount']) ? (string) BigDecimal::of($stage['amount'])->toScale(2) : null], $stages));
+        if ($former->map(fn (DealStage $stage) => $stage->only(['name', 'amount']))->all() !== $rows) {
+            $deal->stages()->delete();
+            $deal->stages()->createMany(array_map(fn (array $row, int $at) => [...$row, 'position' => $at + 1], $rows, array_keys($rows)));
+        }
+        $deal->unsetRelation('stages');
+    }
+
+    /** All stages together are exactly the whole sum. @param array<int, ?string> $amounts by the row of the form or by the stage */
+    private function mustAddUp(array $amounts, ?string $price): void
+    {
+        $written = array_filter($amounts, fn (?string $amount) => $amount !== null);
+        if ($written === [] && ($price === null || $amounts === [])) {
+            return;
+        }
+        $sum = Debts::sum($written);
+        if ($price === null) {
+            $this->refuse('price', 'Bütün işin məbləğini də yazın. Mərhələlərin cəmi: '.azn($sum).' AZN.');
+        }
+        if ($lacking = array_diff_key($amounts, $written)) {
+            throw ValidationException::withMessages(array_combine(array_map(fn (int $row) => "lines.{$row}.amount", array_keys($lacking)), array_fill(0, count($lacking), 'Bu mərhələnin məbləğini yazın.')));
+        }
+        $gap = $sum->minus($price);
+        if (! $gap->isZero()) {
+            $this->refuse('stages', 'Mərhələlərin cəmi '.azn($sum).' AZN, bütün iş isə '.azn($price).' AZN-dir. '.azn($gap->abs()).' AZN '.($gap->isNegative() ? 'çatmır.' : 'artıqdır.'));
+        }
+    }
+
+    /**
+     * A price from a day on. The first one is that of the first day, a whole sum has only one, and a new salary begins with a month. What waited for a price gets it.
+     * What was counted with another one is cancelled and written anew, if somebody who may do that says why.
+     *
+     * @param  ?Carbon  $from  not asked for the first price and for a whole sum
+     * @param  array<int, string>  $stages  what each stage of a whole sum costs, by stage
+     * @param  callable(): void  $unchanged  refuses if someone else has changed the terms in the meantime
+     * @return int how many accruals were written anew
+     */
+    public function price(Deal $deal, User $user, ?Carbon $from, BigDecimal $price, array $stages, ?string $reason, callable $unchanged): int
+    {
+        return Labour::change($deal->project, function () use ($deal, $user, $from, $price, $stages, $reason, $unchanged) {
+            $deal->refresh();
+            $unchanged();
+            if ($deal->isUnknown()) {
+                $this->refuse('project', 'Əvvəlcə haqqın necə hesablandığını yazın.');
+            }
+            $rates = $deal->rates()->get();
+            $from = $rates->isEmpty() || $deal->kind === 'fixed' || $from === null ? $deal->starts_on->copy() : $from;
+            $this->mustBeInTerms($deal, $from);
+            $isWritten = $this->putAmounts($deal, $user, $stages, $price);
+            if ($deal->priceOn($from)?->isEqualTo($price)) {
+                if ($isWritten) {
+                    journal("Mərhələlərin məbləği yazıldı: {$deal->loadMissing(Deal::NAMED)->said()}", $deal->project);
+                }
+
+                return 0;
+            }
+            $next = $rates->reject(fn (DealRate $rate) => $rate->starts_on->equalTo($from))->push(new DealRate(['starts_on' => $from, 'price' => (string) $price]))->sortBy(fn (DealRate $rate) => $rate->starts_on->format('Y-m-d'))->values()->toBase();
+            [$waiting, $wrong] = Accruing::touched($deal, $from, $next);
+            if ($wrong->isNotEmpty()) {
+                $this->mustSayWhy($deal, $user, $wrong, $reason);
+            }
+            $this->enter($deal, $user, $from, $price, $reason);
+            Accruing::reprice($waiting, $wrong, $next, $user, $reason);
+            $deal->unsetRelation('rates');
+            journal("Qiymət yazıldı: {$deal->loadMissing(Deal::NAMED)->said()}, {$from->format('d.m.Y')} tarixindən".($wrong->isEmpty() ? '' : ". Yenidən yazılan hesablamalar: {$wrong->count()}").($reason === null ? '' : ". Səbəb: {$reason}"), $deal->project);
+
+            return $wrong->count();
+        });
+    }
+
+    private function mustBeInTerms(Deal $deal, Carbon $from): void
+    {
+        match (true) {
+            $from->isBefore($deal->starts_on) => $this->refuse('from', "Razılaşma {$deal->starts_on->format('d.m.Y')} tarixində başlayır. Bundan əvvəlki günü yazmaq olmaz."),
+            $deal->ends_on !== null && ! $deal->ends_on->isBefore($deal->starts_on) && $from->isAfter($deal->ends_on) => $this->refuse('from', "Razılaşmanın son günü {$deal->ends_on->format('d.m.Y')}. Bundan sonrakı günü yazmaq olmaz."),
+            $deal->kind === 'month' && $from->day !== 1 && ! $from->equalTo($deal->starts_on) => $this->refuse('from', "Yeni maaş ayın birindən başlayır. Yazın: {$from->copy()->startOfMonth()->format('d.m.Y')} və ya {$from->copy()->startOfMonth()->addMonth()->format('d.m.Y')}."),
+            default => null,
+        };
+    }
+
+    /** What an hour or a month was paid cannot be written anew without its days, so somebody cancels it first and sees them. Volume can. */
+    private function mustSayWhy(Deal $deal, User $user, Collection $wrong, ?string $reason): void
+    {
+        $many = $wrong->count();
+        if ($deal->kind !== 'volume') {
+            $this->refuse('price', ($wrong[0]->isMonth() ? 'Əvvəl '.Text::lower($wrong[0]->about()).' hesablamasını ləğv edin' : 'Əvvəlcə bu hesablamanı ləğv edin')
+                .': '.Text::some($wrong->map(fn (Accrual $accrual) => "{$accrual->title()}, {$accrual->about()}")->all(), 3).'. Sonra yeni qiyməti yazın və onu yenidən hesablayın.');
+        }
+        if (! $user->approvesReports()) {
+            $this->refuse('price', "Bu gündən sonra artıq {$many} hesablama başqa qiymətlə yazılıb. Belə qiyməti rəhbər və ya layihə rəhbəri dəyişir.");
+        }
+        if (blank($reason)) {
+            $this->refuse('reason', "Bu gündən sonra artıq {$many} hesablama başqa qiymətlə yazılıb. Onlar ləğv ediləcək və yeni qiymətlə yenidən yazılacaq. Səbəbi yazın.");
+        }
+    }
+
+    /** What each stage of a whole sum costs. One that was accrued stays, unless it was waiting for its sum. */
+    private function putAmounts(Deal $deal, User $user, array $amounts, BigDecimal $price): bool
+    {
+        $stages = $deal->stages()->get();
+        if ($stages->isEmpty()) {
+            return false;
+        }
+        $live = Accrual::live()->whereIntegerInRaw('stage_id', $stages->modelKeys())->get()->keyBy('stage_id');
+        $new = $stages->mapWithKeys(fn (DealStage $stage) => [$stage->id => $live->get($stage->id)?->amount ?? $amounts[$stage->id] ?? null]);
+        $this->mustAddUp($new->all(), (string) $price);
+        $changed = $stages->filter(fn (DealStage $stage) => $stage->amount === null || ! BigDecimal::of($stage->amount)->isEqualTo($new[$stage->id]));
+        foreach ($changed as $stage) {
+            $stage->update(['amount' => $new[$stage->id]]);
+        }
+        $waiting = $live->filter(fn (Accrual $accrual) => $accrual->amount === null);
+        rewrite('accruals', $waiting->map(fn (Accrual $accrual) => [...$accrual->getAttributes(), 'price' => $new[$accrual->stage_id], 'amount' => $new[$accrual->stage_id], 'updated_at' => now()->format('Y-m-d H:i:s')])->values()->all());
+
+        return $changed->isNotEmpty();
+    }
+
+    /**
+     * "İşdən çıxıb": his last day, for all his terms in this project at once. Whoever comes back gets new ones.
+     *
+     * @return bool false if he had left before
+     */
+    public function leave(Performer $performer, Project $project, Carbon $day): bool
+    {
+        return Labour::change($project, function () use ($performer, $project, $day) {
+            Salary::hold([$performer->id]);
+            $deals = fn (): Builder => Deal::where('project_id', $project->id)->where('performer_id', $performer->id);
+            $open = $deals()->where(fn (Builder $last) => $last->whereNull('ends_on')->orWhere('ends_on', '>=', day_after($day->format('Y-m-d'))));
+            if (! (clone $open)->exists()) {
+                return false;
+            }
+            [$last, $why] = self::lastWork($deals()->pluck('id')->all());
+            $came = DB::table('attendances')->where('project_id', $project->id)->where('performer_id', $performer->id)->where('share', '>', 0)->max('work_date');
+            if ($came > $last) {
+                [$last, $why] = [$came, 'ərazidə qeyd olunub'];
+            }
+            if ($last !== null && $last >= day_after($day->format('Y-m-d'))) {
+                $this->refuse('day', "{$performer->name} ".Carbon::parse($last)->format('d.m.Y')." tarixində {$why}. Son gün bundan əvvəl ola bilməz.");
+            }
+            $open->update(['ends_on' => $day]);
+            journal("İşdən çıxıb: {$performer->name}, son gün {$day->format('d.m.Y')}", $project);
+
+            return true;
+        });
+    }
+
+    /** @param list<int> $dealIds @return array{?string, string} the last day that a report or an accrual knows of, and what it knows */
+    private static function lastWork(array $dealIds): array
+    {
+        $report = DB::table('report_labours')->join('daily_reports', 'daily_reports.id', '=', 'report_labours.report_id')->whereIntegerInRaw('report_labours.deal_id', $dealIds)->where('report_labours.quantity', '>', 0)
+            ->whereNotExists(fn (Query $newer) => $newer->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'))->max('daily_reports.work_date');
+        $accrual = DB::table('accruals')->whereIntegerInRaw('deal_id', $dealIds)->whereIn('status', Accrual::LIVE)->max('to_on');
+
+        return $report >= $accrual ? [$report, 'hesabatda işi yazılıb'] : [$accrual, 'haqqı hesablanıb'];
+    }
+
+    /** Nobody's last day is before the day he worked on, and a month that was paid up to his last day does not get longer. */
+    private function mustBeAfterWork(Deal $deal): void
+    {
+        [$last, $why] = self::lastWork([$deal->id]);
+        if ($deal->ends_on !== null && $last !== null && $last >= day_after($deal->ends_on->format('Y-m-d'))) {
+            $this->refuse('ends_on', Carbon::parse($last)->format('d.m.Y')." tarixində {$why}. Son gün bundan əvvəl ola bilməz.");
+        }
+        $paid = $deal->accruals()->live()->whereNotNull('month_days')->get()->first(fn (Accrual $accrual) => ! $accrual->to_on->isLastOfMonth() && ($deal->ends_on === null || $deal->ends_on->isAfter($accrual->to_on)));
+        if ($paid) {
+            $this->refuse('ends_on', 'Əvvəl '.Text::lower($paid->about())." hesablamasını ləğv edin: {$paid->title()}. O, {$paid->to_on->format('d.m.Y')} tarixinə qədər hesablanıb.");
+        }
+    }
+
+    /**
+     * Every day on which he came belongs to some terms of his: otherwise nobody would ever count it. What says that he did not come goes with the terms.
+     *
+     * @param  Deal  $former  the terms as they were before
+     * @param  ?string  $field  where the refusal stands; at the day that was moved, unless it is said here
+     */
+    private function mustCover(Deal $former, ?string $field = null): void
+    {
+        $free = DB::table('attendances')->where('project_id', $former->project_id)->where('performer_id', $former->performer_id)->where('work_date', '>=', $former->starts_on->format('Y-m-d'))
+            ->when($former->ends_on, fn (Query $query) => $query->where('work_date', '<', day_after($former->ends_on->format('Y-m-d'))))
+            ->whereNotExists(fn (Query $terms) => $terms->from('deals')->whereColumn('deals.project_id', 'attendances.project_id')->whereColumn('deals.performer_id', 'attendances.performer_id')->whereColumn('deals.starts_on', '<=', 'attendances.work_date')
+                ->where(fn (Query $last) => $last->whereNull('deals.ends_on')->orWhereColumn('deals.ends_on', '>=', 'attendances.work_date')));
+        if ($day = (clone $free)->where('share', '>', 0)->min('work_date')) {
+            $day = Carbon::parse($day);
+            $this->refuse($field ?? ($day->isBefore(today()) || $day->isToday() ? $this->moved($former, $day) : 'project'), "{$former->performer->name} {$day->format('d.m.Y')} tarixində ərazidə qeyd olunub. ".($field === null ? 'Bu gün razılaşmanın günləri arasında qalmalıdır.' : 'Əvvəlcə “Kim gəlib?” səhifəsində həmin günün qeydini dəyişin.'));
+        }
+        $free->delete();
+    }
+
+    /** Which box of the form has left this day out. */
+    private function moved(Deal $former, Carbon $day): string
+    {
+        $now = Deal::find($former->id);
+
+        return match (true) {
+            $now->performer_id !== $former->performer_id => 'performer_id',
+            $now->starts_on->isAfter($day) => 'starts_on',
+            default => 'ends_on',
+        };
+    }
+
+    /** From the day a project is closed nobody comes and nothing is earned there any more. It happens inside the transaction that closes it, see Projects::close(). */
+    public static function closeAll(Project $project): void
+    {
+        Deal::where('project_id', $project->id)->where(fn (Builder $last) => $last->whereNull('ends_on')->orWhere('ends_on', '>=', day_after(today()->format('Y-m-d'))))->update(['ends_on' => today()]);
+    }
+
+    /** @param object $deal one of Wages::$deals. @return ?BigDecimal how much of the volume is still ahead; null if nobody has said how much there is */
+    public static function remaining(object $deal): ?BigDecimal
+    {
+        return $deal->kind === 'volume' && $deal->quantity !== null ? BigDecimal::max(decimal($deal->quantity)->minus(decimal($deal->settled_quantity))->minus($deal->done), 0) : null;
+    }
+
+    /** @param object $deal one of Wages::$deals. @return ?BigDecimal what he gets for all of it: what is accrued, and the rest at the price of today. Null if nobody has said how much or for how much, and for wages, which have no end */
+    public static function agreed(object $deal): ?BigDecimal
+    {
+        if ($deal->price === null || $deal->unpriced || ! in_array($deal->kind, ['volume', 'fixed'], true) || $deal->kind === 'volume' && $deal->quantity === null) {
+            return null;
+        }
+        if ($deal->kind === 'fixed') {
+            return $deal->price->toScale(2);
+        }
+
+        return Debts::sum([$deal->accrued, $deal->waiting, self::remaining($deal)->multipliedBy($deal->price)->toScale(2, RoundingMode::HalfUp)]);
+    }
+
+    /**
+     * The same for all terms of one master in one project.
+     *
+     * @param  list<object>  $deals  see Wages::debt()
+     * @return object{sum: ?BigDecimal, isUnknown: bool} sum: null if none of them has an end; isUnknown: there is more to it, but nobody has written the price
+     */
+    public static function agreedOf(array $deals): object
+    {
+        $whole = array_filter($deals, fn (object $deal) => $deal->kind === 'fixed' || $deal->kind === 'volume' && $deal->quantity !== null);
+        $known = array_filter(array_map(self::agreed(...), $whole));
+
+        return (object) ['sum' => $known === [] ? null : Debts::sum($known), 'isUnknown' => count($known) < count($whole)];
+    }
+
+    /** @param object $deal one of Wages::$deals. @return ?BigDecimal how much more than agreed was accrued. That is no mistake, but somebody should know */
+    public static function beyond(object $deal): ?BigDecimal
+    {
+        $more = $deal->kind === 'volume' && $deal->quantity !== null ? decimal($deal->settled_quantity)->plus($deal->done)->minus(decimal($deal->quantity)) : null;
+
+        return $more?->isPositive() ? $more : null;
+    }
+
+    private function refuse(string $field, string $text): never
+    {
+        throw ValidationException::withMessages([$field => $text]);
+    }
+}

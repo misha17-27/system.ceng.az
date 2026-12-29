@@ -6,7 +6,9 @@ use App\Models\Account;
 use App\Models\Attachment;
 use App\Models\Expense;
 use App\Models\ExpenseCategory;
+use App\Models\Deal;
 use App\Models\MoneyOperation;
+use App\Models\Performer;
 use App\Models\Project;
 use App\Models\Supplier;
 use App\Models\User;
@@ -180,6 +182,51 @@ class Money
 
             return $operation;
         });
+    }
+
+    /**
+     * A master, a crew or a contractor is paid for one project at a time. Whether it is an advance, a part or the last payment follows from the debt.
+     * In a closed project only the debt can be paid, so the lock of the money is enough here: Project::exclusively() would refuse it.
+     *
+     * @param  array{from_account_id: int, amount: string, happened_on: string, document: ?string, form_key: string}  $data
+     * @param  bool  $isConfirmed  somebody has seen how much of it is more than the debt
+     */
+    public function payPerformer(Performer $performer, Project $project, User $user, array $data, bool $isConfirmed, ?UploadedFile $file = null): MoneyOperation
+    {
+        return self::exclusively(function () use ($performer, $project, $user, $data, $isConfirmed, $file) {
+            if ($known = MoneyOperation::firstWhere('form_key', $data['form_key'])) {
+                return $known;
+            }
+            $purpose = $this->purpose($performer, $project->refresh(), BigDecimal::of($data['amount']), $isConfirmed);
+            $operation = $this->write($user, [...$data, 'kind' => 'performer_payment', 'performer_id' => $performer->id, 'purpose' => $purpose], [['project_id' => $project->id, 'amount' => $data['amount']]]);
+            Attachment::keep($file, $operation, $user);
+            journal("{$operation->title()} yazıldı: {$performer->name}", $project);
+
+            return $operation;
+        });
+    }
+
+    /** More than the debt is an advance, and somebody has to say that this is meant. All of the debt of somebody who has left is the last payment. */
+    private function purpose(Performer $performer, Project $project, BigDecimal $amount, bool $isConfirmed): string
+    {
+        $terms = Deal::where('project_id', $project->id)->where('performer_id', $performer->id);
+        if (! (clone $terms)->exists()) {
+            throw ValidationException::withMessages(['project' => "Bu layihədə onunla razılaşma yoxdur: {$performer->name}. Əvvəlcə razılaşma yazılmalıdır."]);
+        }
+        $debt = (new Wages([$project->id]))->debt($performer->id, $project->id)->debt;
+        $more = $amount->minus($debt);
+        if ($more->isPositive() && $project->isClosed()) {
+            throw ValidationException::withMessages(['amount' => $debt->isZero() ? 'Layihə bağlanıb və ona borc yoxdur.' : 'Layihə bağlanıb: yalnız borcu ödəmək olar, '.azn($debt).' AZN.']);
+        }
+        if ($more->isPositive() && ! $isConfirmed) {
+            throw ValidationException::withMessages(['advance' => ($debt->isZero() ? 'Ona borc yoxdur: ' : 'Ona borc '.azn($debt).' AZN-dir: ').azn($more).' AZN avans olacaq. Avans verirsinizsə, bunu təsdiqləyin.']);
+        }
+
+        return match (true) {
+            $more->isPositive() => 'advance',
+            $more->isZero() && ! $terms->where(fn ($last) => $last->whereNull('ends_on')->orWhere('ends_on', '>=', day_after(today()->format('Y-m-d'))))->exists() => 'last',
+            default => 'part',
+        };
     }
 
     /**

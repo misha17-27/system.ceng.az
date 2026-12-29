@@ -16,6 +16,7 @@ use App\Models\Task;
 use App\Support\Estimate\Totals;
 use App\Support\Money\Debts;
 use App\Support\Money\ProjectMoney;
+use App\Support\Money\Sums;
 use App\Support\Report\Progress;
 use App\Support\Schedule\Warning;
 use App\Support\Schedule\Warnings;
@@ -51,8 +52,9 @@ class Panel
      * Everything is counted when it is asked for: whoever opens one figure does not wait for the other six.
      *
      * @param  ?Overdue  $overdue  if there are other projects on the page, too
+     * @param  ?Sums  $sums  the same for the money
      */
-    public function __construct(public readonly Project $project, ?Overdue $overdue = null)
+    public function __construct(public readonly Project $project, ?Overdue $overdue = null, private readonly ?Sums $sums = null)
     {
         $this->overdue = $overdue ?? new Overdue([$project->id]);
     }
@@ -69,7 +71,7 @@ class Panel
 
     public function money(): ProjectMoney
     {
-        return $this->money ??= new ProjectMoney($this->project);
+        return $this->money ??= new ProjectMoney($this->project, $this->sums);
     }
 
     /** What should have happened already. */

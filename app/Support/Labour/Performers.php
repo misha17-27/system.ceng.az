@@ -1,0 +1,125 @@
+<?php
+
+namespace App\Support\Labour;
+
+use App\Models\Deal;
+use App\Models\MoneyOperation;
+use App\Models\Performer;
+use App\Models\User;
+use App\Support\Text;
+use App\Support\Words;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+
+/** The cards of masters, crews and contractors. Nobody opens them by hand: whoever writes the terms or somebody at the gate gets a card along with them. */
+class Performers
+{
+    /**
+     * Who this may be among those that are there: the phone says it for sure, the name only makes one ask.
+     *
+     * @return object{same: ?Performer, alike: Collection<int, Performer>}
+     */
+    public static function find(string $name, ?string $phone, ?int $except = null): object
+    {
+        $others = fn () => Performer::whereKeyNot($except)->orderBy('id');
+        $same = ($digits = Performer::digits($phone)) ? $others()->withPhone($digits)->first() : null;
+        [$alike, $words] = [$others(), Text::words($name)];
+        foreach ($words as $word) {
+            $alike->whereRaw(...Words::in('name', $word));
+        }
+
+        return (object) ['same' => $same, 'alike' => $same !== null || $words === [] ? collect() : $alike->get()->filter(fn (Performer $performer) => Text::plain($performer->name) === Text::plain($name))->values()->toBase()];
+    }
+
+    /**
+     * Somebody out of the list, or a new one. The page can tell by wasRecentlyCreated which of the two it was.
+     *
+     * @param  array{performer_id?: ?int, kind?: ?string, name?: ?string, phone?: ?string, same?: ?string, form_key?: ?string}  $whom  same: the answer to "Bu həmin adamdır?", his number or "other"
+     */
+    public function take(User $user, array $whom): Performer
+    {
+        if ($id = $whom['performer_id'] ?? null) {
+            return Performer::find($id) ?? throw ValidationException::withMessages(['performer_id' => 'Bu adam artıq siyahıda yoxdur. Yenidən seçin.']);
+        }
+        $known = self::find($whom['name'], $whom['phone'] ?? null);
+        if ($known->same !== null) {
+            return $known->same;
+        }
+        if ($known->alike->isNotEmpty() && ($whom['same'] ?? null) !== 'other') {
+            $chosen = $known->alike->firstWhere('id', (int) ($whom['same'] ?? 0)) ?? throw ValidationException::withMessages(['same' => 'Siyahıda bu adla artıq var. Bu həmin adamdır? Aşağıda seçin.']);
+            // Now it is known how to reach him.
+            if (blank($chosen->phone) && filled($whom['phone'] ?? null)) {
+                $chosen->update(['phone' => $whom['phone']]);
+            }
+
+            return $chosen;
+        }
+
+        return $this->create($user, $whom);
+    }
+
+    /** @param array{kind?: ?string, name: string, phone?: ?string, speciality?: ?string, crew_id?: ?int, note?: ?string, form_key?: ?string} $data */
+    public function create(User $user, array $data): Performer
+    {
+        return all_or_nothing(function () use ($user, $data) {
+            if ($known = isset($data['form_key']) ? Performer::firstWhere('form_key', $data['form_key']) : null) {
+                return $known;
+            }
+            $performer = Performer::create([...Arr::only($data, (new Performer)->getFillable()), 'kind' => $data['kind'] ?? 'person', 'name' => Text::clean($data['name']), 'user_id' => $user->id]);
+            journal('Siyahıya yazıldı: '.$performer->said());
+
+            return $performer;
+        });
+    }
+
+    /**
+     * @param  array{kind: string, name: string, phone: ?string, speciality: ?string, crew_id: ?int, note: ?string}  $data
+     * @param  callable(): void  $unchanged  refuses if someone else has saved this card in the meantime
+     */
+    public function update(Performer $performer, array $data, callable $unchanged): void
+    {
+        $this->hold($performer, function () use ($performer, $data, $unchanged) {
+            $unchanged();
+            $other = self::find('', $data['phone'], $performer->id)->same;
+            if ($other !== null) {
+                throw ValidationException::withMessages(['phone' => "Bu telefon siyahıda başqasınındır: {$other->name}. Nömrəni yoxlayın."]);
+            }
+            if ($data['kind'] !== $performer->kind && $performer->isPerson() && $performer->deals()->where('kind', 'month')->exists()) {
+                throw ValidationException::withMessages(['kind' => 'Onun aylıq maaşı var, aylıq maaş isə yalnız usta üçündür.']);
+            }
+            if ($data['kind'] !== 'crew' && $performer->people()->exists()) {
+                throw ValidationException::withMessages(['kind' => 'Bu briqadada adamlar var. Əvvəlcə onların kartında briqadanı dəyişin.']);
+            }
+            $former = $performer->name;
+            $performer->update([...$data, 'name' => Text::clean($data['name']), 'crew_id' => $data['kind'] === 'person' ? $data['crew_id'] : null]);
+            journal("Kart dəyişdirildi: {$performer->name}".($former === $performer->name ? '' : ". Əvvəl: {$former}"));
+        });
+    }
+
+    /** A card that was opened by mistake. Whoever has terms somewhere, or money, stays: papers name him. */
+    public function drop(Performer $performer): void
+    {
+        $this->hold($performer, function () use ($performer) {
+            if (Deal::where('performer_id', $performer->id)->exists() || MoneyOperation::where('performer_id', $performer->id)->exists()) {
+                throw ValidationException::withMessages(['project' => 'Onunla razılaşma var, ona görə kart silinmir.']);
+            }
+            $performer->people()->update(['crew_id' => null]);
+            DB::table('days_off')->where('performer_id', $performer->id)->delete();
+            $performer->delete();
+            journal("Kart silindi: {$performer->name}");
+        });
+    }
+
+    /** One list for the whole company belongs to no project, so its cards are locked one by one, see Controller::hold(). */
+    private function hold(Performer $performer, callable $work): void
+    {
+        all_or_nothing(function () use ($performer, $work) {
+            if (DB::table('performers')->where('id', $performer->id)->update(['name' => DB::raw('name')])) {
+                $performer->refresh();
+                $work();
+            }
+        });
+    }
+}

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Project;
 use App\Support\Control\Overdue;
 use App\Support\Control\Panel;
+use App\Support\Money\Sums;
 use Illuminate\Http\Request;
 
 class PanelController extends Controller
@@ -17,11 +18,11 @@ class PanelController extends Controller
         $closed = $this->word($request, 'hal') === 'bagli';
         $projects = $request->user()->visibleProjects();
         $page = $projects->clone()->where('status', $closed ? '=' : '!=', 'closed')->orderByDesc('id')->simplePaginate(self::PROJECTS, pageName: 'sehife')->withQueryString();
-        $overdue = new Overdue($page->pluck('id')->all());
+        [$overdue, $sums] = [new Overdue($ids = $page->pluck('id')->all()), new Sums($ids)];
 
         return view('panel.index', [
             'closed' => $closed, 'closedCount' => $projects->where('status', 'closed')->count(),
-            'panels' => $page->through(fn (Project $project) => new Panel($project, $overdue)),
+            'panels' => $page->through(fn (Project $project) => new Panel($project, $overdue, $sums)),
         ]);
     }
 

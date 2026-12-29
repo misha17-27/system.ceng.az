@@ -18,6 +18,8 @@
 @else<b>{{ qty($percent) }}%</b><progress max="100" value="{{ $percent }}" aria-label="İcra faizi"></progress><p class="hint">@can('see-sale')Görülən iş: {{ azn($progress->done) }} AZN, smetalar üzrə: {{ azn($progress->plan) }} AZN. @endcan Təsdiqlənmiş gündəlik hesabatlara görə.</p>@endif</div></section>
 @can('see-reports')<section><div class="head"><h2>Gündəlik hesabat</h2>@if ($writes)<a class="btn {{ $first === 'report' ? '' : 'quiet' }}" href="{{ route('reports.create', $project->id) }}">Hesabat yaz</a>@endif</div>
 <a class="row" href="{{ route('reports', $project->id) }}"><strong>Gündəlik hesabatlar</strong><span class="hint">Hər gün görülən işlər, material və fotolar</span>@if ($waiting)<span class="tag preparing">{{ $waiting }} təsdiq gözləyir</span>@endif</a></section>@endcan
+@can('see-workers')<section><h2>Ustalar və texnika</h2>
+<a class="row" href="{{ route('deals', $project->id) }}"><strong>Ustalar, briqadalar və podratçılar</strong><span class="hint">Kim hansı işi görür və haqqı necə hesablanır</span></a></section>@endcan
 @can('see-tasks')<section><div class="head"><h2>Tapşırıqlar</h2>@if (auth()->user()->editsTasks() && ! $project->isClosed())<a class="btn quiet" href="{{ route('tasks.create', $project->id) }}">Tapşırıq ver</a>@endif</div>
 <a class="row" href="{{ route('tasks', ['layihe' => $project->id]) }}"><strong>Layihənin tapşırıqları</strong><span class="hint">Kim nəyi hansı tarixə qədər etməlidir</span>@if ($late)<span class="tag loss">{{ $late }} vaxtı keçib</span>@endif</a></section>@endcan
 @can('see-preparations')<section><h2>Hazırlıq</h2>
