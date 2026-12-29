@@ -271,8 +271,8 @@ class ReportController extends Controller
         return view('items.lines', [...$page,
             'title' => 'İstifadə olunan material', 'intro' => 'Materialı tapın və üzərinə basın. Sahədə olanlar yuxarıdadır.', 'empty' => 'Bu binanın smetasında hələ material yoxdur. Smetanı smeta mühəndisi yükləyir.',
             'items' => $found->take(self::SHOWN), 'total' => $found->count(), 'query' => $text,
-            'beside' => $found->take(self::SHOWN)->mapWithKeys(fn ($item) => [$item->ref() => ($total($item)->isPositive() ? 'Sahədə: '.qty($total($item)).' '.$item->unit : 'Sahədə yoxdur')
-                .($direct->has($item->ref()) ? '. Birbaşa istifadə: '.$direct[$item->ref()]->map->from()->implode('; ') : '')]),
+            'beside' => $found->take(self::SHOWN)->mapWithKeys(fn ($item) => [$item->ref() => $total($item)->isPositive() ? 'Sahədə: '.qty($total($item)).' '.$item->unit : 'Sahədə yoxdur']),
+            'notes' => $direct->map(fn ($uses) => $uses->map->text()),
         ]);
     }
 

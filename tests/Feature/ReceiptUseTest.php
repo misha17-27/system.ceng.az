@@ -150,7 +150,7 @@ class ReceiptUseTest extends TestCase
         $this->assertStringContainsString('Gəlib 90 m³', $page);
         $this->assertStringContainsString('Bina 01, m³ Bina 02, m³ Ümumi (bütün layihə üçün), m³', $page);
         $this->useUp($line, ['B01' => '60', 'B02' => '30'])->assertRedirect($draft = route('receipts.show', $receipt->id))->assertSessionHas('success');
-        $this->assertStringContainsString('Dərhal istifadə olunub: Bina 01, 60 m³; Bina 02, 30 m³', $this->said($this->get($draft)));
+        $this->assertStringContainsString('Bina 01, 60 m³; Bina 02, 30 m³ Dəyiş', $this->said($this->get($draft)));
         $this->press($receipt)->assertSessionHas('success', 'Qəbul təsdiqləndi. Material dərhal istifadə olunub, anbara yazılmayıb.');
 
         $stock = $this->stock($this->concrete);
@@ -418,7 +418,7 @@ class ReceiptUseTest extends TestCase
         $number = "qəbul № {$receipt->id}";
         [$first, $second, $before, $common] = [$this->report(), $this->report(site: 'B02'), $this->report(more: ['work_date' => today()->subDay()->format('Y-m-d')]), $this->report(site: 'UM')];
         $page = fn (int $id) => $this->said($this->get(route('reports.show', $id))->assertOk());
-        $this->assertStringContainsString("İstifadə olunan material Material əlavə et Birbaşa istifadə: Beton, 60 m³, {$number}", $page($first->id));
+        $this->assertStringContainsString("Sahədə var Birbaşa istifadə: Beton, 60 m³, {$number} Qəbulda yazılıb, hesabata ikinci dəfə yazmayın.", $page($first->id));
         $this->assertStringContainsString("Birbaşa istifadə: Beton, 30 m³, {$number}", $page($second->id));
         foreach ([$before, $common] as $other) {
             $this->assertStringNotContainsString('Birbaşa istifadə', $page($other->id));
@@ -440,7 +440,7 @@ class ReceiptUseTest extends TestCase
         }
         $this->press($more)->assertSessionHas('success');
         $said = $this->switchTo('foreman') ? $page($first->id) : '';
-        $this->assertStringContainsString("Beton, 60 m³, {$number} Birbaşa istifadə: Beton, 8 m³, qəbul, qaimə № Q-7", $said);
+        $this->assertStringContainsString("Beton, 60 m³, {$number} Birbaşa istifadə: Beton, 8 m³, qəbul, qaimə № Q-7 B01-002 Suvaq", $said);
         $this->cancel($receipt)->assertSessionHasNoErrors();
         $said = $this->switchTo('foreman') ? $page($first->id) : '';
         $this->assertStringNotContainsString($number, $said);
@@ -453,7 +453,7 @@ class ReceiptUseTest extends TestCase
         $this->poured(['B01' => '60', 'B02' => '30']);
         $report = $this->report();
         $list = $this->said($this->get($url = route('reports.material', $report->id))->assertOk());
-        $this->assertStringContainsString('UM-001 Beton Smeta S-1, Dam işləri Sahədə yoxdur. Birbaşa istifadə: 60 m³, qəbul, qaimə № Q-7', $list);
+        $this->assertStringContainsString('UM-001 Beton Smeta S-1, Dam işləri Birbaşa istifadə: Beton, 60 m³, qəbul, qaimə № Q-7 Sahədə yoxdur', $list);
         $this->assertSame(1, substr_count($list, 'Birbaşa istifadə'));
         $form = $this->said($this->get("{$url}?movqe={$this->concrete->ref()}")->assertOk());
         $this->assertStringContainsString('Birbaşa istifadə: Beton, 60 m³, qəbul, qaimə № Q-7', $form);
@@ -631,7 +631,7 @@ class ReceiptUseTest extends TestCase
         $typed[$first->id]['fits'] = '1';
         $answer = $this->press($receipt, 'post', $typed, looks: true)->assertSee('confirm_over')->assertSee('confirm_unagreed')->assertSee('value="55"', false);
         $this->assertMatchesRegularExpression("/name=\"lines\[{$first->id}\]\[used_up\]\" value=\"1\"\s+checked/", $answer->getContent());
-        $this->assertStringContainsString('Dərhal istifadə olunub: Bina 01, 3 m²', $this->said($answer));
+        $this->assertStringContainsString('Bina 01, 3 m² Dəyiş', $this->said($answer));
         $this->assertSame([0, false], [StockMovement::count(), $first->refresh()->used_up]);
         $this->press($receipt, 'post', $typed, ['confirm_over' => '1', 'confirm_unagreed' => '1'])->assertSessionHas('success');
         $this->assertStock('0', '0', '55', $tiles);

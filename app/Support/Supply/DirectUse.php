@@ -199,16 +199,10 @@ class DirectUse
         return qty($this->quantity)." {$this->item->unit}";
     }
 
-    /** "60 m³, qəbul № 12" */
-    public function from(): string
-    {
-        return "{$this->amount()}, ".lcfirst($this->receipt->title());
-    }
-
     /** "Birbaşa istifadə: Beton, 60 m³, qəbul № 12" */
     public function text(): string
     {
-        return "Birbaşa istifadə: {$this->item->name}, {$this->from()}";
+        return "Birbaşa istifadə: {$this->item->name}, {$this->amount()}, ".lcfirst($this->receipt->title());
     }
 
     public function url(): string
