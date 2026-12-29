@@ -6,6 +6,7 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
+use App\Models\PurchaseOrder;
 use App\Models\ScheduleTask;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\WorkMaterial;
@@ -54,6 +55,22 @@ class ScheduleReservesTest extends TestCase
         }
 
         return $this->post($url, ['kept' => [$owner => $sites], 'reason' => 'Qrafik dəyişib', 'version' => $version, 'form_key' => $this->key()]);
+    }
+
+    /** What the page proposes by the schedule. @return array<string, string> by the code of the building, in the order of the page */
+    private function filled(EstimateLine|ExtraMaterial|null $item = null, string $owner = 'company'): array
+    {
+        $page = $this->switchTo('manager')->get(route('stock.reserve', [$this->project->id, ($item ?? $this->cement)->ref(), 'qrafik' => 1]))->assertOk()->getContent();
+        preg_match_all('/name="kept\['.$owner.'\]\[(\d+)\]" value="([^"]*)"/', $page, $found, PREG_SET_ORDER);
+        $codes = $this->project->sites()->pluck('code', 'id');
+
+        return array_column(array_map(fn (array $box) => [$codes[$box[1]], $box[2]], $found), 1, 0);
+    }
+
+    /** What the page where it is put aside says, without what stands in the boxes. */
+    private function reservePage(EstimateLine|ExtraMaterial|null $item = null, string $who = 'manager'): string
+    {
+        return $this->page('stock.reserve', [$this->project->id, ($item ?? $this->cement)->ref()], $who);
     }
 
     private function need(ScheduleTask $task): WorkMaterial
@@ -131,8 +148,12 @@ class ScheduleReservesTest extends TestCase
         $this->assertSame([['40', '20', '0', '0'], ['60', '0', '0', '0']], [$this->given($earlier), $this->given($later)]);
     }
 
-    /** Bought because of a drawing, and written into the estimate later: the same film lies under two codes, and something of each of them is kept for Bina 01. */
-    public function test_a_material_with_two_codes_is_one_heap_for_every_building(): void
+    /**
+     * Bought because of a drawing, and written into the estimate later: the same film lies under two codes. Bina 01 needs 70 of it on 22.03 and has asked for 50, Bina 02 needs 60 on 15.03.
+     *
+     * @return array{EstimateLine, ExtraMaterial, PurchaseOrder, ScheduleTask, ScheduleTask} both codes, the order for Bina 01, and the works: first the later one
+     */
+    private function film(): array
     {
         [$first, $second] = [$this->work('2', '100', 'B01', ['name' => 'Dam B01']), $this->work('2', '100', 'B02', ['name' => 'Dam B02'])];
         $drawn = $this->volume($this->drawing(), 'Hidroizolyasiya', '150', ['site_id' => $this->site('UM')]);
@@ -146,6 +167,14 @@ class ScheduleReservesTest extends TestCase
         foreach ([[$later, '70'], [$earlier, '60']] as [$task, $quantity]) {
             $this->putMaterial($task, $film, ['quantity' => $quantity, 'delivery_days' => '3'])->assertSessionHasNoErrors();
         }
+
+        return [$film, $extra, $order, $later, $earlier];
+    }
+
+    /** What is kept for Bina 01 under either of the two codes is there for its works, and for nobody else. */
+    public function test_a_material_with_two_codes_is_one_heap_for_every_building(): void
+    {
+        [$film, $extra, $order, $later, $earlier] = $this->film();
         $this->bring($film, '40');
         $this->putAside(['B01' => '10'], $film)->assertSessionHasNoErrors();
         // Bina 01 waits for 50 of its own and has 10. Bina 02 has what is free, and nothing of them.
@@ -212,6 +241,76 @@ class ScheduleReservesTest extends TestCase
         $this->assertSays(['25.02.2027 tarixinə, sifariş № 4 14 kisə'], $page);
         $this->assertSame(['14 kisə', '12 kisə', '13 kisə', '11 kisə'], array_map(fn (string $quantity) => "{$quantity} kisə", $this->inTurn($page, array_keys($lines))));
         $this->assertSame([[], []], [$this->need($earlier)->orders, $this->need($later)->orders]);
+    }
+
+    // ---- where it is put aside
+
+    /** What is free goes to the work that begins first, and the page says for every building what the schedule says. */
+    public function test_the_page_proposes_what_the_schedule_would_give(): void
+    {
+        [$later, $earlier] = [$this->needing('B01', '60', '2027-03-22'), $this->needing('B02', '60', '2027-03-15')];
+        $this->bring($this->cement, '100');
+        $this->assertSays(['Bina B02 15.03.2027 tarixinə, Bünövrə B02 60 kisə 0 kisə 0 kisə', 'Bina B01 22.03.2027 tarixinə, Bünövrə B01 60 kisə 0 kisə 0 kisə', 'Qrafikə görə doldur'], $this->reservePage());
+        $this->assertSame(['B02' => '60', 'B01' => '40', 'UM' => '0'], $this->filled());
+        $this->putAside($this->filled())->assertSessionHasNoErrors();
+        $this->assertSame([['60', '0', '0', '0'], ['40', '0', '0', '20']], [$this->given($earlier), $this->given($later)]);
+        // Nobody loses anything to the schedule: Bina 01 keeps its 40 although Bina 02 begins earlier and lacks something again.
+        $this->putAside(['B02' => '30'])->assertSessionHasNoErrors();
+        $this->move($this->cement, 'silinme', '10', ['place' => 'stock', 'reason' => 'Yaş olub', 'sure' => 1])->assertSessionHasNoErrors();
+        $this->assertSame(['B02' => '50', 'B01' => '40', 'UM' => '0'], $this->filled());
+        // What was handed out for it and what is kept for its request is there already.
+        $this->move($this->cement, 'ver', '25', ['for_site_id' => $this->site('B01')])->assertSessionHasNoErrors();
+        $this->decide($this->ask($this->cement, '10', $this->forSite('B02')), '10')->assertSessionHasNoErrors();
+        $this->assertSays(['Bünövrə B02 60 kisə 0 kisə 10 kisə', 'Bünövrə B01 60 kisə 25 kisə 0 kisə'], $this->reservePage());
+        $this->assertSame(['B02' => '40', 'B01' => '15', 'UM' => '0'], $this->filled());
+    }
+
+    /** A building has more than one work. Its last one does not come before the first one of another building, or the button itself would put the material aside for the wrong one. */
+    public function test_the_works_of_the_buildings_take_turns(): void
+    {
+        [$first, $second, $third] = [$this->needing('B01', '50', '2027-03-08'), $this->needing('B02', '60', '2027-03-22'), $this->needing('B01', '100', '2027-04-05', '3')];
+        $this->bring($this->cement, '90');
+        $this->bring($this->cement, '10', source: 'customer');
+        $this->assertSame(['B01' => '50', 'B02' => '40', 'UM' => '0'], $this->filled());
+        $this->assertSame(['B01' => '0', 'B02' => '10', 'UM' => '0'], $this->filled(owner: 'customer'));
+        $this->assertStringContainsString('Bina B01 08.03.2027 tarixinə, Bünövrə B01 150 kisə', $this->reservePage());
+        $this->putAside($this->filled())->assertSessionHasNoErrors();
+        $this->putAside(['B02' => '10'], owner: 'customer')->assertSessionHasNoErrors();
+        $this->assertSame([['50', '0', '0', '0'], ['50', '0', '0', '10'], ['0', '0', '0', '100']], [$this->given($first), $this->given($second), $this->given($third)]);
+        // There is nothing left to give.
+        $this->assertStringNotContainsString('Qrafikə görə doldur', $this->reservePage());
+    }
+
+    /** The general works stand in the queue like a building, and whoever needs nothing stands below, whatever it has. */
+    public function test_the_queue_begins_with_whoever_needs_it_first(): void
+    {
+        [$this->needing('B02', '30', '2027-03-22'), $this->needing('UM', '20', '2027-03-15', '9')];
+        [$this->line('3', '10', 'B01'), $this->line('3', '10', 'B03')];
+        $this->bring($this->cement, '45');
+        $this->assertSame(['UM' => '20', 'B02' => '25', 'B01' => '0', 'B03' => '0'], $this->filled());
+        $this->assertStringContainsString('Bina B01 Qrafikdə bu material yoxdur', $this->reservePage());
+        $this->putAside(['B03' => '15'])->assertSessionHasNoErrors();
+        $this->assertSame(['UM' => '20', 'B02' => '10', 'B01' => '0', 'B03' => '15'], $this->filled());
+    }
+
+    /** What lies for the building under the other code counts as well, and the page says so: otherwise its numbers would not add up. */
+    public function test_the_page_knows_the_other_code_of_a_material(): void
+    {
+        [$film, $extra, $order] = $this->film();
+        $this->bring($film, '40');
+        $this->putAside(['B01' => '5'], $film)->assertSessionHasNoErrors();
+        $this->assertStringNotContainsString('Başqa kodla', $this->reservePage($film));
+        $this->receive($order, '50');
+        $this->switchTo('estimator')->post(route('extras.approve', $extra->id))->assertSessionHasNoErrors();
+        $this->assertSays(['Bina B02 15.03.2027 tarixinə, Dam B02 60 m² 0 m² 0 m²', 'Bina B01 22.03.2027 tarixinə, Dam B01 Başqa kodla bu bina üçün 50 m² var 70 m² 0 m² 0 m²'], $this->reservePage($film));
+        $this->assertSame(['B02' => '35', 'B01' => '5', 'UM' => '0'], $this->filled($film));
+        // On the page of the other code it is the other way round. Nothing of that one is free.
+        $this->assertSays(['Dam B02 60 m² 0 m² 0 m²', 'Dam B01 Başqa kodla bu bina üçün 5 m² var 70 m² 0 m² 50 m²'], $this->reservePage($extra));
+        $this->assertStringNotContainsString('Qrafikə görə doldur', $this->reservePage($extra));
+        // Bina 02 has 35 now, so 15 more are all that Bina 01 can get of the next delivery.
+        $this->putAside($this->filled($film), $film)->assertSessionHasNoErrors();
+        $this->bring($film, '100');
+        $this->assertSame(['B02' => '60', 'B01' => '20', 'UM' => '0'], $this->filled($film));
     }
 
     /** @param list<int|string> $quantities @return list<string> in the order in which they stand on the page */

@@ -14,6 +14,10 @@ use App\Support\Schedule\Schedule;
 use App\Support\Schedule\Warning;
 use App\Support\Schedule\Warnings;
 use App\Support\Schedule\WorkMaterial;
+use App\Support\Supply\Kept;
+use App\Support\Supply\Reserves;
+use Brick\Math\BigDecimal;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Testing\TestResponse;
 
@@ -52,6 +56,12 @@ trait ChecksSchedule
             [$needs, $all] = [$schedule->materials(), $schedule->toBuy()];
             foreach ($needs->map(fn (WorkMaterial $need) => $need->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref()) as $item) {
                 $this->assertEquals(array_map($tell, $all[$item->ref()] ?? []), array_map($tell, Schedule::firstNeeds($project, collect([$item]))[$item->ref()] ?? []), $item->code());
+                if ($project->shares($item)) {
+                    $lacks = $needs->filter(fn (WorkMaterial $need) => in_array($item->ref(), $need->refs, true))->groupBy(fn (WorkMaterial $need) => $need->building())
+                        ->map(fn (Collection $own) => qty($own->reduce(fn (BigDecimal $sum, WorkMaterial $need) => $sum->plus($need->needed)->minus($need->own), BigDecimal::zero())));
+                    $queue = Reserves::queue($project, $item, Kept::ofItem($item, $project->id))->filter(fn (object $row) => $row->first !== null);
+                    $this->assertEquals($lacks->sortKeys()->all(), $queue->mapWithKeys(fn (object $row) => [$row->site->id => qty($row->lacks)])->sortKeys()->all(), $item->code());
+                }
             }
             foreach ($needs->groupBy(fn (WorkMaterial $need) => $need->work->task->id) as $id => $own) {
                 $found = $schedule->needsOf($own->map(fn (WorkMaterial $need) => $need->item()))->filter(fn (WorkMaterial $need) => $need->work->task->id === $id)->values();

@@ -24,37 +24,45 @@ use Illuminate\Validation\ValidationException;
 class Reserves
 {
     /**
-     * The buildings that general material may be put aside for: those whose works need it first, then the others.
+     * The buildings that general material may be put aside for: those whose works need it first, then the others. What a building has and what it lacks is counted as in the schedule,
+     * see WorkMaterial. So what lies for it under another code of the same material is there already, and "beside" says how much that is.
      *
-     * @return Collection<int, object{site: Site, first: ?WorkMaterial, needed: BigDecimal, held: BigDecimal, claimed: BigDecimal, lacks: BigDecimal}>
+     * @return Collection<int, object{site: Site, needs: Collection<int, WorkMaterial>, first: ?WorkMaterial, needed: BigDecimal, held: BigDecimal, claimed: BigDecimal, beside: BigDecimal, lacks: BigDecimal}>
      */
     public static function queue(Project $project, EstimateLine|ExtraMaterial $item, Kept $kept): Collection
     {
-        $needs = Schedule::needsIn($project, collect([$item]))->filter(fn (WorkMaterial $need) => $need->row->ref() === $item->ref())->sortBy('day')->groupBy(fn (WorkMaterial $need) => $need->work->task->line->site_id);
+        $needs = Schedule::needsIn($project, collect([$item]))->filter(fn (WorkMaterial $need) => in_array($item->ref(), $need->refs, true))->sortBy(fn (WorkMaterial $need) => $need->turn)->groupBy(fn (WorkMaterial $need) => $need->building());
         $handed = Handed::of($project->id, [$item->ref() => $kept->stock])[$item->ref()];
 
         return $project->sites->toBase()->map(function (Site $site) use ($needs, $handed, $kept) {
-            $needed = $needs->get($site->id, collect())->reduce(fn (BigDecimal $sum, WorkMaterial $need) => $sum->plus($need->needed), BigDecimal::zero());
-            $held = $handed->held($site->id);
+            [$own, $held, $needed, $given] = [$needs->get($site->id, collect()), $handed->held($site->id), BigDecimal::zero(), BigDecimal::zero()];
+            foreach ($own as $need) {
+                [$needed, $given] = [$needed->plus($need->needed), $given->plus($need->own)];
+            }
+            $beside = $own->isEmpty() ? $given : $given->plus($own->first()->spare)->minus($held)->minus($kept->forSite($site->id));
 
-            return (object) ['site' => $site, 'first' => $needs->get($site->id)?->first(), 'needed' => $needed, 'held' => $held, 'claimed' => $kept->claimed($site->id), 'lacks' => BigDecimal::max($needed->minus($held)->minus($kept->forSite($site->id)), 0)];
-        })->sortBy(fn (object $row) => [$row->first->day ?? PHP_INT_MAX, $row->site->isGeneral(), $row->site->code])->values();
+            return (object) ['site' => $site, 'needs' => $own, 'first' => $own->first(), 'needed' => $needed, 'held' => $held, 'claimed' => $kept->claimed($site->id), 'beside' => $beside, 'lacks' => $needed->minus($given)];
+        })->sortBy(fn (object $row) => [...$row->first->turn ?? [PHP_INT_MAX, 0, 0], $row->site->isGeneral(), $row->site->code])->values();
     }
 
     /**
-     * What would be put aside if the schedule decided: what is free goes to whoever lacks it first. Nobody loses anything by that.
+     * What would be put aside if the schedule decided: what is free goes to the work that lacks it first. Nobody loses anything by that. It goes by the works and not by the buildings:
+     * what one of them needs in the summer must not be put aside for it while another one has nothing for the spring.
      *
+     * @param  Collection<int, object>  $queue  see queue()
      * @return array<string, array<int, BigDecimal>> by owner and building, with what is put aside already
      */
     public static function bySchedule(Collection $queue, Kept $kept): array
     {
-        $wanted = [];
-        $lacks = $queue->mapWithKeys(fn (object $row) => [$row->site->id => $row->lacks])->all();
+        $free = $wanted = [];
         foreach (array_keys(StockMovement::OWNERS) as $owner) {
-            $free = $kept->free($owner);
-            foreach ($lacks as $site => $lack) {
-                $some = BigDecimal::min($lack, $free);
-                [$free, $lacks[$site], $wanted[$owner][$site]] = [$free->minus($some), $lack->minus($some), $kept->aside($site, $owner)->plus($some)];
+            [$free[$owner], $wanted[$owner]] = [$kept->free($owner), $queue->mapWithKeys(fn (object $row) => [$row->site->id => $kept->aside($row->site->id, $owner)])->all()];
+        }
+        foreach ($queue->flatMap(fn (object $row) => $row->needs)->sortBy(fn (WorkMaterial $need) => $need->turn) as $need) {
+            [$lacks, $site] = [$need->needed->minus($need->own), $need->building()];
+            foreach ($free as $owner => $left) {
+                $some = BigDecimal::min($lacks, $left);
+                [$lacks, $free[$owner], $wanted[$owner][$site]] = [$lacks->minus($some), $left->minus($some), $wanted[$owner][$site]->plus($some)];
             }
         }
 

@@ -36,6 +36,9 @@ class WorkMaterial
     /** Of that, what only its own building may have: general material that is kept for it or was handed out for it. */
     public BigDecimal $own;
 
+    /** What all the works of its building together leave of that. */
+    public BigDecimal $spare;
+
     /** Ordered, and it will be there in time. */
     public BigDecimal $coming;
 
@@ -60,6 +63,9 @@ class WorkMaterial
     /** The last day to buy it. */
     public int $buyBy;
 
+    /** @var array{int, int, int} whoever stands first in this order is served first. The last day to buy may still change, but not who has got what */
+    public readonly array $turn;
+
     /**
      * @param  string  $approval  whether the customer has agreed to it, see Clearance::state()
      * @param  ?int  $question  where the customer is asked about it
@@ -70,7 +76,8 @@ class WorkMaterial
         $this->day = $work->start - $row->days_before;
         // Once the customer has agreed, nobody waits for that any more.
         $this->buyBy = $this->day - $row->lead() + ($approval === 'approved' ? $row->approval_days : 0);
-        $this->here = $this->own = $this->coming = $this->delayed = $this->asked = BigDecimal::zero();
+        $this->turn = [$this->day, $this->buyBy, $row->id];
+        $this->here = $this->own = $this->spare = $this->coming = $this->delayed = $this->asked = BigDecimal::zero();
         $this->missing = $this->needed;
     }
 
@@ -101,7 +108,7 @@ class WorkMaterial
         $items = $all->map(fn (self $need) => $need->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref());
         $check ??= DrawingCheck::shared($schedule->project, $items);
         $heaps = self::heaps($check?->codes($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => [$item->ref()]])->all());
-        self::giveOut($schedule->project, $all->sortBy(fn (self $need) => [$need->day, $need->buyBy, $need->row->id]), $heaps, $check?->wanting($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => ['item' => $item]])->all());
+        self::giveOut($schedule->project, $all->sortBy(fn (self $need) => $need->turn), $heaps, $check?->wanting($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => ['item' => $item]])->all());
         $codes = array_map(strval(...), array_keys($heaps));
         // What the customer has agreed to is shared out as well, among all the places that it was agreed to for. Whoever gets less than is missing waits for another answer.
         $agreed = $all->filter(fn (self $need) => $isShared && $need->approval === 'approved' && $need->missing->isPositive());
@@ -109,7 +116,7 @@ class WorkMaterial
             $agreed = $agreed->concat($schedule->needsBeside(Items::many($schedule->project, $others))->filter(fn (self $need) => $need->approval === 'approved' && $need->missing->isPositive() && $agreed->contains('question', $need->question)));
         }
         $left = $clearance->left($schedule->project, $agreed->map(fn (self $need) => $need->item()));
-        foreach ($agreed->sortBy(fn (self $need) => [$need->day, $need->buyBy, $need->row->id]) as $need) {
+        foreach ($agreed->sortBy(fn (self $need) => $need->turn) as $need) {
             [$id, $rest] = [$need->question, $left[$need->question]];
             if ($need->missing->isGreaterThan($rest)) {
                 $need->approval = $clearance->stateOfMore($need->item());
@@ -182,6 +189,9 @@ class WorkMaterial
             $need->own = self::take($here[$heap], $site, $need->missing);
             $need->here = $need->own->plus(self::take($here[$heap], 0, $need->missing->minus($need->own)));
             $need->missing = $need->missing->minus($need->here);
+        }
+        foreach ($needs as $need) {
+            $need->spare = $here[$heaps[$need->row->ref()]][$need->building()] ?? $need->spare;
         }
         // What has not come yet the other buildings get as well, as far as these works leave it. If no work of that building needs any, nobody knows how much of it that building wants, and it stays its own.
         foreach ([true, false] as $isOwn) {
