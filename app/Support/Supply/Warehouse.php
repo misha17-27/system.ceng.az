@@ -64,7 +64,7 @@ class Warehouse
         }, warns: false);
     }
 
-    /** Another supplier has brought it: the orders that the lines have found, and the prices of these orders, are those of the former one. His own orders find it as soon as it is posted, see shareOut(). */
+    /** Another supplier has brought it: the orders that the lines have found, and the prices of these orders, are those of the former one. The orders of the new one are found when it is posted, see shareOut(). */
     private function untie(Receipt $receipt): void
     {
         foreach ($receipt->lines()->with('orderLine')->whereNotNull('order_line_id')->get() as $line) {
