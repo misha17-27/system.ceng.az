@@ -526,7 +526,7 @@ class Warehouse
     }
 
     /** @param Collection<int, StockMovement> $movements of one project: all of them, or none if one cannot be turned back any more */
-    private function turnBack(Project $project, Collection $movements, string $reason, User $user): void
+    public function turnBack(Project $project, Collection $movements, string $reason, User $user): void
     {
         $refuse = fn (string $text) => throw ValidationException::withMessages(['reason' => $text]);
         if ($movements->contains(fn (StockMovement $movement) => $movement->reverses_id !== null || $movement->kind === 'use') || StockMovement::whereIn('reverses_id', $movements->modelKeys())->exists()) {
@@ -562,8 +562,7 @@ class Warehouse
         Notices::handouts($project);
     }
 
-    /** The same goods the other way round. Whoever calls it has checked that they are still there. */
-    public function oppose(StockMovement $movement, string $reason, User $user): StockMovement
+    private function oppose(StockMovement $movement, string $reason, User $user): StockMovement
     {
         $back = new StockMovement([
             ...$movement->only(['project_id', 'owner', 'kind', 'quantity', 'unit_price', 'receipt_line_id', 'report_material_id', 'for_site_id', 'transfer_id']),

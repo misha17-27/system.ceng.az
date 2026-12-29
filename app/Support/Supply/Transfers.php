@@ -191,14 +191,8 @@ class Transfers
                 throw ValidationException::withMessages(['reason' => "Köçürülən {$transfer->amount()} bütöv qayıtmalıdır, amma {$target->code()} üzrə {$left}.{$told} {$way}"]);
             }
             $this->purchasing->reconsider($project, $target, isMore: false);
-            // Those decisions have kept something back, and now it is free.
-            $kept = Kept::ofItem($target, $project->id);
-            foreach (StockMovement::with(StockMovement::ITEM)->where('transfer_id', $transfer->id)->whereNull('reverses_id')->orderBy('id')->get() as $movement) {
-                $back = $this->warehouse->oppose($movement, $reason, $user);
-                if ($movement->to_place !== null) {
-                    $this->purchasing->cut($this->reserves->take($kept, $back, Reserves::forLeaving($project->shares($target))));
-                }
-            }
+            // What those decisions had kept back is free now, so all of it can go.
+            $this->warehouse->turnBack($project, StockMovement::with(StockMovement::ITEM)->where('transfer_id', $transfer->id)->orderBy('id')->get(), $reason, $user);
             $transfer->forceFill(['status' => 'cancelled', 'cancelled_by' => $user->id, 'cancelled_at' => now(), 'cancel_reason' => $reason])->save();
             $this->purchasing->reconsider($project, $item, isMore: true);
             $this->answer($transfer, "ləğv edildi. Səbəb: {$reason}", $user);
