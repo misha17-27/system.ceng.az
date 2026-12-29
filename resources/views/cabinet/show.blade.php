@@ -4,7 +4,7 @@
 @php($staff = ! auth()->user()->isOutsider())
 @if ($staff)<p class="crumb"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p><p class="note">Sifarişçi bu səhifəni belə görür.</p>@elseif (! request()->routeIs('home', 'cabinet'))<p class="crumb"><a href="{{ route('home') }}">Layihələr</a></p>@endif
 <div class="head"><div><span class="code">{{ $project->code }}</span> <span class="tag {{ $project->status }}">{{ $project::STATUSES[$project->status] }}</span><h1>{{ $project->name }}</h1>@if ($project->address)<p class="hint">{{ $project->address }}</p>@endif</div>
-@can('edit-projects')<a class="btn" href="{{ route('cabinet.files', $project->id) }}">Foto və sənədləri seç</a>@endcan</div>
+@can('edit-projects')@php($chooses = auth()->user()->editsCabinet() && ! $project->isClosed())<a class="btn {{ $chooses ? '' : 'quiet' }}" href="{{ route('cabinet.files', $project->id) }}">{{ $chooses ? 'Foto və sənədləri seç' : 'Foto və sənədlərə bax' }}</a>@endcan</div>
 @if ($project->starts_on || $project->ends_on)<dl class="sums small">@if ($project->starts_on)<div><dt>Başlama tarixi</dt><dd>{{ $project->starts_on->format('d.m.Y') }}</dd></div>@endif @if ($project->ends_on)<div><dt>Bitmə tarixi</dt><dd>{{ $project->ends_on->format('d.m.Y') }}</dd></div>@endif</dl>@endif
 @if ($asked->isNotEmpty())<section id="tesdiq"><h2>{{ $answers ? 'Sizdən cavab gözlənilir' : 'Təsdiq gözləyən materiallar' }}</h2>
 @foreach ($asked as $approval)@include('cabinet.question')@endforeach</section>@endif

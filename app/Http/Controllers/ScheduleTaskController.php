@@ -217,14 +217,13 @@ class ScheduleTaskController extends Controller
         return $this->said($task, 'Asılılıq silindi.');
     }
 
-    /** A material that has to be there when the work begins: found in the estimate, then how much of it and how long it takes to get it. */
+    /** A material that has to be there when the work begins: found in the estimate or described, then how much of it and how long it takes to get it. */
     public function material(Request $request, int $id)
     {
         $task = $this->find($request, $id, changes: true);
-        abort_unless($this->word($request, 'elave') === '', 404);
         $row = $task->materials()->with(ScheduleMaterial::ITEM)->get()->first(fn (ScheduleMaterial $row) => $row->ref() === $this->word($request, 'movqe'));
 
-        return $this->pick($request, $task->project, ['title' => 'İşin materialı', 'back' => route('schedule.show', $id), 'backText' => $task->title, 'fields' => 'schedule.terms', 'task' => $task, 'row' => $row, 'mark' => self::written($task, $row), 'fixed' => true]);
+        return $this->pick($request, $task->project, ['title' => 'İşin materialı', 'back' => route('schedule.show', $id), 'backText' => $task->title, 'fields' => 'schedule.terms', 'task' => $task, 'row' => $row, 'mark' => self::written($task, $row), 'preset' => ['site_id' => $task->line->site_id]]);
     }
 
     /** What somebody sees who writes about a material of a work: what is written about it already, and how big the work is. */
@@ -236,7 +235,6 @@ class ScheduleTaskController extends Controller
     public function saveMaterial(Request $request, int $id)
     {
         $task = $this->find($request, $id, changes: true);
-        abort_unless($request->filled('movqe'), 404);
         $isOwn = $request->input('movqe') === $task->line->ref();
         [$item, $data] = $this->chosen($request, $task->project, [
             ...$isOwn ? [] : ['quantity' => ['required', new Amount]],
@@ -244,7 +242,11 @@ class ScheduleTaskController extends Controller
         ], self::termTexts());
         // How long the delivery takes is unknown until somebody has said it. The rest is nothing.
         $days = collect(['days_before', ...ScheduleMaterial::TERMS])->mapWithKeys(fn (string $term) => [$term => isset($data[$term]) ? (int) $data[$term] : ($term === 'delivery_days' ? null : 0)]);
-        $this->planning->putMaterial($task, $item, [...$days, 'quantity' => $isOwn ? null : (string) Amount::parse($data['quantity'])], function (?ScheduleMaterial $row) use ($request, $task) {
+        $item = $this->planning->putMaterial($task, $request->user(), $item, [...$days, 'quantity' => $isOwn ? null : (string) Amount::parse($data['quantity'])], function (?ScheduleMaterial $row) use ($request, $task) {
+            // On the form of a new material nobody sees what is written about it already.
+            if ($row && ! $request->filled('movqe')) {
+                throw ValidationException::withMessages(['name' => 'Bu material bu işə artıq yazılıb. Miqdarını və ya müddətlərini dəyişmək üçün işin səhifəsində onun “Müddətləri dəyiş” düyməsini basın.']);
+            }
             if ($request->input('version') !== self::written($task, $row)) {
                 throw ValidationException::withMessages(['project' => 'Siz yazarkən bu işin həcmi və ya materialı dəyişib. Sizin yazdıqlarınız aşağıda qalıb: yoxlayın və yenidən saxlayın.']);
             }

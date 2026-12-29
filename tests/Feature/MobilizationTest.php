@@ -380,6 +380,13 @@ class MobilizationTest extends TestCase
         $this->assertSame(0, Preparation::count());
     }
 
+    /** An area of which nothing is taken needs no day, so the browser does not ask for one. The page says when it is needed. */
+    public function test_the_page_says_which_areas_need_a_day(): void
+    {
+        $page = $this->switchTo('manager')->get(route('preparations.pick', $this->project->id))->assertOk()->getContent();
+        $this->assertSame([5, 5, 0], [substr_count($page, 'Bu sahədə iş seçilibsə, mütləq yazın.'), substr_count($page, 'type="date"'), substr_count($page, ' required')]);
+    }
+
     public function test_the_list_of_a_project_is_kept_for_the_next_one(): void
     {
         $keep = fn (string $name) => $this->switchTo('manager')->from(route('preparations', $this->project->id))->post(route('preparations.keep', $this->project->id), ['name' => $name]);

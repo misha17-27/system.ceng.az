@@ -17,7 +17,7 @@ class MoneyOperation extends Model
 
     public const KINDS = [
         'customer_income' => 'Sifarişçidən daxilolma', 'supplier_payment' => 'Təchizatçıya ödəniş', 'expense_payment' => 'Xərcin ödənişi',
-        'transfer' => 'Köçürmə', 'correction' => 'Qalığın düzəlişi',
+        'supplier_refund' => 'Təchizatçıdan qaytarılan pul', 'transfer' => 'Köçürmə', 'correction' => 'Qalığın düzəlişi',
     ];
 
     public const PAYMENTS = ['supplier_payment', 'expense_payment'];
@@ -80,10 +80,10 @@ class MoneyOperation extends Model
         return $this->belongsTo(MoneyOperation::class, 'reverses_id');
     }
 
-    /** Payments that say something about one of the person's projects. */
-    public function scopePaymentsFor(Builder $query, User $user): void
+    /** Payments, or another kind with allocations, that say something about one of the person's projects. */
+    public function scopePaymentsFor(Builder $query, User $user, array $kinds = self::PAYMENTS): void
     {
-        $query->whereIn('kind', self::PAYMENTS)->whereNull('reverses_id')
+        $query->whereIn('kind', $kinds)->whereNull('reverses_id')
             ->whereHas('allocations', fn (Builder $query) => $query->whereIn('project_id', $user->visibleProjects()->select('projects.id')));
     }
 

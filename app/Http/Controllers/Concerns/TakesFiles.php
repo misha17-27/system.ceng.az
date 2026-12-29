@@ -11,6 +11,14 @@ use Illuminate\Support\Arr;
 /** Documents that customers and designers send: several at once, told apart by their content. Among several files the wrong one is called by its name. */
 trait TakesFiles
 {
+    /** One more paper of something that is written already: a receipt, an act, a signed page. */
+    private function paper(Request $request): UploadedFile
+    {
+        return $request->validate(['file' => ['required', ...array_slice(Attachment::RULES, 1)]], [
+            'file.required' => 'Fayl seçin.', 'file.max' => 'Fayl 10 MB-dan böyükdür.', 'file.uploaded' => 'Fayl yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.',
+        ])['file'];
+    }
+
     /** @return array{array<string, mixed>, array<string, string>} rules and texts for the field "files" */
     private function fileRules(Request $request, int $most, int $megabytes): array
     {

@@ -4,9 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\PicksWorks;
 use App\Models\Difference;
-use App\Models\ExtraMaterial;
 use App\Models\Project;
-use App\Models\User;
 use App\Rules\Amount;
 use App\Support\Control\Tasks;
 use App\Support\Drawing\DrawingCheck;
@@ -14,7 +12,6 @@ use App\Support\Drawing\Drawings;
 use App\Support\Drawing\Gap;
 use App\Support\Notices;
 use App\Support\Supply\Supply;
-use Brick\Math\BigDecimal;
 use Closure;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
@@ -53,28 +50,9 @@ class GapController extends Controller
         return view('check.gap', [
             'project' => $project, 'gap' => $gap, 'edits' => $edits = $project->isInWork(), 'people' => Tasks::people($project, 'checksDrawings'),
             'namesakes' => $edits && $gap->kind === 'missing' ? Drawings::namesakes($project, $gap) : collect(),
-            ...$gap->isShortage() && $user->editsRequests() && ! $project->isTender() && ! $project->isClosed() ? $this->order($check, $gap, $user) : ['asks' => false, 'isAsked' => false],
+            // What the drawings need more than the estimate has can be asked for from here, but not again and again.
+            ...$gap->isShortage() && $user->editsRequests() && ! $project->isTender() && ! $project->isClosed() ? ['asks' => true, ...Supply::shortages(collect([$ref => $gap]), $check, $user)[$ref]] : ['asks' => false, 'isAsked' => false],
         ]);
-    }
-
-    /** What the drawings need more than the estimate has can be asked for from here, but not again and again. */
-    private function order(DrawingCheck $check, Gap $gap, User $user): array
-    {
-        $item = $gap->line;
-        $isAsked = false;
-        if ($gap->isOutside()) {
-            // Asked for already, by whoever it was. What has been cancelled can be asked for once more, and it stays the same material.
-            $known = ExtraMaterial::visibleTo($user)->with('site')->whereKey($check->materials($gap)->map(fn (ExtraMaterial $material) => $material->id)->all())->orderByDesc('id')->get()
-                ->sortByDesc(fn (ExtraMaterial $material) => $gap->isIn($material->unit));
-            $asked = ExtraMaterial::wanted(withDrafts: true)->findMany($known->modelKeys());
-            $item = $known->first(fn (ExtraMaterial $material) => $asked->contains($material)) ?? $known->first(fn (ExtraMaterial $material) => $gap->isIn($material->unit));
-            $isAsked = $item !== null && $asked->contains($item);
-        }
-        // Square metres have been asked for, and now it is rolls: how much of them is there already, only a person can say.
-        $isOther = $item !== null && ! $gap->isIn($item->unit);
-        [$need, $left, $isTogether] = $isOther ? [null, BigDecimal::zero(), false] : Supply::lacking($gap, $item, $check);
-
-        return ['asks' => true, 'item' => $item, 'isAsked' => $isAsked, 'isOther' => $isOther, 'need' => $need, 'left' => $left, 'isTogether' => $isTogether];
     }
 
     private function inWork(Request $request, int $id): Project

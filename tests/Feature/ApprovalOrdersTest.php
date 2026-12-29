@@ -9,6 +9,7 @@ use App\Models\MaterialRequestLine;
 use App\Models\Notice;
 use App\Models\PurchaseOrder;
 use App\Models\ReceiptLine;
+use App\Models\Supplier;
 use App\Support\Approval\Clearance;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
@@ -360,10 +361,34 @@ class ApprovalOrdersTest extends TestCase
         $this->customerSays($this->sendToCustomer($this->askAgain($approval, ['model' => 'X-300'])))->assertSessionHasNoErrors();
         $receipt = $this->startReceipt($order);
         $this->get(route('receipts.show', $receipt->id))->assertSee('Marazzi X-200')->assertDontSee('X-300');
-        // Without an order it is what may be bought now.
-        $other = $this->startReceipt(null);
-        $this->post(route('receipts.line', $other->id), ['movqe' => $item->ref(), 'quantity' => '5', 'form_key' => $this->key()])->assertSessionHasNoErrors();
-        $this->get(route('receipts.show', $other->id))->assertSee('Marazzi X-300')->assertDontSee('X-200');
+        $alone = function () use ($item) {
+            $receipt = $this->startReceipt(null);
+            $this->post(route('receipts.line', $receipt->id), ['movqe' => $item->ref(), 'quantity' => '5', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+
+            return $this->get(route('receipts.show', $receipt->id));
+        };
+        // Nobody has named the order, but this supplier has one that waits for just this.
+        $alone()->assertSee('Marazzi X-200')->assertDontSee('X-300');
+        // From somebody else, without any order, it is what may be bought now.
+        $this->supplier = Supplier::create(['name' => 'Başqa MMC']);
+        $alone()->assertSee('Marazzi X-300')->assertDontSee('X-200');
+    }
+
+    /** Too much of X-200 fills the other order of X-200. The one of X-300 waits for something else. */
+    public function test_a_surplus_does_not_fill_the_order_of_another_product(): void
+    {
+        $item = $this->line('14', '500');
+        $approval = $this->agreed($item, '100');
+        [$first, $second] = [$this->ordered($item, '50'), $this->ordered($item, '50')];
+        $this->customerSays($this->sendToCustomer($this->askAgain($approval, ['model' => 'X-300', 'quantity' => '200'])))->assertSessionHasNoErrors();
+        $third = $this->ordered($item, '40');
+        $receipt = $this->startReceipt($first);
+        $line = $receipt->lines()->sole();
+        $this->post(route('receipts.save', $receipt->id), ['action' => 'post', 'confirm_over' => 1, 'lines' => [$line->id => ['quantity' => '120', 'fits' => '0', 'misfit' => 'Rəng tünd']]])->assertSessionHas('success');
+        $this->assertSame(['received', 'received', 'ordered'], array_map(fn (PurchaseOrder $order) => $order->fresh()->status, [$first, $second, $third]));
+        $this->assertSame([['70.0000', $approval->id, 'Rəng tünd'], ['50.0000', $approval->id, 'Rəng tünd']], $receipt->lines()->get()->map(fn (ReceiptLine $line) => [$line->quantity, $line->approval_id, $line->misfit])->all());
+        // It is one thing that has come, so it is told of once.
+        $this->assertSame(1, substr_count(Notice::where('type', 'misfit')->first()->data['text'], 'Dam örtüyü'));
     }
 
     public function test_goods_without_an_order_and_without_an_agreement_are_received_and_told_of(): void

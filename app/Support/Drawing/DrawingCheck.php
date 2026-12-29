@@ -160,6 +160,14 @@ class DrawingCheck
         return $project->drawings()->where(fn (Builder $query) => $query->where('kind', '!=', Drawing::VISIT)->orWhereHas('lines'))->exists() ? self::questions($project) : null;
     }
 
+    /** One more sentence for whoever has saved a new version: how many decisions were about other numbers. Until somebody looks at them again, nothing is bought because of them. */
+    public static function again(Project $project): string
+    {
+        $count = self::of($project)?->open()->filter(fn (Gap $gap) => $gap->isChanged())->count();
+
+        return $count ? " Cizgi ilə yoxlamada {$count} qərar yenidən yoxlanmalıdır." : '';
+    }
+
     /**
      * Null if the drawings cannot say anything about the need for these positions: mostly nothing has to be compared.
      *
@@ -540,7 +548,23 @@ class DrawingCheck
      */
     public function risk(): array
     {
-        $costs = $this->open()->map(fn (Gap $gap) => $gap->cost());
+        return self::costs($this->open());
+    }
+
+    /**
+     * The same for what the company gives without a price of its own. Nobody asks about it any more, and the estimate does not have it.
+     *
+     * @return array{BigDecimal, int}
+     */
+    public function included(): array
+    {
+        return self::costs($this->decided()->filter(fn (Gap $gap) => $gap->last()->decision === 'included'));
+    }
+
+    /** @param  Collection<string, Gap>  $gaps */
+    private static function costs(Collection $gaps): array
+    {
+        $costs = $gaps->map(fn (Gap $gap) => $gap->cost());
         $known = $costs->filter(fn (?BigDecimal $cost) => $cost?->isPositive() ?? false);
 
         return [$known->reduce(fn (BigDecimal $sum, BigDecimal $cost) => $sum->plus($cost), BigDecimal::zero()), $costs->filter(fn (?BigDecimal $cost) => $cost === null)->count()];

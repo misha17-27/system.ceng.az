@@ -302,6 +302,36 @@ class TendersTest extends TestCase
         $this->assertSame([['Növbəti addım: müqaviləni yazın. Bundan sonra tender layihəyə çevriləcək.', 'Müqaviləni yaz', 1], ['Növbəti addım: layihə rəhbəri müqaviləni yazmalıdır.', null, 0]], $all());
     }
 
+    public function test_an_estimator_without_the_right_reads_what_is_missing_and_who_gives_it(): void
+    {
+        $this->people += ['novice' => $this->person('novice', [Role::Estimator])];
+        $this->switchTo('manager')->post(route('tenders.create'), $this->tenderForm())->assertSessionHasNoErrors();
+        ($tender = Tender::sole()->project)->members()->attach($this->people['novice']);
+        $told = fn (): array => array_keys(array_filter(['novice', 'estimator', 'manager', 'director'], fn (string $who) => str_contains(
+            $this->switchTo($who)->get(route('tenders.show', $tender->id))->assertOk()->getContent(),
+            'Bunun üçün qiymətləri görmək icazəniz olmalıdır. Onu rəhbər “Əməkdaşlar” bölməsində verir.',
+        )));
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+        // Whose turn it is stands above it, and the button for it is missing only for the first of them.
+        $this->assertSame([0], $told());
+        $this->switchTo('novice')->get(route('tenders.show', $tender->id))->assertSee('smeta mühəndisi smetanı yükləməlidir.')->assertDontSee('Smeta yüklə</a>', false);
+        Estimate::create(['project_id' => $tender->id, 'number' => 'T-1', 'vat' => 'ƏDV-siz', 'file' => 'smeta.xlsx', 'user_id' => $this->people['estimator']->id]);
+        $this->line('1', '100', project: $tender->refresh());
+        $this->assertSame([0], $told());
+        $offer = $this->draftOffer($tender);
+        $this->assertSame([0], $told());
+        // Now others have to do something, and the right would change nothing.
+        $this->switchTo('estimator')->post(route('offers.save', $offer->id), [...$this->priceForm($offer), 'action' => 'send'])->assertSessionHasNoErrors();
+        $this->assertSame([], $told());
+        $this->approveOffer($offer)->assertSessionHasNoErrors();
+        $this->assertSame([], $told());
+
+        // The one who gives the right reads beside it what it is needed for.
+        $needed = 'Smeta mühəndisi smeta yükləmək və qiymət təklifi hazırlamaq üçün bu icazəni almalıdır.';
+        $this->switchTo('director')->get(route('users.edit', $this->people['novice']))->assertOk()->assertSeeInOrder(['Alış qiymətlərini və mənfəəti görür', $needed, 'Səsli köməkçidən istifadə edir']);
+        $this->switchTo('admin')->get(route('users.edit', $this->people['novice']))->assertOk()->assertDontSee($needed);
+    }
+
     /** @return array<string, array<string>> the reminders that have not been read, by person */
     private function reminded(): array
     {

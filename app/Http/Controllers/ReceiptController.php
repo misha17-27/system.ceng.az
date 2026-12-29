@@ -80,7 +80,7 @@ class ReceiptController extends Controller
 
     public function show(Request $request, int $id)
     {
-        $receipt = $this->find($request, $id)->load(['user', 'attachments', 'lines.orderLine.approval', 'lines.approval.options', 'lines.movement.reversal', ...array_map(fn ($name) => "lines.{$name}", ReceiptLine::ITEM)]);
+        $receipt = $this->find($request, $id)->load(['user', 'attachments', 'lines.orderLine.approval', 'lines.orderLine.order', 'lines.approval.options', 'lines.movement.reversal', ...array_map(fn ($name) => "lines.{$name}", ReceiptLine::ITEM)]);
         Notices::seen($request->user(), "receipt:{$id}");
         if ($receipt->posted_at) {
             $unknown = $receipt->lines->whereNull('price')->map->ref()->unique()->values()->all();
@@ -106,7 +106,13 @@ class ReceiptController extends Controller
             return redirect()->route('receipts.show', $id)->with('warning', Receipt::FIXED);
         }
 
-        return $this->pick($request, $receipt->project, ['title' => 'Material əlavə et', 'back' => route('receipts.show', $id), 'backText' => $receipt->title(), 'fields' => 'receipts.fields', 'priced' => $this->entersPrice($request, $receipt), 'also' => Items::leftBehind($receipt->project)]);
+        $ref = $this->word($request, 'movqe');
+        $item = $ref === '' ? null : Items::find($receipt->project, $ref, $request->user());
+
+        return $this->pick($request, $receipt->project, [
+            'title' => 'Material əlavə et', 'back' => route('receipts.show', $id), 'backText' => $receipt->title(), 'fields' => 'receipts.fields', 'also' => Items::leftBehind($receipt->project),
+            'priced' => $this->entersPrice($request, $receipt), 'need' => $item ? Supply::needs($receipt->project, [$item])[$item->ref()] : null,
+        ]);
     }
 
     /** A price is typed only by someone allowed to see prices, and only when no order has set it. */

@@ -19,7 +19,8 @@
 <section id="invoyslar"><h2>İnvoyslar</h2>@include('invoices.rows', ['empty' => 'Bu təchizatçının hələ invoysu yoxdur.'])
 @include('partials.pages', ['list' => $invoices])</section>
 <section id="odenisler"><h2>Ödənişlər</h2>@include('payments.rows', ['empty' => 'Bu təchizatçıya hələ ödəniş edilməyib.'])
-@include('partials.pages', ['list' => $payments])</section>
+@foreach ($refunds as $refund)<div class="row"><strong>{{ $refund->title() }}</strong><span class="hint">{{ collect([$refund->happened_on->format('d.m.Y'), $refund->allocations->first()->project->title(), $refund->toAccount->name, $refund->document])->filter()->implode(', ') }}</span>@if ($refund->reversal)<span class="tag loss">Geri alınıb</span>@elsecan('see-order-prices')<b>−{{ azn($refund->amount) }} AZN</b>@endif</div>@endforeach
+@include('partials.pages', ['list' => $payments]) @include('partials.pages', ['list' => $refunds])</section>
 @endcan
 <section id="sifarisler"><h2>Sifarişlər</h2>
 @forelse ($orders as $order)<a class="row" href="{{ route('orders.show', $order->id) }}"><strong>Sifariş № {{ $order->number }}</strong><span class="hint">{{ $order->project->title() }}, {{ $order->ordered_at?->format('d.m.Y') }}@can('see-order-prices'), {{ $order->totalText() }}@endcan</span>@include('partials.status', ['status' => $order->status, 'names' => $order::STATUSES])</a>

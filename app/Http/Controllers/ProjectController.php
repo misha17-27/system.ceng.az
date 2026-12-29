@@ -9,22 +9,25 @@ use App\Models\LogEntry;
 use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\ScheduleTask;
+use App\Models\Site;
 use App\Models\SiteVisit;
 use App\Models\Task;
 use App\Support\Approval\Clearance;
-use App\Support\Control\Duties;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Estimate\Totals;
 use App\Support\Money\ProjectMoney;
-use App\Support\Notices;
+use App\Support\Projects;
 use App\Support\Report\Progress;
 use App\Support\Schedule\Schedule;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class ProjectController extends Controller
 {
+    public function __construct(private Projects $projects) {}
+
     public function index(Request $request)
     {
         if ($request->user()->isOutsider()) {
@@ -59,10 +62,12 @@ class ProjectController extends Controller
             'visited' => $request->user()->seesPreparations() ? SiteVisit::where('project_id', $id)->orderByDesc('dated_on')->first() : null,
             'schedule' => $request->user()->seesSchedule() && ScheduleTask::present()->where('project_id', $id)->exists() ? new Schedule($project) : null,
             'approvals' => $request->user()->seesApprovals() ? ['waiting' => $project->isClosed() ? 0 : Approval::where('project_id', $id)->where('status', 'sent')->count(), 'lacking' => $request->user()->editsApprovals() && ! $project->isClosed() ? Clearance::lacking($project)->count() : 0] : null,
-            'check' => $request->user()->checksDrawings() ? DrawingCheck::of($project) : null,
+            // Whoever sees the profit is told what it does not have.
+            'check' => $request->user()->checksDrawings() || $request->user()->seesCosts() ? DrawingCheck::of($project) : null,
             'waiting' => $request->user()->approvesReports() ? DailyReport::where('project_id', $id)->where('status', 'sent')->count() : 0,
             'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => Totals::sum($parts->where('estimate_id', $estimate->id))]),
             'sites' => $project->sites->map(fn ($site) => ['site' => $site, 'total' => Totals::sum($parts->where('site_id', $site->id))]),
+            'unfinished' => $this->word($request, 'bagla') !== '' && $request->user()->editsProjects() && ! $project->isClosed() ? $this->projects->unfinished($project, $request->user()) : null,
         ]);
     }
 
@@ -77,65 +82,83 @@ class ProjectController extends Controller
 
     public function edit(Request $request, int $id)
     {
-        return $this->form($request->user()->visibleProjects()->findOrFail($id));
+        return $this->form($this->openProject($request, $id));
     }
 
     private function form(Project $project)
     {
-        return view('projects.form', ['project' => $project, 'customers' => Customer::orderBy('name')->pluck('name', 'id')]);
+        return view('projects.form', ['project' => $project, 'customers' => Customer::orderBy('name')->pluck('name', 'id'), 'version' => self::version(self::card($project))]);
     }
 
-    private function validated(Request $request): array
+    /** Only what the form shows: the day of the last reminders changes every morning, and nobody has touched the card. */
+    private static function card(Project $project): Project
     {
-        return $request->validate([
+        return $project->withoutRelations()->setRawAttributes(Arr::only($project->getAttributes(), ['id', ...$project->getFillable()]));
+    }
+
+    private function validated(Request $request, Project $project): array
+    {
+        $data = $request->validate([
             'name' => 'required|string|max:200',
             'customer_id' => 'required|integer|exists:customers,id',
             'address' => 'nullable|string|max:250',
-            'status' => ['required', Rule::in(array_keys(Project::STATUSES))],
-            'starts_on' => 'nullable|date_format:Y-m-d',
-            'ends_on' => ['nullable', 'date_format:Y-m-d', $request->filled('starts_on') ? 'after_or_equal:starts_on' : ''],
+            'status' => ['required', Rule::in(array_keys(Project::STAGES))],
+            'handed_on' => 'nullable|required_if:status,handed|'.self::DAY.'|before_or_equal:today',
+            'starts_on' => 'nullable|'.self::DAY,
+            'ends_on' => 'nullable|'.self::DAY.($request->filled('starts_on') ? '|after_or_equal:starts_on' : ''),
+        ], [
+            'status.in' => 'Siyahıdan seçin. Layihəni bağlamaq üçün onun səhifəsində “Layihəni bağla” düyməsini basın.',
+            'handed_on.required_if' => 'Obyektin təhvil verildiyi günü yazın.',
         ]);
+        if ($data['status'] === 'handed') {
+            return $data;
+        }
+        // When work goes on, the box still has the old day. A new one was typed for something.
+        if (isset($data['handed_on']) && $data['handed_on'] !== $project->handed_on?->format('Y-m-d')) {
+            throw ValidationException::withMessages(['handed_on' => 'Obyekt təhvil verilibsə, statusu da “Təhvil verilib” seçin. Verilməyibsə, bu günü silin.']);
+        }
+
+        return [...$data, 'handed_on' => null];
     }
 
     public function store(Request $request)
     {
-        $data = $this->validated($request);
-        $project = DB::transaction(function () use ($data, $request) {
-            $project = Project::create($data);
-            $project->members()->attach($request->user());
-            Duties::sync();
-            journal('Layihə yaradıldı', $project);
+        $project = $this->projects->open($request->user(), [...$this->validated($request, new Project), ...$request->validate(['form_key' => 'nullable|uuid'])]);
 
-            return $project;
-        });
-
-        return redirect()->route('projects.show', $project->id)->with('success', 'Layihə yaradıldı.');
+        return redirect()->route('projects.show', $project->id)->with(...$project->wasRecentlyCreated ? ['success', 'Layihə yaradıldı.'] : ['warning', 'Bu layihə artıq yaradılıb, təkrar yazılmadı.']);
     }
 
     public function update(Request $request, int $id)
     {
-        $project = $request->user()->visibleProjects()->findOrFail($id);
-        $data = $this->validated($request);
-        DB::transaction(function () use ($project, $data) {
-            $project->update($data);
-            Duties::sync();
-            if ($project->wasChanged('status')) {
-                Notices::warnings($project);
-            }
-            journal('Layihə dəyişdirildi', $project);
-        });
+        $project = $this->openProject($request, $id);
+        $this->projects->save($project, $this->validated($request, $project), fn () => $this->guardVersion($request, self::card($project)));
 
         return redirect()->route('projects.show', $id)->with('success', 'Layihə saxlanıldı.');
     }
 
+    public function close(Request $request, int $id)
+    {
+        $this->projects->close($this->openProject($request, $id));
+
+        return redirect()->route('projects.show', $id)->with('success', 'Layihə bağlandı.');
+    }
+
+    public function reopen(Request $request, int $id)
+    {
+        $project = $this->project($request, $id);
+        $isOpened = $this->projects->reopen($project, $this->reason($request, 'ac'));
+
+        return redirect()->route('projects.show', $id)->with(...$isOpened ? ['success', 'Layihə yenidən açıldı.'] : ['warning', 'Bu layihə onsuz da açıqdır.']);
+    }
+
     public function createSite(Request $request, int $id)
     {
-        return view('projects.site', ['project' => $this->project($request, $id, tenders: true)]);
+        return view('projects.site', ['project' => $this->mustBeInWork($this->project($request, $id, tenders: true)), 'site' => new Site]);
     }
 
     public function storeSite(Request $request, int $id)
     {
-        $project = $this->project($request, $id, tenders: true);
+        $project = $this->mustBeInWork($this->project($request, $id, tenders: true));
         $request->merge(['code' => mb_strtoupper(trim((string) $request->input('code')))]);
         $site = $project->sites()->create($request->validate([
             'code' => ['required', 'string', 'max:12', 'regex:/^[A-Z0-9.-]+$/', Rule::unique('sites')->where('project_id', $project->id)],
@@ -144,6 +167,29 @@ class ProjectController extends Controller
         journal("Bina əlavə edildi: {$site->code}", $project);
 
         return redirect()->to($project->url())->with('success', "{$site->code} əlavə edildi.");
+    }
+
+    /** The general area is called the same in every project. */
+    private static function building(Project $project, int $id): Site
+    {
+        return $project->sites()->where('code', '!=', Site::GENERAL)->findOrFail($id);
+    }
+
+    public function editSite(Request $request, int $id, int $line)
+    {
+        $project = $this->mustBeInWork($this->project($request, $id, tenders: true));
+        $site = self::building($project, $line);
+
+        return view('projects.site', ['project' => $project, 'site' => $site, 'version' => self::version($site)]);
+    }
+
+    public function updateSite(Request $request, int $id, int $line)
+    {
+        $project = $this->mustBeInWork($this->project($request, $id, tenders: true));
+        $site = self::building($project, $line);
+        $this->projects->renameSite($project, $site, $request->validate(['name' => 'required|string|max:150'])['name'], fn () => $this->guardVersion($request, $site));
+
+        return redirect()->to($project->url())->with('success', "{$site->code}: ad saxlanıldı.");
     }
 
     public function journal()

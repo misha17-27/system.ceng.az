@@ -137,6 +137,39 @@ trait BuildsProject
         return $last ? array_pop($found[1]) : $found[1][0] ?? null;
     }
 
+    /** The card of the project as it stands on the page, some of it typed anew. */
+    protected function projectForm(array $typed = [], string $who = 'director'): array
+    {
+        $card = $this->switchTo($who)->project->refresh();
+
+        return [...$card->only(['name', 'customer_id', 'address', 'status']), ...array_map(fn ($day) => $day?->format('Y-m-d'), $card->only(['handed_on', 'starts_on', 'ends_on'])), 'version' => $this->versionOf(route('projects.edit', $card->id)), ...$typed];
+    }
+
+    /** Opens the card first, as a person does. */
+    protected function saveProject(array $typed, string $who = 'director'): TestResponse
+    {
+        return $this->put(route('projects.update', $this->project->id), $this->projectForm($typed, $who));
+    }
+
+    protected function closeProject(User|string $who = 'director'): TestResponse
+    {
+        return $this->switchTo($who)->post(route('projects.close', $this->project->id));
+    }
+
+    protected function reopenProject(string $reason = 'Zəmanət işi var', User|string $who = 'director'): TestResponse
+    {
+        return $this->switchTo($who)->post(route('projects.reopen', $this->project->id), ['reason' => $reason]);
+    }
+
+    /** Opens the page of the building first, as a person does. */
+    protected function renameSite(string $code, string $name, ?Project $project = null, User|string $who = 'manager'): TestResponse
+    {
+        $project ??= $this->project;
+        $page = [$project->id, $project->sites()->where('code', $code)->sole()->id];
+
+        return $this->switchTo($who)->put(route('sites.edit', $page), ['name' => $name, 'version' => $this->versionOf(route('sites.edit', $page))]);
+    }
+
     /** Somebody opens the page of a volume and says that it is not that line of the estimate. */
     protected function unlinkVolume(DrawingLine $line, string $who = 'manager'): TestResponse
     {
@@ -254,7 +287,7 @@ trait BuildsProject
     {
         $receipt = $this->startReceipt(null, $source, 'pricer');
         $this->post(route('receipts.line', $receipt->id), ['movqe' => $item->ref(), 'quantity' => $quantity, 'price' => $price, 'form_key' => $this->key()])->assertSessionHasNoErrors();
-        $this->postReceipt($receipt, [$quantity], ['confirm_unagreed' => '1'])->assertSessionHasNoErrors();
+        $this->postReceipt($receipt, [$quantity], ['confirm_over' => '1', 'confirm_unagreed' => '1'])->assertSessionHasNoErrors();
 
         return $receipt->refresh();
     }

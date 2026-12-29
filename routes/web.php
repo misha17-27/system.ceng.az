@@ -50,6 +50,7 @@ use Illuminate\Support\Facades\Route;
 
 Route::pattern('id', '[0-9]{1,15}');
 Route::pattern('line', '[0-9]{1,15}');
+Route::pattern('request', '[0-9]{1,15}');
 Route::pattern('receipt', '[0-9]{1,15}');
 Route::pattern('report', '[0-9]{1,15}');
 Route::pattern('project', '[0-9]{1,15}');
@@ -156,8 +157,12 @@ Route::middleware('auth')->group(function () {
         Route::post('layihe', [ProjectController::class, 'store'])->name('projects.store');
         Route::get('layihe/{id}/duzelis', [ProjectController::class, 'edit'])->name('projects.edit');
         Route::put('layihe/{id}', [ProjectController::class, 'update'])->name('projects.update');
+        Route::post('layihe/{id}/bagla', [ProjectController::class, 'close'])->name('projects.close');
+        Route::post('layihe/{id}/ac', [ProjectController::class, 'reopen'])->name('projects.reopen');
         Route::get('layihe/{id}/bina', [ProjectController::class, 'createSite'])->name('sites.create');
         Route::post('layihe/{id}/bina', [ProjectController::class, 'storeSite'])->name('sites.store');
+        Route::get('layihe/{id}/bina/{line}', [ProjectController::class, 'editSite'])->name('sites.edit');
+        Route::put('layihe/{id}/bina/{line}', [ProjectController::class, 'updateSite']);
     });
 
     // Tenders, offers, contracts
@@ -185,6 +190,7 @@ Route::middleware('auth')->group(function () {
         Route::get('layihe/{id}/muqavile/duzelis', [ContractController::class, 'edit'])->name('contracts.edit');
         Route::put('layihe/{id}/muqavile/duzelis', [ContractController::class, 'update']);
         Route::post('layihe/{id}/muqavile/fayl', [ContractController::class, 'attach'])->name('contracts.attach');
+        Route::post('layihe/{id}/muqavile/fayl/{line}', [ContractController::class, 'detach'])->name('contracts.detach');
     });
     Route::middleware('can:edit-offers')->group(function () {
         Route::post('tender/{id}/teklif', [OfferController::class, 'start'])->name('offers.start');
@@ -339,6 +345,7 @@ Route::middleware('auth')->group(function () {
         Route::get('layihe/{id}/satinalma/yeni', [PurchaseController::class, 'create'])->name('orders.create');
         Route::post('layihe/{id}/satinalma', [PurchaseController::class, 'store'])->name('orders.store');
         Route::put('satinalma/{id}', [PurchaseController::class, 'update'])->name('orders.update');
+        Route::post('satinalma/{id}/tarix', [PurchaseController::class, 'expect'])->name('orders.expect');
         Route::post('satinalma/{id}/legv', [PurchaseController::class, 'cancel'])->name('orders.cancel');
     });
 
@@ -353,6 +360,7 @@ Route::middleware('auth')->group(function () {
         Route::get('sifaris/{id}/material', [RequestController::class, 'pickLine'])->name('requests.line');
         Route::post('sifaris/{id}/material', [RequestController::class, 'addLine']);
         Route::delete('sifaris/{id}/material/{line}', [RequestController::class, 'removeLine'])->name('requests.remove');
+        Route::delete('layihe/{id}/sifaris/{request}', [RequestController::class, 'destroy'])->name('requests.drop');
         Route::post('sifaris/{id}/gonder', [RequestController::class, 'send'])->name('requests.send');
         Route::post('sifaris/{id}/legv/{line?}', [RequestController::class, 'cancel'])->name('requests.cancel');
     });
@@ -460,6 +468,7 @@ Route::middleware('auth')->group(function () {
         Route::put('invoys/{id}/duzelis', [InvoiceController::class, 'update']);
         Route::get('invoys/{id}/material/{project?}', [InvoiceController::class, 'pickLine'])->name('invoices.line');
         Route::post('invoys/{id}/material/{project}', [InvoiceController::class, 'addLine']);
+        Route::post('invoys/{id}/fayl', [InvoiceController::class, 'attach'])->name('invoices.attach');
         Route::post('invoys/{id}/legv', [InvoiceController::class, 'cancel'])->name('invoices.cancel');
         Route::get('odenis/yeni', [PaymentController::class, 'create'])->name('payments.create');
         Route::post('odenis/yeni', [PaymentController::class, 'store']);
@@ -468,14 +477,19 @@ Route::middleware('auth')->group(function () {
         Route::get('layihe/{id}/xerc/setir', [ExpenseController::class, 'pickLine'])->name('expenses.line');
         Route::get('xerc/{id}/odenis', [ExpenseController::class, 'payForm'])->name('expenses.pay');
         Route::post('xerc/{id}/odenis', [ExpenseController::class, 'pay']);
+        Route::post('xerc/{id}/fayl', [ExpenseController::class, 'attach'])->name('expenses.attach');
         Route::post('xerc/{id}/legv', [ExpenseController::class, 'cancel'])->name('expenses.cancel');
         Route::get('kassa/hesab/yeni', [CashController::class, 'createAccount'])->name('cash.account');
         Route::post('kassa/hesab/yeni', [CashController::class, 'storeAccount']);
+        Route::put('kassa/hesab/{id}', [CashController::class, 'renameAccount'])->name('cash.rename');
         Route::get('kassa/{form}/yeni', [CashController::class, 'create'])->whereIn('form', array_keys(CashController::FORMS))->name('cash.create');
         Route::post('kassa/{form}/yeni', [CashController::class, 'store'])->whereIn('form', array_keys(CashController::FORMS));
         Route::post('kassa/emeliyyat/{id}/geri', [CashController::class, 'reverse'])->name('cash.reverse');
     });
-    Route::post('xercler/kateqoriya', [ExpenseController::class, 'storeCategory'])->middleware('can:direct')->name('expenses.category');
+    Route::middleware('can:direct')->group(function () {
+        Route::post('xercler/kateqoriya', [ExpenseController::class, 'storeCategory'])->name('expenses.category');
+        Route::put('xercler/kateqoriya', [ExpenseController::class, 'renameCategory']);
+    });
     Route::post('elave-material/{id}/tesdiq', [StockController::class, 'approve'])->middleware('can:approve-extras')->name('extras.approve');
     Route::get('fayl/{id}', [AttachmentController::class, 'show'])->name('files.show');
     Route::get('fayl/{id}/kicik', [AttachmentController::class, 'tile'])->name('files.tile');

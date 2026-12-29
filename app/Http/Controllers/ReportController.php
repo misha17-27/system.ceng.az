@@ -211,7 +211,7 @@ class ReportController extends Controller
         $found = Items::matching($this->works($report)->get()->toBase(), $text);
 
         return view('items.lines', [...$page,
-            'title' => 'Görülən iş', 'intro' => 'İşi tapın və üzərinə basın.', 'empty' => 'Bu binanın smetasında hələ iş yoxdur.',
+            'title' => 'Görülən iş', 'intro' => 'İşi tapın və üzərinə basın.', 'empty' => 'Bu binanın smetasında hələ iş yoxdur. Smetanı smeta mühəndisi yükləyir.',
             'items' => $found->take(self::SHOWN), 'total' => $found->count(), 'query' => $text, 'beside' => $found->take(self::SHOWN)->mapWithKeys(fn (EstimateLine $line) => [$line->ref() => qty($line->plan()).' '.$line->unit]),
         ]);
     }
@@ -265,7 +265,7 @@ class ReportController extends Controller
             ->sortByDesc(fn (EstimateLine|ExtraMaterial $item) => $total($item)->isPositive())->values();
 
         return view('items.lines', [...$page,
-            'title' => 'İstifadə olunan material', 'intro' => 'Materialı tapın və üzərinə basın. Sahədə olanlar yuxarıdadır.', 'empty' => 'Bu binanın smetasında hələ material yoxdur.',
+            'title' => 'İstifadə olunan material', 'intro' => 'Materialı tapın və üzərinə basın. Sahədə olanlar yuxarıdadır.', 'empty' => 'Bu binanın smetasında hələ material yoxdur. Smetanı smeta mühəndisi yükləyir.',
             'items' => $found->take(self::SHOWN), 'total' => $found->count(), 'query' => $text,
             'beside' => $found->take(self::SHOWN)->mapWithKeys(fn ($item) => [$item->ref() => $total($item)->isPositive() ? 'Sahədə: '.qty($total($item)).' '.$item->unit : 'Sahədə yoxdur']),
         ]);

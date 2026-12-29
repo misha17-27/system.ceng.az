@@ -6,7 +6,7 @@
 <form method="post" enctype="multipart/form-data" action="{{ route('receipts.create', $project->id) }}">@csrf @include('partials.once')
 <input type="hidden" name="source" value="{{ $source }}">@if ($order)<input type="hidden" name="order_id" value="{{ $order->id }}">@endif
 @if (! $order && $source === 'company')
-@if ($suppliers->isEmpty())<p class="note warning">Təchizatçı siyahısı boşdur. Satınalma mütəxəssisindən təchizatçını əlavə etməyi xahiş edin.</p>@endif
+@if ($suppliers->isEmpty())<p class="note warning">@include('suppliers.none')</p>@endif
 @include('partials.input', ['name' => 'supplier_id', 'label' => 'Təchizatçı', 'options' => ['' => 'Seçin'] + $suppliers->all()])@endif
 @include('partials.input', ['name' => 'received_on', 'label' => 'Nə vaxt gəlib?', 'type' => 'date', 'value' => today()->format('Y-m-d'), 'extra' => ['max' => today()->format('Y-m-d')]])
 @include('partials.input', ['name' => 'waybill_number', 'label' => 'Qaimənin nömrəsi', 'optional' => true, 'extra' => ['maxlength' => 60]])

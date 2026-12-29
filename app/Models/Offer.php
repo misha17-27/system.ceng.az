@@ -20,7 +20,7 @@ class Offer extends Model
 
     protected function casts(): array
     {
-        return ['version' => 'integer', 'amount' => 'decimal:2', 'sent_at' => 'datetime', 'approved_at' => 'datetime', 'submitted_on' => 'date'];
+        return ['version' => 'integer', 'amount' => 'decimal:2', 'sent_at' => 'datetime', 'approved_at' => 'datetime', 'submitted_on' => 'date', 'site_names' => 'array'];
     }
 
     public function project(): BelongsTo

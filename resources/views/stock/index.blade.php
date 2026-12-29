@@ -6,7 +6,7 @@
 <p class="crumb"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p>
 <div class="head"><h1>Anbar</h1>@if ($open && auth()->user()->keepsStock())<a class="btn" href="{{ route('receipts.create', $project->id) }}">Material qəbul et</a>@endif</div>
 @if ($waiting->isNotEmpty())<section style="margin-top:0"><h2>Yoxlama gözləyən materiallar</h2>
-@foreach ($waiting as $extra)<div class="task"><div><h3><span class="code">{{ $extra->code() }}</span> {{ $extra->name }}, {{ $extra->unit }}</h3><p>Səbəb: {{ $extra->reason }}</p><p class="hint">{{ $extra->parent ? "Əsas material: {$extra->parent->code()} {$extra->parent->name}" : 'Ayrıca material' }}. Yazdı: {{ $extra->user->full_name }}</p></div>
+@foreach ($waiting as $extra)<div class="task"><div><h3><span class="code">{{ $extra->code() }}</span> {{ $extra->name }}, {{ $extra->unit }}</h3>@include('items.extra')</div>
 @if ($open && auth()->user()->approvesExtras())<form method="post" action="{{ route('extras.approve', $extra->id) }}">@csrf<button class="btn wide">Təsdiqlə</button></form>@else<p class="hint">Smeta mühəndisi təsdiq edənə qədər sahəyə verilmir.</p>@endif</div>@endforeach</section>@endif
 @if (! $stock)<p class="empty">Anbar boşdur. @unless ($project->isClosed())@can('keep-stock')Material gələndə “Material qəbul et” düyməsini basın.@else Material qəbul ediləndə burada görünəcək.@endcan @endunless</p>@else
 <form class="filter" method="get" role="search">

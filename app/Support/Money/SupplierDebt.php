@@ -53,7 +53,7 @@ class SupplierDebt
         $this->returned = $this->returned->plus($sum);
     }
 
-    /** Payments for one invoice, or advances, added up. */
+    /** Payments for one invoice, or advances less what came back of them, added up. */
     public function pay(object $row): void
     {
         $this->payments[$row->invoice_id ?? 0] = $amount = self::money($row->amount);
@@ -76,7 +76,8 @@ class SupplierDebt
             $this->left[$invoice] = BigDecimal::max($left, 0);
         }
         foreach ($this->left as $invoice => $left) {
-            $part = BigDecimal::min($left, $free);
+            // Less than nothing is free when goods are taken over again after the money for them has come back. Then it is owed again, but for no invoice more than it was for.
+            $part = BigDecimal::max(BigDecimal::min($left, $free), $left->minus($this->amounts[$invoice])->plus($this->credits[$invoice] ?? 0));
             $this->left[$invoice] = $left->minus($part)->toScale(2);
             $free = $free->minus($part);
         }

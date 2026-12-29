@@ -43,11 +43,15 @@ class SupplierController extends Controller
         $debts = collect($request->user()->seesOrderPrices() ? $all : [])
             ->reject(fn (SupplierDebt $debt) => $debt->invoiced->isZero() && $debt->paid->isZero())
             ->sortBy(fn (SupplierDebt $debt) => $projects[$debt->projectId]->code);
+        $paid = fn (array $kinds, array $with, string $page) => MoneyOperation::paymentsFor($request->user(), $kinds)->with($with)->where('supplier_id', $id)
+            ->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: $page)->withQueryString()->fragment('odenisler');
 
         return [
             'debts' => $debts->mapWithKeys(fn (SupplierDebt $debt) => [$projects[$debt->projectId]->title() => $debt]), 'mine' => $projects->keys()->all(),
             'invoices' => $invoices->setCollection($rows->of($invoices->getCollection(), $all)),
-            'payments' => MoneyOperation::paymentsFor($request->user())->with(PaymentController::FULL)->where('supplier_id', $id)->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'odenis')->withQueryString()->fragment('odenisler'),
+            'payments' => $paid(MoneyOperation::PAYMENTS, PaymentController::FULL, 'odenis'),
+            // They are taken off what was paid, so whoever adds up this page has to see them.
+            'refunds' => $paid(['supplier_refund'], ['allocations.project', 'toAccount', 'reversal'], 'qaytarma'),
         ];
     }
 

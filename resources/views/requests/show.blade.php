@@ -30,6 +30,7 @@
 @if ($draft && $open)
 @if ($found->lines->isNotEmpty() && $asked->isEmpty())<form method="post" action="{{ route('requests.send', $found->id) }}">@csrf<button class="btn">Sifarişi göndər</button></form>@endif
 <a class="btn {{ $found->lines->isEmpty() ? '' : 'quiet' }}" href="{{ route('requests.line', $found->id) }}">Material əlavə et</a>
+@include('partials.danger', ['bag' => 'drop', 'action' => route('requests.drop', [$project->id, $found->id]), 'text' => 'Qaralamanı sil', 'question' => 'Yazdıqlarınız və əlavə etdiyiniz fayllar silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])
 @elseif ($open && auth()->user()->editsPurchases() && $found->lines->contains('status', 'waiting'))<a class="btn" href="{{ route('purchases') }}">Satınalmaya keç</a>@endif
 @if ($cancels)@include('partials.danger', ['bag' => 'cancel', 'action' => route('requests.cancel', $found->id), 'text' => 'Sifarişi ləğv et', 'question' => 'Hələ alınmamış bütün materiallar ləğv ediləcək.', 'yes' => 'Bəli, sifarişi ləğv et'])@endif
 </div>

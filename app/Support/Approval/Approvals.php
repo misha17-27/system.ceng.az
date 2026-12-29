@@ -14,6 +14,7 @@ use App\Support\Notices;
 use App\Support\Role;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\WorkMaterial;
+use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use App\Support\Text;
 use Illuminate\Http\UploadedFile;
@@ -39,6 +40,9 @@ class Approvals
         return $project->exclusively(function () use ($project, $user, $about, $positions, $product, $isNew) {
             if ($known = Approval::firstWhere('form_key', $about['form_key'])) {
                 return $known;
+            }
+            foreach (array_filter($positions, $isNew) as [$new]) {
+                Items::mustBeNew($project, $user, $new);
             }
             $positions = array_map(fn (array $position) => $isNew($position) ? [ExtraMaterial::create([...$position[0], 'project_id' => $project->id, 'user_id' => $user->id]), $position[1]] : $position, $positions);
             $this->mustBeFree($project, array_column($positions, 0));

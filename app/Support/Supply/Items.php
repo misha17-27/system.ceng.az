@@ -11,6 +11,7 @@ use App\Support\Estimate\Estimates;
 use App\Support\Text;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Validation\ValidationException;
 
 /** Finds the positions of a project: lines of its estimates and materials outside them. */
 class Items
@@ -102,6 +103,25 @@ class Items
         $called = fn (EstimateLine|ExtraMaterial $one) => Text::key($one->name, $one->unit);
 
         return self::search($project, '', '', withExtrasFor: $user)->filter(fn (EstimateLine|ExtraMaterial $other) => $called($other) === $called($item) && $other->ref() !== $item->ref())->values();
+    }
+
+    /**
+     * Whoever does not find a material in the list describes it as a new one. Under two codes it would be counted twice, bought twice and lie in two places.
+     *
+     * @param  array{site_id: int, name: string, unit: string}  $new
+     */
+    public static function mustBeNew(Project $project, User $user, array $new): void
+    {
+        $line = self::present($project, [])->where('kind', '!=', 'work')->where('site_id', $new['site_id'])->get()
+            ->first(fn (EstimateLine $line) => Text::plain($line->unit) === Text::plain($new['unit']) && in_array(Text::key($line->site_id, $new['name']), EstimateLine::calls($line), true));
+        if ($line) {
+            throw ValidationException::withMessages(['name' => "Smetada belə material var: {$line->code()} ".EstimateLine::marked($line->name, $line->spec).'. Onu siyahıdan seçin. Bu başqa markadırsa, markasını da adında yazın.']);
+        }
+        $known = ExtraMaterial::visibleTo($user)->standing()->with('site')->where('project_id', $project->id)->where('site_id', $new['site_id'])->get()
+            ->first(fn (ExtraMaterial $extra) => Text::key($extra->name, $extra->unit) === Text::key($new['name'], $new['unit']));
+        if ($known) {
+            throw ValidationException::withMessages(['name' => "Bu material siyahıda artıq var: {$known->code()} {$known->name}, {$known->unit}. Onu siyahıdan seçin."]);
+        }
     }
 
     public static function matching(Collection $items, string $text): Collection

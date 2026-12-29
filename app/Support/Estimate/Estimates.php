@@ -115,7 +115,7 @@ class Estimates
 
     private function fill(EstimateLine $line, array $data): EstimateLine
     {
-        return $line->forceFill(collect($data)->only(['site_id', 'section', 'name', 'spec', 'kind', 'unit', 'quantity', 'sale_price', 'purchase_price', 'labor_price'])->all());
+        return $line->forceFill(collect($data)->only(['site_id', 'section', 'name', 'spec', 'kind', 'unit', 'quantity', 'note', 'sale_price', 'purchase_price', 'labor_price'])->all());
     }
 
     /** @param callable $unchanged refuses if someone else has saved this line in the meantime */

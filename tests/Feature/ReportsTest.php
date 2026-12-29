@@ -95,6 +95,27 @@ class ReportsTest extends TestCase
         $this->assertSame('39.7', $this->percent());
     }
 
+    /** One building is half done and behind the plan, the next one has not begun: the percent of the project says neither. */
+    public function test_every_building_shows_its_own_percent_and_late_works(): void
+    {
+        [$one, $two] = [$this->line('14', '500'), $this->line('15', '420', 'B02')];
+        $this->line('1', '9', 'UM', ['kind' => 'material', 'name' => 'Vida', 'sale_price' => '0']);
+        $from = now()->next('Monday');
+        [$day, $page] = [fn (int $more) => $from->copy()->addDays($more)->format('Y-m-d'), fn (string $who) => $this->said($this->switchTo($who)->get(route('projects.show', $this->project->id))->assertOk())];
+        $this->planned($one, '500', $day(0), $day(5));
+        $this->planned($two, '420', $day(14), $day(19));
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        $this->travelTo($from->copy()->addDays(7)->setTime(9, 0));
+        $this->approve($this->reported([[$one, '250']], daysAgo: 1))->assertSessionHasNoErrors();
+
+        // 5 500,00 of 11 000,00 and nothing of 9 240,00: together 27,17 %.
+        $said = $page('manager');
+        $this->assertStringContainsString('27,2%', $said);
+        $this->assertStringContainsString('B01 Bina B01 1 mövqe, icra faizi 50% 1 iş geri qalır 11 000,00 AZN B02 Bina B02 1 mövqe, icra faizi 0% 9 240,00 AZN UM Ümumi (bütün layihə üçün) 1 mövqe 0,00 AZN', $said);
+        $this->get(route('projects.show', $this->project->id))->assertSee(e(route('schedule', [$this->project->id, 'bina' => 'B01', 'natamam' => 1])), false);
+        $this->assertStringContainsString('B01 Bina B01 1 mövqe, icra faizi 50% 1 iş geri qalır B02 Bina B02 1 mövqe, icra faizi 0% UM Ümumi (bütün layihə üçün) 1 mövqe Komanda', $page('foreman'));
+    }
+
     public function test_100_percent_only_when_everything_is_done(): void
     {
         [$big, $small] = [$this->line('14', '100000'), $this->line('15', '1')];
@@ -301,6 +322,16 @@ class ReportsTest extends TestCase
         $this->post(route('reports.material', $report->id), ['movqe' => $work->ref(), 'quantity' => '1', 'owner' => 'company'])->assertNotFound();
     }
 
+    public function test_without_an_estimate_the_foreman_reads_who_loads_it(): void
+    {
+        $report = $this->report();
+        $this->get(route('reports.work', $report->id))->assertOk()->assertSee('Bu binanın smetasında hələ iş yoxdur. Smetanı smeta mühəndisi yükləyir.');
+        $this->get(route('reports.material', $report->id))->assertOk()->assertSee('Bu binanın smetasında hələ material yoxdur. Smetanı smeta mühəndisi yükləyir.');
+        // It is there: only the word was wrong.
+        $this->line('14', '100');
+        $this->get(route('reports.work', [$report->id, 'q' => 'qazon']))->assertOk()->assertSee('Uyğun mövqe tapılmadı.')->assertDontSee('smeta mühəndisi');
+    }
+
     public function test_material_outside_the_estimate_is_reported_after_the_check(): void
     {
         $line = $this->line('14', '100');
@@ -385,6 +416,25 @@ class ReportsTest extends TestCase
         $this->assertDatabaseHas('log_entries', ['text' => 'Hesabat '.today()->format('d.m.Y').', B01 geri qaytarıldı: Həcm səhvdir']);
     }
 
+    public function test_the_author_of_a_sent_report_reads_how_to_put_a_mistake_right(): void
+    {
+        $line = $this->line('14', '100');
+        $asks = fn (string $whom) => "Hesabat yoxlanılır. Səhv görsəniz, {$whom} onu geri qaytarmağı xahiş edin: sonra düzəldib yenidən göndərəcəksiniz.";
+        [$byForeman, $byManager, $byDirector] = array_map(fn (string $who) => $this->reported([[$line, '1']], who: $who), ['foreman', 'manager', 'director']);
+        $page = fn (DailyReport $report, string $who) => $this->switchTo($who)->get(route('reports.show', $report->id))->assertOk();
+        $page($byForeman, 'foreman')->assertSee($asks('layihə rəhbərindən'));
+        // Nobody asks themselves, and whoever can return it has the button for that.
+        $page($byManager, 'manager')->assertSee($asks('şirkət rəhbərindən'));
+        foreach ([[$byForeman, 'manager'], [$byManager, 'foreman'], [$byDirector, 'director']] as [$report, $who]) {
+            $page($report, $who)->assertDontSee('Hesabat yoxlanılır');
+        }
+        $this->switchTo('manager')->post(route('reports.back', $byForeman->id), ['reason' => 'Həcm səhvdir'])->assertSessionHasNoErrors();
+        $page($byForeman, 'foreman')->assertSee('Düzəldin və yenidən göndərin.')->assertDontSee('Hesabat yoxlanılır');
+        // In a project that is over nobody returns anything.
+        $this->project->update(['status' => 'closed']);
+        $page($byManager, 'manager')->assertDontSee('Hesabat yoxlanılır');
+    }
+
     public function test_approved_report_never_changes(): void
     {
         $line = $this->line('14', '100');
@@ -457,6 +507,29 @@ class ReportsTest extends TestCase
         $this->approve($third)->assertSessionHasNoErrors();
         $this->assertSame('25.0', $this->percent());
         $this->assertNumbers(['38'], [$this->stock($line)->used()]);
+    }
+
+    public function test_a_correction_says_that_the_photos_stay_with_the_old_report(): void
+    {
+        $line = $this->line('14', '100');
+        [$with, $without] = [$this->report(), $this->report(more: ['work_date' => today()->subDay()->format('Y-m-d')])];
+        $this->post(route('reports.photos', $with->id), ['photos' => [$this->picture()]])->assertSessionHasNoErrors();
+        $corrected = function (DailyReport $report) use ($line): DailyReport {
+            $this->fill($report, [[$line, '10']]);
+            $this->post(route('reports.send', $report->id))->assertSessionHasNoErrors();
+            $this->approve($report->refresh())->assertSessionHasNoErrors();
+            $this->switchTo('foreman')->post(route('reports.correct', $report->id), ['reason' => 'Səhv yazmışam'])->assertSessionHasNoErrors();
+
+            return DailyReport::where('corrects_id', $report->id)->sole();
+        };
+        [$with, $without] = [$corrected($with), $corrected($without)];
+        $said = 'Köhnə hesabatın fotoları orada qalır. Lazım olsa, yenilərini əlavə edin.';
+        $this->get(route('reports.show', $with->id))->assertOk()->assertSeeInOrder(['Fotolar', $said, 'Foto seçin']);
+        $this->get(route('reports.show', $without->id))->assertOk()->assertSee('Foto seçin')->assertDontSee($said);
+        // It is said to the one who can still add them.
+        $this->post(route('reports.send', $with->id))->assertSessionHasNoErrors();
+        $this->get(route('reports.show', $with->id))->assertOk()->assertDontSee($said);
+        $this->switchTo('manager')->get(route('reports.show', $with->id))->assertOk()->assertDontSee($said);
     }
 
     public function test_correction_frees_room_for_what_went_over(): void

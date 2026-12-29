@@ -17,7 +17,10 @@ use Illuminate\Validation\ValidationException;
 
 class Project extends Model
 {
-    public const STATUSES = ['preparing' => 'Hazırlıq', 'active' => 'İcrada', 'handed' => 'Təhvil verilib', 'closed' => 'Bağlanıb'];
+    /** What the card offers. To close a project and to open it again are actions of their own, see App\Support\Projects. */
+    public const STAGES = ['preparing' => 'Hazırlıq', 'active' => 'İcrada', 'handed' => 'Təhvil verilib'];
+
+    public const STATUSES = [...self::STAGES, 'closed' => 'Bağlanıb'];
 
     /** Until there is a contract the card belongs to the tenders, and no other page shows it, see User::visibleProjects(). */
     public const TENDERS = ['tender' => 'Tender', 'lost' => 'Tender arxivi'];
@@ -25,7 +28,7 @@ class Project extends Model
     public const CLOSED = 'Layihə bağlanıb. Məlumatlara yalnız baxmaq olar.';
 
     // The code is given once by the system and is never editable.
-    protected $fillable = ['name', 'customer_id', 'address', 'status', 'starts_on', 'ends_on'];
+    protected $fillable = ['name', 'customer_id', 'address', 'status', 'starts_on', 'ends_on', 'handed_on', 'form_key'];
 
     protected $attributes = ['status' => 'preparing'];
 
@@ -37,7 +40,7 @@ class Project extends Model
 
     protected function casts(): array
     {
-        return ['starts_on' => 'date', 'ends_on' => 'date'];
+        return ['starts_on' => 'date', 'ends_on' => 'date', 'handed_on' => 'date'];
     }
 
     protected static function booted(): void
