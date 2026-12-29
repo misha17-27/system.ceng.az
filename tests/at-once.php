@@ -9,6 +9,7 @@
  *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>, card <staff member>:<tick>
  *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
  *        ... open <form key> (a new project), tender <form key>
+ *        ... reserve <quantity>:<position>:<building>[:<form key>], provide <quantity>:<line of a request> (what the buyer takes from the store)
  */
 
 use App\Http\Controllers\UserController;
@@ -19,6 +20,7 @@ use App\Models\EstimateLine;
 use App\Models\Expense;
 use App\Models\ImportDraft;
 use App\Models\Invoice;
+use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Offer;
 use App\Models\Project;
@@ -34,10 +36,13 @@ use App\Support\Projects;
 use App\Support\Report\Reporting;
 use App\Support\Schedule\Planning;
 use App\Support\Schedule\Schedule;
+use App\Support\Supply\Purchasing;
+use App\Support\Supply\Reserves;
 use App\Support\Supply\Warehouse;
 use App\Support\Tender\Contracts;
 use App\Support\Tender\Offers;
 use App\Support\Tender\Tenders;
+use Brick\Math\BigDecimal;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
@@ -52,6 +57,7 @@ require __DIR__.'/../vendor/autoload.php';
 
 [, $signals, $number, $project, $user, $action] = $argv;
 [$project, $user] = [Project::findOrFail($project), User::findOrFail($user)];
+auth()->setUser($user);
 config(['filesystems.disks.local.root' => "{$signals}/files"]);
 /** Everything is found before the signal, as on a page that is already open. */
 $prepare = [
@@ -66,6 +72,18 @@ $prepare = [
         $item = ReceiptLine::with(ReceiptLine::ITEM)->findOrFail($id)->item();
 
         return fn () => app(Warehouse::class)->move($project, $item, 'supplier_return', ['owner' => 'company', 'quantity' => $quantity, 'happened_on' => '2026-12-23', 'given_by' => 'a', 'reason' => 'x', 'receipt_line_id' => (int) $id, 'form_key' => (string) Str::uuid()], $user);
+    },
+    'reserve' => function (string $what) use ($project): Closure {
+        [$quantity, $id, $site, $key] = [...explode(':', $what), (string) Str::uuid()];
+        $line = EstimateLine::findOrFail($id);
+
+        return fn () => app(Reserves::class)->setAside($project, $line, ['company' => [(int) $site => BigDecimal::of($quantity)]], null, $key, fn () => null);
+    },
+    'provide' => function (string $what): Closure {
+        [$quantity, $id] = explode(':', $what);
+        $line = MaterialRequestLine::with(['request.project', ...MaterialRequestLine::ITEM])->findOrFail($id);
+
+        return fn () => app(Purchasing::class)->decide($line, BigDecimal::of($quantity));
     },
     'attach' => function (string $what) use ($signals, $user): Closure {
         $receipt = Receipt::findOrFail($what);
@@ -177,7 +195,7 @@ $prepare = [
 // without a lock both people then read the same 40, or the same last code of a project. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|user_roles)"|"code" from "projects"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|stock_reserves|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|user_roles)"|"code" from "projects"/', $query->sql)) {
         usleep($pause);
     }
 });

@@ -45,22 +45,27 @@ class Supply
     }
 
     /**
-     * Movements of one project. Some positions are found by their own numbers, see aside().
+     * Movements of one project, or of positions in several. Some positions are found by their own numbers, see aside().
      *
+     * @param  int|array<int>  $projectIds
      * @param  ?array<string>  $refs  null for the whole project
      */
-    private static function movements(int $projectId, ?array $refs): Builder
+    private static function movements(int|array $projectIds, ?array $refs): Builder
     {
-        return self::only(DB::table('stock_movements')->where(aside('stock_movements.project_id', $refs !== null), $projectId), 'stock_movements', $refs);
+        $project = aside('stock_movements.project_id', $refs !== null);
+        $query = DB::table('stock_movements');
+
+        return self::only(is_array($projectIds) ? $query->whereIn($project, $projectIds) : $query->where($project, $projectIds), 'stock_movements', $refs);
     }
 
     /**
      * How much of every position is there and how much was used up. What it has cost takes longer to find out, see stock().
      *
+     * @param  int|array<int>  $projectIds
      * @param  ?array<string>  $refs  null for the whole project
      * @return array<string, ItemStock> by position
      */
-    public static function amounts(int $projectId, ?array $refs = null): array
+    public static function amounts(int|array $projectIds, ?array $refs = null): array
     {
         $at = fn (string $place) => Exact::sum("case when to_place = '{$place}' then quantity when from_place = '{$place}' then -quantity else 0 end", $place);
         // A reverse movement goes the other way round, so it takes its own quantity back everywhere.
@@ -69,7 +74,7 @@ class Supply
         $came = Exact::sum("case when kind = 'transfer' and from_place is null then quantity else 0 end", 'came');
         // For a whole project one index has all this and has it in this order, see the last migration of stock_movements.
         [$items, $of] = [[], ['estimate_line_id', 'extra_material_id', 'owner']];
-        foreach (self::movements($projectId, $refs)->groupBy($of)->get([...$of, $at('stock'), $at('site'), $used, $came]) as $row) {
+        foreach (self::movements($projectIds, $refs)->groupBy($of)->get([...$of, $at('stock'), $at('site'), $used, $came]) as $row) {
             ($items[self::ref($row)] ??= new ItemStock)->count($row);
         }
 

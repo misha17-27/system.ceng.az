@@ -6,6 +6,7 @@ use App\Models\Attachment;
 use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
+use App\Models\MaterialRequestLine;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
@@ -560,6 +561,8 @@ class Warehouse
             // The next one may be of the same material.
             $stock[$item->ref()]->move($back);
         }
+        $asked = MaterialRequestLine::findMany([...$rows->flatten()->pluck('request_line_id'), ...array_merge(...array_map(array_keys(...), array_values($arrived)))]);
+        $this->reserves->trim($asked, $asked->isEmpty() ? [] : $this->purchasing->provided($asked->modelKeys()));
         $this->purchasing->cut(array_merge(...$cut));
         Notices::handouts($project);
     }

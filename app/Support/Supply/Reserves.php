@@ -340,8 +340,9 @@ class Reserves
      */
     public function arrive(array $goods, array $before): void
     {
-        $rows = [];
+        [$rows, $spent] = [[], []];
         foreach ($goods as [$movement, $line, $site, $used]) {
+            $spent[$line->id] = $used->plus($spent[$line->id] ?? 0);
             $lacked = BigDecimal::of($line->quantity)->minus($line->stock_quantity ?? 0)->minus($before[$line->id] ?? 0)->minus($used);
             $before[$line->id] = BigDecimal::of($movement->quantity)->plus($before[$line->id] ?? 0);
             $some = BigDecimal::min(BigDecimal::of($movement->quantity)->minus($used), $lacked);
@@ -350,6 +351,42 @@ class Reserves
                     ...$movement->only(['project_id', 'site_id', 'estimate_line_id', 'extra_material_id', 'owner']), 'for_site_id' => $site, 'quantity' => (string) $some,
                     'request_line_id' => $line->id, 'is_claim' => true, 'movement_id' => $movement->id, 'user_id' => auth()->id(), 'created_at' => now(),
                 ];
+            }
+        }
+        StockReserve::insert($rows);
+        $this->trim(collect(array_column($goods, 1))->keyBy('id'), $before, $spent);
+    }
+
+    /**
+     * Nobody keeps more than was taken from the store or has come for him, and what he has had already counts. Otherwise goods on the site would be kept once more when their receipt
+     * is cancelled and written anew, and what comes back from there would be kept although its receipt is gone.
+     *
+     * @param  Collection<int, MaterialRequestLine>  $lines
+     * @param  array<int, BigDecimal>  $provided  what has come for them, see Purchasing::provided()
+     * @param  array<int, BigDecimal>  $spent  what of that was used up at once
+     */
+    public function trim(Collection $lines, array $provided, array $spent = []): void
+    {
+        if ($lines->isEmpty()) {
+            return;
+        }
+        $parts = DB::table('stock_reserves')->leftJoin('stock_movements', 'stock_movements.id', '=', 'stock_reserves.movement_id')->whereIntegerInRaw('request_line_id', $lines->pluck('id'))->where('is_claim', true)
+            ->groupBy('stock_reserves.project_id', 'request_line_id', 'stock_reserves.owner', 'stock_reserves.for_site_id')->orderBy('stock_reserves.owner')
+            ->get(['stock_reserves.project_id', 'request_line_id', 'stock_reserves.owner', 'stock_reserves.for_site_id', Exact::sum('stock_reserves.quantity', 'kept'), Exact::sum("case when kind = 'issue' then -stock_reserves.quantity else 0 end", 'had')])->groupBy('request_line_id');
+        $rows = [];
+        foreach ($lines as $line) {
+            $mine = $parts->get($line->id, collect());
+            $over = $mine->reduce(fn (BigDecimal $sum, object $part) => $sum->plus(decimal($part->kept))->plus(decimal($part->had)), $spent[$line->id] ?? BigDecimal::zero())
+                ->minus(BigDecimal::min($line->quantity, BigDecimal::of($line->stock_quantity ?? 0)->plus($provided[$line->id] ?? 0)));
+            foreach ($mine as $part) {
+                $some = BigDecimal::min($over, decimal($part->kept));
+                if ($some->isPositive()) {
+                    $over = $over->minus($some);
+                    $rows[] = [
+                        ...self::about($line, $part->project_id, $part->owner), 'for_site_id' => $part->for_site_id, 'quantity' => (string) $some->negated(), 'request_line_id' => $line->id, 'is_claim' => true,
+                        'reason' => 'Bu sifariş üçün artıq verilib və ya onu gətirən qəbul ləğv edilib', 'user_id' => auth()->id(), 'created_at' => now(),
+                    ];
+                }
             }
         }
         StockReserve::insert($rows);

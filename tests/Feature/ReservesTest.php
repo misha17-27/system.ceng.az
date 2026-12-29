@@ -8,10 +8,13 @@ use App\Models\ExtraMaterial;
 use App\Models\LogEntry;
 use App\Models\MaterialRequestLine;
 use App\Models\Notice;
+use App\Models\Project;
+use App\Models\Receipt;
 use App\Models\ScheduleTask;
 use App\Models\Site;
 use App\Models\StockMovement;
 use App\Models\StockReserve;
+use App\Support\Role;
 use App\Support\Supply\Kept;
 use App\Support\Supply\Purchasing;
 use Illuminate\Database\Events\QueryExecuted;
@@ -588,6 +591,46 @@ class ReservesTest extends TestCase
         $this->assertSame('0', $this->claimOf($line));
     }
 
+    /** The paper was wrong, but a part of the goods is on the site already. Whoever writes it anew does not want them kept once more. */
+    public function test_a_receipt_that_is_written_anew_keeps_only_what_is_still_to_be_handed_out(): void
+    {
+        $this->bring($this->cement, '100');
+        $order = $this->ordered($this->cement, '100', more: ['for_site_id' => $this->one->id]);
+        $receipt = $this->receive($order, '100');
+        $handOut = fn () => $this->move($this->cement, 'ver', '80', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $cancel = fn (Receipt $receipt) => $this->switchTo('storekeeper')->post(route('receipts.cancel', $receipt->id), ['reason' => 'Səhv qaimə'])->assertSessionHasNoErrors();
+        $handOut();
+        $handedOut = StockMovement::latest('id')->first();
+        $this->assertKept(['120', '20', '0', '100']);
+        $cancel($receipt);
+        $this->assertKept(['20', '0', '0', '20']);
+        // The building has had 80 already, so nothing of the first 50 is kept for it, and 20 of all 100.
+        $first = $this->receive($order, '50');
+        $this->assertKept(['70', '0', '0', '70']);
+        $second = $this->receive($order, '50');
+        $this->assertKept(['120', '20', '0', '100']);
+        // Once the 80 are back in the store, all 100 are kept for it, and go with their receipts.
+        $this->turnBack($handedOut)->assertSessionHasNoErrors();
+        $this->assertKept(['200', '100', '0', '100']);
+        $cancel($first);
+        $this->assertKept(['150', '50', '0', '100']);
+        $cancel($second);
+        $this->assertKept(['100', '0', '0', '100']);
+        // The other way round: what comes back from the site is kept for nobody if its receipt does not stand any more.
+        $receipt = $this->receive($order, '100');
+        $handOut();
+        $cancel($receipt);
+        $this->assertKept(['20', '0', '0', '20']);
+        $this->turnBack()->assertSessionHasNoErrors();
+        $this->assertKept(['100', '0', '0', '100']);
+        // Nothing of it is on the site, so the buyer may decide once more.
+        $this->switchTo('buyer')->post(route('orders.cancel', $order->id), ['reason' => 'Gətirmir'])->assertSessionHasNoErrors();
+        $line = MaterialRequestLine::sole();
+        $this->undecide($line)->assertSessionHasNoErrors();
+        $this->decide($line, '100')->assertSessionHasNoErrors();
+        $this->assertKept(['100', '100', '0', '0']);
+    }
+
     /** One paper of the supplier may be about several orders, and each building gets what it has ordered. */
     public function test_one_waybill_for_several_orders_keeps_each_part_for_its_own_request(): void
     {
@@ -831,5 +874,78 @@ class ReservesTest extends TestCase
         $page = $this->switchTo('director')->get(route('notices'))->assertOk()->assertSee('Material sahəyə verilməlidir');
         $page->assertSee('1 material sifarişlər üçün anbarda ayrılıb');
         $this->followingRedirects()->get(route('notices.open', Notice::where('type', 'handout')->sole()->id))->assertOk()->assertSee('id="verilecek"', false);
+    }
+
+    /** Whoever sees the store sees what is kept of it. Four roles change that. */
+    public function test_four_roles_change_the_reserve_and_the_others_only_see_it(): void
+    {
+        $this->bring($this->cement, '100');
+        [$page, $item] = [$this->reservePage(), route('stock.item', [$this->project->id, $this->cement->ref()])];
+        $claimed = function (): MaterialRequestLine {
+            $this->decide($line = $this->askFor($this->two, '5'), '5')->assertSessionHasNoErrors();
+
+            return $line;
+        };
+        foreach (['director', 'manager', 'estimator', 'storekeeper'] as $number => $role) {
+            $line = $claimed();
+            $this->switchTo($role)->get($item)->assertOk()->assertSee('Binalara ayır')->assertSee('Sərbəst burax');
+            $this->setAside([$this->one->id => (string) (10 + $number)], who: $role)->assertRedirect($item)->assertSessionHas('success', 'Rezerv saxlanıldı.');
+            $this->letGo($line, who: $role)->assertRedirect($item)->assertSessionHas('success');
+            $this->assertKept(['100', (string) (10 + $number), '0', (string) (90 - $number)]);
+        }
+        $line = $claimed();
+        $form = ['kept' => ['company' => [$this->one->id => '20']], 'version' => $this->switchTo('manager')->versionOf($page), 'form_key' => $this->key()];
+        $rows = StockReserve::count();
+        foreach (['foreman' => true, 'buyer' => true, 'finance' => true, 'admin' => false, 'customer' => false] as $role => $sees) {
+            $seen = $this->switchTo($role)->get($item)->assertStatus($sees ? 200 : 403);
+            if ($sees) {
+                $this->assertStringContainsString('Anbarda 100 kisə Binalara ayrılıb 18 kisə Sərbəst 82 kisə', $this->said($seen));
+                $seen->assertDontSee('Binalara ayır')->assertDontSee('Sərbəst burax');
+            }
+            $this->get($page)->assertForbidden();
+            $this->post($page, $form)->assertForbidden();
+            $this->letGo($line, who: $role)->assertForbidden();
+        }
+        $this->assertSame($rows, StockReserve::count());
+        $this->switchTo('manager')->post($page, $form)->assertRedirect($item);
+        $this->assertKept(['100', '20', '5', '75']);
+    }
+
+    /** What is somebody else's does not exist, a closed project is only read, and a tender has no store. */
+    public function test_the_reserve_of_a_foreign_or_closed_project_is_not_changed(): void
+    {
+        $this->bring($this->cement, '100');
+        $this->bring($this->roof, '100');
+        $this->decide($line = $this->askFor($this->one, '40'), '40')->assertSessionHasNoErrors();
+        $form = ['kept' => ['company' => [$this->one->id => '10']], 'version' => $this->switchTo('manager')->versionOf($page = $this->reservePage()), 'form_key' => $this->key()];
+        $rows = StockReserve::count();
+        $isMissing = function (string $url) use ($form) {
+            $this->get($url)->assertNotFound();
+            $this->post($url, $form)->assertNotFound();
+        };
+        $this->switchTo($stranger = $this->person('stranger', array_filter(Role::cases(), fn (Role $role) => $role !== Role::Director)));
+        $isMissing($page);
+        $this->post(route('stock.release', $line->id), ['reason' => 'x'])->assertNotFound();
+        $own = $this->makeProject('Bağça');
+        $own->members()->attach($stranger);
+        $isMissing(route('stock.reserve', [$own->id, $this->cement->ref()]));
+        // Nobody has to put aside for a building what is its own already.
+        $this->switchTo('manager');
+        $isMissing($this->reservePage($this->roof));
+        $tender = $this->tender();
+        $isMissing(route('stock.reserve', [$tender->id, $this->line('7', '10', 'UM', project: $tender)->ref()]));
+        // Nothing is kept for a request before it is sent.
+        $draft = $this->askFor($this->two, '5', ['excess_reason' => 'x']);
+        $draft->request->update(['status' => 'draft']);
+        $this->letGo($draft)->assertNotFound();
+
+        Project::whereKey($this->project->id)->update(['status' => 'closed']);
+        $home = route('projects.show', $this->project->id);
+        $this->switchTo('storekeeper')->get($page)->assertRedirect($home)->assertSessionHas('warning', Project::CLOSED);
+        $this->post($page, $form)->assertRedirect($home)->assertSessionHas('warning', Project::CLOSED);
+        $this->letGo($line)->assertRedirect($home)->assertSessionHas('warning', Project::CLOSED);
+        $seen = $this->get(route('stock.item', [$this->project->id, $this->cement->ref()]))->assertOk()->assertDontSee('Binalara ayır')->assertDontSee('Sərbəst burax')->assertDontSee('Sahəyə ver');
+        $this->assertStringContainsString('Anbarda 100 kisə Binalara ayrılıb 40 kisə Sərbəst 60 kisə', $this->said($seen));
+        $this->assertSame($rows, StockReserve::count());
     }
 }
