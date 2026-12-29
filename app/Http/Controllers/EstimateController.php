@@ -10,6 +10,7 @@ use App\Models\Project;
 use App\Support\Estimate\EstimateImporter;
 use App\Support\Estimate\Estimates;
 use App\Support\Estimate\Totals;
+use App\Support\Files;
 use App\Support\ImportProblem;
 use App\Support\Text;
 use Illuminate\Http\Request;
@@ -206,6 +207,6 @@ class EstimateController extends Controller
         $version = $number === null ? $estimate : $estimate->versions()->where('version', $number)->firstOrFail();
         abort_if($version->file === '', 404);
 
-        return Storage::download($version->file, "{$estimate->project->code}_smeta".($number === null ? '' : "_v{$number}").'.xlsx');
+        return Storage::download(Files::found($version->file), "{$estimate->project->code}_smeta".($number === null ? '' : "_v{$number}").'.xlsx');
     }
 }

@@ -40,6 +40,17 @@ class Files
         return $path;
     }
 
+    /** For whoever asks for the file: when it has gone from the disk, the page says that there is none, and the error log says which one. */
+    public static function found(string $path): string
+    {
+        if (! Storage::disk('local')->exists($path)) {
+            report(new RuntimeException("The file is not on the disk: {$path}"));
+            abort(404);
+        }
+
+        return $path;
+    }
+
     /** @param list<string> $paths */
     public static function remove(array $paths): void
     {

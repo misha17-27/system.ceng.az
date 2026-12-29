@@ -33,5 +33,7 @@ class PagesTest extends TestCase
     public function test_a_long_word_breaks_at_the_edge_of_a_phone(): void
     {
         $this->assertStringContainsString('main{overflow-wrap:break-word}.head>*,.sums>div{min-width:0}', File::get(public_path('css/app.css')));
+        // A group of ticks is a fieldset, and a browser makes that as wide as its longest word.
+        $this->assertMatchesRegularExpression('/fieldset\{[^}]*min-width:0\}.*\.check\{[^}]*overflow-wrap:anywhere\}/s', File::get(public_path('css/app.css')));
     }
 }

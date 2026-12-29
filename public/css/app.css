@@ -41,9 +41,9 @@ main{max-width:1180px;margin:0 auto;padding:28px 20px 64px}section{margin-top:40
 .narrow{max-width:560px;margin:0 auto}.narrow.left{margin:0 0 36px}
 .door{max-width:420px;margin:6vh auto 0;background:var(--card);border-radius:4px 4px 30px 30px;border-top:6px solid var(--orange);padding:28px;box-shadow:0 18px 50px rgba(1,22,64,.22)}.door .brand img{height:auto;width:100%;max-width:270px;margin-bottom:22px}.door h1{font-size:1.35rem}
 .guest{background:linear-gradient(var(--navy) 0 0) 0 0/100% 46vh no-repeat var(--paper)}
-.field{margin-bottom:18px}.field>label:not(.check),legend{display:block;font-weight:600;margin-bottom:5px}fieldset{border:0;padding:0;margin:0}
+.field{margin-bottom:18px}.field>label:not(.check),legend{display:block;font-weight:600;margin-bottom:5px}fieldset{border:0;padding:0;margin:0;min-width:0}
 input:not([type=checkbox]),select,textarea{width:100%;min-height:48px;padding:9px 12px;border:1px solid #838da1;border-radius:4px;background:#fff;font:inherit;color:inherit}.bad input,.bad select,.bad textarea{border-color:var(--red);border-width:2px}
-.check{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer}.check input{width:24px;height:24px;min-height:0;padding:0;flex:none;accent-color:var(--navy)}
+.check{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer;overflow-wrap:anywhere}.check input{width:24px;height:24px;min-height:0;padding:0;flex:none;accent-color:var(--navy)}
 td .fits{margin:12px 0 0}.fits .misfit{margin:0 0 4px 36px}@supports selector(:has(*)){.fits:not(:has(input[value="0"]:checked)) .misfit{display:none}}
 .also{border-left:4px solid var(--line);padding:0 0 4px 14px;margin-bottom:12px}fieldset:disabled .check{cursor:default}
 .wrong{color:var(--red);margin:4px 0}.actions{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}hr{border:0;border-top:1px solid var(--line);margin:32px 0}
