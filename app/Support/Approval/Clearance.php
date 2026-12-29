@@ -23,14 +23,15 @@ use Illuminate\Support\Facades\DB;
  */
 class Clearance
 {
-    /** "free" stands for what nobody has to ask the customer about. */
-    public const STATES = ['none' => 'Sorğu göndərilməyib', 'draft' => 'Sorğu hazırlanır', 'sent' => 'Cavab gözlənilir', 'refused' => 'Rədd edilib', 'changes' => 'Düzəliş tələb olunur', 'approved' => 'Təsdiqlənib', 'used' => 'Təsdiqlənən miqdar çatmır, yeni versiya lazımdır'];
+    /** "free" stands for what nobody has to ask the customer about, "cancelled" for what the customer has answered to and that answer was taken back. */
+    public const STATES = ['none' => 'Sorğu göndərilməyib', 'cancelled' => 'Sorğu ləğv edilib', 'draft' => 'Sorğu hazırlanır', 'sent' => 'Cavab gözlənilir', 'refused' => 'Rədd edilib', 'changes' => 'Düzəliş tələb olunur', 'approved' => 'Təsdiqlənib', 'used' => 'Təsdiqlənən miqdar çatmır, yeni versiya lazımdır'];
 
     /** The classes of their marks on a page. */
-    public const TONES = ['none' => 'preparing', 'draft' => 'preparing', 'sent' => 'preparing', 'refused' => 'loss', 'changes' => 'loss', 'approved' => 'active', 'used' => 'loss'];
+    public const TONES = ['none' => 'preparing', 'cancelled' => 'preparing', 'draft' => 'preparing', 'sent' => 'preparing', 'refused' => 'loss', 'changes' => 'loss', 'approved' => 'active', 'used' => 'loss'];
 
     private const REFUSALS = [
         'none' => 'Bunu almaq üçün əvvəlcə sifarişçinin təsdiqi lazımdır.',
+        'cancelled' => 'Təsdiq sorğusu ləğv edilib. Bunu almaq üçün yeni sorğu lazımdır.',
         'draft' => 'Təsdiq sorğusu hələ sifarişçiyə göndərilməyib.',
         'sent' => 'Sifarişçi hələ cavab verməyib.',
         'refused' => 'Sifarişçi bu məhsulu rədd edib. Başqa məhsulla yeni versiya hazırlayın.',
@@ -103,7 +104,7 @@ class Clearance
     /**
      * What stands in open requests and has to be agreed to, while nobody has begun to ask the customer.
      *
-     * @return Collection<int, MaterialRequestLine> one line for each position, the first needed first
+     * @return Collection<int, object{line: MaterialRequestLine, state: string}> one line for each position, the first needed first
      */
     public static function lacking(Project $project): Collection
     {
@@ -116,7 +117,7 @@ class Clearance
             ->unique(fn (MaterialRequestLine $line) => $line->ref());
         $clearance = self::in($project, $lines->map(fn (MaterialRequestLine $line) => $line->item()));
 
-        return $lines->filter(fn (MaterialRequestLine $line) => $clearance->state($line->item()) === 'none')->values();
+        return $lines->map(fn (MaterialRequestLine $line) => (object) ['line' => $line, 'state' => $clearance->state($line->item())])->filter(fn (object $row) => in_array($row->state, ['none', 'cancelled'], true))->values();
     }
 
     /**
@@ -193,7 +194,7 @@ class Clearance
         return match (true) {
             ! $this->isNeeded($item) => 'free',
             isset($this->inForce[$ref]) => 'approved',
-            default => $this->stateOfNewer($ref) ?? 'none',
+            default => $this->stateOfNewer($ref) ?? (isset($this->asked[$ref]) ? 'cancelled' : 'none'),
         };
     }
 
@@ -214,9 +215,6 @@ class Clearance
     public function text(EstimateLine|ExtraMaterial $item): string
     {
         $state = $this->state($item);
-        if ($state === 'none' && isset($this->asked[$item->ref()])) {
-            return 'Sorğu ləğv edilib';
-        }
 
         return self::STATES[$state].match ($state) {
             'approved' => ": {$this->inForce($item)->name()}",
@@ -254,6 +252,19 @@ class Clearance
         [$inForce, $newer] = [$this->inForce[$item->ref()] ?? null, $this->newer[$item->ref()]->approval_id ?? null];
 
         return $state === 'approved' ? $inForce : $newer ?? $inForce;
+    }
+
+    /**
+     * All positions that the customer has agreed to together with these.
+     *
+     * @param  iterable<EstimateLine|ExtraMaterial>  $items
+     * @return list<string>
+     */
+    public function alongside(iterable $items): array
+    {
+        $ids = collect($items)->map(fn (EstimateLine|ExtraMaterial $item) => $this->inForce[$item->ref()] ?? null)->filter()->unique();
+
+        return $ids->isEmpty() ? [] : DB::table('approval_items')->whereIntegerInRaw('approval_id', $ids)->get(['estimate_line_id', 'extra_material_id'])->map(Supply::ref(...))->unique()->values()->all();
     }
 
     /** Where this position stands now: the last question about it. */
@@ -333,6 +344,12 @@ class Clearance
         $refs = $approval->items->map(fn (ApprovalItem $row) => $row->ref())->all();
 
         return collect([Supply::bought($approval->project_id, $refs), Supply::onWay($approval->project_id, $refs)])->flatten(1)->reduce(fn (BigDecimal $sum, BigDecimal $some) => $sum->plus($some), BigDecimal::zero());
+    }
+
+    /** The customer has agreed to it, and later to something else for every one of its places. */
+    public static function isReplaced(Approval $approval): bool
+    {
+        return $approval->status === 'approved' && self::usage($approval->project, collect([$approval]))[$approval->id]->agreed->isZero();
     }
 
     /**

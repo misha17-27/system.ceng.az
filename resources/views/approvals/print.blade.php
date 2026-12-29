@@ -15,7 +15,8 @@
 @if (! $prices && $approval->options->contains(fn ($option) => $option->price !== null))<p class="note warning noprint">Bu sorğuda sifarişçi ilə razılaşdırılan qiymət var. Siz onu görmürsünüz və bu vərəqdə də yoxdur. İmza üçün vərəqi layihə rəhbəri çap etməlidir.</p>@endif
 <p class="brand"><img src="{{ versioned('img/logo.png') }}" alt="Caspian Engineering Group" width="146" height="54"></p>
 <h1>Materialın təsdiqi, sorğu № {{ $approval->number }}{{ $approval->version > 1 ? ", versiya {$approval->version}" : '' }}</h1>
-@if ($approval->status === 'cancelled')<p><strong>Ləğv edilib: bu sorğu artıq qüvvədə deyil.</strong></p>@endif
+@if ($approval->status === 'cancelled')<p><strong>Ləğv edilib: bu sorğu artıq qüvvədə deyil.</strong></p>
+@elseif ($isReplaced)<p><strong>Bu təsdiq artıq qüvvədə deyil: sifarişçi sonra başqasını təsdiqləyib.</strong></p>@endif
 <dl class="facts"><div><dt>Layihə</dt><dd>{{ $project->title() }}</dd></div><div><dt>Sifarişçi</dt><dd>{{ $project->customer->name }}</dd></div>
 @if (auth()->user()->seesContracts() && $project->contract)<div><dt>Müqavilə</dt><dd>№ {{ $project->contract->number }}, {{ $project->contract->dated_on->format('d.m.Y') }}</dd></div>@endif
 <div><dt>Cavab lazımdır</dt><dd>{{ $approval->decide_by->format('d.m.Y') }} tarixinə qədər</dd></div>

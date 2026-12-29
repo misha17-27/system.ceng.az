@@ -35,6 +35,8 @@ class Schedule
     /** @var array<int, LineProgress> by line of the estimate */
     private array $lines;
 
+    private readonly bool $isWhole;
+
     /** @var ?Collection<int, PlannedWork> */
     private ?Collection $late = null;
 
@@ -44,6 +46,7 @@ class Schedule
     /** @param ?array<int> $lines only the works on these lines of the estimate, see needsIn(). Nothing can be said then about the days on which they will really go */
     public function __construct(public readonly Project $project, ?array $lines = null)
     {
+        $this->isWhole = $lines === null;
         $this->now = Workdays::from(today());
         $this->tasks = self::read($project, $lines);
         $this->works = $this->tasks->filter(fn (ScheduleTask $task) => $task->isInForce())->map(fn (ScheduleTask $task) => new PlannedWork($task, $this->now))
@@ -269,20 +272,35 @@ class Schedule
      * What materials() says about these, and about nothing but what is counted together with them.
      *
      * @param  Collection<int, EstimateLine|ExtraMaterial>  $items
+     * @param  bool  $isShared  see WorkMaterial::of()
      * @return Collection<int, WorkMaterial>
      */
-    public function needsOf(Collection $items): Collection
+    public function needsOf(Collection $items, bool $isShared = true): Collection
     {
-        return WorkMaterial::of($this, ...self::together($this->project, $items));
+        [$refs, $check] = self::together($this->project, $items);
+
+        return WorkMaterial::of($this, $refs, $check, $isShared);
+    }
+
+    /**
+     * What the works need of other materials, whether these works have been read here or not.
+     *
+     * @param  Collection<int, EstimateLine|ExtraMaterial>  $items
+     * @return Collection<int, WorkMaterial>
+     */
+    public function needsBeside(Collection $items): Collection
+    {
+        return $this->isWhole ? $this->needsOf($items, isShared: false) : self::needsIn($this->project, $items, isShared: false);
     }
 
     /**
      * The same where nobody asks about anything else in the schedule. Only the works that need these materials are counted then, and that is a small part of it.
      *
      * @param  Collection<int, EstimateLine|ExtraMaterial>  $items
+     * @param  bool  $isShared  see WorkMaterial::of()
      * @return Collection<int, WorkMaterial>
      */
-    public static function needsIn(Project $project, Collection $items): Collection
+    public static function needsIn(Project $project, Collection $items, bool $isShared = true): Collection
     {
         if (! $project->isGoingOn()) {
             return collect();
@@ -291,7 +309,7 @@ class Schedule
         $lines = Supply::only(DB::table('schedule_materials')->join('schedule_tasks', 'schedule_tasks.id', '=', 'schedule_materials.task_id')->where(aside('project_id'), $project->id)->whereNull('removed_in'), 'schedule_materials', $refs)
             ->distinct()->pluck('schedule_tasks.estimate_line_id')->all();
 
-        return $lines ? WorkMaterial::of(new self($project, $lines), $refs, $check) : collect();
+        return $lines ? WorkMaterial::of(new self($project, $lines), $refs, $check, $isShared) : collect();
     }
 
     /**
