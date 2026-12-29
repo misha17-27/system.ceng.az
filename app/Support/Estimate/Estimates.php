@@ -124,8 +124,9 @@ class Estimates
     {
         $estimate = $line->estimate;
         self::byHand($estimate, function () use ($estimate, $line, $data, $user, $unchanged) {
-            $line->refresh();
-            $unchanged();
+            if ($this->fill(clone $line->refresh(), $data)->isDirty()) {
+                $unchanged();
+            }
             if ((int) $data['site_id'] !== $line->site_id) {
                 // In another building the number may be taken already.
                 $line->seq = $this->nextNumber($estimate, (int) $data['site_id']);

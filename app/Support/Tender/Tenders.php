@@ -70,10 +70,12 @@ class Tenders
     public function save(Project $project, array $data, callable $unchanged): void
     {
         self::change($project, function (Tender $tender) use ($project, $data, $unchanged) {
-            $project->refresh();
-            $unchanged($tender);
-            $project->update(Arr::only($data, self::CARD));
-            $tender->update(Arr::except($data, self::CARD));
+            [$card, $rest] = [Arr::only($data, self::CARD), Arr::except($data, self::CARD)];
+            if (! is_written($project->refresh(), $card) || ! is_written($tender, $rest)) {
+                $unchanged($tender);
+            }
+            $project->update($card);
+            $tender->update($rest);
             $project->members()->syncWithoutDetaching([$tender->responsible_id]);
             if ($project->wasChanged() || $tender->wasChanged()) {
                 journal('Tender dəyişdirildi', $project);

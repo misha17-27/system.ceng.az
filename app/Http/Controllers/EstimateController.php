@@ -87,7 +87,8 @@ class EstimateController extends Controller
     public function update(Request $request, int $id)
     {
         $estimate = $this->handmade($request, $id);
-        $this->estimates->describe($estimate, ['dated_on' => null, ...$this->info($request, $estimate->project_id, $estimate)], fn () => $this->guardVersion($request, $estimate->withoutRelations()));
+        $info = ['dated_on' => null, ...$this->info($request, $estimate->project_id, $estimate)];
+        $this->estimates->describe($estimate, $info, fn () => $this->guardVersion($request, $estimate->withoutRelations(), $info));
 
         return redirect()->route('estimates.show', $id)->with('success', 'Smeta düzəldildi.');
     }

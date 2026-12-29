@@ -86,7 +86,8 @@ class VisitController extends Controller
     public function update(Request $request, int $id)
     {
         $visit = $this->editable($request, $id);
-        $this->visits->correct($visit, $this->validated($request), fn () => $this->guardVersion($request, $visit->withoutRelations()));
+        $data = $this->validated($request);
+        $this->visits->correct($visit, $data, fn () => $this->guardVersion($request, $visit->withoutRelations(), $data));
 
         return redirect()->route('visits.show', $id)->with('success', 'Baxış saxlanıldı.');
     }

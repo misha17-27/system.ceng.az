@@ -92,11 +92,11 @@ class DrawingController extends Controller
     public function update(Request $request, int $id)
     {
         $drawing = $this->editable($request, $id);
-        $data = $request->validate([
+        $data = ['dated_on' => null, 'note' => null, ...$request->validate([
             'name' => ['required', 'string', 'max:200'], 'kind' => ['required', Rule::in(array_keys(Drawing::KINDS))],
             'dated_on' => 'nullable|'.self::DAY, 'note' => 'nullable|string|max:300',
-        ]);
-        $this->drawings->describe($drawing, ['dated_on' => null, 'note' => null, ...$data], fn () => $this->guardVersion($request, $drawing->withoutRelations()));
+        ])];
+        $this->drawings->describe($drawing, $data, fn () => $this->guardVersion($request, $drawing->withoutRelations(), $data));
 
         return redirect()->route('drawings.show', $id)->with('success', 'Sənəd saxlanıldı.');
     }

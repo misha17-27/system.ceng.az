@@ -342,7 +342,8 @@ class Purchasing
             if ($order && $order->refresh()->status !== 'draft') {
                 throw ValidationException::withMessages(['project' => PurchaseOrder::FIXED]);
             }
-            if ($order && $unchanged) {
+            $isSame = $order && self::isWritten($order, $head, $lines);
+            if ($order && $unchanged && ! $isSame) {
                 $unchanged();
             }
             $asked = MaterialRequestLine::with(MaterialRequestLine::ITEM)->whereKey(array_keys($lines))->whereNotNull('stock_quantity')->where('status', '!=', 'cancelled')
@@ -373,9 +374,11 @@ class Purchasing
                 $order->user_id = $user->id;
             }
             $order->save();
-            $order->lines()->delete();
-            foreach ($lines as $id => $line) {
-                $order->lines()->create(['request_line_id' => $id, 'approval_id' => $place ? $clearance->inForce($wanted[$id]->item())?->id : null, ...Arr::except($line, ['former', 'agreed'])]);
+            if (! $isSame || $place) {
+                $order->lines()->delete();
+                foreach ($lines as $id => $line) {
+                    $order->lines()->create(['request_line_id' => $id, 'approval_id' => $place ? $clearance->inForce($wanted[$id]->item())?->id : null, ...Arr::except($line, ['former', 'agreed'])]);
+                }
             }
             if ($place) {
                 journal("{$order->title()} verildi: {$order->supplier()->value('name')}", $project);
@@ -384,6 +387,15 @@ class Purchasing
 
             return $order;
         }, warns: $place);
+    }
+
+    /** Whether the draft says all this already: the button was pressed twice. */
+    private static function isWritten(PurchaseOrder $order, array $head, array $lines): bool
+    {
+        $saved = $order->lines()->get();
+
+        return is_written($order, $head) && $saved->count() === count($lines)
+            && $saved->every(fn (PurchaseOrderLine $line) => isset($lines[$line->request_line_id]) && is_written($line, Arr::except($lines[$line->request_line_id], ['former', 'agreed'])));
     }
 
     /** The supplier has named another day. Nothing else of a placed order changes, and the schedule and the reminders follow the new day. */

@@ -110,7 +110,8 @@ class DrawingLineController extends Controller
         $drawing = $this->drawing($request, $id);
         try {
             $line = $this->line($drawing, $line);
-            $this->drawings->correct($line, $this->validated($request, $drawing, $this->workBehind($line), mayBeNone: true), $request->user(), fn () => $this->guardVersion($request, $line->withoutRelations()));
+            $data = $this->validated($request, $drawing, $this->workBehind($line), mayBeNone: true);
+            $this->drawings->correct($line, $data, $request->user(), fn () => $this->guardVersion($request, $line->withoutRelations(), $data));
         } catch (ModelNotFoundException) {
             return $this->back($drawing)->with('warning', $drawing->isVisit() ? 'Bu iş siz yazarkən silinib.' : 'Bu həcm siz yazarkən silinib.');
         }

@@ -394,6 +394,16 @@ class RequestsTest extends TestCase
         $this->assertSame([1, 1], [MaterialRequest::count(), MaterialRequestLine::count()]);
     }
 
+    /** Nothing can be written in a closed project, so no button offers it. */
+    public function test_the_draft_of_a_closed_project_has_no_buttons(): void
+    {
+        $line = $this->ask($this->line('14', '100'), '10', send: false);
+        [$page, $remove] = [route('requests.show', $line->request_id), route('requests.remove', [$line->request_id, $line->id])];
+        $this->get($page)->assertSee($remove)->assertSee('Qaralamanı sil');
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->switchTo('foreman')->get($page)->assertOk()->assertSee('Dam örtüyü')->assertDontSee($remove)->assertDontSee('Qaralamanı sil');
+    }
+
     public function test_photo_is_judged_by_its_content(): void
     {
         $item = $this->line('14', '100');

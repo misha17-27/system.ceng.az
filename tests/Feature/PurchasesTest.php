@@ -55,6 +55,16 @@ class PurchasesTest extends TestCase
         $this->assertNumbers(['100', '0'], [$this->need($item)->onHand, $this->need($item)->onWay]);
     }
 
+    /** Two requests for one material are two lines of the order, and still one material to receive. */
+    public function test_a_material_of_two_requests_is_counted_once(): void
+    {
+        [$roof, $paint] = [$this->line('14', '100'), $this->line('15', '100', more: ['name' => 'Boya'])];
+        $lines = [$this->decided($roof, '10'), $this->decided($paint, '5'), $this->decided($roof, '20', ['excess_reason' => 'Başqa mərtəbə'])];
+        $order = $this->buy(array_map(fn (MaterialRequestLine $line) => [$line, box($line->quantity), '3'], $lines));
+        $this->assertSame(3, $order->lines()->count());
+        $this->switchTo('storekeeper')->get(route('receipts.create', $this->project->id))->assertSee("Sifariş № {$order->number}")->assertSee('2 material')->assertDontSee('3 material');
+    }
+
     public function test_buyer_takes_from_the_store_buys_or_splits(): void
     {
         $item = $this->line('14', '500');

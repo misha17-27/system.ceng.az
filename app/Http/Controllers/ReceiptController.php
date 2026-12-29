@@ -16,6 +16,8 @@ use App\Support\Notices;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use App\Support\Supply\Warehouse;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -44,7 +46,7 @@ class ReceiptController extends Controller
     public function create(Request $request, int $id)
     {
         $project = $this->openProject($request, $id);
-        $open = PurchaseOrder::with('supplier')->withCount('lines')->where('project_id', $id)->whereIn('status', PurchaseOrder::OPEN)->orderByDesc('id')->get();
+        $open = PurchaseOrder::with('supplier')->withMaterials()->where('project_id', $id)->whereIn('status', PurchaseOrder::OPEN)->orderByDesc('id')->get();
         $order = $open->firstWhere('id', (int) $this->word($request, 'sifaris'));
         $source = $this->word($request, 'menbe');
         if (! $order && ! isset(Receipt::SOURCES[$source])) {
@@ -85,7 +87,9 @@ class ReceiptController extends Controller
         if ($receipt->posted_at) {
             $unknown = $receipt->lines->whereNull('price')->map->ref()->unique()->values()->all();
 
-            return view('receipts.show', ['receipt' => $receipt, 'project' => $receipt->project, 'prices' => $request->user()->seesCosts() ? Coverage::prices($receipt->project_id, $unknown) : []]);
+            $prices = $request->user()->seesCosts() ? Coverage::prices($receipt->project_id, $unknown) : [];
+
+            return view('receipts.show', ['receipt' => $receipt, 'project' => $receipt->project, 'prices' => array_map(fn (BigDecimal $price) => $price->toScale(4, RoundingMode::HalfUp), $prices)]);
         }
 
         $clearance = Clearance::in($receipt->project, $receipt->source === 'company' ? $receipt->lines->map(fn (ReceiptLine $line) => $line->item()) : []);

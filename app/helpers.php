@@ -152,6 +152,12 @@ function last_seen(string $today): string
     return $wrong?->any() && in_array($wrong->first('project'), ['', Project::BUSY], true) ? old('version', $today) : $today;
 }
 
+/** Whether everything stands in the record already that somebody wants to write there. Mostly it is the second press of a button, and no colleague is to blame that the record has changed. */
+function is_written(Model $record, array $data): bool
+{
+    return (clone $record)->forceFill($data)->isClean();
+}
+
 /** A mark of what a person saw on the page. The key of the system is in it: otherwise hidden prices could be found out by trying them one after another. */
 function seen(mixed $what): string
 {
