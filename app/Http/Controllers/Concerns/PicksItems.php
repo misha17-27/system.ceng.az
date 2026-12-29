@@ -6,6 +6,7 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Support\Supply\Items;
+use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 
@@ -53,13 +54,16 @@ trait PicksItems
     /**
      * Checks the whole form in one go, so that every mistake shows at once.
      *
+     * @param  array|Closure(EstimateLine|ExtraMaterial|null): array  $rules  if they depend on what was chosen. Null: a new material
      * @return array{EstimateLine|ExtraMaterial|array, array} the chosen position, or the description
      *                                                        of a new material that is not saved yet; then the other fields
      */
-    protected function chosen(Request $request, Project $project, array $rules, array $texts = []): array
+    protected function chosen(Request $request, Project $project, array|Closure $rules, array $texts = []): array
     {
-        if ($request->filled('movqe')) {
-            return [Items::find($project, $request->string('movqe')->toString(), $request->user()), $request->validate($rules, $texts)];
+        $item = $request->filled('movqe') ? Items::find($project, $request->string('movqe')->toString(), $request->user()) : null;
+        $rules = $rules instanceof Closure ? $rules($item) : $rules;
+        if ($item) {
+            return [$item, $request->validate($rules, $texts)];
         }
         $about = [
             'esas' => 'required|string|max:16',

@@ -21,9 +21,14 @@ class ItemStock
     /** @var ?array{BigDecimal, BigDecimal, BigDecimal} see sums() */
     private ?array $sums = null;
 
+    private ?array $own = null;
+
+    private bool $hasCome = false;
+
     /** What one owner has of it, and has used up. */
     public function count(object $row): void
     {
+        $this->hasCome = $this->hasCome || $row->owner === 'company' && decimal($row->came)->isPositive();
         [$this->balance["{$row->owner}.stock"], $this->balance["{$row->owner}.site"], $this->used[$row->owner]] = [decimal($row->stock), decimal($row->site), decimal($row->used)];
     }
 
@@ -43,6 +48,24 @@ class ItemStock
         $this->bought[] = $row;
     }
 
+    /** Whether something has come from another building. */
+    public function hasCome(): bool
+    {
+        return $this->hasCome;
+    }
+
+    /** @return array{BigDecimal, BigDecimal, BigDecimal} what was bought for it, see sums() */
+    public function own(): array
+    {
+        return $this->own ??= $this->add();
+    }
+
+    /** @param array{BigDecimal, BigDecimal, BigDecimal} $sums together with what has come from other buildings */
+    public function costs(array $sums): void
+    {
+        $this->sums = $sums;
+    }
+
     /**
      * Added up when somebody asks what it is worth. After some years nothing is left of most material, and nobody does.
      *
@@ -50,21 +73,23 @@ class ItemStock
      */
     private function sums(): array
     {
-        if ($this->sums === null) {
-            $priced = $cost = $unpriced = BigDecimal::zero();
-            foreach ($this->bought as $row) {
-                $quantity = $row->to_place === null ? decimal($row->quantity)->negated() : decimal($row->quantity);
-                if ($row->price === null) {
-                    $unpriced = $unpriced->plus($quantity);
-                } else {
-                    $priced = $priced->plus($quantity);
-                    $cost = $cost->plus($quantity->multipliedBy(self::isAverage($row) ? $row->price : decimal($row->price)));
-                }
+        return $this->sums ??= $this->own();
+    }
+
+    private function add(): array
+    {
+        $priced = $cost = $unpriced = BigDecimal::zero();
+        foreach ($this->bought as $row) {
+            $quantity = $row->to_place === null ? decimal($row->quantity)->negated() : decimal($row->quantity);
+            if ($row->price === null) {
+                $unpriced = $unpriced->plus($quantity);
+            } else {
+                $priced = $priced->plus($quantity);
+                $cost = $cost->plus($quantity->multipliedBy(self::isAverage($row) ? $row->price : decimal($row->price)));
             }
-            $this->sums = [$priced, $cost, $unpriced];
         }
 
-        return $this->sums;
+        return [$priced, $cost, $unpriced];
     }
 
     /** The average of several invoices has more decimals than a price in the database. */
@@ -119,7 +144,7 @@ class ItemStock
     /** What was paid or is to be paid to suppliers for it, rounded line by line as on the documents. Null while not one price is known. */
     public function boughtValue(): ?BigDecimal
     {
-        if ($this->hasUnpriced() && ! $this->sums()[0]->isPositive()) {
+        if ($this->own()[2]->isPositive() && ! $this->own()[0]->isPositive()) {
             return null;
         }
         $sum = BigDecimal::zero()->toScale(2);

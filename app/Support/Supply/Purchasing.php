@@ -27,10 +27,12 @@ use Illuminate\Validation\ValidationException;
 /** Requests from the site, the buyer's decisions and orders to suppliers. */
 class Purchasing
 {
+    public function __construct(private Reserves $reserves) {}
+
     /** Lines of sent requests in the open projects that this person sees. */
     public function asked(User $user): Builder
     {
-        return MaterialRequestLine::with(['request.project', 'request.user', 'attachments', ...MaterialRequestLine::ITEM])->where('status', '!=', 'cancelled')
+        return MaterialRequestLine::with(['request.project', 'request.user', 'attachments', 'forSite', ...MaterialRequestLine::ITEM])->where('status', '!=', 'cancelled')
             // From the few open requests to their lines. The other way round every line that was ever written would be looked at.
             ->whereIn('request_id', MaterialRequest::whereIn('status', MaterialRequest::OPEN)
                 ->whereIn('project_id', $user->visibleProjects()->where('status', '!=', 'closed')->select('projects.id'))->select('id'));
@@ -88,7 +90,7 @@ class Purchasing
                 }
             }
             if (is_array($item)) {
-                $item = ExtraMaterial::create([...$item, 'project_id' => $project->id, 'user_id' => $user->id, 'drawing_lines' => $drawn ?: null]);
+                $item = ExtraMaterial::create([...$item, 'project_id' => $project->id, 'user_id' => $user->id, 'drawing_lines' => $drawn ?: null])->load('site');
             } elseif ($drawn && $item instanceof ExtraMaterial) {
                 // Somebody has asked for it by hand. From now on it is known what it is for, whatever it will be called.
                 $item->update(['drawing_lines' => array_values(array_unique([...$item->drawing_lines ?? [], ...$drawn]))]);
@@ -97,7 +99,7 @@ class Purchasing
                 'project_id' => $project->id, 'number' => 1 + (int) MaterialRequest::where('project_id', $project->id)->max('number'),
                 'user_id' => $user->id, 'status' => 'draft',
             ]);
-            $line = new MaterialRequestLine($data);
+            $line = new MaterialRequestLine([...$data, 'for_site_id' => $item->site->isGeneral() ? $project->onlySite()?->id ?? $data['for_site_id'] ?? null : null]);
             $line->request_id = $request->id;
             $line->setItem($item)->save();
             Attachment::keep($photo, $line, $user);
@@ -207,13 +209,39 @@ class Purchasing
                 $line->cancel_reason = $reason;
                 $line->save();
             }
+            $this->free($request->project, $lines, $reason);
             $this->refresh([$request->id]);
             Notices::extrasChecked($request->project_id);
             journal($request->title().($only ? ', bir sətir' : '')." ləğv edildi: {$reason}", $request->project);
         }, warns: false);
     }
 
-    /** The buyer takes a part from the store; the rest is to be bought. Null takes the decision back. */
+    /** Nobody needs what is still kept for these lines of requests. */
+    private function free(Project $project, Collection $lines, ?string $reason = null): void
+    {
+        $kept = Kept::of($project->id, Supply::amounts($project->id, $lines->map(fn (MaterialRequestLine $line) => $line->ref())->unique()->all()));
+        foreach ($lines as $line) {
+            if (isset(($kept[$line->ref()] ?? null)?->claims()[$line->id])) {
+                $this->reserves->release($kept[$line->ref()], $line, $project->id, $reason);
+                Project::mustWarn();
+            }
+        }
+        Notices::handouts($project);
+    }
+
+    /** @param list<int> $requestIds a part of what was kept for them is there no more, see Reserves::take(). It has to be bought, and the buyer has to know that */
+    public function cut(array $requestIds): void
+    {
+        if ($requestIds === []) {
+            return;
+        }
+        $this->refresh($requestIds);
+        foreach (MaterialRequest::with('project')->findMany($requestIds) as $request) {
+            Notices::tell('request', "request:{$request->id}", $request->project, $request->project->inCharge(Role::Buyer), "{$request->title()}: anbarda bu sifariş üçün ayrılmış material azalıb, çatışmayanı alınmalıdır");
+        }
+    }
+
+    /** The buyer takes a part from the store, and it is kept for this line; the rest is to be bought. Null takes the decision back. */
     public function decide(MaterialRequestLine $line, ?BigDecimal $fromStock): void
     {
         $line->request->project->exclusively(function () use ($line, $fromStock) {
@@ -223,21 +251,34 @@ class Purchasing
                 throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu sətir artıq bağlanıb."]);
             }
             // The page may be open since before a colleague decided.
-            if ($fromStock !== null && $line->stock_quantity !== null && ! $fromStock->isEqualTo($line->stock_quantity)) {
+            if ($fromStock !== null && $line->stock_quantity !== null) {
+                if ($fromStock->isEqualTo($line->stock_quantity)) {
+                    return;
+                }
                 throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu material üzrə qərar artıq verilib, anbardan ".qty($line->stock_quantity)." {$line->item()->unit}. Dəyişmək üçün material sifarişini açın və qərarı geri götürün."]);
             }
             if ((Supply::ordered([$line->id], withDrafts: true)[$line->id] ?? BigDecimal::zero())->isPositive()) {
                 throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu material artıq təchizatçıya sifariş olunub."]);
             }
+            $kept = Kept::ofItem($line->item(), $request->project_id);
+            $unit = $line->item()->unit;
             if ($fromStock !== null) {
-                $unit = $line->item()->unit;
-                $here = Supply::stockOf($line->item(), $request->project_id)->at('stock');
                 if ($fromStock->isGreaterThan($line->quantity)) {
                     throw ValidationException::withMessages(['stock' => 'Sifarişdə cəmi '.qty($line->quantity)." {$unit} var."]);
                 }
-                if ($fromStock->isGreaterThan($here)) {
-                    throw ValidationException::withMessages(['stock' => 'Anbarda cəmi '.qty($here)." {$unit} var."]);
+                if ($fromStock->isGreaterThan($here = $kept->forRequest($line->building()))) {
+                    throw ValidationException::withMessages(['stock' => $kept->total()->isZero() ? 'Anbarda cəmi '.qty($here)." {$unit} var." : 'Bu sifariş üçün anbardan ən çox '.qty($here)." {$unit} götürmək olar. {$kept->told($request->project)}"]);
                 }
+                $this->reserves->claim($kept, $line, $request->project_id, $fromStock);
+            } elseif (($gone = $this->reserves->handedOut($line))->isPositive()) {
+                throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu qərara görə ".qty($gone)." {$unit} artıq sahəyə verilib. Qalanı lazım deyilsə, onu material səhifəsində sərbəst buraxın."]);
+            } else {
+                $this->reserves->release($kept, $line, $request->project_id, 'Qərar geri götürüldü');
+            }
+            Notices::handouts($request->project, isNew: $fromStock?->isPositive() ?? false);
+            // What is kept for one building the works of the others do not have any more.
+            if ($request->project->shares($line->item())) {
+                Project::mustWarn();
             }
             $line->stock_quantity = $fromStock === null ? null : (string) $fromStock;
             $line->save();

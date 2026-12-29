@@ -33,6 +33,7 @@ use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RequestController;
+use App\Http\Controllers\ReserveController;
 use App\Http\Controllers\ScheduleController;
 use App\Http\Controllers\ScheduleTableController;
 use App\Http\Controllers\ScheduleTaskController;
@@ -398,6 +399,11 @@ Route::middleware('auth')->group(function () {
         Route::get('layihe/{id}/anbar', [StockController::class, 'index'])->name('stock');
         Route::get('layihe/{id}/anbar/{item}', [StockController::class, 'show'])->name('stock.item');
         Route::get('qebul/{id}', [ReceiptController::class, 'show'])->name('receipts.show');
+    });
+    Route::middleware('can:reserve-stock')->group(function () {
+        Route::get('layihe/{id}/anbar/{item}/rezerv', [ReserveController::class, 'form'])->name('stock.reserve');
+        Route::post('layihe/{id}/anbar/{item}/rezerv', [ReserveController::class, 'store']);
+        Route::post('anbar/rezerv/{line}/burax', [ReserveController::class, 'release'])->name('stock.release');
     });
     Route::middleware('can:keep-stock')->group(function () {
         Route::get('layihe/{id}/anbar/{item}/{action}', [StockController::class, 'form'])->name('stock.move');

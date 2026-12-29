@@ -13,6 +13,7 @@ use App\Support\Drawing\Shares;
 use App\Support\Exact;
 use App\Support\Money\Coverage;
 use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -63,9 +64,11 @@ class Supply
         $at = fn (string $place) => Exact::sum("case when to_place = '{$place}' then quantity when from_place = '{$place}' then -quantity else 0 end", $place);
         // A reverse movement goes the other way round, so it takes its own quantity back everywhere.
         $used = Exact::sum("case when kind <> 'use' then 0 when from_place is null then -quantity else quantity end", 'used');
+        // Whether anything has ever come from another building. Only then its price has to be looked for there, see stock().
+        $came = Exact::sum("case when kind = 'transfer' and from_place is null then quantity else 0 end", 'came');
         // For a whole project one index has all this and has it in this order, see the last migration of stock_movements.
         [$items, $of] = [[], ['estimate_line_id', 'extra_material_id', 'owner']];
-        foreach (self::movements($projectId, $refs)->groupBy($of)->get([...$of, $at('stock'), $at('site'), $used]) as $row) {
+        foreach (self::movements($projectId, $refs)->groupBy($of)->get([...$of, $at('stock'), $at('site'), $used, $came]) as $row) {
             ($items[self::ref($row)] ??= new ItemStock)->count($row);
         }
 
@@ -77,6 +80,11 @@ class Supply
     {
         if (! $items = self::amounts($projectId, $refs)) {
             return [];
+        }
+        $asked = array_keys($items);
+        $sources = array_filter($items, fn (ItemStock $item) => $item->hasCome()) ? self::sources($projectId) : [];
+        if ($sources && $refs !== null) {
+            $refs = array_map(strval(...), array_unique([...$refs, ...array_merge(...array_map(fn ($ref) => array_keys(self::upstream((string) $ref, $sources)), $refs))]));
         }
         // Goods that came without a price stay apart, one by one: an invoice may say what each of them cost.
         $alone = fn (string $column) => "case when receipt_lines.price is null and receipt_line_id is not null then {$column} end";
@@ -101,8 +109,86 @@ class Supply
             // Something new may have arrived between the two questions.
             ($items[self::ref($row)] ??= new ItemStock)->buy($row);
         }
+        if ($sources) {
+            self::price($items, $sources);
+
+            return $refs === null ? $items : array_intersect_key($items, array_flip($asked));
+        }
 
         return $items;
+    }
+
+    /** @return array<string, array<string, BigDecimal>> how much came to a position, by position and by where it came from. There and back is one difference */
+    private static function sources(int $projectId): array
+    {
+        $net = [];
+        $rows = DB::table('transfers')->where('project_id', $projectId)->where('status', 'confirmed')->where('owner', 'company')
+            ->groupBy('estimate_line_id', 'extra_material_id', 'to_line_id', 'to_extra_id')->get(['estimate_line_id', 'extra_material_id', 'to_line_id', 'to_extra_id', Exact::sum('quantity', 'quantity')]);
+        foreach ($rows as $row) {
+            [$from, $to] = [self::ref($row), $row->to_line_id !== null ? (string) $row->to_line_id : 'e'.$row->to_extra_id];
+            $net[$to][$from] = decimal($row->quantity)->plus($net[$to][$from] ?? 0);
+            $net[$from][$to] = BigDecimal::zero()->minus(decimal($row->quantity))->plus($net[$from][$to] ?? 0);
+        }
+
+        return array_map(fn (array $from) => array_filter($from, fn (BigDecimal $quantity) => $quantity->isPositive()), $net);
+    }
+
+    /** @return array<string, true> every position from which something in this one has come, however long the way was */
+    private static function upstream(string $ref, array $sources): array
+    {
+        [$found, $next] = [[], array_keys($sources[$ref] ?? [])];
+        while (($one = array_pop($next)) !== null) {
+            if (! isset($found[$one])) {
+                $found[$one] = true;
+                array_push($next, ...array_keys($sources[$one] ?? []));
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * What came from another building costs what it costs there today: an invoice, a return or a cancelled receipt there counts here at once, and nothing is written down that could become wrong.
+     * Positions between which material went round in a circle are one heap with one average.
+     *
+     * @param  array<string, ItemStock>  $items
+     */
+    private static function price(array $items, array $sources): void
+    {
+        $upstream = $known = [];
+        foreach (array_keys($sources) as $ref) {
+            $upstream[$ref] = self::upstream((string) $ref, $sources);
+        }
+        $of = function (string $ref) use (&$of, &$known, $items, $sources, $upstream): array {
+            if (isset($known[$ref])) {
+                return $known[$ref];
+            }
+            $heap = array_filter(array_map(strval(...), array_keys($upstream[$ref] ?? [])), fn (string $one) => isset($upstream[$one][$ref])) ?: [$ref];
+            [$priced, $cost, $unpriced] = [BigDecimal::zero(), BigDecimal::zero(), BigDecimal::zero()];
+            foreach ($heap as $one) {
+                [$p, $c, $u] = ($items[$one] ?? new ItemStock)->own();
+                [$priced, $cost, $unpriced] = [$priced->plus($p), $cost->plus($c), $unpriced->plus($u)];
+                foreach (array_diff_key($sources[$one] ?? [], array_flip($heap)) as $from => $quantity) {
+                    [$p, $c, $u] = $of((string) $from);
+                    if ($p->isPositive()) {
+                        // Not rounded to a qəpik: it is multiplied by the quantity again.
+                        $cost = $cost->plus($c->multipliedBy($quantity)->dividedBy($p, 10, RoundingMode::HalfUp));
+                        $priced = $priced->plus($quantity);
+                    }
+                    if (! $p->isPositive() || $u->isPositive()) {
+                        $unpriced = $unpriced->plus($quantity);
+                    }
+                }
+            }
+            foreach ($heap as $one) {
+                $known[$one] = [$priced, $cost, $unpriced];
+            }
+
+            return $known[$ref];
+        };
+        foreach ($items as $ref => $item) {
+            $item->costs($of((string) $ref));
+        }
     }
 
     public static function stockOf(EstimateLine|ExtraMaterial $item, int $projectId): ItemStock
@@ -146,10 +232,10 @@ class Supply
         return $sums;
     }
 
-    /** @return array<string, BigDecimal> what the company has had from its suppliers, without what went back to them, by position */
+    /** @return array<string, BigDecimal> what the company has had from its suppliers, without what went back to them, by position. What another building has given counts where it is now */
     public static function bought(int $projectId, array $refs): array
     {
-        return self::movements($projectId, $refs)->where('owner', 'company')->whereIn('kind', ['receipt', 'supplier_return'])->groupBy('estimate_line_id', 'extra_material_id')
+        return self::movements($projectId, $refs)->where('owner', 'company')->whereIn('kind', ['receipt', 'supplier_return', 'transfer'])->groupBy('estimate_line_id', 'extra_material_id')
             ->get(['estimate_line_id', 'extra_material_id', Exact::sum('case when to_place is null then -quantity else quantity end', 'quantity')])
             ->mapWithKeys(fn (object $row) => [self::ref($row) => decimal($row->quantity)])->all();
     }

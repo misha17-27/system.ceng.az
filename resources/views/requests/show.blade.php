@@ -10,11 +10,12 @@
 <table class="grid"><thead><tr><th>Kod</th><th>Material</th><th class="n">Miqdar</th><th class="n">Nə vaxta</th><th>Vəziyyət</th>@if ($draft || $cancels || auth()->user()->editsPurchases())<th></th>@endif</tr></thead><tbody>
 @foreach ($found->lines as $line)@php($item = $line->item())<tr id="line{{ $line->id }}">
 <td class="code">@can('see-stock')<a class="code" href="{{ route('stock.item', [$project->id, $item->ref()]) }}">{{ $item->code() }}</a>@else{{ $item->code() }}@endcan</td>
-<td class="what">@include('partials.item')@if ($line->note)<span class="hint">Qeyd: {{ $line->note }}</span>@endif @if ($line->excess_reason)<span class="hint">Artıq sifarişin səbəbi: {{ $line->excess_reason }}</span>@endif @include('partials.files', ['files' => $line->attachments])</td>
+<td class="what">@include('partials.item')@if ($line->forSite)<span class="hint">{{ $line->forSite->name }} üçün</span>@endif @if ($line->note)<span class="hint">Qeyd: {{ $line->note }}</span>@endif @if ($line->excess_reason)<span class="hint">Artıq sifarişin səbəbi: {{ $line->excess_reason }}</span>@endif @include('partials.files', ['files' => $line->attachments])</td>
 <td class="n" data-l="Miqdar">{{ qty($line->quantity) }} {{ $item->unit }}</td>
 <td class="n" data-l="Nə vaxta">{{ $line->needed_on->format('d.m.Y') }}</td>
 <td class="what">@unless ($draft)@include('partials.status', ['status' => $line->status, 'names' => $line::STATUSES])
-@if ($line->stock_quantity !== null)<span class="hint">Anbardan: {{ qty($line->stock_quantity) }} {{ $item->unit }}</span><span class="hint">Təchizatçıya sifariş: {{ qty($ordered[$line->id] ?? 0) }}, gəlib: {{ qty($arrived[$line->id] ?? 0) }} {{ $item->unit }}</span>@endif
+@if ($line->stock_quantity !== null)<span class="hint">Anbardan: {{ qty($line->stock_quantity) }} {{ $item->unit }}</span><span class="hint">Təchizatçıya sifariş: {{ qty($ordered[$line->id] ?? 0) }}, gəlib: {{ qty($arrived[$line->id] ?? 0) }} {{ $item->unit }}</span>@endif @isset($here[$line->id])<span class="hint">Anbarda bu sifariş üçün ayrılıb: {{ qty($here[$line->id]) }} {{ $item->unit }}</span>@endisset
+
 @if ($line->cancel_reason)<span class="hint">Səbəb: {{ $line->cancel_reason }}</span>@endif @if (in_array($line->status, ['waiting', 'progress', 'partial'], true))@include('approvals.state')@endif @endunless</td>
 @if ($draft)<td><form method="post" action="{{ route('requests.remove', [$found->id, $line->id]) }}">@csrf @method('delete')<button class="btn quiet">Sil</button></form></td>
 @elseif ($cancels || auth()->user()->editsPurchases())<td>

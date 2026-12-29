@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Concerns\HasItem;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class ReceiptLine extends Model
@@ -13,11 +14,11 @@ class ReceiptLine extends Model
 
     public $timestamps = false;
 
-    protected $fillable = ['order_line_id', 'quantity', 'price', 'form_key', 'fits', 'misfit'];
+    protected $fillable = ['order_line_id', 'quantity', 'price', 'form_key', 'fits', 'misfit', 'used_up'];
 
     protected function casts(): array
     {
-        return ['quantity' => 'decimal:4', 'price' => 'decimal:4', 'fits' => 'boolean'];
+        return ['quantity' => 'decimal:4', 'price' => 'decimal:4', 'fits' => 'boolean', 'used_up' => 'boolean'];
     }
 
     public function receipt(): BelongsTo
@@ -34,6 +35,12 @@ class ReceiptLine extends Model
     public function approval(): BelongsTo
     {
         return $this->belongsTo(Approval::class);
+    }
+
+    /** What of it never lay in the store. */
+    public function uses(): HasMany
+    {
+        return $this->hasMany(ReceiptUse::class)->orderBy('site_id');
     }
 
     /** The movement that brought this line to the store. */

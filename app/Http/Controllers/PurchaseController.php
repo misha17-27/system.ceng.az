@@ -11,6 +11,7 @@ use App\Support\Approval\Clearance;
 use App\Support\Notices;
 use App\Support\Schedule\Warnings;
 use App\Support\Supply\ItemStock;
+use App\Support\Supply\Kept;
 use App\Support\Supply\Purchasing;
 use App\Support\Supply\Supply;
 use Illuminate\Database\Eloquent\Builder;
@@ -33,10 +34,13 @@ class PurchaseController extends Controller
         // The schedule of a project says what is first, so it is counted once for both lists.
         [$undecided, $toBuy] = $this->purchasing->inOrder($new->concat($this->purchasing->toOrder($decided)->filter(fn ($line) => $line->left->isPositive())))->partition($isNew);
         $waiting = $undecided->take(self::UNDECIDED);
-        $stock = $waiting->groupBy('request.project_id')->map(fn (Collection $lines, int $id) => Supply::amounts($id, $lines->map->ref()->unique()->all()));
+        $kept = $waiting->groupBy('request.project_id')->map(fn (Collection $lines, int $id) => Kept::of($id, Supply::amounts($id, $lines->map->ref()->unique()->all())));
 
         return view('purchases.index', [
-            'clearance' => Clearance::ofRequests($toBuy), 'waiting' => $waiting->each(fn ($line) => $line->here = ($stock[$line->request->project_id][$line->ref()] ?? new ItemStock)->at('stock')),
+            'clearance' => Clearance::ofRequests($toBuy), 'waiting' => $waiting->each(function (MaterialRequestLine $line) use ($kept) {
+                $line->part = $kept[$line->request->project_id][$line->ref()] ?? new Kept(new ItemStock);
+                $line->here = $line->part->forRequest($line->building());
+            }),
             'undecided' => $undecided->count(),
             'toBuy' => $toBuy->groupBy('request.project_id'),
             'orders' => PurchaseOrder::with(['project', 'supplier', 'lines'])->whereIn('project_id', $request->user()->visibleProjects()->select('projects.id'))

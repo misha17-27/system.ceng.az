@@ -13,7 +13,7 @@
 <table class="grid"><thead><tr><th>Seçin</th><th>Material</th><th class="n">Almaq lazımdır</th><th>Miqdar</th><th>Qiymət, AZN</th></tr></thead><tbody>
 @foreach ($lines as $line)@php($item = $line->item())@php($mine = $inOrder->get($line->id))@php($key = "lines.{$line->id}")<tr>
 <td><label class="check"><input type="checkbox" name="lines[{{ $line->id }}][on]" value="1" @checked(old() ? old("{$key}.on") : ($mine || $lines->count() === 1))> <span class="code">{{ $item->code() }}</span></label></td>
-<td class="what">@include('partials.item')<span class="hint">Sifariş № {{ $line->request->number }}, {{ $line->needed_on->format('d.m.Y') }} tarixinə</span>
+<td class="what">@include('partials.item')<span class="hint">Sifariş № {{ $line->request->number }}, {{ $line->needed_on->format('d.m.Y') }} tarixinə @if ($line->forSite), {{ $line->forSite->name }} üçün @endif</span>
 @include('approvals.state')@if ($approval = $clearance->inForce($item))<span class="hint">Təsdiqlənən miqdardan qalıb: {{ qty($use[$approval->id]) }} {{ $item->unit }}@if ($approval->product()->price !== null && auth()->user()->seesAgreedPrices()), razılaşdırılan qiymət: {{ price($approval->product()->price) }} AZN @endif</span>
 @if ($errors->has("{$key}.former") || old("{$key}.former"))<label class="check"><input type="checkbox" name="lines[{{ $line->id }}][former]" value="1" @checked(old("{$key}.former"))> <span>Əvvəl təsdiqlənmiş məhsulu alıram: {{ $approval->name() }}</span></label>@endif @endif
 @foreach (['approval', 'former'] as $why)@error("{$key}.{$why}")<p class="wrong" role="alert">{{ $message }}</p>@enderror @endforeach</td>

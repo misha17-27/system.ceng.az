@@ -8,6 +8,7 @@ use App\Models\Notice;
 use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\ScheduleTask;
+use App\Models\StockReserve;
 use App\Models\Tender;
 use App\Models\User;
 use App\Support\Approval\ApprovalRules;
@@ -82,9 +83,9 @@ class Notices
     }
 
     /** The person has opened the page it is about, from the list or in any other way. */
-    public static function seen(User $user, string $subject): void
+    public static function seen(User $user, string ...$subjects): void
     {
-        Notice::for($user)->where('subject', $subject)->whereNull('read_at')->update(['read_at' => now()]);
+        Notice::for($user)->whereIn('subject', $subjects)->whereNull('read_at')->update(['read_at' => now()]);
     }
 
     public static function unread(User $user): int
@@ -98,6 +99,23 @@ class Notices
         if (collect($materials)->contains(fn (?ExtraMaterial $material) => $material && ! $material->isApproved())) {
             self::tell('extra', "extras:{$project->id}", $project, $project->inCharge(Role::Estimator), self::waiting($project->id));
         }
+    }
+
+    /**
+     * What lies in the store for requests has to be handed out. There is one notification for the whole project as well.
+     *
+     * @param  bool  $isNew  whether there is more of it than before. Otherwise nobody is told anything, but the number must be true
+     */
+    public static function handouts(Project $project, bool $isNew = false): void
+    {
+        $lines = StockReserve::where('project_id', $project->id)->where('is_claim', true)->groupBy('request_line_id')->havingRaw('abs(sum(quantity)) > 0.00001')->select('request_line_id');
+        [$subject, $count] = ["handouts:{$project->id}", DB::query()->fromSub($lines, 'kept')->count()];
+        $text = "{$count} material sifarişlər üçün anbarda ayrılıb";
+        match (true) {
+            $count === 0 => self::settle($subject),
+            $isNew => self::tell('handout', $subject, $project, $project->inCharge(Role::Storekeeper), $text),
+            default => self::reword('handout', $subject, $text),
+        };
     }
 
     /** After a material outside the estimate was confirmed, or what brought it was cancelled. */

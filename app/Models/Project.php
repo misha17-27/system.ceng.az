@@ -76,6 +76,20 @@ class Project extends Model
         return $this->hasMany(Site::class)->orderBy('code');
     }
 
+    /** The building that general material is for, if there is no choice. Null: there are several, and somebody has to say which one it is. */
+    public function onlySite(): ?Site
+    {
+        $buildings = $this->loadMissing('sites')->sites->reject(fn (Site $site) => $site->isGeneral());
+
+        return $buildings->count() > 1 ? null : $buildings->first() ?? $this->sites->first();
+    }
+
+    /** Whether several buildings need this material, so that it has to be known which part is whose. */
+    public function shares(EstimateLine|ExtraMaterial $item): bool
+    {
+        return $item->site->isGeneral() && $this->onlySite() === null;
+    }
+
     public function estimates(): HasMany
     {
         return $this->hasMany(Estimate::class)->orderBy('id');

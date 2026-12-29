@@ -8,7 +8,7 @@
 @if ($undecided > $waiting->count())<p class="hint">Cəmi {{ $undecided }} material qərar gözləyir, burada ilk {{ $waiting->count() }} material var. Qərar verdikcə qalanları da görünəcək.</p>@endif
 @forelse ($waiting as $line)@php($item = $line->item())@php($bag = $errors->getBag("line{$line->id}"))
 <div class="task" id="line{{ $line->id }}"><div><h3><span class="code">{{ $item->code() }}</span> {{ $item->name }}</h3>
-<p><strong>{{ qty($line->quantity) }} {{ $item->unit }}</strong>, {{ $line->needed_on->format('d.m.Y') }} tarixinə @if ($line->needed_on->isPast() && ! $line->needed_on->isToday())<span class="tag loss plain">gecikir</span>@endif</p>
+<p><strong>{{ qty($line->quantity) }} {{ $item->unit }}</strong>, {{ $line->needed_on->format('d.m.Y') }} tarixinə @if ($line->forSite), {{ $line->forSite->name }} üçün @endif @if ($line->needed_on->isPast() && ! $line->needed_on->isToday())<span class="tag loss plain">gecikir</span>@endif</p>
 @include('purchases.need')
 <p class="hint">{{ $line->request->project->title() }}, <a href="{{ route('requests.show', $line->request_id) }}">sifariş № {{ $line->request->number }}</a>, {{ $line->request->user->full_name }}</p>
 @if ($line->note)<p class="hint">Qeyd: {{ $line->note }}</p>@endif @if ($line->excess_reason)<p class="hint">Artıq sifarişin səbəbi: {{ $line->excess_reason }}</p>@endif
@@ -17,11 +17,11 @@
 @if ($line->here->isPositive())
 <div class="field @if ($bag->has('stock')) bad @endif"><label for="s{{ $line->id }}">Anbardan götür, {{ $item->unit }}</label>
 <input id="s{{ $line->id }}" name="stock" inputmode="decimal" autocomplete="off" value="{{ $bag->has('stock') ? old('stock') : str_replace("\u{00A0}", '', qty(Brick\Math\BigDecimal::min($line->here, $line->quantity))) }}">
-<div class="hint">Anbarda {{ qty($line->here) }} {{ $item->unit }} var. Qalanı satın alınacaq.</div>
+<div class="hint">@if ($line->part->total()->isZero())Anbarda {{ qty($line->here) }} {{ $item->unit }} var.@else Bu sifariş üçün anbardan ən çox {{ qty($line->here) }} {{ $item->unit }} götürmək olar. {{ $line->part->told($line->request->project) }}@endif Qalanı satın alınacaq.</div>
 @if ($bag->has('stock'))<p class="wrong" role="alert">{{ $bag->first('stock') }}</p>@endif</div>
 <button class="btn wide">Qərarı saxla</button>
 @else
-<p class="hint">Anbarda yoxdur.</p><input type="hidden" name="stock" value="0">
+<p class="hint">{{ $line->part->stock->at('stock')->isPositive() ? "Anbarda sərbəst material yoxdur. {$line->part->told($line->request->project)}" : 'Anbarda yoxdur.' }}</p><input type="hidden" name="stock" value="0">
 @if ($bag->has('stock'))<p class="wrong" role="alert">{{ $bag->first('stock') }}</p>@endif
 <button class="btn wide">Satın al</button>
 @endif</form></div>

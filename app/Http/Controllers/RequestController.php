@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\PicksItems;
+use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
@@ -16,11 +17,13 @@ use App\Support\Notices;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\WorkMaterial;
 use App\Support\Supply\Items;
+use App\Support\Supply\Kept;
 use App\Support\Supply\Purchasing;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 
 class RequestController extends Controller
 {
@@ -50,14 +53,17 @@ class RequestController extends Controller
 
     public function show(Request $request, int $id)
     {
-        $found = $this->find($request, $id)->load(['user', 'lines.attachments', ...array_map(fn ($name) => "lines.{$name}", MaterialRequestLine::ITEM)]);
+        $found = $this->find($request, $id)->load(['user', 'lines.attachments', 'lines.forSite', ...array_map(fn ($name) => "lines.{$name}", MaterialRequestLine::ITEM)]);
         $ids = $found->lines->pluck('id')->all();
+        // Before anybody has decided, nothing is kept for it.
+        $decided = $found->lines->filter(fn (MaterialRequestLine $line) => $line->isDecided())->map(fn (MaterialRequestLine $line) => $line->ref())->unique()->all();
+        $kept = $decided ? Kept::of($found->project_id, Supply::amounts($found->project_id, $decided)) : [];
         Notices::seen($request->user(), "request:{$id}");
 
         return view('requests.show', [
             'found' => $found, 'project' => $found->project, 'clearance' => Clearance::in($found->project, $found->lines->toBase()->whereNotIn('status', ['cancelled', 'done'])->map(fn (MaterialRequestLine $line) => $line->item())),
             'ordered' => Supply::ordered($ids, withDrafts: false, withSurplus: false), 'reserved' => Supply::ordered($ids, withDrafts: true),
-            'arrived' => $this->purchasing->provided($ids),
+            'arrived' => $this->purchasing->provided($ids), 'here' => $found->lines->mapWithKeys(fn (MaterialRequestLine $line) => [$line->id => ($kept[$line->ref()] ?? null)?->claims()[$line->id] ?? null])->filter(),
         ]);
     }
 
@@ -81,7 +87,7 @@ class RequestController extends Controller
 
         return [
             'quantity' => $left->isPositive() ? box($left) : '', 'needed_on' => max(today()->format('Y-m-d'), $need->arriveBy()->format('Y-m-d')),
-            'note' => mb_substr("İş qrafiki: {$need->work->task->title}, {$need->work->task->starts_on->format('d.m.Y')}", 0, 300),
+            'note' => mb_substr("İş qrafiki: {$need->work->task->title}, {$need->work->task->starts_on->format('d.m.Y')}", 0, 300), 'for_site_id' => $need->work->task->line->site_id,
         ];
     }
 
@@ -139,7 +145,10 @@ class RequestController extends Controller
         $item = $ref === '' ? $gap : Items::find($project, $ref, $request->user());
         $need = $item ? Supply::needs($project, [$item], $check)[$item->ref()] : null;
 
-        return $this->pick($request, $project, ['title' => $title, 'back' => $back, 'backText' => $backText, 'fields' => 'requests.fields', 'need' => $need, ...$gap ? [
+        // General material may lie in the store and be meant for another building.
+        $inStore = $item && ! $item instanceof Gap && $project->shares($item) ? Kept::ofItem($item, $project->id) : null;
+
+        return $this->pick($request, $project, ['title' => $title, 'back' => $back, 'backText' => $backText, 'fields' => 'requests.fields', 'need' => $need, 'inStore' => $inStore, ...$gap ? [
             'keep' => ['ferq' => $gap->ref], 'preset' => $this->preset($gap, Supply::lacking($gap, $ref === '' ? null : $item, $check)[1], isNew: $ref === ''),
         ] : ['preset' => $planned]]);
     }
@@ -154,16 +163,21 @@ class RequestController extends Controller
 
     private function saveLine(Request $request, Project $project, ?MaterialRequest $found, ?Gap $gap = null)
     {
-        [$item, $data] = $this->chosen($request, $project, [
+        [$item, $data] = $this->chosen($request, $project, fn (EstimateLine|ExtraMaterial|null $item) => [
             'quantity' => ['required', new Amount],
+            // One answer may be that nobody knows yet, but the question has to be answered.
+            'for_site_id' => $item && $project->shares($item) ? ['required', Rule::in(['none', ...$project->sites->pluck('id')])] : 'exclude',
             'needed_on' => 'required|date_format:Y-m-d|after_or_equal:today',
             'note' => 'nullable|string|max:300',
             'excess_reason' => 'nullable|string|max:300',
             'photo' => 'nullable|file|mimes:jpg,png|max:10240',
             'form_key' => 'required|uuid',
-        ], ['needed_on.after_or_equal' => 'Bu tarix keçib. Bugünkü və ya sonrakı tarixi seçin.', 'photo.mimes' => 'Yalnız JPG və ya PNG fotosu qəbul edilir.', 'photo.max' => 'Foto 10 MB-dan böyükdür.', 'photo.uploaded' => 'Foto yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.']);
+        ], ['for_site_id.required' => 'Binanı seçin.', 'needed_on.after_or_equal' => 'Bu tarix keçib. Bugünkü və ya sonrakı tarixi seçin.', 'photo.mimes' => 'Yalnız JPG və ya PNG fotosu qəbul edilir.', 'photo.max' => 'Foto 10 MB-dan böyükdür.', 'photo.uploaded' => 'Foto yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.']);
         $data['quantity'] = (string) Amount::parse($data['quantity']);
         unset($data['photo']);
+        if (isset($data['for_site_id'])) {
+            $data['for_site_id'] = $data['for_site_id'] === 'none' ? null : (int) $data['for_site_id'];
+        }
         $line = $this->purchasing->addLine($project, $found, $request->user(), $item, $data, $request->file('photo'), $gap?->isOutside() ? $gap->roots() : []);
 
         return redirect()->route('requests.show', $line->request_id)->with('success', $line->wasRecentlyCreated ? 'Material əlavə edildi.' : 'Bu material artıq əlavə edilib, təkrar yazılmadı.');

@@ -17,6 +17,7 @@ class Notice extends Model
         'work_start' => 'İşin başlanması yaxınlaşır', 'work_late' => 'İş plandan geri qalır', 'work_material' => 'İşin materialı gecikir', 'purchase' => 'Materialın son alış günü', 'delivery' => 'Materialın çatdırılması',
         'approval_ask' => 'Materialı təsdiqləyin', 'approval_due' => 'Sifarişçinin təsdiqi gözlənilir', 'approval_check' => 'Təsdiq sorğusunu yoxlayın', 'approval_back' => 'Təsdiq sorğusu geri qaytarılıb', 'approval_answer' => 'Sifarişçinin qərarı',
         'approval_rule' => 'Təsdiq qaydası işləmir', 'misfit' => 'Gələn material təsdiqlənmiş deyil',
+        'handout' => 'Material sahəyə verilməlidir',
     ];
 
     /** The right that opens the page it leads to, see User. */
@@ -27,6 +28,7 @@ class Notice extends Model
         'difference' => 'checksDrawings', 'preparation' => 'seesPreparations',
         'work_start' => 'seesSchedule', 'work_late' => 'seesSchedule', 'work_material' => 'seesSchedule', 'purchase' => 'seesSchedule', 'delivery' => 'seesPurchases',
         'approval_ask' => 'isOutsider', 'approval_due' => 'seesApprovals', 'approval_check' => 'editsApprovals', 'approval_back' => 'editsApprovals', 'approval_answer' => 'seesApprovals', 'approval_rule' => 'sendsApprovals', 'misfit' => 'seesStock',
+        'handout' => 'keepsStock',
     ];
 
     protected $table = 'notifications';
@@ -64,6 +66,7 @@ class Notice extends Model
             'invoice' => route('invoices.show', $id),
             'task' => route('tasks.show', $id),
             'extras' => route('stock', $id),
+            'handouts' => route('stock', $id).'#verilecek',
             'tender' => route('tenders.show', $id),
             'offer' => route('offers.show', $id),
             'contract' => route('contracts.show', $id),
