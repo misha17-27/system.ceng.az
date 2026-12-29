@@ -39,4 +39,10 @@ class Site extends Model
 
         return ["{$this->name}-{$endings[0]}", "{$this->name}-{$endings[1]}"];
     }
+
+    /** What something is meant for: "Bina 01 üçün". */
+    public function purpose(): string
+    {
+        return ($this->isGeneral() ? 'Ümumi işlər' : $this->name).' üçün';
+    }
 }

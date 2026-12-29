@@ -12,6 +12,7 @@
  *        ... open <form key> (a new project), tender <form key>
  *        ... order <quantity>:<request line>, answer <question to the customer>:<answer, or "cancelled">
  *        ... give <quantity>:<from line>:<to line>[:<form key>], confirm <transfer>, withdraw <transfer>, undo <transfer>
+ *        ... reserve <quantity>:<position>:<building>[:<form key>], provide <quantity>:<line of a request> (what the buyer takes from the store)
  */
 
 use App\Http\Controllers\UserController;
@@ -23,6 +24,7 @@ use App\Models\EstimateLine;
 use App\Models\Expense;
 use App\Models\ImportDraft;
 use App\Models\Invoice;
+use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Offer;
 use App\Models\PreparationTemplate;
@@ -43,11 +45,13 @@ use App\Support\Report\Reporting;
 use App\Support\Schedule\Planning;
 use App\Support\Schedule\Schedule;
 use App\Support\Supply\Purchasing;
+use App\Support\Supply\Reserves;
 use App\Support\Supply\Transfers;
 use App\Support\Supply\Warehouse;
 use App\Support\Tender\Contracts;
 use App\Support\Tender\Offers;
 use App\Support\Tender\Tenders;
+use Brick\Math\BigDecimal;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
@@ -63,6 +67,7 @@ require __DIR__.'/../vendor/autoload.php';
 
 [, $signals, $number, $project, $user, $action] = $argv;
 [$project, $user] = [Project::findOrFail($project), User::findOrFail($user)];
+auth()->setUser($user);
 config(['filesystems.disks.local.root' => "{$signals}/files"]);
 /** Everything is found before the signal, as on a page that is already open. */
 $prepare = [
@@ -93,6 +98,18 @@ $prepare = [
         'withdraw' => fn (Transfer $transfer) => app(Transfers::class)->withdraw($transfer),
         'undo' => fn (Transfer $transfer) => app(Transfers::class)->cancel($transfer, 'Səhv', $user),
     ]),
+    'reserve' => function (string $what) use ($project): Closure {
+        [$quantity, $id, $site, $key] = [...explode(':', $what), (string) Str::uuid()];
+        $line = EstimateLine::findOrFail($id);
+
+        return fn () => app(Reserves::class)->setAside($project, $line, ['company' => [(int) $site => BigDecimal::of($quantity)]], null, $key, fn () => null);
+    },
+    'provide' => function (string $what): Closure {
+        [$quantity, $id] = explode(':', $what);
+        $line = MaterialRequestLine::with(['request.project', ...MaterialRequestLine::ITEM])->findOrFail($id);
+
+        return fn () => app(Purchasing::class)->decide($line, BigDecimal::of($quantity));
+    },
     'attach' => function (string $what) use ($signals, $user): Closure {
         $receipt = Receipt::findOrFail($what);
 

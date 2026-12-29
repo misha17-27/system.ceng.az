@@ -27,7 +27,7 @@ class SpeedTest extends TestCase
     private const PER_PROJECT = ['panel' => 55, 'control' => 9, 'purchases' => 27];
 
     /** Every day of work adds to these tables, and after some years most of them have a hundred thousand rows. */
-    private const ENDLESS = ['stock_movements', 'notifications', 'attachments', 'report_works', 'report_materials', 'receipt_lines', 'material_request_lines', 'purchase_order_lines', 'daily_reports'];
+    private const ENDLESS = ['stock_movements', 'notifications', 'attachments', 'report_works', 'report_materials', 'receipt_lines', 'material_request_lines', 'stock_reserves', 'purchase_order_lines', 'daily_reports'];
 
     /** Nothing that people write is shown there: the pages before signing in and ready files. */
     private const OTHER = ['login', 'setup', 'assistant.program', 'estimates.template', 'files.show', 'files.tile'];
@@ -90,6 +90,15 @@ class SpeedTest extends TestCase
         $draft = $this->ask($other, '6', ['excess_reason' => 'Bir də lazımdır'], send: false);
         $draftOrder = $this->buy([[$this->decided($other, '7', ['excess_reason' => 'Bir də lazımdır']), '7', '3']], ['action' => 'draft']);
         $draftReceipt = $this->startReceipt($order);
+        // Of a material for all buildings a part is put aside for them, a part is taken for a request, and what that does not need any more is let go.
+        $cement = $this->line("{$number}.4", '900', 'UM', ['name' => "Sement {$number}", 'kind' => 'material', 'unit' => 'kisə']);
+        $this->bring($cement, '100', '7');
+        [$aside, $taken] = [route('stock.reserve', [$project->id, $cement->ref()]), $this->ask($cement, '10', ['for_site_id' => $other->site_id])];
+        $this->switchTo('manager')->post($aside, ['kept' => ['company' => [$line->site_id => '30', $other->site_id => '5']], 'version' => $this->versionOf($aside), 'form_key' => $this->key()])->assertSessionHas('success');
+        $this->decide($taken, '10')->assertSessionHasNoErrors();
+        $this->move($cement, 'ver', '4', ['for_site_id' => $other->site_id])->assertSessionHasNoErrors();
+        $this->post(route('stock.release', $taken->id), ['reason' => 'Daha lazım deyil'])->assertSessionHas('success');
+        $this->ask($cement, '7', ['for_site_id' => $line->site_id]);
 
         $report = $this->reported([[$line, '10']], [[$line, '5']], $number);
         $this->approve($report)->assertSessionHasNoErrors();
@@ -136,7 +145,7 @@ class SpeedTest extends TestCase
         $this->switchTo('manager')->post(route('approvals.rule', $project->id), ['movqe' => $third->ref()])->assertSessionHasNoErrors();
         $this->places = [
             '' => [], 'layihe/{id}' => [$project->id], 'panel/{project}' => [$project->id, 'maya'], 'kabinet/{id}' => [$project->id],
-            'layihe/{id}/anbar/{item}' => [$project->id, $line->ref(), 'ver'], 'layihe/{id}/bina/{line}' => [$project->id, $line->site_id], 'layihe/{id}/ferq' => [$project->id, $gap->ref], 'layihe/{id}/ferq/{ref}/movqe' => [$project->id, "c{$outside->root()}"], 'layihe/{id}/muqavile' => [$signed->id], 'layihe/{id}/muqavile/yeni' => [$won->id],
+            'layihe/{id}/anbar/{item}' => [$project->id, $line->ref(), 'ver'], 'layihe/{id}/anbar/{item}/rezerv' => [$project->id, $cement->ref()], 'layihe/{id}/bina/{line}' => [$project->id, $line->site_id], 'layihe/{id}/ferq' => [$project->id, $gap->ref], 'layihe/{id}/ferq/{ref}/movqe' => [$project->id, "c{$outside->root()}"], 'layihe/{id}/muqavile' => [$signed->id], 'layihe/{id}/muqavile/yeni' => [$won->id],
             'sifaris/{id}' => [$waiting->request_id], 'sifaris/{id}/material' => [$draft->request_id], 'satinalma/{id}' => [$order->id], 'qebul/{id}' => [$receipt->id], 'qebul/{id}/material' => [$draftReceipt->id], 'kocurme/{id}' => [$offered->id],
             'hesabat/{id}' => [$report->id], 'hesabat/{id}/duzelis' => [$draftReport->id], 'hesabat/{id}/is' => [$draftReport->id], 'hesabat/{id}/material' => [$draftReport->id],
             'invoys/{id}' => [$invoice->id], 'invoys/{id}/duzelis' => [$draftInvoice->id], 'invoys/{id}/material' => [$draftInvoice->id, $project->id], 'odenis/{id}' => [$payment->id], 'xerc/{id}' => [$expense->id], 'kassa/{form}' => ['kocurme'],

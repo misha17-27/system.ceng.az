@@ -19,9 +19,11 @@ use App\Models\PurchaseOrderLine;
 use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
 use App\Models\StockMovement;
+use App\Models\StockReserve;
 use App\Models\Transfer;
 use App\Support\Estimate\Estimates;
 use App\Support\Role;
+use App\Support\Supply\Kept;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -112,6 +114,49 @@ class TwoPeopleTest extends TestCase
             $this->assertSame(['passed', 'refused'], $answers);
             $this->assertNumbers(['10', '30'], [$this->stock($item)->at('stock'), $this->stock($item)->at('site')]);
         }
+    }
+
+    /** Of 100 bags two people want 60 each: to put them aside for a building, to take them for a request, or to hand them out. */
+    #[TestWith([['manager', 'storekeeper'], ['reserve', 'issue']])]
+    #[TestWith([['buyer', 'director'], ['provide', 'provide']])]
+    #[TestWith([['buyer', 'storekeeper'], ['provide', 'issue']])]
+    public function test_the_same_bags_are_not_promised_to_one_and_given_to_another(array $who, array $does): void
+    {
+        $this->line('1', '10', 'B02');
+        [$site, $items, $what] = [$this->line('1', '10')->site_id, [], [1 => [], 2 => []]];
+        foreach (range(1, self::ROUNDS) as $round) {
+            $items[] = $item = $this->line((string) $round, '1000', 'UM');
+            $this->bring($item, '100');
+            foreach ($does as $person => $action) {
+                $what[$person + 1][] = match ($action) {
+                    'issue' => "60:{$item->id}",
+                    'reserve' => "60:{$item->id}:{$site}",
+                    'provide' => '60:'.$this->ask($item, '60', ['for_site_id' => $site, 'excess_reason' => 'x'])->id,
+                };
+            }
+        }
+        [1 => $first, 2 => $second] = $this->together($who, $does, $what[1], $what[2]);
+        foreach ($items as $round => $item) {
+            $answers = [$first[$round], $second[$round]];
+            sort($answers);
+            $kept = Kept::ofItem($item, $this->project->id);
+            $this->assertSame(['passed', 'refused'], $answers);
+            $this->assertNumbers(['60', '40'], [$kept->total()->plus($kept->stock->at('site')), $kept->free()]);
+        }
+    }
+
+    /** The form with the reserve has been sent twice. */
+    public function test_a_reserve_saved_twice_at_once_is_kept_once(): void
+    {
+        $site = $this->line('1', '10', 'B02')->site_id;
+        $this->line('1', '10');
+        $items = array_map(fn (int $round) => $this->line((string) $round, '1000', 'UM'), range(1, self::ROUNDS));
+        foreach ($items as $item) {
+            $this->bring($item, '100');
+        }
+        $answers = $this->together('manager', 'reserve', array_map(fn ($item) => "60:{$item->id}:{$site}:{$this->key()}", $items));
+        $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
+        $this->assertSame([self::ROUNDS, self::ROUNDS], [StockReserve::count(), LogEntry::where('text', 'like', 'Rezerv dəyişdi%')->count()]);
     }
 
     public function test_button_pressed_twice_at_once_hands_out_once(): void

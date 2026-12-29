@@ -8,7 +8,7 @@
 @if ($kind === 'supplier_return' && $sources->isEmpty())<p class="empty">Burada təchizatçıdan alınmış material yoxdur.</p></div>
 @else
 <form method="post">@csrf @include('partials.once')
-@if (count($owners) > 1)@include('partials.input', ['name' => 'owner', 'label' => 'Kimin materialı?', 'options' => ['company' => 'Şirkətin', 'customer' => 'Sifarişçinin']])
+@if (count($owners) > 1)@include('partials.input', ['name' => 'owner', 'label' => 'Kimin materialı?', 'value' => $preset['owner'] ?? 'company', 'options' => ['company' => 'Şirkətin', 'customer' => 'Sifarişçinin']])
 @else<input type="hidden" name="owner" value="{{ array_key_first($owners) }}">@endif
 @if ($kind === 'write_off')@include('partials.input', ['name' => 'place', 'label' => 'Haradan silinir?', 'options' => $parts ?: ['stock' => 'Anbardan', 'site' => 'Sahədən']])
 @elseif ($parts)@include('partials.input', ['name' => 'for_site_id', 'label' => $kind === 'issue' ? 'Hansı bina üçün?' : 'Hansı binadan?', 'value' => $preset['for_site_id'] ?? '', 'options' => $parts])@endif
