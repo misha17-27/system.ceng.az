@@ -33,9 +33,12 @@ class Notices
     /** A payment is reminded of this many days ahead. */
     public const AHEAD = 3;
 
+    /** So many characters of the words are shown. */
+    public const ROOM = 250;
+
     private const PAYMENTS = ['due', 'late'];
 
-    public const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery', 'approval_ask', 'approval_due', 'approval_rule'];
+    public const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery', 'reserve', 'approval_ask', 'approval_due', 'approval_rule'];
 
     /** An offer is reminded of this many days before it has to be handed in. Each of these days makes the reminder new again. */
     private const TENDER_DAYS = [0, 1, 3, 7];
@@ -72,7 +75,7 @@ class Notices
 
     private static function data(string $text, array $more = []): string
     {
-        return json_encode(['text' => Str::limit($text, 250), ...$more], JSON_UNESCAPED_UNICODE);
+        return json_encode(['text' => Str::limit($text, self::ROOM), ...$more], JSON_UNESCAPED_UNICODE);
     }
 
     /** Dealt with, by whoever it was. */
@@ -364,8 +367,13 @@ class Notices
         foreach ($warnings->deliveries() as $warning) {
             yield ['delivery', "order:{$warning->order->id}", $warning, [...$inCharge(Role::Buyer), ...$inCharge(Role::Storekeeper), ...$warning->isProblem ? $inCharge(Role::Manager) : []]];
         }
-        // Most projects have neither, and one look tells.
-        $has = DB::selectOne('select exists (select 1 from approvals where project_id = ? and status = ?) as questions, exists (select 1 from approval_rules where project_id = ? and section is not null) as sections', [$project->id, 'sent', $project->id]);
+        // Most projects have none of this, and one look tells.
+        $has = DB::selectOne('select exists (select 1 from stock_reserves where project_id = ? and is_claim = ?) as reserves, exists (select 1 from approvals where project_id = ? and status = ?) as questions, exists (select 1 from approval_rules where project_id = ? and section is not null) as sections', [$project->id, false, $project->id, 'sent', $project->id]);
+        // Both the manager and the storekeeper can put it right. The directors only have to where there is neither.
+        $keepers = null;
+        foreach ($has->reserves ? $warnings->reserves() : [] as $ref => $warning) {
+            yield ['reserve', "reserve:{$project->id}/{$ref}", $warning, $keepers ??= $project->inCharge([Role::Manager, Role::Storekeeper])->all()];
+        }
         $representatives = null;
         foreach ($has->questions ? Approval::with(['options', 'viewer'])->where('project_id', $project->id)->where('status', 'sent')->orderBy('decide_by')->orderBy('id')->get() : [] as $approval) {
             yield ['approval_ask', $approval->subject(), Warnings::question($approval), ($representatives ??= $project->representatives())->all()];

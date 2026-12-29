@@ -453,11 +453,14 @@ class Warehouse
         }, warns: false);
     }
 
-    /** What only goes from the store to the site or back is still there, and no work lacks more or less of it than before, see WorkMaterial. Of general material it matters which building has it. */
+    /** What only goes from the store to the site or back is still there, and no work lacks more or less of it than before, see WorkMaterial. Where several buildings share it, it matters which of them has it. */
     private static function watch(Project $project, StockMovement $movement, ?PurchaseOrder $again = null): void
     {
-        if ($movement->from_place === null || $movement->to_place === null || $movement->item()->site->isGeneral()) {
+        $comesOrGoes = $movement->from_place === null || $movement->to_place === null;
+        if ($comesOrGoes || $project->shares($movement->item())) {
             Project::mustWarn();
+        }
+        if ($comesOrGoes) {
             Notices::surplus($project, again: $again ? [$again->id] : []);
         }
     }

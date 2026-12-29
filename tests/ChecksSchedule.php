@@ -10,10 +10,15 @@ use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
+use App\Models\StockReserve;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\Warning;
 use App\Support\Schedule\Warnings;
 use App\Support\Schedule\WorkMaterial;
+use App\Support\Supply\Kept;
+use App\Support\Supply\Reserves;
+use Brick\Math\BigDecimal;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Exceptions;
 use Illuminate\Testing\TestResponse;
 
@@ -45,17 +50,28 @@ trait ChecksSchedule
     protected function assertPostConditions(): void
     {
         parent::assertPostConditions();
-        $tell = fn (?WorkMaterial $need) => $need ? [$need->row->id, $need->work->task->id, $need->day, $need->buyBy(), (string) $need->missing, (string) $need->needed, $need->state(), $need->orders] : null;
+        $tell = fn (WorkMaterial $need) => [$need->row->id, $need->work->task->id, $need->day, $need->buyBy(), (string) $need->missing, (string) $need->needed, (string) $need->own, (string) $need->here, (string) $need->asked, $need->state(), $need->orders];
         $say = fn (?Warning $warning) => $warning ? [$warning->key, $warning->title, $warning->risk, $warning->day, $warning->mark, $warning->isProblem] : null;
         foreach (Project::all() as $project) {
             $schedule = new Schedule($project);
             [$needs, $all] = [$schedule->materials(), $schedule->toBuy()];
             foreach ($needs->map(fn (WorkMaterial $need) => $need->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref()) as $item) {
-                $this->assertEquals($tell($all[$item->ref()] ?? null), $tell(Schedule::firstNeeds($project, collect([$item]))[$item->ref()] ?? null), $item->code());
+                $this->assertEquals(array_map($tell, $all[$item->ref()] ?? []), array_map($tell, Schedule::firstNeeds($project, collect([$item]))[$item->ref()] ?? []), $item->code());
+                if ($project->shares($item)) {
+                    $lacks = $needs->filter(fn (WorkMaterial $need) => in_array($item->ref(), $need->refs, true))->groupBy(fn (WorkMaterial $need) => $need->building())
+                        ->map(fn (Collection $own) => qty($own->reduce(fn (BigDecimal $sum, WorkMaterial $need) => $sum->plus($need->needed)->minus($need->own), BigDecimal::zero())));
+                    $queue = Reserves::queue($project, $item, Kept::ofItem($item, $project->id))->filter(fn (object $row) => $row->first !== null);
+                    $this->assertEquals($lacks->sortKeys()->all(), $queue->mapWithKeys(fn (object $row) => [$row->site->id => qty($row->lacks)])->sortKeys()->all(), $item->code());
+                }
             }
             foreach ($needs->groupBy(fn (WorkMaterial $need) => $need->work->task->id) as $id => $own) {
                 $found = $schedule->needsOf($own->map(fn (WorkMaterial $need) => $need->item()))->filter(fn (WorkMaterial $need) => $need->work->task->id === $id)->values();
                 $this->assertEquals($own->map($tell), $found->map($tell));
+            }
+            $wrong = Warnings::of($project, $schedule)->reserves();
+            foreach (StockReserve::with(StockReserve::ITEM)->where('project_id', $project->id)->where('is_claim', false)->get()->map(fn (StockReserve $row) => $row->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref()) as $item) {
+                $needs = Reserves::queue($project, $item, Kept::ofItem($item, $project->id))->flatMap(fn (object $row) => $row->needs);
+                $this->assertEquals($say($wrong->get($item->ref())), $say(Warnings::ofReserve($project, $item->ref(), $needs)), $item->code());
             }
             $warnings = Warnings::of($project, $schedule)->deliveries()->keyBy(fn (Warning $warning) => $warning->order->id);
             foreach (PurchaseOrder::with(['project', 'supplier', ...array_map(fn (string $name) => "lines.requestLine.{$name}", MaterialRequestLine::ITEM)])->where('project_id', $project->id)->get() as $order) {
@@ -96,7 +112,7 @@ trait ChecksSchedule
     {
         $this->switchTo($who)->get(route('home'));
 
-        return Notice::where('notifiable_id', $this->people[$who]->id)->whereIn('type', ['work_start', 'work_late', 'work_material', 'purchase', 'delivery'])->orderBy('type')->orderBy('subject')->get()
+        return Notice::where('notifiable_id', $this->people[$who]->id)->whereIn('type', ['work_start', 'work_late', 'work_material', 'purchase', 'delivery', 'reserve'])->orderBy('type')->orderBy('subject')->get()
             ->map(fn (Notice $notice) => $notice->type.($notice->read_at ? ' (oxunub)' : '').': '.str_replace("\u{00A0}", ' ', $notice->data['text']))->all();
     }
 

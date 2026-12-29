@@ -13,6 +13,7 @@ readonly class Warning
      * @param  string  $mark  whoever has read of it is told again when this changes, see Warnings::mark()
      * @param  bool  $isProblem  false: it only comes near
      * @param  ?string  $shared  the part of the risk that may be the same for several works, see Notices::warnings()
+     * @param  ?string  $short  the risk in fewer words, if a notification has no room for all of them
      */
     public function __construct(
         public string $key,
@@ -25,6 +26,7 @@ readonly class Warning
         public ?WorkMaterial $material = null,
         public ?PurchaseOrder $order = null,
         public ?string $shared = null,
+        public ?string $short = null,
     ) {}
 
     /** It is ordered and will come too late. */
@@ -35,6 +37,6 @@ readonly class Warning
 
     public function text(): string
     {
-        return "{$this->title}: {$this->risk}";
+        return "{$this->title}: ".($this->short ?? $this->risk);
     }
 }

@@ -19,6 +19,7 @@ class Notice extends Model
         'approval_rule' => 'Təsdiq qaydasını yoxlayın', 'misfit' => 'Gələn material təsdiqlənmiş deyil',
         'handout' => 'Material sahəyə verilməlidir',
         'transfer_ask' => 'Material köçürməsini təsdiqləyin', 'transfer_answer' => 'Material köçürməsinin nəticəsi',
+        'reserve' => 'Rezervi dəyişmək lazımdır',
     ];
 
     /** The right that opens the page it leads to, see User. */
@@ -31,6 +32,7 @@ class Notice extends Model
         'approval_ask' => 'isOutsider', 'approval_due' => 'seesApprovals', 'approval_check' => 'editsApprovals', 'approval_back' => 'editsApprovals', 'approval_answer' => 'seesApprovals', 'approval_rule' => 'sendsApprovals', 'misfit' => 'seesStock',
         'handout' => 'seesStock',
         'transfer_ask' => 'decidesTransfers', 'transfer_answer' => 'seesStock',
+        'reserve' => 'reservesStock',
     ];
 
     protected $table = 'notifications';
@@ -69,6 +71,7 @@ class Notice extends Model
             'task' => route('tasks.show', $id),
             'extras' => route('stock', $id),
             'handouts' => route('stock', $id).'#verilecek',
+            'reserve' => route('stock.reserve', explode('/', $id)),
             'tender' => route('tenders.show', $id),
             'offer' => route('offers.show', $id),
             'contract' => route('contracts.show', $id),

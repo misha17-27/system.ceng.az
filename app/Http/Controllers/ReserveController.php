@@ -9,6 +9,8 @@ use App\Models\Project;
 use App\Models\Site;
 use App\Models\StockMovement;
 use App\Rules\Amount;
+use App\Support\Notices;
+use App\Support\Schedule\Warnings;
 use App\Support\Supply\Items;
 use App\Support\Supply\Kept;
 use App\Support\Supply\Reserves;
@@ -40,6 +42,7 @@ class ReserveController extends Controller
     {
         $project = $this->openProject($request, $id);
         $found = $this->item($request, $project, $item);
+        Notices::seen($request->user(), "reserve:{$id}/{$found->ref()}");
         $kept = Kept::ofItem($found, $id);
         // The page of an unchecked material says itself why it cannot be put aside. Somebody else may be here because the last of it has gone while the form was open.
         if (! $found->isApproved() || ! $kept->stock->at('stock')->isPositive()) {
@@ -50,6 +53,7 @@ class ReserveController extends Controller
 
         return view('stock.reserve', [
             'project' => $project, 'item' => $found, 'kept' => $kept, 'rows' => $rows, 'version' => self::mark($project, $kept),
+            'warning' => Warnings::ofReserve($project, $found->ref(), $rows->flatMap(fn (object $row) => $row->needs)),
             'wanted' => $filled ? Reserves::bySchedule($rows, $kept) : null, 'fills' => ! $filled && $kept->free()->isPositive() && $rows->contains(fn (object $row) => $row->lacks->isPositive()),
             'owners' => array_filter(StockMovement::OWNERS, fn (string $owner) => $kept->stock->at('stock', $owner)->isPositive(), ARRAY_FILTER_USE_KEY),
         ]);

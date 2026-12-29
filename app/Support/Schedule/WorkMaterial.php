@@ -9,7 +9,10 @@ use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
 use App\Support\Approval\Clearance;
 use App\Support\Drawing\DrawingCheck;
+use App\Support\Supply\Handed;
 use App\Support\Supply\Items;
+use App\Support\Supply\ItemStock;
+use App\Support\Supply\Kept;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
@@ -18,7 +21,7 @@ use Illuminate\Support\Collection;
 
 /**
  * What one work still needs of one material, by which day, and whether it is there or will come in time. The work that begins first is served first:
- * from what is on hand, then from the orders in the order of their days. Days are numbers here, see Workdays.
+ * from what is on hand, then from the orders in the order of their days. What of the general material is meant for one building is there for its works alone. Days are numbers here, see Workdays.
  */
 class WorkMaterial
 {
@@ -29,6 +32,12 @@ class WorkMaterial
 
     /** On the site or in the store. */
     public BigDecimal $here;
+
+    /** Of that, what only its own building may have: general material that is kept for it or was handed out for it. */
+    public BigDecimal $own;
+
+    /** What all the works of its building together leave of that. */
+    public BigDecimal $spare;
 
     /** Ordered, and it will be there in time. */
     public BigDecimal $coming;
@@ -57,6 +66,9 @@ class WorkMaterial
     /** The last day to buy it. */
     public int $buyBy;
 
+    /** @var array{int, int, int} whoever stands first in this order is served first. The last day to buy may still change, but not who has got what */
+    public readonly array $turn;
+
     /**
      * @param  string  $approval  whether the customer has agreed to it, see Clearance::state()
      * @param  ?int  $question  where the customer is asked about it
@@ -67,7 +79,8 @@ class WorkMaterial
         $this->day = $work->start - $row->days_before;
         // Once the customer has agreed, nobody waits for that any more.
         $this->buyBy = $this->day - $row->lead() + ($approval === 'approved' ? $row->approval_days : 0);
-        $this->here = $this->coming = $this->delayed = $this->asked = BigDecimal::zero();
+        $this->turn = [$this->day, $this->buyBy, $row->id];
+        $this->here = $this->own = $this->spare = $this->coming = $this->delayed = $this->asked = BigDecimal::zero();
         $this->missing = $this->needed;
     }
 
@@ -98,37 +111,15 @@ class WorkMaterial
         $items = $all->map(fn (self $need) => $need->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref());
         $check ??= DrawingCheck::shared($schedule->project, $items);
         $heaps = self::heaps($check?->codes($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => [$item->ref()]])->all());
+        self::giveOut($schedule->project, $all->sortBy(fn (self $need) => $need->turn), $heaps, $check?->wanting($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => ['item' => $item]])->all());
         $codes = array_map(strval(...), array_keys($heaps));
-        [$stock, $requested] = [Supply::amounts($schedule->project->id, $codes), Supply::requested($schedule->project->id, $codes)];
-        $here = $asked = array_fill_keys($heaps, BigDecimal::zero());
-        foreach ($heaps as $ref => $heap) {
-            $here[$heap] = $here[$heap]->plus(($stock[$ref] ?? null)?->onHand() ?? 0);
-            $asked[$heap] = $asked[$heap]->plus($requested[$ref] ?? 0);
-        }
-        // Nobody knows when an order without a day will come. It is taken for one that comes in time, or it would be bought twice.
-        $orders = Supply::arriving($schedule->project->id, $codes)->filter(fn (object $order) => $order->left->isPositive())
-            ->sortBy(fn (object $order) => [$order->expected_on ?? '', $order->order_id])->groupBy(fn (object $order) => $heaps[Supply::ref($order)])->map(fn (Collection $orders) => $orders->values()->all())->all();
-        $same = [];
-        foreach ($heaps as $ref => $heap) {
-            $same[$heap][] = (string) $ref;
-        }
-        foreach ($all->sortBy(fn (self $need) => [$need->day, $need->buyBy, $need->row->id]) as $need) {
-            $heap = $heaps[$need->row->ref()];
-            $need->refs = $same[$heap];
-            $here[$heap] = $here[$heap]->minus($need->here = BigDecimal::min($need->missing, BigDecimal::max($here[$heap], 0)));
-            $need->missing = $need->missing->minus($need->here);
-            foreach ($orders[$heap] ?? [] as $order) {
-                $need->await($order);
-            }
-            $asked[$heap] = $asked[$heap]->minus($need->asked = BigDecimal::min($need->missing, $asked[$heap]));
-        }
         // What the customer has agreed to is shared out as well, among all the places that it was agreed to for. Whoever gets less than is missing waits for another answer.
         $agreed = $all->filter(fn (self $need) => $isShared && $need->approval === 'approved' && $need->missing->isPositive());
         if ($refs !== null && $others = array_diff($clearance->alongside($agreed->map(fn (self $need) => $need->item())), $codes)) {
             $agreed = $agreed->concat($schedule->needsBeside(Items::many($schedule->project, $others))->filter(fn (self $need) => $need->approval === 'approved' && $need->missing->isPositive() && $agreed->contains('question', $need->question)));
         }
         $left = $clearance->left($schedule->project, $agreed->map(fn (self $need) => $need->item()));
-        foreach ($agreed->sortBy(fn (self $need) => [$need->day, $need->buyBy, $need->row->id]) as $need) {
+        foreach ($agreed->sortBy(fn (self $need) => $need->turn) as $need) {
             [$id, $rest] = [$need->question, $left[$need->question]];
             if ($need->missing->isGreaterThan($rest)) {
                 $need->approval = $clearance->stateOfMore($need->item());
@@ -164,6 +155,107 @@ class WorkMaterial
         return $heaps;
     }
 
+    /**
+     * What there is, what is on its way and what has been asked for goes to the works in this order. What of it is meant for one building goes to its works first.
+     *
+     * @param  Collection<int, self>  $needs  the work that begins first stands first
+     * @param  array<string, string>  $heaps  see heaps()
+     * @param  array<string, array{item: EstimateLine|ExtraMaterial}>  $goods  all these positions
+     */
+    private static function giveOut(Project $project, Collection $needs, array $heaps, array $goods): void
+    {
+        $codes = array_map(strval(...), array_keys($heaps));
+        $stock = Supply::amounts($project->id, $codes);
+        $meant = self::meant($project, $goods, $stock);
+        // Everything is counted by building here. What is meant for nobody in particular stands under 0, and that is all of it where no building has to share.
+        $here = $asked = $same = $open = [];
+        foreach ($heaps as $ref => $heap) {
+            $same[$heap][] = (string) $ref;
+            $here[$heap][0] = ($stock[$ref] ?? new ItemStock)->onHand()->plus($here[$heap][0] ?? 0);
+            foreach ($meant[$ref] ?? [] as $site => $quantity) {
+                $here[$heap][0] = $here[$heap][0]->minus($quantity);
+                $here[$heap][$site] = $quantity->plus($here[$heap][$site] ?? 0);
+            }
+        }
+        $whose = fn (object $row) => isset($meant[Supply::ref($row)]) ? (int) $row->for_site_id : 0;
+        foreach (Supply::asking($project->id, $codes) as $row) {
+            [$heap, $site] = [$heaps[Supply::ref($row)], $whose($row)];
+            $asked[$heap][$site] = $row->left->plus($asked[$heap][$site] ?? 0);
+        }
+        // Nobody knows when an order without a day will come. It is taken for one that comes in time, or it would be bought twice.
+        $orders = Supply::arriving($project->id, $codes)->filter(fn (object $order) => $order->left->isPositive())->each(fn (object $order) => $order->building = $whose($order))
+            ->sortBy(fn (object $order) => [$order->expected_on ?? '', $order->order_id])->groupBy(fn (object $order) => $heaps[Supply::ref($order)])->map(fn (Collection $orders) => $orders->values()->all())->all();
+
+        foreach ($needs as $need) {
+            [$heap, $site] = [$heaps[$need->row->ref()], $need->building()];
+            [$need->refs, $open[$heap][0], $open[$heap][$site]] = [$same[$heap], true, true];
+            $need->own = self::take($here[$heap], $site, $need->missing);
+            $need->here = $need->own->plus(self::take($here[$heap], 0, $need->missing->minus($need->own)));
+            $need->missing = $need->missing->minus($need->here);
+        }
+        foreach ($needs as $need) {
+            $need->spare = $here[$heaps[$need->row->ref()]][$need->building()] ?? $need->spare;
+        }
+        // What has not come yet the other buildings get as well, as far as these works leave it. If no work of that building needs any, nobody knows how much of it that building wants, and it stays its own.
+        foreach ([true, false] as $isOwn) {
+            foreach ($needs as $need) {
+                foreach ($orders[$heap = $heaps[$need->row->ref()]] ?? [] as $order) {
+                    if ($isOwn ? $order->building === $need->building() : isset($open[$heap][$order->building])) {
+                        $need->await($order);
+                    }
+                }
+            }
+        }
+        foreach ([true, false] as $isOwn) {
+            foreach ($needs as $need) {
+                foreach (array_keys($asked[$heap = $heaps[$need->row->ref()]] ?? []) as $site) {
+                    if ($isOwn ? $site === $need->building() : isset($open[$heap][$site])) {
+                        $need->asked = $need->asked->plus(self::take($asked[$heap], $site, $need->missing->minus($need->asked)));
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * What of the general material on hand is meant for which building: kept for it in the store, or handed out for it and not used yet.
+     *
+     * @param  array<string, array{item: EstimateLine|ExtraMaterial}>  $goods
+     * @param  array<string, ItemStock>  $stock  by position
+     * @return array<string, array<int, BigDecimal>> by position and building. Only positions that several buildings share
+     */
+    private static function meant(Project $project, array $goods, array $stock): array
+    {
+        $meant = array_map(fn () => [], array_filter($goods, fn (array $good) => $project->shares($good['item'])));
+        $stock = array_intersect_key($stock, $meant);
+        [$kept, $handed] = [Kept::of($project->id, $stock), Handed::of($project->id, array_filter($stock, fn (ItemStock $item) => $item->at('site')->isPositive()))];
+        foreach (array_keys($stock) as $ref) {
+            foreach ($project->sites as $site) {
+                $sum = $kept[$ref]->forSite($site->id)->plus(($handed[$ref] ?? null)?->held($site->id) ?? 0);
+                if ($sum->isPositive()) {
+                    $meant[$ref][$site->id] = $sum;
+                }
+            }
+        }
+
+        return $meant;
+    }
+
+    /**
+     * As much as is lacking, if there is so much.
+     *
+     * @param  array<int, BigDecimal>  $parts  by building
+     */
+    private static function take(array &$parts, int $site, BigDecimal $lacks): BigDecimal
+    {
+        $some = BigDecimal::min($lacks, BigDecimal::max($parts[$site] ?? 0, 0));
+        if ($some->isPositive()) {
+            $parts[$site] = $parts[$site]->minus($some);
+        }
+
+        return $some;
+    }
+
     /** Takes what it lacks from an order. */
     private function await(object $order): void
     {
@@ -183,6 +275,12 @@ class WorkMaterial
     public function item(): EstimateLine|ExtraMaterial
     {
         return $this->row->item();
+    }
+
+    /** Whose work it is. For the works of the general area that is this area itself. */
+    public function building(): int
+    {
+        return $this->work->task->line->site_id;
     }
 
     /** The last day for a supplier to bring it: it has to be accepted before the work begins. */
@@ -251,6 +349,12 @@ class WorkMaterial
     public function isOverdue(): bool
     {
         return collect($this->orders)->contains(fn (?string $day) => $day !== null && $day < today()->format('Y-m-d'));
+    }
+
+    /** What will not be there when the work begins: nobody has ordered it, or it comes too late. */
+    public function lacks(): BigDecimal
+    {
+        return $this->missing->plus($this->delayed);
     }
 
     /** What nobody has asked for yet. */

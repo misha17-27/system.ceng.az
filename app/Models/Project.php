@@ -132,14 +132,15 @@ class Project extends Model
     /**
      * Those who have to act on something in this project. Where nobody in the team has the role, the directors answer for it.
      *
+     * @param  Role|list<Role>  $role  several: whoever has one of them can do it
      * @return Collection<int, User>
      */
-    public function inCharge(Role $role, ?int $exceptUser = null): Collection
+    public function inCharge(Role|array $role, ?int $exceptUser = null): Collection
     {
-        $with = fn (Role $role) => fn (Builder $query) => $query->where('role', $role->value);
-        $people = $this->members()->where('is_active', true)->whereHas('roles', $with($role))->whereKeyNot($exceptUser)->get();
+        $with = fn (array $roles) => fn (Builder $query) => $query->whereIn('role', array_column($roles, 'value'));
+        $people = $this->members()->where('is_active', true)->whereHas('roles', $with(is_array($role) ? $role : [$role]))->whereKeyNot($exceptUser)->get();
 
-        return $people->isNotEmpty() ? $people : User::where('is_active', true)->whereHas('roles', $with(Role::Director))->whereKeyNot($exceptUser)->get();
+        return $people->isNotEmpty() ? $people : User::where('is_active', true)->whereHas('roles', $with([Role::Director]))->whereKeyNot($exceptUser)->get();
     }
 
     /**
