@@ -9,7 +9,7 @@
 @else<input type="hidden" name="owner" value="{{ array_key_first($owners) }}">@endif
 @if ($kind === 'write_off')@include('partials.input', ['name' => 'place', 'label' => 'Haradan silinir?', 'options' => $parts ?: ['stock' => 'Anbardan', 'site' => 'Sahədən']])
 @elseif ($parts)@include('partials.input', ['name' => 'for_site_id', 'label' => $kind === 'issue' ? 'Hansı bina üçün?' : 'Hansı binadan?', 'value' => $preset['for_site_id'] ?? '', 'options' => $parts])@endif
-@if ($kind === 'supplier_return')@include('partials.input', ['name' => 'receipt_line_id', 'label' => 'Hansı qəbuldan?', 'options' => $sources->mapWithKeys(fn ($line) => [$line->id => "{$line->receipt->received_on->format('d.m.Y')}: ".qty($line->left)." {$item->unit}".($line->receipt->waybill_number ? ", qaimə {$line->receipt->waybill_number}" : '').", {$line->receipt->supplier?->name}"])->all()])@endif
+@if ($kind === 'supplier_return')@include('partials.input', ['name' => 'receipt_line_id', 'label' => 'Hansı qəbuldan?', 'options' => $sources->mapWithKeys(fn ($line) => [$line->id => "{$line->receipt->received_on->format('d.m.Y')}: ".qty($line->left)." {$item->unit}".($line->orderLine ? ", sifariş № {$line->orderLine->order->number}" : '').($line->receipt->waybill_number ? ", qaimə {$line->receipt->waybill_number}" : '').", {$line->receipt->supplier?->name}"])->all()])@endif
 @include('partials.input', ['name' => 'quantity', 'label' => "Miqdar, {$item->unit}", 'value' => $preset['quantity'] ?? '', 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
 @if ($kind !== 'write_off')
 @include('partials.input', ['name' => 'given_by', 'label' => 'Kim verdi?', 'value' => $kind === 'return' ? '' : auth()->user()->full_name, 'extra' => ['list' => 'people', 'maxlength' => 150]])

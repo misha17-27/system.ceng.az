@@ -155,7 +155,16 @@ class Photo
             }
         }
 
-        return substr_replace($content, $clean, $start, strlen($clean));
+        $content = substr_replace($content, $clean, $start, strlen($clean));
+        // Drones and programs for photos write it once more, in words. Spaces stand there instead.
+        foreach (self::parts($content) as $at => $size) {
+            if (substr($content, $at, 20) === 'http://ns.adobe.com/') {
+                $said = preg_replace_callback('/\bgps\w*(?:=["\']|>)\K[^"\'<]+/i', fn (array $place) => str_repeat(' ', strlen($place[0])), substr($content, $at, $size));
+                $content = substr_replace($content, $said, $at, strlen($said));
+            }
+        }
+
+        return $content;
     }
 
     /**
@@ -165,16 +174,26 @@ class Photo
      */
     private static function exif(string $data): array
     {
-        for ($at = 2; $at + 4 <= strlen($data) && $data[$at] === "\xFF" && $data[$at + 1] !== "\xDA"; $at += 2 + $size) {
-            $size = unpack('n', $data, $at + 2)[1];
-            if ($data[$at + 1] === "\xE1" && substr($data, $at + 4, 6) === "Exif\0\0") {
-                $exif = substr($data, $at + 10, max(0, $size - 8));
+        foreach (self::parts($data) as $at => $size) {
+            if (substr($data, $at, 6) === "Exif\0\0") {
+                $exif = substr($data, $at + 6, max(0, $size - 6));
 
-                return [$at + 10, $exif, ...str_starts_with($exif, 'II') ? ['v', 'V'] : ['n', 'N']];
+                return [$at + 6, $exif, ...str_starts_with($exif, 'II') ? ['v', 'V'] : ['n', 'N']];
             }
         }
 
         return [0, '', 'n', 'N'];
+    }
+
+    /** @return iterable<int, int> the length of every part in which something is told about the picture, by the place where it begins */
+    private static function parts(string $data): iterable
+    {
+        for ($at = 2; $at + 4 <= strlen($data) && $data[$at] === "\xFF" && $data[$at + 1] !== "\xDA"; $at += 2 + $size) {
+            $size = unpack('n', $data, $at + 2)[1];
+            if ($data[$at + 1] === "\xE1") {
+                yield $at + 4 => max(0, $size - 2);
+            }
+        }
     }
 
     /**

@@ -60,7 +60,7 @@ class CashController extends Controller
             'opening_balance' => ['required', new Amount(allowZero: true, scale: 2)],
             'opened_on' => 'required|'.self::DAY.'|before_or_equal:today',
             'form_key' => 'required|uuid',
-        ], ['name.unique' => 'Belə adlı hesab artıq var.']);
+        ], ['name.unique' => Account::TAKEN]);
         $account = $this->money->openAccount($request->user(), [...$data, 'opening_balance' => (string) Amount::parse($data['opening_balance'])]);
 
         return redirect()->route('cash')->with(...$account->wasRecentlyCreated ? ['success', "«{$account->name}» hesabı açıldı."] : ['warning', "«{$account->name}» hesabı artıq açılıb, təkrar yazılmadı."]);
@@ -69,7 +69,7 @@ class CashController extends Controller
     public function renameAccount(Request $request, int $id)
     {
         $account = Account::findOrFail($id);
-        $name = $request->validate(['name' => ['required', 'string', 'max:100', Rule::unique('accounts')->ignore($account)]], ['name.unique' => 'Belə adlı hesab artıq var.'])['name'];
+        $name = $request->validate(['name' => ['required', 'string', 'max:100', Rule::unique('accounts')->ignore($account)]], ['name.unique' => Account::TAKEN])['name'];
         $this->money->rename($account, $name);
 
         return $this->toPart(route('cash', ['hesab' => $id]), 'emeliyyatlar')->with('success', "«{$name}» adı yadda saxlanıldı.");

@@ -98,7 +98,7 @@ class Warnings
         return collect($this->schedule?->works->filter($isSoon)->map(function (PlannedWork $work) {
             [$day, $lacks] = [$work->task->starts_on, $this->lacks($work)];
 
-            return new Warning("start{$work->task->id}", $work->title(), self::when($day).' başlamalıdır'.($lacks ? '. Hazır deyil: '.implode('; ', $lacks) : ''), $day, self::mark($day), $lacks !== [], $work);
+            return new Warning("start{$work->task->id}", $work->title(), self::when($day).' başlamalıdır'.($lacks ? '. Hazır deyil: '.implode('; ', $lacks) : ''), $day, self::mark($day), $lacks !== [], $work, shared: $this->siteLacks($work)[0] ?? null);
         }))->values();
     }
 
@@ -156,7 +156,8 @@ class Warnings
             $mark = self::mark($day = $need->buyBy());
             $isMissed = $day->isBefore(today());
 
-            $approval = $need->lacksApproval() ? '. Sifarişçinin təsdiqi yoxdur: '.Str::lcfirst(Clearance::STATES[$need->approval]) : '';
+            // Too little is agreed to: that is no "there is none".
+            $approval = $need->lacksApproval() ? '. Sifarişçinin təsdiqi'.($need->approval === 'used' ? ': ' : ' yoxdur: ').Str::lcfirst(Clearance::STATES[$need->approval]) : '';
 
             return $mark === null ? null : self::about($need, 'buy', qty($need->missing)." {$need->item()->unit} alınmalıdır, son alış günü ".($isMissed ? "{$day->format('d.m.Y')} keçib" : self::said($day)).($need->lacksTerm() ? ' (çatdırılma müddəti yazılmayıb)' : '').$approval, $day, $mark, $isMissed);
         })->filter()->values();
@@ -232,7 +233,7 @@ class Warnings
         $day = $approval->decide_by;
         $isLate = $day->isBefore(today());
 
-        return new Warning("ask{$approval->id}", $approval->name(), $isLate ? "qərarınız {$day->format('d.m.Y')} tarixinə qədər lazım idi" : 'qərarınız '.self::until($day).' lazımdır', $day, self::mark($day) ?? 'sent', $isLate);
+        return new Warning("ask{$approval->id}", Str::limit($approval->name(), 150), $isLate ? "qərarınız {$day->format('d.m.Y')} tarixinə qədər lazım idi" : 'qərarınız '.self::until($day).' lazımdır', $day, self::mark($day) ?? 'sent', $isLate);
     }
 
     /**
@@ -249,13 +250,17 @@ class Warnings
         $said = ['sifarişçi hələ cavab verməyib', $isLate ? "son tarix {$day->format('d.m.Y')} keçib" : "qərar ".self::until($day).' lazımdır', $approval->seen_at ? 'baxıb: '.$approval->viewer->full_name : 'hələ baxmayıb'];
         $phones = $representatives->map(fn (User $person) => trim("{$person->full_name} {$person->phone}"))->implode(', ');
 
-        return new Warning("due{$approval->id}", "{$approval->title()}, {$approval->name()}", implode(', ', $said).'. '.($phones === '' ? 'Cavab verəcək nümayəndə seçilməyib' : "Nümayəndə: {$phones}"), $day, $mark, $isLate);
+        $risk = implode(', ', $said).'. '.($phones === '' ? 'Cavab verəcək nümayəndə seçilməyib' : "Nümayəndə: {$phones}");
+        // Whom to call stands at the end, and a long notice loses its end, see Notices::data(). So the name of the product gives way.
+        $name = Str::limit($approval->name(), max(30, 205 - mb_strlen($risk)));
+
+        return new Warning("due{$approval->id}", "{$approval->title()}, {$name}", $risk, $day, $mark, $isLate);
     }
 
     /** A rule of the customer's that may have stopped working, and nothing else would show it. */
     public static function idleRule(string $section): Warning
     {
-        return new Warning("rule{$section}", "“{$section}”", 'bu bölmə smetada yoxdur. Adı dəyişibsə, sifarişçinin təsdiqi üçün yeni adı ilə seçilməlidir', today(), 'lost', true);
+        return new Warning("rule{$section}", "“{$section}”", 'smetada bu bölmə üzrə material yoxdur. Adı dəyişibsə, sifarişçinin təsdiqi üçün yeni adı ilə seçilməlidir', today(), 'lost', true);
     }
 
     /** "bu gün", "sabaha qədər", "28.12.2026 tarixinə qədər" */
@@ -289,7 +294,7 @@ class Warnings
             default => self::when($order->expected_on).' gəlməlidir',
         };
         if ($need && ($isLate || $order->expected_on === null)) {
-            $risk .= ". “{$need->work->task->titleBeside($need->item()->site_id)}” işi üçün {$need->item()->name} ".($need->delayed->isPositive() ? qty($need->delayed)." {$need->item()->unit} " : '')."{$need->arriveBy()->format('d.m.Y')} tarixinə qədər lazımdır";
+            $risk .= ". “{$need->work->task->titleBeside($need->item()->site_id)}” işi üçün {$need->item()->name} ".(isset($need->late[$order->id]) ? qty($need->late[$order->id])." {$need->item()->unit} " : '')."{$need->arriveBy()->format('d.m.Y')} tarixinə qədər lazımdır";
         }
 
         return new Warning("order{$order->id}", "Sifariş № {$order->number}, {$order->supplier->name}", $risk, $day, $mark, $isLate, $need?->work, $need, $order);

@@ -4,6 +4,7 @@ namespace App\Support\Supply;
 
 use App\Models\Attachment;
 use App\Models\EstimateLine;
+use App\Models\EstimateVersion;
 use App\Models\ExtraMaterial;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
@@ -19,9 +20,12 @@ use App\Support\Role;
 use App\Support\Schedule\Schedule;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection as Orders;
+use Illuminate\Database\Query\Builder as Query;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /** Requests from the site, the buyer's decisions and orders to suppliers. */
@@ -48,7 +52,7 @@ class Purchasing
 
     /**
      * Adds "needed" to what toOrder() has found: since somebody asked, the estimate may have become smaller, and what it does not need any more is bought only with a reason.
-     * Whoever has asked for more than was needed gave the reason already.
+     * Whoever has asked for more than was needed gave the reason already. If that was ordered first, it takes nothing away from the older requests.
      *
      * @param  Collection<int, MaterialRequestLine>  $lines  of this project
      * @param  array<int, string>  $bought  how much of each is bought now, if it is known: the rest is there for the next line of the same material
@@ -56,17 +60,38 @@ class Purchasing
     public function stillNeeded(Project $project, Collection $lines, array $bought = []): Collection
     {
         $silent = $lines->filter(fn (MaterialRequestLine $line) => blank($line->excess_reason));
-        $rest = array_map(fn (Need $need) => $need->toBuy(), Supply::needs($project, $silent->map(fn (MaterialRequestLine $line) => $line->item())));
+        $rest = array_map(fn (Need $need) => $need->toBuy(), Supply::needs($project, $silent->map(fn (MaterialRequestLine $line) => $line->item()), isAsked: true));
+        $explained = $this->explained($project, array_keys(array_filter($rest)));
         $lines->each(fn (MaterialRequestLine $line) => $line->needed = $line->left);
         foreach ($silent as $line) {
             // Of a material outside the estimate nobody has said how much is needed.
             if ($now = $rest[$line->ref()]) {
-                $line->needed = BigDecimal::max(BigDecimal::min($line->left, $now), 0);
+                $later = array_filter($explained[$line->ref()] ?? [], fn (int $id) => $id > $line->id, ARRAY_FILTER_USE_KEY);
+                $line->needed = BigDecimal::max(BigDecimal::min($line->left, array_reduce($later, fn (BigDecimal $sum, BigDecimal $quantity) => $sum->plus($quantity), $now)), 0);
                 $rest[$line->ref()] = $now->minus($bought[$line->id] ?? $line->needed);
             }
         }
 
         return $lines;
+    }
+
+    /**
+     * What was ordered by the requests that say why they want more than is needed. They were compared with the estimate of that day, so after a new version nobody knows any more how much of it is too much.
+     *
+     * @param  list<string>  $refs
+     * @return array<string, array<int, BigDecimal>> by position and request line
+     */
+    private function explained(Project $project, array $refs): array
+    {
+        if ($refs === []) {
+            return [];
+        }
+        $changed = EstimateVersion::whereIn('estimate_id', $project->estimates()->reorder()->select('id'))->max('created_at');
+        $lines = Supply::only(DB::table('material_request_lines')->whereNotNull('excess_reason')->when($changed, fn (Query $query) => $query->where('created_at', '>', $changed)), 'material_request_lines', $refs)
+            ->get(['id', 'estimate_line_id', 'extra_material_id']);
+        $ordered = $lines->isEmpty() ? [] : Supply::ordered($lines->pluck('id')->all(), withDrafts: false);
+
+        return $lines->groupBy(Supply::ref(...))->map(fn (Collection $some) => array_intersect_key($ordered, $some->pluck('id', 'id')->all()))->all();
     }
 
     /**
@@ -421,38 +446,44 @@ class Purchasing
             $order->status = 'cancelled';
             $order->cancel_reason = $reason;
             $order->save();
-            $this->refresh($this->requestsOf($order));
+            $this->refresh($this->requestsOf($order->lines()->get()));
             Notices::surplus($order->project);
             journal("{$order->title()} ləğv edildi: {$reason}", $order->project);
         }, warns: false);
     }
 
-    /** After goods arrive, or an arrival is turned back. */
-    public function received(PurchaseOrder $order): void
+    /**
+     * After goods arrive, or an arrival is turned back.
+     *
+     * @param  Orders<int, PurchaseOrder>  $orders  one waybill may be about many
+     */
+    public function received(Orders $orders): void
     {
-        $lines = $order->lines()->get();
+        $lines = $orders->load('lines')->pluck('lines')->flatten();
         $received = Supply::received($lines->pluck('id')->all());
-        if ($order->status !== 'cancelled') {
+        foreach ($orders->where('status', '!=', 'cancelled') as $order) {
             $order->status = match (true) {
-                $received === [] => 'ordered',
-                $lines->every(fn ($line) => ($received[$line->id] ?? BigDecimal::zero())->isGreaterThanOrEqualTo($line->quantity)) => 'received',
+                $order->lines->every(fn ($line) => ! isset($received[$line->id])) => 'ordered',
+                $order->lines->every(fn ($line) => ($received[$line->id] ?? BigDecimal::zero())->isGreaterThanOrEqualTo($line->quantity)) => 'received',
                 default => 'partial',
             };
             $order->save();
         }
-        $this->refresh($this->requestsOf($order));
+        $this->refresh($this->requestsOf($lines));
     }
 
-    private function requestsOf(PurchaseOrder $order): array
+    /** @param Collection<int, PurchaseOrderLine> $lines */
+    private function requestsOf(Collection $lines): array
     {
-        return MaterialRequestLine::whereIn('id', $order->lines()->reorder()->select('request_line_id'))->distinct()->pluck('request_id')->all();
+        return MaterialRequestLine::whereKey($lines->pluck('request_line_id'))->distinct()->pluck('request_id')->all();
     }
 
     /** Works out the status of every line and of the whole request again. */
     private function refresh(array $requestIds): void
     {
-        foreach (MaterialRequest::with('lines')->whereKey($requestIds)->where('status', '!=', 'draft')->get() as $request) {
-            $provided = $this->provided($request->lines->pluck('id')->all());
+        $requests = MaterialRequest::with('lines')->whereKey($requestIds)->where('status', '!=', 'draft')->get();
+        $provided = $this->provided($requests->pluck('lines')->flatten()->pluck('id')->all());
+        foreach ($requests as $request) {
             $active = $request->lines->where('status', '!=', 'cancelled');
             foreach ($active as $line) {
                 $have = $provided[$line->id] ?? BigDecimal::zero();

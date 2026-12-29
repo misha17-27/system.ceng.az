@@ -657,4 +657,14 @@ class DrawingDecisionsTest extends TestCase
         $this->correctVolume($volume, ['quantity' => '520'])->assertSessionHasNoErrors();
         $this->assertSame([], $told());
     }
+
+    /** The drawing has less than the estimate, and what a unit costs is not known. Nothing has to be given for the same price. */
+    public function test_less_than_the_estimate_has_costs_nothing_beside_the_price(): void
+    {
+        $this->plaster->forceFill(['purchase_price' => null])->save();
+        $this->volume($this->drawing(), $this->plaster, '450');
+        $this->decideGap($this->gap($this->plaster), 'included')->assertSessionHasNoErrors();
+        $page = $this->said($this->switchTo('director')->get(route('projects.show', $this->project->id))->assertOk());
+        $this->assertStringNotContainsString('fərqin xərci məlum deyil', $page);
+    }
 }

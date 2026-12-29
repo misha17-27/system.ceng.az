@@ -5,11 +5,11 @@
 <p class="crumb"><a href="{{ route('approvals', $project->id) }}">Sifarişçinin təsdiqi</a></p>
 <h1>Nə təsdiq olunmalıdır?</h1><p class="hint">{{ $project->title() }}</p>
 <p>Seçdiyiniz materialları sifarişçi razı olmadan təchizatçıya sifariş etmək olmayacaq. Adətən müqavilədə yazılır.</p>
-<form id="qaydalar" method="post" action="{{ route('approvals.rules', $project->id) }}">@csrf<input type="hidden" name="version" value="{{ $version }}">
+<form id="qaydalar" method="post" action="{{ route('approvals.rules', $project->id) }}">@csrf @include('partials.mark')
 <fieldset @disabled(! $edits)><label class="check"><input type="checkbox" name="whole" value="1" @checked(old('version') !== null ? old('whole') : $whole)> <span><strong>Bütün layihə: alınan hər material</strong> <span class="hint">{{ $sections->sum('lines') }} mövqe</span></span></label>
 @if ($sections->isNotEmpty() || $gone->isNotEmpty())<h2 style="margin-top:18px">Yoxsa yalnız bu bölmələr</h2>
 @foreach ($sections as $row)<label class="check"><input type="checkbox" name="ticked[]" value="{{ $row->section }}" @checked($said($row->section))> <span>{{ $row->section }} <span class="hint">{{ $row->lines }} mövqe</span></span></label>@endforeach
-@foreach ($gone as $section)<label class="check"><input type="checkbox" name="ticked[]" value="{{ $section }}" @checked($said($section))> <span>{{ $section }} <span class="tag loss plain">smetada yoxdur</span></span></label>@endforeach
+@foreach ($gone as $section)<label class="check"><input type="checkbox" name="ticked[]" value="{{ $section }}" @checked($said($section))> <span>{{ $section }} <span class="tag loss plain">material yoxdur</span></span></label>@endforeach
 <p class="hint">Smetada olmayan material yalnız aid edildiyi mövqenin bölməsinə düşür. Heç bir mövqeyə aid deyilsə, onu aşağıda ayrıca əlavə edin.</p>@endif</fieldset>
 @if ($edits)<button class="btn" style="margin-top:14px">Yadda saxla</button>@endif</form>
 

@@ -79,7 +79,7 @@ class ApprovalOptionController extends Controller
         $approval = $this->find($request, $id);
         // Pressing the button twice is no mistake.
         if ($option = $approval->options->find($line)) {
-            $this->approvals->dropOption($approval, $request->user(), $option);
+            $this->approvals->dropOption($approval, $request->user(), $option, fn () => ApprovalController::mustBeSeen($request, $approval, 'Yoxlayın, sonra silin.'));
         }
 
         return redirect()->route('approvals.show', $id)->with('success', 'Variant silindi.');

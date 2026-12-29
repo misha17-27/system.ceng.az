@@ -10,6 +10,7 @@ use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\BuildsProject;
 use Tests\TestCase;
 
@@ -333,5 +334,41 @@ class CabinetTest extends TestCase
         $this->switchTo($both)->get(route('home'))->assertOk()->assertSee(route('projects.show', $this->project->id));
         $this->get(route('projects.show', $this->project->id))->assertOk()->assertSee('Sifarişçinin kabineti');
         $this->get(route('cabinet.show', $this->project->id))->assertOk()->assertDontSee('Foto və sənədləri seç');
+    }
+
+    /** A picture with one more part at its head, as cameras and programs write them. */
+    private function pictureWith(string $part, string $begins = "http://ns.adobe.com/xap/1.0/\0"): string
+    {
+        ob_start();
+        imagejpeg(imagecreatetruecolor(60, 40));
+
+        return substr_replace(ob_get_clean(), "\xFF\xE1".pack('n', strlen($begins.$part) + 2).$begins.$part, 2, 0);
+    }
+
+    /** What a DJI drone and what Lightroom write as a text (XMP), besides the numbers in the EXIF part. */
+    public static function texts(): array
+    {
+        $around = fn (string $what) => '<x:xmpmeta xmlns:x="adobe:ns:meta/"><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">'.$what.'</rdf:RDF></x:xmpmeta>';
+
+        return [
+            'drone' => [$around('<rdf:Description rdf:about="DJI Meta Data" xmlns:tiff="http://ns.adobe.com/tiff/1.0/" xmlns:drone-dji="http://www.dji.com/drone-dji/1.0/" tiff:Model="FC3582" drone-dji:GpsLatitude="+40.4093055" drone-dji:GpsLongitude="+49.8670916" drone-dji:RelativeAltitude="+52.10"/>'), ['40.4093055', '49.8670916'], 'FC3582'],
+            'program' => [$around('<rdf:Description rdf:about="" xmlns:exif="http://ns.adobe.com/exif/1.0/" xmlns:xmp="http://ns.adobe.com/xap/1.0/"><exif:GPSLatitude>40,24.5583N</exif:GPSLatitude><exif:GPSLongitude>49,52.0255E</exif:GPSLongitude><xmp:CreatorTool>Lightroom</xmp:CreatorTool></rdf:Description>'), ['40,24.5583N', '49,52.0255E'], 'Lightroom'],
+        ];
+    }
+
+    #[DataProvider('texts')]
+    public function test_a_picture_does_not_tell_the_customer_where_it_was_taken_in_words_either(string $text, array $place, string $rest): void
+    {
+        $photo = $this->pictureWith($text);
+        $this->switchTo('manager')->post(route('cabinet.upload', $this->project->id), ['file' => $this->upload('Sahə.jpg', $photo)])->assertSessionHas('success');
+        $file = $this->project->attachments()->sole();
+        $this->post(route('cabinet.open', [$this->project->id, $file->id]), ['open' => '1'])->assertSessionHasNoErrors();
+        $seen = $this->switchTo('customer')->get(route('files.show', $file->id))->assertOk()->streamedContent();
+        foreach ($place as $number) {
+            $this->assertFalse(str_contains($seen, $number), "The customer reads in the picture where it was taken: {$number}");
+        }
+        // Nothing else is touched, and by its length a file that is sent twice is known.
+        $this->assertTrue(str_contains($seen, $rest));
+        $this->assertSame([strlen($photo), 60, 40], [strlen($seen), ...array_slice(getimagesizefromstring($seen), 0, 2)]);
     }
 }

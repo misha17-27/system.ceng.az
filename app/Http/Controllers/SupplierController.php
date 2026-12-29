@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\MoneyOperation;
+use App\Models\Notice;
+use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Receipt;
 use App\Models\Supplier;
@@ -29,7 +31,7 @@ class SupplierController extends Controller
         return view('suppliers.show', [
             'supplier' => Supplier::findOrFail($id), ...$request->user()->seesMoney() ? $this->money($request, $id) : [],
             'orders' => PurchaseOrder::with(['project', 'lines'])->where('supplier_id', $id)->whereNotNull('ordered_at')->whereIn('project_id', $mine)->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sifaris')->withQueryString()->fragment('sifarisler'),
-            'receipts' => Receipt::with('project')->withCount('lines')->where('supplier_id', $id)->whereNotNull('posted_at')->whereIn('project_id', $mine)->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'qebul')->withQueryString()->fragment('qebullar'),
+            'receipts' => Receipt::with('project')->withMaterials()->where('supplier_id', $id)->whereNotNull('posted_at')->whereIn('project_id', $mine)->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'qebul')->withQueryString()->fragment('qebullar'),
         ]);
     }
 
@@ -89,13 +91,15 @@ class SupplierController extends Controller
             'note' => 'nullable|string|max:300',
             'form_key' => $supplier->exists ? 'exclude' : 'required|uuid',
         ], ['payment_days.integer' => 'Günlərin sayını yazın. Məsələn: 30']);
-        $this->guardVersion($request, $supplier);
         if ($supplier->exists) {
-            all_or_nothing(function () use ($supplier, $data) {
+            all_or_nothing(function () use ($request, $supplier, $data) {
+                $this->hold($supplier);
+                $this->guardVersion($request, $supplier->refresh());
                 $supplier->update($data);
                 if ($supplier->wasChanged('name')) {
-                    // It is named in the reminders of what it has to bring, see Project::exclusively(), and of what it has to be paid.
+                    // It is named in the reminders of what it has to bring, see Project::exclusively(), of what is too much of that, and of what it has to be paid.
                     DB::table('projects')->whereIn('id', PurchaseOrder::where('supplier_id', $supplier->id)->select('project_id'))->update(['reminded_on' => null]);
+                    Project::findMany(Notice::where('type', 'surplus')->whereNull('read_at')->whereIn('subject', PurchaseOrder::where('supplier_id', $supplier->id)->selectRaw("'order:' || id"))->distinct()->pluck('project_id'))->each(fn (Project $project) => Notices::surplus($project));
                     Money::exclusively(fn () => Notices::payments($supplier->id));
                 }
             });

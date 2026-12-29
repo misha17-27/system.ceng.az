@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
+use Illuminate\Support\Facades\DB;
 
 class Receipt extends Model
 {
@@ -56,6 +57,12 @@ class Receipt extends Model
     {
         $query->whereIn('project_id', $user->visibleProjects()->select('projects.id'))
             ->where(fn (Builder $query) => $query->whereNotNull('posted_at')->orWhere('user_id', $user->id));
+    }
+
+    /** Adds "materials": how many of them have come. One may stand in several lines, for several orders. */
+    public function scopeWithMaterials(Builder $query): void
+    {
+        $query->withCount(['lines as materials' => fn (Builder $lines) => $lines->select(DB::raw('count(distinct coalesce(-estimate_line_id, extra_material_id))'))]);
     }
 
     public function title(): string

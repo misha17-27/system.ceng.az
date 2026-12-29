@@ -12,6 +12,7 @@ readonly class Warning
      * @param  string  $key  the same for as long as it is about the same thing
      * @param  string  $mark  whoever has read of it is told again when this changes, see Warnings::mark()
      * @param  bool  $isProblem  false: it only comes near
+     * @param  ?string  $shared  the part of the risk that may be the same for several works, see Notices::warnings()
      */
     public function __construct(
         public string $key,
@@ -23,6 +24,7 @@ readonly class Warning
         public ?PlannedWork $work = null,
         public ?WorkMaterial $material = null,
         public ?PurchaseOrder $order = null,
+        public ?string $shared = null,
     ) {}
 
     /** It is ordered and will come too late. */

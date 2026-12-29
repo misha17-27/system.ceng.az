@@ -25,7 +25,7 @@ class ApprovalRules
     }
 
     /**
-     * The sections of the rules that the estimate does not have any more, perhaps because it calls them otherwise now. Beside a rule for the whole project that does not matter.
+     * The sections of the rules in which the estimate has no material any more, perhaps because it calls them otherwise now. Beside a rule for the whole project that does not matter.
      *
      * @return Collection<int, string>
      */

@@ -5,7 +5,7 @@
 <h1>{{ $order->exists ? $order->title() : 'Təchizatçıya yeni sifariş' }}</h1><p class="hint">{{ $project->title() }}@if ($order->exists), qaralama @endif</p>
 @error('lines')<p class="note error" role="alert">{{ $message }}</p>@enderror
 @if ($lines->isEmpty())<p class="empty">Bu layihədə satın alınmalı material yoxdur. Əvvəlcə sahədən gələn sifarişlər üzrə qərar verin.</p>@else
-<form method="post" action="{{ $order->exists ? route('orders.update', $order->id) : route('orders.store', $project->id) }}">@csrf @if ($order->exists)@method('put')<input type="hidden" name="version" value="{{ $version }}">@endif @include('partials.once')
+<form method="post" action="{{ $order->exists ? route('orders.update', $order->id) : route('orders.store', $project->id) }}">@csrf @if ($order->exists)@method('put')@include('partials.mark')@endif @include('partials.once')
 <button class="first" name="action" value="draft" tabindex="-1" aria-hidden="true">Qaralama</button>
 <div class="narrow left">@include('partials.input', ['name' => 'supplier_id', 'label' => 'Təchizatçı', 'value' => $order->supplier_id, 'options' => ['' => 'Seçin'] + $suppliers->all()])</div>
 <h2>Nə alırsınız?</h2>

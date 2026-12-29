@@ -1,7 +1,7 @@
 @php($own = $item && $item->ref() === $task->line->ref())
 @php($days = fn (string $field) => $row && $row->$field ? $row->$field : ($row && $field === 'delivery_days' && $row->$field !== null ? '0' : ''))
 @php($more = ['days_before' => 'İşdən neçə iş günü əvvəl sahədə olmalıdır?', 'acceptance_days' => 'Qəbul və yoxlama, iş günü', 'approval_days' => 'Sifarişçinin təsdiqi, iş günü', 'reserve_days' => 'Ehtiyat, iş günü'])
-<input type="hidden" name="version" value="{{ $mark }}">
+@include('partials.mark', ['version' => $mark])
 @if ($own)<p>Bu, işin özünün materialıdır: işin həcmi qədər lazımdır.</p>
 @else @include('partials.input', ['name' => 'quantity', 'label' => 'Bütün işə nə qədər lazımdır'.($item ? ", {$item->unit}" : '').'?', 'value' => box($row?->neededFor($task->wanted('quantity'))), 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off'], 'hint' => 'İşin həcmi: '.qty($task->wanted('quantity'))." {$task->line->unit}. Sonra işin həcmi dəyişsə, material da o qədər artacaq və ya azalacaq."])@endif
 @include('partials.input', ['name' => 'delivery_days', 'label' => 'Çatdırılma neçə iş günü çəkir?', 'optional' => true, 'value' => $days('delivery_days'), 'extra' => ['inputmode' => 'numeric', 'autocomplete' => 'off'], 'hint' => 'Sifarişdən material sahəyə gələnə qədər. Bilmirsinizsə, boş saxlayın.'])

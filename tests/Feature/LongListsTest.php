@@ -143,7 +143,8 @@ class LongListsTest extends TestCase
         $this->assertSame($names(59, 69), $list('payments.create', ['sehife' => 2]));
         $this->assertSame(['T-65'], $list('payments.create', ['q' => 't-65']));
         $this->get(route('suppliers', ['sehife' => 3]))->assertDontSee('Hələ təchizatçı yoxdur')->assertSee(route('suppliers', ['sehife' => 2]));
-        $this->get(route('payments.create', ['sehife' => 3]))->assertDontSee('siyahısı boşdur')->assertSee(route('payments.create', ['sehife' => 2]));
+        // An old address, and the list has become shorter since: the last page that is left.
+        $this->assertSame($names(59, 69), $list('payments.create', ['sehife' => 3]));
     }
 
     public function test_projects(): void

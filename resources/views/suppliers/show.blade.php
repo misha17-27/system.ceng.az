@@ -13,7 +13,7 @@
 @php($all = fn (callable $of) => App\Support\Money\Debts::sum($debts->map($of)))
 @foreach ($debts as $title => $debt)<tr><td class="what"><strong>{{ $title }}</strong></td><td class="n" data-l="İnvoyslar, AZN">{{ azn($debt->invoiced) }}</td><td class="n" data-l="Qaytarılan material">{{ azn($debt->returned) }}</td><td class="n" data-l="Ödənilib">{{ azn($debt->paid) }}</td><td class="n" data-l="Borc"><strong>{{ azn($debt->debt()) }}</strong></td><td class="n" data-l="Avans">{{ azn($debt->advance) }}</td></tr>@endforeach
 @if ($debts->count() > 1)<tr><td class="what"><strong>Cəmi</strong></td><td class="n" data-l="İnvoyslar, AZN">{{ azn($all(fn ($debt) => $debt->invoiced)) }}</td><td class="n" data-l="Qaytarılan material">{{ azn($all(fn ($debt) => $debt->returned)) }}</td><td class="n" data-l="Ödənilib">{{ azn($all(fn ($debt) => $debt->paid)) }}</td><td class="n" data-l="Borc"><strong>{{ azn($all(fn ($debt) => $debt->debt())) }}</strong></td><td class="n" data-l="Avans">{{ azn($all(fn ($debt) => $debt->advance)) }}</td></tr>@endif</tbody></table>
-@elsecan('see-order-prices')<p class="empty">Bu təchizatçı ilə hələ hesablaşma yoxdur.</p>
+@elsecan('see-order-prices')<p class="empty">{{ $payments->isEmpty() ? 'Bu təchizatçı ilə hələ hesablaşma yoxdur.' : 'Bu təchizatçıya borc yoxdur, avans da qalmayıb.' }}</p>
 @else<p class="hint">Məbləğlər sizə açıq deyil.</p>@endif
 @can('edit-money')<div class="actions" style="margin-top:14px"><a class="btn" href="{{ route('payments.create', ['techizatci' => $supplier->id]) }}">Ödəniş yaz</a><a class="btn quiet" href="{{ route('invoices.create', ['techizatci' => $supplier->id]) }}">Yeni invoys</a></div>@endcan</section>
 <section id="invoyslar"><h2>İnvoyslar</h2>@include('invoices.rows', ['empty' => 'Bu təchizatçının hələ invoysu yoxdur.'])
@@ -27,7 +27,7 @@
 @empty<p class="empty">Bu təchizatçıya hələ sifariş verilməyib.</p>@endforelse
 @include('partials.pages', ['list' => $orders])</section>
 <section id="qebullar"><h2>Qəbullar</h2>
-@forelse ($receipts as $receipt)<a class="row" href="{{ route('receipts.show', $receipt->id) }}"><strong>{{ $receipt->title() }}</strong><span class="hint">{{ $receipt->project->title() }}, {{ $receipt->received_on->format('d.m.Y') }}</span><b>{{ $receipt->lines_count }} material</b></a>
+@forelse ($receipts as $receipt)<a class="row" href="{{ route('receipts.show', $receipt->id) }}"><strong>{{ $receipt->title() }}</strong><span class="hint">{{ $receipt->project->title() }}, {{ $receipt->received_on->format('d.m.Y') }}</span><b>{{ $receipt->materials }} material</b></a>
 @empty<p class="empty">Bu təchizatçıdan hələ material qəbul edilməyib.</p>@endforelse
 @include('partials.pages', ['list' => $receipts])</section>
 @endsection

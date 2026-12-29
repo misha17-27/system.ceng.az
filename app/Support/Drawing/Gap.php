@@ -265,16 +265,27 @@ class Gap
         return $this->isProvided(...Difference::PROVIDED);
     }
 
+    /** It was, and since then the numbers have changed. Until somebody has looked at it again, nothing more is asked for, but what was asked for is still needed: as much as the drawings have today. */
+    public function wasShortage(): bool
+    {
+        return $this->isChanged() && ! $this->hasCome && $this->isNeededFor(...Difference::PROVIDED);
+    }
+
     /** The same, but the customer provides it. */
     public function isCustomers(): bool
     {
         return $this->isProvided(Difference::CUSTOMER);
     }
 
-    /** Work is not bought, and on the site it is work that is found. */
     private function isProvided(string ...$decisions): bool
     {
-        return in_array($this->last()?->decision, $decisions, true) && ! $this->isFromVisit() && ! $this->isOpen() && ($this->lacking()?->isPositive() ?? false) && ($this->isOutside() || $this->line->kind !== 'work');
+        return ! $this->isOpen() && $this->isNeededFor(...$decisions);
+    }
+
+    /** Work is not bought, and on the site it is work that is found. */
+    private function isNeededFor(string ...$decisions): bool
+    {
+        return in_array($this->last()?->decision, $decisions, true) && ! $this->isFromVisit() && ($this->lacking()?->isPositive() ?? false) && ($this->isOutside() || $this->line->kind !== 'work');
     }
 
     /**

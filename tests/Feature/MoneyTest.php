@@ -9,11 +9,13 @@ use App\Models\LogEntry;
 use App\Models\MoneyOperation;
 use App\Models\Project;
 use App\Models\StockMovement;
+use App\Models\Supplier;
 use App\Support\Control\Panel;
 use App\Support\Money\Cash;
 use App\Support\Money\Debts;
 use App\Support\Money\ProjectMoney;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use LogicException;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
@@ -740,5 +742,73 @@ class MoneyTest extends TestCase
         foreach (['11.11', '11,11', '111', '22', '33', '44', '55'] as $sum) {
             $this->assertStringNotContainsString($sum, preg_replace('/INV-\w+|№ \d+/u', '', $texts));
         }
+    }
+
+    /** An invoice of 1 000 is paid. Then 500 go to the supplier in advance, and it gives them back. */
+    public function test_an_advance_that_has_come_back_is_not_turned_back_as_well_although_the_supplier_was_paid_for_something_else(): void
+    {
+        $bank = $this->account(balance: '10000');
+        $line = $this->line('1', '1000');
+        $this->bring($line, '100', '10');
+        $this->invoice([[$line, '100', '10']]);
+        $this->paid($bank, '1000');
+        $advance = $this->paid($bank, '500', more: ['advance_project_id' => $this->project->id]);
+        $this->giveBack($bank, '500')->assertSessionHasNoErrors();
+        // 10 000 less the 1 000 that were really paid.
+        $this->assertSame(['9000.00', '0.00', '0.00'], [$this->balance($bank), (string) $this->debt()->debt(), (string) $this->debt()->advance]);
+
+        // A colleague sees the payment and thinks that nobody has written yet that its money is here again.
+        $answer = $this->reverse($advance, 'Təchizatçı qaytarıb');
+        $this->assertSame(['9000.00', '0.00'], [$this->balance($bank), (string) $this->debt()->debt()], 'The 500 are in the bank twice, and the invoice that was paid is owed again.');
+        $answer->assertSessionHasErrorsIn("geri{$advance->id}", ['reason' => 'Təchizatçı bu pulun bir hissəsini artıq qaytarıb. Əvvəlcə qaytarılan pulu geri alın.']);
+    }
+
+    /** Money for goods comes from a supplier whose return the storekeeper has not written yet. Another supplier has an advance. */
+    public function test_the_form_for_money_that_came_back_does_not_put_another_supplier_in_and_says_why_the_right_one_is_missing(): void
+    {
+        $bank = $this->account();
+        $line = $this->line('1', '1000');
+        $this->bring($line, '100', '10');
+        $this->invoice([[$line, '100', '10']]);
+        $this->paid($bank, '1000');
+        $other = Supplier::create(['name' => 'Beton MMC']);
+        $this->paid($bank, '300', more: ['supplier_id' => $other->id, 'advance_project_id' => $this->project->id]);
+
+        $page = $this->switchTo('finance')->get(route('cash.create', 'qaytarma'))->assertOk();
+        $this->assertStringNotContainsString('Metal MMC', $said = $this->said($page));
+        $this->assertDoesNotMatchRegularExpression('/<option value="'.$other->id.'-'.$this->project->id.'"\s+selected/', $page->getContent(), 'Beton MMC is chosen already, although it has given nothing back.');
+        // Without any advance the site says it. With somebody else's it has to be said as well.
+        $this->assertStringContainsString('əvvəlcə anbarda onun qaytarılması yazılmalıdır', $said, 'Nobody tells why Metal MMC is not in the list and what to do.');
+    }
+
+    /** The goods never came, and the whole advance is here again. */
+    public function test_the_card_of_a_supplier_does_not_say_that_there_has_been_nothing_when_an_advance_went_and_came_back(): void
+    {
+        $bank = $this->account();
+        $this->paid($bank, '500', more: ['advance_project_id' => $this->project->id]);
+        $this->giveBack($bank, '500')->assertSessionHasNoErrors();
+        $said = $this->said($this->get(route('suppliers.show', $this->supplier->id))->assertOk());
+        $this->assertStringContainsString('−500,00 AZN', $said);
+        $this->assertStringNotContainsString('hələ hesablaşma yoxdur', $said, 'The card says that nothing has been settled yet, right above the payment and the money that came back.');
+    }
+
+    /** Whoever comes in the same moment reads at the field that the name is taken, as somebody who comes a moment later does. */
+    public function test_a_name_that_somebody_else_has_just_given_is_refused_at_its_field_and_not_by_a_broken_page(): void
+    {
+        [$bank, $cash] = [$this->account(), $this->account('Kassa', '10', 'cash')];
+        [$one, $two] = ExpenseCategory::orderBy('id')->take(2)->get()->all();
+        $checked = fn (string $table) => 'select count(*) as "aggregate" from "'.$table.'" where "name"';
+        // The session keeps the refusals as they are sent, or as a list.
+        $answer = fn (TestResponse $page, string $field) => [$page->getStatusCode(), is_array($wrong = session('errors')) ? data_get($wrong, "default.messages.{$field}.0") : $wrong?->first($field)];
+
+        $this->switchTo('finance');
+        $this->meanwhile(fn () => DB::table('accounts')->where('id', $cash->id)->update(['name' => 'Kapital']), $checked('accounts'));
+        $said['account'] = $answer($this->put(route('cash.rename', $bank->id), ['name' => 'Kapital']), 'name');
+        $this->switchTo('director');
+        $this->meanwhile(fn () => DB::table('expense_categories')->where('id', $two->id)->update(['name' => 'Yeni ad']), $checked('expense_categories'));
+        $said['category'] = $answer($this->put(route('expenses.category'), ['category_id' => $one->id, 'new_name' => 'Yeni ad']), 'new_name');
+
+        $this->assertSame(['Bank', 'Kapital', 'Yeni ad'], [$bank->refresh()->name, $cash->refresh()->name, $two->refresh()->name], 'The other person has not acted.');
+        $this->assertSame(['account' => [302, 'Belə adlı hesab artıq var.'], 'category' => [302, 'Bu kateqoriya artıq var.']], $said);
     }
 }

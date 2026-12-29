@@ -30,6 +30,6 @@
 </tr>@endforeach</tbody></table>
 @include('partials.pages', ['list' => $items, 'back' => 'Əvvəlki səhifə', 'next' => 'Növbəti səhifə'])@endif @endif
 @if ($receipts->isNotEmpty())<section id="qebullar"><h2>Qəbullar</h2>
-@foreach ($receipts as $receipt)<a class="row" href="{{ route('receipts.show', $receipt->id) }}"><strong>{{ $receipt->title() }}</strong><span class="hint">{{ $receipt->sourceText() }}, {{ $receipt->received_on->format('d.m.Y') }}, {{ $receipt->lines_count }} material</span>@unless ($receipt->posted_at)<span class="tag preparing">Qaralama</span>@endunless</a>@endforeach
+@foreach ($receipts as $receipt)<a class="row" href="{{ route('receipts.show', $receipt->id) }}"><strong>{{ $receipt->title() }}</strong><span class="hint">{{ $receipt->sourceText() }}, {{ $receipt->received_on->format('d.m.Y') }}, {{ $receipt->materials }} material</span>@unless ($receipt->posted_at)<span class="tag preparing">Qaralama</span>@endunless</a>@endforeach
 @include('partials.pages', ['list' => $receipts])</section>@endif
 @endsection

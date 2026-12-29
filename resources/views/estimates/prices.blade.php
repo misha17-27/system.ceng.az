@@ -7,7 +7,7 @@
 @if ($incomplete)<p class="note warning">{{ $incomplete }} mövqenin alış və ya işçilik qiyməti məlum deyil. Plan maya dəyəri və mənfəət natamamdır. @if ($edits)<button class="link" form="qiymetler" name="action" value="missing">Onları göstər</button>@else<a href="{{ route('estimates.prices', [$estimate->id, 'natamam' => 1]) }}">Onları göstər</a>@endif</p>@endif
 @if ($edits)<form id="qiymetler" method="post" action="{{ route('estimates.prices', $estimate->id) }}">@csrf
 <button class="first" name="action" value="keep" tabindex="-1" aria-hidden="true">Yadda saxla</button>
-<input type="hidden" name="version" value="{{ $version }}"><input type="hidden" name="sehife" value="{{ $lines->currentPage() }}">
+@include('partials.mark')<input type="hidden" name="sehife" value="{{ $lines->currentPage() }}">
 @foreach ($filter as $key => $value)<input type="hidden" name="{{ $key }}" value="{{ $value }}">@endforeach
 @if ($errors->has('lines.*'))<p class="note error" role="alert">Qırmızı xanaları düzəldin.</p>@endif @endif
 @include('partials.filter', ['saves' => $edits, 'only' => 'Yalnız qiyməti məlum olmayanlar'])

@@ -24,8 +24,9 @@ class Shares
      * @param  array<string, array{item: EstimateLine|ExtraMaterial, gaps: list<Gap>, isOther: bool}>  $goods  by position
      * @param  array<string, Need>  $alone  what there is of each of them
      * @param  array<string, ItemStock>  $stock
+     * @param  bool  $isAsked  it has been asked for already, see Gap::wasShortage()
      */
-    public function __construct(private readonly array $goods, private readonly array $alone, array $stock)
+    public function __construct(private readonly array $goods, private readonly array $alone, array $stock, bool $isAsked = false)
     {
         $brought = $gaps = $left = [];
         foreach ($goods as $ref => $good) {
@@ -36,7 +37,7 @@ class Shares
         }
         foreach ($gaps as $ref => $gap) {
             $this->beyond[$ref] = match (true) {
-                $gap->isShortage() => $gap->lacking(),
+                $gap->isShortage(), $isAsked && $gap->wasShortage() => $gap->lacking(),
                 // What the customer brings of their own covers their own part, and not what the company has to buy.
                 $gap->isCustomers() && $brought[$ref]->isPositive() => BigDecimal::min($brought[$ref], $gap->lacking()),
                 default => null,

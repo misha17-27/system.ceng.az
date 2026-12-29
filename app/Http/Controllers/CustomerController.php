@@ -54,9 +54,6 @@ class CustomerController extends Controller
 
     public function update(Request $request, Customer $customer)
     {
-        // Before a mistake in a field is looked for: the page with that mistake already has the mark of today in it.
-        $this->guardVersion($request, $this->card($customer));
-
         return $this->save($request, $customer);
     }
 
@@ -73,7 +70,11 @@ class CustomerController extends Controller
             'form_key' => $customer->exists ? 'exclude' : 'nullable|uuid',
         ]);
         if ($customer->exists) {
-            $customer->update($data);
+            all_or_nothing(function () use ($request, $customer, $data) {
+                $this->hold($customer);
+                $this->guardVersion($request, $this->card($customer));
+                $customer->update($data);
+            });
         } elseif (! ($customer = Customer::createOrFirst(['form_key' => $data['form_key'] ?? null], $data))->wasRecentlyCreated) {
             return redirect()->route('customers.edit', $customer)->with('warning', 'Bu sifarişçi artıq saxlanılıb, təkrar yazılmadı. Məlumatları bu səhifədə dəyişmək olar.');
         }

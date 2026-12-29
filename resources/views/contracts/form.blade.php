@@ -6,7 +6,7 @@
 <div class="narrow"><h1>{{ $new ? 'Müqavilə' : 'Müqaviləni düzəlt' }}</h1>
 @if ($expected !== null)<p class="note">{{ $contract->offer_id || $project->tender?->offer_id ? "Sifarişçinin qəbul etdiyi təklif (versiya {$project->tender->offer->version})" : 'Layihənin smetaları' }}: <strong>{{ azn($expected) }} AZN</strong></p>@endif
 <form method="post" action="{{ $new ? route('contracts.create', $project->id) : route('contracts.edit', $project->id) }}" enctype="multipart/form-data">@csrf
-@if ($new)@include('partials.once')@else @method('put')<input type="hidden" name="version" value="{{ $version }}">@endif
+@if ($new)@include('partials.once')@else @method('put')@include('partials.mark')@endif
 @include('partials.input', ['name' => 'number', 'label' => 'Müqavilənin nömrəsi', 'value' => $contract->number, 'extra' => ['maxlength' => 60]])
 @include('partials.input', ['name' => 'dated_on', 'label' => 'İmzalanma tarixi', 'type' => 'date', 'value' => $contract->dated_on?->format('Y-m-d'), 'extra' => ['max' => today()->format('Y-m-d')]])
 @include('partials.input', ['name' => 'amount', 'label' => 'Müqavilənin məbləği, AZN', 'value' => $contract->amount === null ? '' : box($contract->amount), 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])

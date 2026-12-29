@@ -156,20 +156,33 @@ class Notices
      */
     public static function surplus(Project $project, array $smaller = []): void
     {
-        $told = Notice::where('type', 'surplus')->where('project_id', $project->id)->whereNull('read_at')->get()->keyBy('subject');
-        $found = $project->isClosed() ? [] : Surplus::of($project, [...$smaller, ...$told->flatMap(fn (Notice $notice) => $notice->data['lines'])]);
-        $people = $smaller && $found ? [...$project->inCharge(Role::Buyer), ...$project->inCharge(Role::Manager)] : [];
+        $known = Notice::where('type', 'surplus')->where('project_id', $project->id)->get();
+        $told = $known->whereNull('read_at');
+        // A new version makes the notice of an order new again. It names whatever is too much there, also what somebody has read of before.
+        $found = $project->isClosed() ? [] : Surplus::of($project, [...$smaller, ...($smaller ? $known : $told)->flatMap(fn (Notice $notice) => $notice->data['lines'])]);
+        $people = $found ? collect([...$project->inCharge(Role::Buyer), ...$project->inCharge(Role::Manager)])->unique('id') : [];
+        [$rows, $changed, $subjects] = [[], [], []];
         foreach (PurchaseOrder::with('supplier')->findMany(array_keys($found)) as $order) {
-            [$subject, $lines] = ["order:{$order->id}", array_keys($found[$order->id])];
+            [$subjects[], $lines] = [$subject = "order:{$order->id}", array_keys($found[$order->id])];
             $text = "Sifariş № {$order->number}, {$order->supplier->name}. ".implode('; ', $found[$order->id]);
-            if (array_intersect($lines, $smaller)) {
-                self::tell('surplus', $subject, $project, $people, $text, ['lines' => $lines]);
-            } elseif ($told->has($subject)) {
-                self::reword('surplus', $subject, $text, ['lines' => $lines]);
+            $words = self::data($text, ['lines' => $lines]);
+            // What was ordered last has come, and nobody has called it off. Then it is the order before it that brings what is too much. One that was placed later was meant to.
+            $isNext = $told->contains(fn (Notice $notice) => (int) substr($notice->subject, 6) > $order->id && array_intersect($lines, $notice->data['lines']))
+                && ! $known->contains(fn (Notice $notice) => $notice->subject === $subject && $notice->data === json_decode($words, true));
+            $isNew = array_intersect($lines, $smaller) || $isNext;
+            // Whoever has loaded the file knows as little of the orders as everybody else.
+            foreach ($isNew ? $people : [] as $user) {
+                $rows[] = self::row('surplus', $subject, $project->id, $user, $text, ['lines' => $lines]);
             }
-            $told->forget($subject);
+            foreach ($isNew || $told->contains('subject', $subject) ? $known->where('subject', $subject) : [] as $notice) {
+                $changed[] = ['data' => $words] + $notice->getAttributes();
+            }
         }
-        $told->each(fn (Notice $notice) => self::settle($notice->subject, 'surplus'));
+        rewrite('notifications', $changed);
+        self::renew($rows);
+        if ($told->isNotEmpty()) {
+            Notice::whereKey($told->whereNotIn('subject', $subjects)->modelKeys())->update(['read_at' => now()]);
+        }
     }
 
     /** Kept with a notification that nobody has read before its question went away. */
@@ -297,7 +310,12 @@ class Notices
         }
         foreach ($told as $key => [$user, $type, $subject, $warnings]) {
             $texts = array_map(fn (Warning $warning) => $warning->text(), $warnings);
-            $wanted[$key] = self::row($type, $subject, $project->id, $user, (count($texts) > 1 ? 'Cəmi '.count($texts).'. ' : '').implode('; ', $texts), [
+            // What is not ready on the site holds back every work that begins there. Said with each of them, it would push the others out of sight.
+            $shared = array_keys(array_filter(array_count_values(array_filter(array_column($warnings, 'shared'))), fn (int $times) => $times > 1));
+            foreach ($shared as $one) {
+                $texts = str_replace(["{$one}; ", ". Hazır deyil: {$one}"], '', $texts);
+            }
+            $wanted[$key] = self::row($type, $subject, $project->id, $user, (count($texts) > 1 ? 'Cəmi '.count($texts).'. ' : '').implode('; ', $texts).implode('', array_map(fn (string $one) => '. '.Str::ucfirst($one), $shared)), [
                 'day' => array_values(array_map(fn (Warning $warning) => "{$warning->key} {$warning->mark}", $warnings)),
             ]);
         }

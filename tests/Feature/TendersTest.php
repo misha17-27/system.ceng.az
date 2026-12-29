@@ -449,4 +449,16 @@ class TendersTest extends TestCase
         }
         $this->assertSame(2, $estimator->memberProjects()->count());
     }
+
+    /** The offer is due tomorrow. Whoever is there now hears of it at once and not with the first page of the next day. */
+    public function test_the_manager_is_reminded_as_soon_as_the_responsible_person_is_switched_off(): void
+    {
+        $this->tender(['due_on' => '2026-12-24']);
+        $this->assertSame(['estimator'], array_keys($this->reminded()));
+        $person = $this->people['estimator'];
+        $card = ['full_name' => $person->full_name, 'username' => $person->username, 'roles' => ['estimator'], 'can_view_costs' => 1, 'projects' => [$this->project->id], 'had' => (string) $this->project->id];
+        $this->switchTo('director')->put(route('users.update', $person), $card)->assertSessionHasNoErrors();
+        $this->assertFalse($person->fresh()->is_active);
+        $this->assertSame(['manager'], array_keys($this->reminded()));
+    }
 }

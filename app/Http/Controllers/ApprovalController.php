@@ -110,7 +110,7 @@ class ApprovalController extends Controller
 
         return $this->pick($request, $project, [
             ...$page, 'quantity' => self::wanted($project, collect([$item]))[$item->ref()], 'rows' => $rows,
-            'approval' => new Approval(['decide_by' => Approvals::deadline($need), 'effect' => $need ? '“'.Str::limit($need->work->task->title, 200)."” işi: material {$need->neededOn()->format('d.m.Y')} tarixinə sahədə olmalıdır" : null]),
+            'approval' => new Approval(['decide_by' => Approvals::deadline($need), 'effect' => $need ? '“'.Str::limit($need->work->task->titleBeside($need->item()->site_id), 200)."” işi: material {$need->neededOn()->format('d.m.Y')} tarixinə sahədə olmalıdır" : null]),
             'product' => new ApprovalOption(['name' => $item->name, 'spec' => $item instanceof EstimateLine ? $item->spec : null]),
         ]);
     }
@@ -250,12 +250,12 @@ class ApprovalController extends Controller
         $approval = $this->editable($request, $id);
         $data = $request->validate(...self::rules());
         $positions = [[$approval->items->first()->item(), (string) Amount::parse($data['quantity'])], ...$this->ticked($request, $approval->project)];
-        $this->approvals->change($approval, $request->user(), self::about($data), $positions, self::product($data, $positions[0][0]->name, $request->user()), fn () => $this->mustBeSeen($request, $approval, 'Sizin yazdıqlarınız aşağıda qalıb: yoxlayın və yenidən saxlayın.'));
+        $this->approvals->change($approval, $request->user(), self::about($data), $positions, self::product($data, $positions[0][0]->name, $request->user()), fn () => self::mustBeSeen($request, $approval, 'Sizin yazdıqlarınız aşağıda qalıb: yoxlayın və yenidən saxlayın.'));
 
         return redirect()->route('approvals.show', $id)->with('success', 'Saxlanıldı.');
     }
 
-    private function mustBeSeen(Request $request, Approval $approval, string $then): void
+    public static function mustBeSeen(Request $request, Approval $approval, string $then): void
     {
         if ($request->input('version') !== self::mark($approval)) {
             throw ValidationException::withMessages(['project' => "Bu arada başqa əməkdaş sorğunu dəyişib. {$then}"]);
@@ -267,7 +267,7 @@ class ApprovalController extends Controller
         $this->openProject($request, $id);
         // Pressing the button twice is no mistake.
         if ($approval = Approval::visibleTo($request->user())->with('project')->where('project_id', $id)->find($line)) {
-            $this->approvals->drop($approval, $request->user(), fn () => $this->mustBeSeen($request, $approval, 'Yoxlayın, sonra silin.'));
+            $this->approvals->drop($approval, $request->user(), fn () => self::mustBeSeen($request, $approval, 'Yoxlayın, sonra silin.'));
         }
 
         return redirect()->route('approvals', $id)->with('success', 'Qaralama silindi.');
@@ -292,7 +292,7 @@ class ApprovalController extends Controller
     {
         $approval = $this->find($request, $id);
         $this->mustBeOpen($approval->project);
-        $this->approvals->send($approval, $request->user(), fn () => $this->mustBeSeen($request, $approval, 'Yoxlayın və yenidən göndərin.'));
+        $this->approvals->send($approval, $request->user(), fn () => self::mustBeSeen($request, $approval, 'Yoxlayın və yenidən göndərin.'));
 
         return redirect()->route('approvals.show', $id)->with('success', 'Sifarişçiyə göndərildi. Cavab gələndə sizə bildiriş gələcək.');
     }

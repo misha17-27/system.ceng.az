@@ -1,0 +1,224 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Customer;
+use App\Models\Estimate;
+use App\Models\Preparation;
+use App\Models\PreparationTemplate;
+use App\Models\ScheduleTask;
+use App\Models\Supplier;
+use App\Support\Tender\Offers;
+use DOMDocument;
+use DOMXPath;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\File;
+use Illuminate\Testing\TestResponse;
+use Symfony\Component\Finder\SplFileInfo;
+use Tests\BuildsProject;
+use Tests\MakesWorkbook;
+use Tests\TestCase;
+
+/** A form that was opened some time ago: a colleague has saved the same thing meanwhile, and in one field there is a slip of the pen. */
+class OldFormTest extends TestCase
+{
+    use BuildsProject, MakesWorkbook, RefreshDatabase;
+
+    /** Forms with a mark in which nobody can make such a mistake, or which say it in another way. */
+    private const ELSEWHERE = [
+        'approvals.rules' => 'has only ticks',
+        'drawings.table' => 'takes a file, and in it stands what it was made from',
+        'preparations.pick' => 'see test_works_chosen_from_an_old_list',
+    ];
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo('2026-12-23 10:00');
+        $this->buildProject();
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+    }
+
+    /** The form with the mark, as the browser has it. @return array{string, array<string, mixed>} where it goes, and what it sends */
+    private function form(TestResponse $page): array
+    {
+        $document = new DOMDocument;
+        $document->loadHTML('<?xml encoding="UTF-8">'.$page->assertOk()->getContent(), LIBXML_NOERROR);
+        $path = new DOMXPath($document);
+        $form = $path->query('//form[.//input[@name="version"]][not(ancestor::details[contains(@class, "danger")])]')->item(0);
+        $this->assertNotNull($form, 'The page has no form with a mark.');
+        $sent = [];
+        foreach ($path->query('.//input[@name][not(@disabled)] | .//select[@name] | .//textarea[@name]', $form) as $field) {
+            if (in_array($field->getAttribute('type'), ['checkbox', 'radio'], true) && ! $field->hasAttribute('checked')) {
+                continue;
+            }
+            $value = match ($field->nodeName) {
+                'select' => ($path->query('.//option[@selected]', $field)->item(0) ?? $path->query('.//option', $field)->item(0))->getAttribute('value'),
+                'textarea' => $field->textContent,
+                default => $field->getAttribute('value'),
+            };
+            $sent[] = urlencode($field->getAttribute('name')).'='.urlencode($value);
+        }
+        parse_str(implode('&', $sent), $fields);
+
+        return [$form->getAttribute('action'), $fields];
+    }
+
+    /**
+     * By view: who opens it and where, what a colleague saves there meanwhile (or does elsewhere), the mistake, and how it is put right.
+     *
+     * @return array<string, callable(): array{string, string, array<string, mixed>|callable, array<string, mixed>, array<string, mixed>}>
+     */
+    private function forms(): array
+    {
+        $project = $this->project->id;
+        $handmade = function (string $number): Estimate {
+            $tender = $this->tender(['name' => $number]);
+            $this->switchTo('estimator')->post(route('estimates.blank', $tender->id), ['number' => $number, 'vat' => 'ƏDV-siz', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+
+            return Estimate::where('number', $number)->sole();
+        };
+        $schedule = function (string $seq): ScheduleTask {
+            $task = $this->planned($this->line($seq, '100'), '100', '2026-12-28', '2027-01-08');
+            $this->approveSchedule('Yeni iş')->assertSessionHasNoErrors();
+
+            return $task->refresh();
+        };
+
+        return [
+            'projects.form' => fn () => ['manager', route('projects.edit', $project), ['address' => 'Nizami küçəsi 5'], ['name' => ''], ['name' => 'Məktəb']],
+            'projects.site' => fn () => ['manager', route('sites.edit', [$project, $this->line('11', '1')->site_id]), ['name' => 'Şimal korpusu'], ['name' => ''], ['name' => 'Cənub korpusu']],
+            'customers.form' => fn () => ['manager', route('customers.edit', Customer::first()), ['voen' => '1234567890'], ['email' => 'rauf'], ['email' => 'rauf@example.com']],
+            'suppliers.form' => fn () => ['buyer', route('suppliers.edit', Supplier::first()->id), ['phone' => '050 111 22 33'], ['payment_days' => 'otuz'], ['payment_days' => '30']],
+            'tenders.form' => fn () => ['manager', route('tenders.edit', $this->tender()->id), ['address' => 'Nizami küçəsi 5'], ['name' => ''], ['name' => 'Anbar']],
+            'offers.show' => function () {
+                $offer = $this->draftOffer($this->tender(['name' => 'Liman']));
+                $line = Offers::rows($offer)->sole()->id;
+
+                return ['estimator', route('offers.show', $offer->id), ['rows' => [$line => '25'], 'action' => 'keep'], ['rows' => [$line => 'iyirmi'], 'action' => 'keep'], ['rows' => [$line => '20'], 'action' => 'keep']];
+            },
+            'contracts.form' => function () {
+                $tender = $this->tender(['name' => 'Bağça']);
+                $this->offer($tender);
+                $this->contract($tender);
+
+                return ['manager', route('contracts.edit', $tender->id), ['number' => 'M-16', 'reason' => 'Səhv yazılıb'], ['number' => ''], ['number' => 'M-17', 'reason' => 'Səhv yazılıb']];
+            },
+            'visits.form' => fn () => ['manager', route('visits.edit', $this->visit()->id), ['state' => 'Hasar tam sökülüb'], ['participants' => ''], ['participants' => 'Əli Həsənov']],
+            'preparations.form' => fn () => ['manager', route('preparations.edit', $this->preparation()->id), ['title' => 'Hasar və darvaza'], ['title' => ''], ['title' => 'Hasar']],
+            'preparations.template' => fn () => ['manager', route('preparations.templates.edit', PreparationTemplate::first()->id), ['name' => 'Kiçik obyekt'], ['name' => ''], ['name' => 'Böyük obyekt']],
+            'tasks.form' => fn () => ['manager', route('tasks.edit', $this->task()->id), ['title' => 'Qapını dəyişmək'], ['title' => ''], ['title' => 'Qapını yoxlamaq']],
+            'estimates.blank' => fn () => ['estimator', route('estimates.edit', $handmade('EL-1')->id), ['number' => 'EL-2'], ['number' => ''], ['number' => 'EL-4']],
+            'estimates.line' => function () use ($handmade) {
+                $estimate = $handmade('EL-3');
+                $line = $this->line('2', '10', more: ['name' => 'Dam işi', 'estimate_id' => $estimate->id], project: $estimate->project);
+
+                return ['estimator', route('estimates.line.edit', [$estimate->id, $line->id]), ['quantity' => '12'], ['quantity' => 'on'], ['quantity' => '11']];
+            },
+            'estimates.prices' => function () {
+                $line = $this->line('21', '10', more: ['name' => 'Kabel']);
+
+                return ['estimator', route('estimates.prices', $line->estimate_id), ['lines' => [$line->id => ['purchase' => '15']]], ['lines' => [$line->id => ['purchase' => 'on']]], ['lines' => [$line->id => ['purchase' => '10']]]];
+            },
+            'estimates.compare' => function () {
+                $line = $this->line('22', '10', more: ['name' => 'Lampa']);
+                $this->switchTo('estimator')->post(route('estimates.renew', $line->estimate_id), ['file' => $this->workbook([$this->row('22', 'Lampa', '14')], $line->estimate->number)])->assertSessionHasNoErrors();
+
+                return ['estimator', route('estimates.compare', $line->estimate_id), fn () => $line->forceFill(['purchase_price' => '19'])->save(), ['dated_on' => 'dünən', 'action' => 'save'], ['dated_on' => '2026-12-22', 'action' => 'save']];
+            },
+            'drawings.edit' => fn () => ['manager', route('drawings.edit', $this->drawing()->id), ['note' => 'Dəqiqləşdirilib'], ['name' => ''], ['name' => 'Dam planı']],
+            'drawings.line' => function () {
+                $line = $this->volume($this->drawing('AR-13 Fasad'), $this->line('31', '480'), '500');
+
+                return ['manager', route('drawings.line.edit', [$line->drawing_id, $line->id]), ['quantity' => '510'], ['quantity' => 'beş'], ['quantity' => '505']];
+            },
+            'check.gap' => function () {
+                $line = $this->line('32', '480');
+                $this->volume($this->drawing('AR-14 Fasad'), $line, '500');
+                $manager = $this->people['manager']->id;
+
+                return ['manager', route('gaps.show', [$this->project->id, $this->gap($line)->ref]), ['decision' => 'included', 'responsible_id' => $manager], ['decision' => ''], ['decision' => 'extra']];
+            },
+            'check.link' => function () {
+                [$volume, $second] = array_map(fn (string $sheet) => $this->volume($this->drawing($sheet), 'Hidroizolyasiya', '20'), ['AR-15 Dam', 'AR-16 Dam']);
+                $line = $this->line('33', '40', more: ['name' => 'İzolyasiya']);
+
+                return ['manager', route('gaps.link', [$this->project->id, $this->gap($volume)->ref, 'movqe' => $line->ref()]), fn () => $second->forceFill(['quantity' => '24'])->save(), ['ticked' => null, 'way' => 'same'], ['ticked' => [$volume->id, $second->id], 'way' => 'same']];
+            },
+            'purchases.form' => function () {
+                $line = $this->decided($this->line('41', '100'), '100');
+                $order = $this->buy([[$line, '60', '10']], ['action' => 'draft']);
+
+                return ['buyer', route('orders.show', $order->id), ['lines' => [$line->id => ['price' => '12']]], ['lines' => [$line->id => ['quantity' => 'altmış']]], ['lines' => [$line->id => ['quantity' => '50']]]];
+            },
+            'purchases.show' => fn () => ['buyer', route('orders.show', $this->ordered($this->line('42', '100'), '10')->id), ['expected_on' => '2027-01-15'], ['expected_on' => ''], ['expected_on' => '2027-01-10']],
+            'schedule.form' => fn () => ['manager', route('schedule.edit', $schedule('51')->id), ['title' => 'Şimal divarı'], ['title' => ''], ['title' => 'Cənub divarı']],
+            'items.form' => fn () => ['manager', route('schedule.material', [$schedule('52')->id, 'movqe' => $this->line('53', '100')->ref()]), ['quantity' => '100', 'delivery_days' => '5'], ['quantity' => 'yüz'], ['quantity' => '100']],
+            'schedule.review' => function () use ($schedule) {
+                [$task, $other] = [$schedule('54'), $schedule('55')];
+                $task->forceFill(['new_ends_on' => '2027-01-20'])->save();
+
+                return ['manager', route('schedule.review', $this->project->id), fn () => $other->forceFill(['new_ends_on' => '2027-01-25'])->save(), ['reason' => ''], ['reason' => 'Yağış']];
+            },
+            'approvals.edit' => fn () => ['buyer', route('approvals.edit', $this->askCustomer($this->line('61', '100'))->id), ['note' => 'Rəng ağ olsun'], ['quantity' => 'yüz'], ['quantity' => '90']],
+            'approvals.option' => function () {
+                $approval = $this->askCustomer($this->line('62', '100'));
+
+                return ['buyer', route('approvals.option.edit', [$approval->id, $approval->options()->sole()->id]), ['brand' => 'Kale'], ['product' => str_repeat('a', 400)], ['product' => 'Kafel']];
+            },
+        ];
+    }
+
+    /** @param array<string, mixed> $fields null is a tick that was taken away: the browser says nothing of it */
+    private function send(string $url, string $action, array $fields): TestResponse
+    {
+        return $this->from($url)->post($action ?: $url, array_filter($fields, fn (mixed $value) => $value !== null));
+    }
+
+    /** The page with the mistake says nothing of the colleague yet, so it must not look as if the person knew. */
+    public function test_a_mistake_in_a_field_does_not_make_an_old_page_new(): void
+    {
+        $views = collect(File::allFiles(resource_path('views')))->filter(fn (SplFileInfo $file) => str_contains($file->getContents(), "@include('partials.mark'"))->map(fn (SplFileInfo $file) => str_replace(['.blade.php', DIRECTORY_SEPARATOR], ['', '.'], $file->getRelativePathname()));
+        // The terms of a material are a part of the page where it is chosen.
+        $this->assertEqualsCanonicalizing($views->map(fn (string $view) => $view === 'schedule.terms' ? 'items.form' : $view)->values()->all(), array_keys($forms = $this->forms() + self::ELSEWHERE));
+
+        foreach (array_filter($forms, is_callable(...)) as $view => $scene) {
+            [$who, $url, $theirs, $mistake, $mended] = $scene();
+            [$action, $mine] = $this->form($this->switchTo($who)->get($url)->assertViewIs($view));
+            is_callable($theirs) ? $theirs() : $this->send($url, $action, array_replace_recursive($mine, $theirs, isset($mine['form_key']) ? ['form_key' => $this->key()] : []))->assertSessionHasNoErrors()->assertRedirect();
+            [, $now] = $this->form($this->get($url));
+            $this->assertNotSame($mine['version'], $now['version'], "{$view}: a colleague has changed nothing");
+
+            $page = $this->followingRedirects()->send($url, $action, array_replace_recursive($mine, $mistake));
+            [, $again] = $this->form($page->assertSee('role="alert"', false));
+            $this->assertSame($mine['version'], $again['version'], "{$view}: the page with the mistake looks as if the person had seen what a colleague did");
+
+            // The mistake is put right, and only now they hear of the colleague. Nothing has been written over.
+            $page = $this->followingRedirects()->send($url, $action, array_replace_recursive($again, $mended));
+            [, $told] = $this->form($page->assertSeeInOrder(['<p class="note error" role="alert">', 'dəyişib'], false));
+            $this->assertSame($now['version'], $told['version'], "{$view}: something was written over");
+            // Whoever has been told may save.
+            $this->send($url, $action, array_replace_recursive($told, $mended))->assertSessionHasNoErrors();
+            $this->assertNotSame($now['version'], $this->versionOf($url), "{$view}: the last one was not saved");
+        }
+    }
+
+    /** Two people take works from the same ready list, and one of them has forgotten a day. */
+    public function test_works_chosen_from_an_old_list(): void
+    {
+        $url = route('preparations.pick', [$this->project->id, 'siyahi' => PreparationTemplate::first()->id]);
+        [$action, $mine] = $this->form($this->switchTo('manager')->get($url)->assertViewIs('preparations.pick'));
+        $mine['lines'] = array_map(fn () => ['responsible_id' => $this->people['foreman']->id, 'planned_on' => '2026-12-29'], $mine['lines']);
+        $this->send($url, $action, [...$mine, 'ticked' => [$mine['ticked'][0]], 'form_key' => $this->key()])->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame(1, Preparation::count());
+
+        $area = array_key_first($mine['lines']);
+        [, $again] = $this->form($this->followingRedirects()->send($url, $action, array_replace_recursive($mine, ['lines' => [$area => ['planned_on' => '']]]))->assertSee('Hansı tarixə hazır olmalıdır? Yazın.'));
+        $this->assertSame($mine['here'], $again['here']);
+        $page = $this->followingRedirects()->send($url, $action, array_replace_recursive($again, ['lines' => [$area => ['planned_on' => '2026-12-30']]]))->assertSee('Siz seçərkən bu layihəyə iş əlavə edilib.');
+        $this->assertSame(1, Preparation::count());
+        [, $told] = $this->form($page);
+        $this->send($url, $action, $told)->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame(count($mine['ticked']), Preparation::count());
+    }
+}

@@ -55,6 +55,19 @@ class BrokenInputTest extends TestCase
         $this->get(route('invoices', ['q' => 'İnşaat ₼ 😀']))->assertOk();
     }
 
+    /** The box counts a line break as one letter, and the browser sends two. */
+    public function test_a_text_that_fits_into_its_box_is_not_too_long(): void
+    {
+        $this->represent('customer');
+        $approval = $this->sendToCustomer($this->askCustomer($this->line('14', '100')));
+        $url = route('cabinet.approval', [$this->project->id, $approval->id]);
+        $this->switchTo('customer')->get($url)->assertSee('maxlength="1000"', false);
+        $typed = rtrim(str_repeat(str_repeat('ə', 99)."\n", 10));
+        $this->assertSame(999, mb_strlen($typed));
+        $this->from($url)->post($url, ['answer' => 'refused', 'comment' => str_replace("\n", "\r\n", $typed)])->assertSessionHasNoErrors();
+        $this->assertSame(['refused', $typed], [$approval->refresh()->status, $approval->comment]);
+    }
+
     public function test_a_page_number_out_of_all_bounds_is_an_empty_page(): void
     {
         $this->switchTo('director');

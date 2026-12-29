@@ -10,6 +10,7 @@ use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
 use App\Models\Notice;
 use App\Models\PreparationTemplate;
+use App\Models\PurchaseOrder;
 use App\Models\Receipt;
 use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
@@ -849,5 +850,48 @@ class ScheduleWarningsTest extends TestCase
         $this->assertSame([], $this->told('foreman'));
         $this->reopenProject()->assertSessionHas('success');
         $this->assertCount(1, $this->told('foreman'));
+    }
+
+    /** An order without a day holds nothing back, and what another order is late with is no news about this one. */
+    public function test_a_reminder_of_an_order_does_not_name_the_quantity_of_another_order(): void
+    {
+        $line = $this->line('1', '100');
+        $this->inForce($line, '100', '2027-03-01', '2027-03-06');
+        $undated = $this->buy([[$this->decided($line, '60'), '60', '10']]);
+        $late = $this->buy([[$this->decided($line, '40'), '40', '10']], ['expected_on' => '2027-03-05']);
+        $told = $this->told('buyer');
+        $say = fn (PurchaseOrder $order): string => collect($told)->sole(fn (string $text) => str_contains($text, "№ {$order->number},"));
+        $this->assertStringContainsString('Dam örtüyü 40 m²', $say($late));
+        $this->assertStringNotContainsString('40 m²', $say($undated));
+    }
+
+    /** Three buildings begin on one day. What is not ready on the site is the same for all of them. */
+    public function test_what_is_not_ready_on_the_site_is_said_once_and_hides_no_work(): void
+    {
+        foreach (['B01', 'B02', 'B03'] as $site) {
+            $this->inForce($this->work('1', '10', $site, ['name' => 'Torpaq işləri']), '10', '2027-03-01', '2027-03-05');
+        }
+        foreach (['Müvəqqəti hasarın quraşdırılması', 'Elektrik xəttinin çəkilməsi', 'Su xəttinin çəkilməsi'] as $title) {
+            $this->preparation(more: ['title' => $title, 'planned_on' => '2027-02-26']);
+        }
+        $this->travelTo('2027-03-01 09:00');
+        $text = implode(' ', $this->told('foreman'));
+        $this->assertSame(1, substr_count($text, 'Müvəqqəti hasarın quraşdırılması'), $text);
+        $this->assertSays(['B01-001', 'B02-001', 'B03-001'], $text);
+    }
+
+    /** Whoever is called otherwise now is called so in the reminders too. */
+    public function test_a_reminder_names_the_person_as_they_are_called_now(): void
+    {
+        $this->inForce($this->work('1', '10'), '10', '2027-03-01', '2027-03-05');
+        $this->preparation('buyer', ['title' => 'Hasar', 'planned_on' => today()->format('Y-m-d')]);
+        $this->travelTo('2027-02-24 09:00');
+        $this->assertStringContainsString('Hasar (Buyer)', implode(' ', $this->told('foreman')));
+        $buyer = $this->people['buyer'];
+        $page = $this->switchTo('director')->get($url = route('users.edit', $buyer->id))->getContent();
+        preg_match_all('/name="(had|had_ticks|version)" value="([^"]*)"/', $page, $marks);
+        $this->put(route('users.update', $buyer->id), ['full_name' => 'Rəşad Əliyev', 'username' => 'buyer', 'roles' => ['buyer'], 'is_active' => 1, 'projects' => [$this->project->id], ...array_combine($marks[1], $marks[2])])->assertSessionHasNoErrors();
+        $this->assertSame('Rəşad Əliyev', $buyer->refresh()->full_name);
+        $this->assertStringContainsString('Hasar (Rəşad Əliyev)', implode(' ', $this->told('foreman')));
     }
 }

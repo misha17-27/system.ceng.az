@@ -45,6 +45,9 @@ class WorkMaterial
     /** @var array<int, ?string> the orders it waits for, and when they are expected */
     public array $orders = [];
 
+    /** @var array<int, BigDecimal> which of them hold it up, and with how much of it */
+    public array $late = [];
+
     /** @var list<string> the positions under which the same material stands, its own among them */
     public array $refs = [];
 
@@ -170,7 +173,11 @@ class WorkMaterial
         }
         [$order->left, $this->missing, $this->orders[$order->order_id]] = [$order->left->minus($part), $this->missing->minus($part), $order->expected_on];
         $isInTime = $order->expected_on === null || $order->expected_on >= today()->format('Y-m-d') && $order->expected_on <= $this->arriveBy()->format('Y-m-d');
-        $isInTime ? $this->coming = $this->coming->plus($part) : $this->delayed = $this->delayed->plus($part);
+        if ($isInTime) {
+            $this->coming = $this->coming->plus($part);
+        } else {
+            [$this->delayed, $this->late[$order->order_id]] = [$this->delayed->plus($part), $part->plus($this->late[$order->order_id] ?? 0)];
+        }
     }
 
     public function item(): EstimateLine|ExtraMaterial

@@ -27,7 +27,7 @@ trait PicksWorks
     {
         [$site, $text] = [$this->word($request, 'bina'), $this->word($request, 'q')];
         $sites = $project->sites;
-        $chosen = $sites->firstWhere('code', $site);
+        $chosen = $sites->firstWhere('code', '===', $site);
         $found = Items::matching(Items::works($project, $chosen ? [$chosen->id] : $sites->modelKeys())->get()->toBase(), $text);
 
         return view('items.lines', [

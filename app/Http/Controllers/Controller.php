@@ -12,6 +12,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -138,6 +139,12 @@ abstract class Controller
     public static function version(Model $record): string
     {
         return seen([$record->getAttributes(), collect($record->getRelations())->filter(fn ($relation) => is_iterable($relation))->map->toArray()]);
+    }
+
+    /** Two people may save the same card at the same moment: the second one waits here for the first. For what belongs to a project there is Project::exclusively(). */
+    protected function hold(Model $card): void
+    {
+        $card->newQuery()->whereKey($card->getKey())->toBase()->update(['name' => DB::raw('name')]);
     }
 
     /** Someone may have saved the same record while this form was open. */

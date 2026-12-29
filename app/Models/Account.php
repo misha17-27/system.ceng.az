@@ -9,6 +9,8 @@ class Account extends Model
 {
     public const KINDS = ['cash' => 'Kassa', 'bank' => 'Bank'];
 
+    public const TAKEN = 'Belə adlı hesab artıq var.';
+
     protected $fillable = ['name', 'kind', 'opening_balance', 'opened_on', 'user_id', 'form_key'];
 
     protected function casts(): array

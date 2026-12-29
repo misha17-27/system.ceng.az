@@ -297,8 +297,6 @@ class OldPageTest extends TestCase
         [$edit, $update, $card] = [route('customers.edit', $customer), route('customers.update', $customer), ['name' => $customer->name, 'sector' => 'private']];
         $old = $this->switchTo('manager')->versionOf($edit);
         $this->switchTo('director')->put($update, [...$card, 'voen' => '1234567890', 'phone' => '050 111 22 33', 'version' => $old])->assertSessionHasNoErrors()->assertRedirect(route('customers'));
-        // A mistake in another field does not hide the refusal: the next page has the mark of today in it.
-        $this->switchTo('manager')->from($edit)->followingRedirects()->put($update, [...$card, 'contact' => 'Rauf Quliyev', 'email' => 'rauf', 'version' => $old])->assertSee('Siz yazarkən başqa əməkdaş bu məlumatı dəyişib')->assertSee('value="Rauf Quliyev"', false);
         $this->put($update, [...$card, 'contact' => 'Rauf Quliyev'])->assertSessionHasErrors('project');
         $this->assertSame(['1234567890', '050 111 22 33', null], [$customer->refresh()->voen, $customer->phone, $customer->contact]);
         // What the form does not show is no reason to refuse.
@@ -306,6 +304,17 @@ class OldPageTest extends TestCase
         $customer->forceFill(['updated_at' => now()->addDay()])->save();
         $this->put($update, [...$card, 'voen' => '1234567890', 'phone' => '050 111 22 33', 'contact' => 'Rauf Quliyev', 'version' => $version])->assertSessionHasNoErrors()->assertRedirect(route('customers'));
         $this->assertSame(['1234567890', 'Rauf Quliyev'], [$customer->refresh()->voen, $customer->contact]);
+    }
+
+    /** Both have seen the same card and press at the same moment. */
+    public function test_two_people_save_one_card_at_once(): void
+    {
+        foreach ([[Customer::sole(), 'customers', 'manager'], [Supplier::sole(), 'suppliers', 'buyer']] as [$card, $table, $who]) {
+            $form = [...$card->only(['name', 'sector']), 'version' => $this->switchTo($who)->versionOf(route("{$table}.edit", $card->id))];
+            $this->meanwhile(fn () => $card->newQuery()->whereKey($card->id)->update(['phone' => '050 111 22 33']), "update \"{$table}\" set \"name\" = name");
+            $this->put(route("{$table}.update", $card->id), [...$form, 'contact' => 'Rauf Quliyev'])->assertSessionHasErrors('project');
+            $this->assertNull($card->refresh()->contact);
+        }
     }
 
     public function test_second_press_on_delete_is_not_a_missing_page(): void

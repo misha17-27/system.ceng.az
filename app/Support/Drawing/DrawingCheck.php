@@ -564,7 +564,8 @@ class DrawingCheck
     /** @param  Collection<string, Gap>  $gaps */
     private static function costs(Collection $gaps): array
     {
-        $costs = $gaps->map(fn (Gap $gap) => $gap->cost());
+        // Less than the estimate has costs nothing more, even if its price is not known.
+        $costs = $gaps->map(fn (Gap $gap) => $gap->cost() ?? ($gap->more()?->isNegative() ? BigDecimal::zero() : null));
         $known = $costs->filter(fn (?BigDecimal $cost) => $cost?->isPositive() ?? false);
 
         return [$known->reduce(fn (BigDecimal $sum, BigDecimal $cost) => $sum->plus($cost), BigDecimal::zero()), $costs->filter(fn (?BigDecimal $cost) => $cost === null)->count()];

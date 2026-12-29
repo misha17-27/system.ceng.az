@@ -7,7 +7,7 @@
 <h1>{{ $template->name }}</h1><p class="hint">{{ $project->title() }}</p>
 <p>Bu obyektdə lazım olmayan işin işarəsini götürün. Hər sahə üçün məsul şəxsi və tarixi seçin: sonra hər işdə ayrıca dəyişmək olar.</p>
 @if ($errors->has('ticked*'))<p class="note error" role="alert">{{ collect($errors->get('ticked*'))->flatten()->first() }}</p>@endif
-<form method="post">@csrf @include('partials.once')<input type="hidden" name="siyahi" value="{{ $template->id }}"><input type="hidden" name="version" value="{{ $version }}"><input type="hidden" name="here" value="{{ $here }}">
+<form method="post">@csrf @include('partials.once')<input type="hidden" name="siyahi" value="{{ $template->id }}">@include('partials.mark')<input type="hidden" name="here" value="{{ $errors->any() ? old('here', $here) : $here }}">
 @foreach (App\Models\Preparation::AREAS as $area => $name)@if ($list = $rows->get($area))<section><h2>{{ $name }}</h2>
 @foreach ($list as $number => $row)<label class="check"><input type="checkbox" name="ticked[]" value="{{ $number }}" @checked($again ? in_array((string) $number, (array) old('ticked'), true) : ! $row->here)><span>{{ $row->title }}@if ($row->here)<span class="hint"> (siyahıda artıq var)</span>@endif</span></label>
 @endforeach

@@ -466,4 +466,23 @@ class FirstPartTest extends TestCase
         $this->post(route('sites.store', $this->project->id), ['code' => 'B03', 'name' => 'Bina 3'])->assertSessionHasErrors('code');
         $this->post(route('customers.store'), ['name' => 'Yeni', 'sector' => 'state'])->assertRedirect(route('customers'));
     }
+
+    public function test_whoever_sees_no_project_does_not_read_that_there_is_none(): void
+    {
+        foreach ([
+            ['menecer', Role::Manager, 'Şirkət rəhbərindən sizi layihəyə əlavə etməsini istəyin və ya yeni layihə yaradın.'],
+            ['admin', Role::Admin, 'Əməkdaşların hesablarını öz bölməsində idarə edin.'], ['usta', Role::Foreman, 'Sizə layihə təyin ediləndə burada görünəcək.'],
+        ] as [$name, $role, $first]) {
+            $this->switchTo($this->person($name, [$role]));
+            $this->get(route('home'))->assertOk()->assertSee('Sizə hələ layihə təyin edilməyib')->assertSee($first)->assertDontSee('Hələ layihə yoxdur')->assertDontSee('İlk layihəni');
+        }
+    }
+
+    public function test_a_new_password_does_not_promise_an_access_that_is_switched_off(): void
+    {
+        $person = $this->person('prorab', [Role::Foreman], member: true);
+        $this->post(route('users.reset', $person))->assertOk()->assertSee('Prorab üçün giriş hazırdır')->assertDontSee('deaktivdir');
+        $person->forceFill(['is_active' => false])->save();
+        $this->post(route('users.reset', $person))->assertOk()->assertSee('Prorab üçün yeni parol')->assertSee('Bu hesab deaktivdir.')->assertDontSee('giriş hazırdır');
+    }
 }

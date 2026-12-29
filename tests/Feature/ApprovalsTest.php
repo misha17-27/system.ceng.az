@@ -517,10 +517,11 @@ class ApprovalsTest extends TestCase
             $this->post(route('approvals.option', $approval->id), ['brand' => "M{$number}", 'form_key' => $this->key()])->assertSessionHasNoErrors();
         }
         $this->post(route('approvals.option', $approval->id), ['brand' => 'x', 'form_key' => $this->key()])->assertSessionHasErrors(['project' => 'Bir sorğuda ən çox 5 variant ola bilər.']);
+        $drop = fn (ApprovalOption $option) => $this->delete(route('approvals.option.edit', [$approval->id, $option->id]), ['version' => $this->versionOf(route('approvals.show', $approval->id))]);
         foreach ($approval->options()->get()->slice(1) as $option) {
-            $this->delete(route('approvals.option.edit', [$approval->id, $option->id]))->assertSessionHasNoErrors();
+            $drop($option)->assertSessionHasNoErrors();
         }
-        $this->delete(route('approvals.option.edit', [$approval->id, $approval->options->first()->id]))->assertSessionHasErrors('project');
+        $drop($approval->options->first())->assertSessionHasErrors(['project' => 'Sorğuda ən azı bir məhsul qalmalıdır. Onu dəyişmək üçün “Düzəliş et” düyməsini basın.']);
         $this->assertSame(1, $approval->options()->count());
     }
 
