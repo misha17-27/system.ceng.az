@@ -28,7 +28,7 @@ class Notice extends Model
         'difference' => 'checksDrawings', 'preparation' => 'seesPreparations',
         'work_start' => 'seesSchedule', 'work_late' => 'seesSchedule', 'work_material' => 'seesSchedule', 'purchase' => 'seesSchedule', 'delivery' => 'seesPurchases', 'surplus' => 'seesPurchases',
         'approval_ask' => 'isOutsider', 'approval_due' => 'seesApprovals', 'approval_check' => 'editsApprovals', 'approval_back' => 'editsApprovals', 'approval_answer' => 'seesApprovals', 'approval_rule' => 'sendsApprovals', 'misfit' => 'seesStock',
-        'handout' => 'keepsStock',
+        'handout' => 'seesStock',
     ];
 
     protected $table = 'notifications';

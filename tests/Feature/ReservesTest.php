@@ -6,6 +6,7 @@ use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\MaterialRequestLine;
+use App\Models\Notice;
 use App\Models\Site;
 use App\Models\StockMovement;
 use App\Models\StockReserve;
@@ -611,5 +612,46 @@ class ReservesTest extends TestCase
         $page('qaytar')->assertSee('<option value="" selected>Binanı seçin</option>', false);
         $this->post(route('stock.move', [$this->project->id, $this->cement->ref(), 'silinme']), ['owner' => 'company', 'place' => '', 'quantity' => '1', 'happened_on' => today()->format('Y-m-d'), 'reason' => 'Zay', 'sure' => 1, 'form_key' => $this->key()])
             ->assertSessionHasErrors(['place' => 'Haradan silindiyini seçin.']);
+    }
+
+    /** What has to be handed out is one notification for the whole project, with a number that is always true. */
+    public function test_the_storekeeper_is_told_what_has_to_be_handed_out(): void
+    {
+        $told = fn (string $who = 'storekeeper') => Notice::for($this->people[$who])->where('type', 'handout')->whereNull('read_at')->get()->map(fn (Notice $notice) => $notice->data['text'])->all();
+        $this->bring($this->cement, '100');
+        $this->assertSame([], $told());
+        [$first, $second] = [$this->askFor($this->one, '40'), $this->askFor($this->two, '20', ['excess_reason' => 'Bir də lazımdır'])];
+        // Nothing is taken from the store, so there is nothing to hand out.
+        $this->decide($first, '0')->assertSessionHasNoErrors();
+        $this->assertSame([], $told());
+        $this->undecide($first)->assertSessionHasNoErrors();
+        $this->decide($first, '40')->assertSessionHasNoErrors();
+        $this->decide($second, '20')->assertSessionHasNoErrors();
+        $this->assertSame([['2 material sifarişlər üçün anbarda ayrılıb'], [], []], [$told(), $told('buyer'), $told('director')]);
+        // He looks at the list and opens the form from there.
+        $list = $this->switchTo('storekeeper')->get(route('notices.open', Notice::for($this->people['storekeeper'])->where('type', 'handout')->sole()->id))->assertRedirect(route('stock', $this->project->id).'#verilecek')->headers->get('Location');
+        $this->assertSame([], $told());
+        $this->get($list)->assertSee('id="verilecek"', false)->assertSee(route('stock.move', [$this->project->id, $this->cement->ref(), 'ver', 'sifaris' => $first->id]));
+        $this->undecide($second)->assertSessionHasNoErrors();
+        $this->assertSame([], $told());
+        $this->decide($second, '20')->assertSessionHasNoErrors();
+        $this->move($this->cement, 'ver', '15', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $this->assertSame(['2 material sifarişlər üçün anbarda ayrılıb'], $told());
+        $this->move($this->cement, 'ver', '25', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $this->assertSame(['1 material sifarişlər üçün anbarda ayrılıb'], $told());
+        $this->letGo($second)->assertSessionHasNoErrors();
+        $this->assertSame([], $told());
+        $this->get(route('stock', $this->project->id))->assertDontSee('id="verilecek"', false);
+    }
+
+    /** Where nobody in the team keeps the store, the director answers for it. */
+    public function test_without_a_storekeeper_the_director_sees_what_has_to_be_handed_out(): void
+    {
+        $this->bring($this->cement, '100');
+        $this->project->members()->detach([$this->people['storekeeper']->id, $this->people['pricer']->id]);
+        $this->decide($this->askFor($this->one, '40'), '40')->assertSessionHasNoErrors();
+        $page = $this->switchTo('director')->get(route('notices'))->assertOk()->assertSee('Material sahəyə verilməlidir');
+        $page->assertSee('1 material sifarişlər üçün anbarda ayrılıb');
+        $this->followingRedirects()->get(route('notices.open', Notice::where('type', 'handout')->sole()->id))->assertOk()->assertSee('id="verilecek"', false);
     }
 }
