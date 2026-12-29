@@ -8,6 +8,7 @@ use App\Models\ExtraMaterial;
 use App\Models\LogEntry;
 use App\Models\MaterialRequestLine;
 use App\Models\Notice;
+use App\Models\ScheduleTask;
 use App\Models\Site;
 use App\Models\StockMovement;
 use App\Models\StockReserve;
@@ -84,6 +85,30 @@ class ReservesTest extends TestCase
         $movement ??= StockMovement::whereNull('reverses_id')->latest('id')->first();
 
         return $this->switchTo('storekeeper')->post(route('stock.reverse', $movement->id), ['reason' => 'Səhv yazılıb']);
+    }
+
+    /** A work in this building that needs cement. It waits to be approved. */
+    private function works(Site $site, string $from, string $to, string $cement): ScheduleTask
+    {
+        $task = $this->planned($this->line('30', '400', $site->code, ['name' => 'Suvaq', 'kind' => 'work', 'purchase_price' => null]), '400', $from, $to);
+        $page = route('schedule.material', $task->id);
+        $version = $this->versionOf("{$page}?movqe={$this->cement->ref()}");
+        $this->post($page, ['movqe' => $this->cement->ref(), 'quantity' => $cement, 'delivery_days' => '3', 'version' => $version, 'form_key' => $this->key()])->assertSessionHasNoErrors();
+
+        return $task;
+    }
+
+    /** @return array<string, string> what stands in the boxes of the page, by owner and building, in the order of the page */
+    private function boxes(string $url): array
+    {
+        preg_match_all('/name="kept\[(\w+)\]\[(\d+)\]" value="([^"]*)"/', $this->switchTo('manager')->get($url)->assertOk()->getContent(), $found, PREG_SET_ORDER);
+        $codes = $this->project->sites()->pluck('code', 'id');
+        $boxes = [];
+        foreach ($found as [, $owner, $site, $quantity]) {
+            $boxes["{$owner} {$codes[$site]}"] = $quantity;
+        }
+
+        return $boxes;
     }
 
     /** @param array{string, string, string, string} $expected what lies in the store, what of it is kept for the first building and for the second, and what is free */
@@ -641,6 +666,87 @@ class ReservesTest extends TestCase
             return $count;
         };
         $this->assertSame($ask(2), $ask(5));
+    }
+
+    /** The schedule only proposes: what is free goes to the building that needs it first, nobody loses anything, and nothing is saved before somebody presses the button. */
+    public function test_the_schedule_fills_in_only_what_is_free(): void
+    {
+        $this->travelTo('2027-02-22 09:00');
+        $third = $this->line('14', '1000', 'B03')->site;
+        $this->works($this->one, '2027-03-08', '2027-03-20', '80');
+        $this->works($this->two, '2027-03-01', '2027-03-06', '60');
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        $this->bring($this->cement, '120');
+        $this->bring($this->cement, '10', source: 'customer');
+        // The second building has 20 on the site, the first one 30 in the store, 10 of them for a request. The third one needs nothing by the schedule.
+        $this->move($this->cement, 'ver', '20', ['for_site_id' => $this->two->id])->assertSessionHasNoErrors();
+        $this->setAside([$this->one->id => '30', $third->id => '5'])->assertSessionHasNoErrors();
+        $this->decide($this->askFor($this->one, '10'), '10')->assertSessionHasNoErrors();
+        [$page, $rows] = [$this->reservePage(), StockReserve::count()];
+        $now = ['company B02' => '0', 'customer B02' => '0', 'company B01' => '20', 'customer B01' => '0', 'company B03' => '5', 'customer B03' => '0', 'company UM' => '0', 'customer UM' => '0'];
+        $this->assertSame($now, $this->boxes($page));
+        $said = $this->said($this->get($page)->assertSee('Qrafikə görə doldur'));
+        $this->assertStringContainsString('Bina B02 01.03.2027 tarixinə, Suvaq 60 kisə 20 kisə 0 kisə', $said);
+        $this->assertStringContainsString('Bina B01 08.03.2027 tarixinə, Suvaq 80 kisə 0 kisə 10 kisə', $said);
+        $this->assertStringContainsString('Bina B03 Qrafikdə bu material yoxdur 0 kisə 0 kisə', $said);
+        // 65 are free: 40 for the second building, the other 25 and the ten of the customer for the first one.
+        $filled = $this->boxes("{$page}?qrafik=1");
+        $this->assertSame([...$now, 'company B02' => '40', 'company B01' => '45', 'customer B01' => '10'], $filled);
+        $this->get("{$page}?qrafik=1")->assertSee('Yoxlayın və saxlayın.')->assertDontSee('Qrafikə görə doldur');
+        $this->assertSame($rows, StockReserve::count());
+        $kept = fn (string $owner) => [$this->one->id => $filled["{$owner} B01"], $this->two->id => $filled["{$owner} B02"], $third->id => $filled["{$owner} B03"]];
+        $this->post($page, ['kept' => ['company' => $kept('company'), 'customer' => $kept('customer')], 'version' => $this->versionOf($page), 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->assertKept(['100', '55', '40', '0'], 'company');
+        $this->assertKept(['10', '10', '0', '0'], 'customer');
+        // There is nothing more to give, although the first building still lacks something.
+        $this->get($page)->assertDontSee('Qrafikə görə doldur');
+        // More than a building needs is not taken away from it either.
+        $this->setAside([$this->one->id => '0', $this->two->id => '75'], ['reason' => 'Bina 02 tez bitməlidir'])->assertSessionHasNoErrors();
+        $this->bring($this->cement, '10');
+        $filled = $this->boxes("{$page}?qrafik=1");
+        $this->assertSame(['75', '20'], [$filled['company B02'], $filled['company B01']]);
+    }
+
+    /** Whoever asks for it from the schedule has said already which building it is for. */
+    public function test_a_request_from_the_schedule_knows_its_building(): void
+    {
+        $this->travelTo('2027-02-22 09:00');
+        $task = $this->works($this->two, '2027-03-01', '2027-03-06', '60');
+        $this->works($this->one, '2027-03-08', '2027-03-20', '80');
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        $url = fn (array $more = []) => route('requests.create', [$this->project->id, 'movqe' => $this->cement->ref(), ...$more]);
+        $chosen = fn (string $page) => preg_match('/<option value="(\d*)" selected>/', $this->switchTo('foreman')->get($page)->assertOk()->assertSee('Hansı bina üçün?')->getContent(), $found) ? $found[1] : null;
+        $this->assertSame((string) $this->two->id, $chosen($url(['qrafik' => $task->materials()->value('id')])));
+        // Otherwise the question is still to be answered, and "nobody knows yet" is an answer too.
+        $this->assertSame('', $chosen($url()));
+        $form = $this->requestForm($this->cement, '10');
+        $this->post(route('requests.create', $this->project->id), $form)->assertSessionHasErrors(['for_site_id' => 'Binanı seçin.']);
+        $this->post(route('requests.create', $this->project->id), [...$form, 'for_site_id' => (string) ($this->roof->site_id + 100)])->assertSessionHasErrors('for_site_id');
+        $this->post(route('requests.create', $this->project->id), [...$form, 'for_site_id' => 'none'])->assertSessionHasNoErrors();
+        $this->assertNull(MaterialRequestLine::sole()->for_site_id);
+    }
+
+    /** How much there is, how much of it is kept, and how much is free: wherever somebody decides about it. */
+    public function test_the_three_numbers_stand_wherever_the_stock_of_general_material_is_shown(): void
+    {
+        $this->bring($this->cement, '100');
+        $this->bring($this->roof, '25');
+        $this->setAside([$this->one->id => '60'])->assertSessionHasNoErrors();
+        $this->askFor($this->two, '80');
+        $page = fn (string $who, string $url) => $this->said($this->switchTo($who)->get($url)->assertOk());
+        [$id, $ref] = [$this->project->id, $this->cement->ref()];
+        foreach (['director', 'foreman', 'finance'] as $who) {
+            $this->assertStringContainsString('Anbarda 100 kisə Binalara ayrılıb 60 kisə Sərbəst 40 kisə', $page($who, route('stock.item', [$id, $ref])));
+            $this->assertStringContainsString('100 kisə ayrılıb 60, sərbəst 40', $page($who, route('stock', $id)));
+        }
+        $this->assertStringContainsString('Bina B01 60 kisə 0 kisə 0 kisə', $page('foreman', route('stock.item', [$id, $ref])));
+        $this->assertStringContainsString('Anbarda 100 kisə. Sərbəst: 40. Ayrılıb: Bina B01 üçün 60.', $page('foreman', route('requests.create', [$id, 'movqe' => $ref])));
+        $this->assertStringContainsString('Bu sifariş üçün anbardan ən çox 40 kisə götürmək olar. Sərbəst: 40. Ayrılıb: Bina B01 üçün 60.', $page('buyer', route('purchases')));
+        $this->assertStringContainsString('Anbarda 100 kisə Binalara ayrılıb 60 kisə Sərbəst 40 kisə', $page('storekeeper', $this->reservePage()));
+        // Of what belongs to one building everything is there for it, as long as no request has taken it.
+        $this->assertStringNotContainsString('Sərbəst', $page('foreman', route('stock.item', [$id, $this->roof->ref()])));
+        $this->decide($this->ask($this->roof, '20'), '20')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Anbarda 25 m² Sifarişlər üçün ayrılıb 20 m² Sərbəst 5 m²', $page('foreman', route('stock.item', [$id, $this->roof->ref()])));
     }
 
     /** The words of every page about the buildings, for a request, a handout and the general works. */
