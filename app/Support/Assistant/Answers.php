@@ -44,6 +44,7 @@ use App\Support\Schedule\Warning;
 use App\Support\Schedule\Warnings;
 use App\Support\Schedule\WorkMaterial;
 use App\Support\Search;
+use App\Support\Supply\DirectUse;
 use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
 use App\Support\Supply\Need;
@@ -540,11 +541,14 @@ class Answers
         $date = Carbon::parse($last);
         $found = $all->clone()->where('work_date', '>=', $date->format('Y-m-d'))->where('work_date', '<', day_after($last))->with(['project', 'site', 'user', 'corrects', 'works.line.site', ...self::within('materials', ReportMaterial::ITEM)])->orderByDesc('project_id')->orderBy('site_id')->orderBy('id')->get();
 
+        $direct = DirectUse::of($found);
+
         return self::answer($project === '' ? route('home') : route('reports', $this->one($project)->id), self::part('Gündəlik hesabatlar, '.self::day($date), $found, fn (DailyReport $report) => self::row("{$report->site->code} {$report->site->name}, {$report->project->title()}", [
             $report->user->full_name, Text::lower(DailyReport::STATUSES[$report->status]).match ($report->status) {
                 'sent' => ', hələ təsdiqlənməyib', 'returned' => ", səbəb: {$report->return_reason}", default => ''
             }, $report->corrects_id ? 'düzəliş'.($report->status === 'approved' ? '' : ', təsdiqlənsə, əvvəlki hesabatı əvəz edəcək') : null, Text::lower(DailyReport::WEATHER[$report->weather]), "{$report->workers} işçi",
             $report->works->isEmpty() ? null : 'görülən işlər: '.Text::some($this->done($report), self::THINGS),
+            isset($direct[$report->site_id]) ? 'birbaşa istifadə: '.Text::some(array_map(fn (DirectUse $use) => "{$use->item->name} {$use->amount()}", $direct[$report->site_id]), self::THINGS) : null,
             $report->materials->isEmpty() ? null : 'istifadə olunan material: '.Text::some($this->used($report), self::THINGS),
             $report->idle_reason ? "iş dayanıb: {$report->idle_reason}" : null, $report->lost_hours ? 'itirilən saat '.qty($report->lost_hours) : null, $report->plan_tomorrow ? "sabah üçün plan: {$report->plan_tomorrow}" : null,
         ]), self::day($date).' üçün gündəlik hesabat yoxdur.'));

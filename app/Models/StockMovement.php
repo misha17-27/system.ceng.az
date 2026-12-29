@@ -73,4 +73,15 @@ class StockMovement extends Model
     {
         return $this->hasOne(StockMovement::class, 'reverses_id');
     }
+
+    /** Used up the moment it came. What an approved report has used up has no receipt behind it. */
+    public function isDirectUse(): bool
+    {
+        return $this->kind === 'use' && $this->receipt_line_id !== null;
+    }
+
+    public function title(): string
+    {
+        return $this->isDirectUse() ? 'Dərhal istifadə olundu' : self::KINDS[$this->kind];
+    }
 }

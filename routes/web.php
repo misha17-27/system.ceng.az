@@ -420,6 +420,8 @@ Route::middleware('auth')->group(function () {
         Route::post('layihe/{id}/qebul/yeni', [ReceiptController::class, 'store']);
         Route::get('qebul/{id}/material', [ReceiptController::class, 'pickLine'])->name('receipts.line');
         Route::post('qebul/{id}/material', [ReceiptController::class, 'addLine']);
+        Route::get('qebul/{id}/istifade/{line}', [ReceiptController::class, 'uses'])->name('receipts.uses');
+        Route::post('qebul/{id}/istifade/{line}', [ReceiptController::class, 'saveUses']);
         Route::post('qebul/{id}', [ReceiptController::class, 'save'])->name('receipts.save');
         Route::delete('layihe/{id}/qebul/{receipt}', [ReceiptController::class, 'destroy'])->name('receipts.drop');
         Route::post('qebul/{id}/fayl', [ReceiptController::class, 'attach'])->name('receipts.attach');

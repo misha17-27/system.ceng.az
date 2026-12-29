@@ -34,6 +34,8 @@
 <section id="materiallar"><div class="head"><h2>İstifadə olunan material</h2>@if ($edits)<a class="btn quiet" href="{{ route('reports.material', $report->id) }}">Material əlavə et</a>@endif</div>
 @include('partials.said', ['at' => 'materiallar'])
 @if ($errors->getBag('materiallar')->any())<div class="note error" role="alert">@foreach ($errors->getBag('materiallar')->all() as $message)<p>{{ $message }}</p>@endforeach<p>Anbardar materialı sahəyə versin, sonra təsdiqləyin. Səhv yazılıbsa, hesabatı geri qaytarın.</p></div>@endif
+@foreach ($direct as $use)<a class="row" href="{{ $use->url() }}"><strong>{{ $use->text() }}</strong></a>@endforeach
+@if ($edits && $direct->isNotEmpty())<p class="hint">Bu material qəbulda yazılıb. Hesabata ikinci dəfə yazmayın.</p>@endif
 @if ($report->materials->isEmpty())<p class="empty">{{ $edits ? 'Material istifadə olunubsa, onu da yazın.' : 'Material yazılmayıb.' }}</p>@else
 <table class="grid"><thead><tr><th>Kod</th><th>Material</th><th class="n">İstifadə olunub</th>@if ($onSite !== null)<th class="n">Sahədə var</th>@endif @if ($edits)<th></th>@endif</tr></thead><tbody>
 @foreach ($report->materials as $line)@php($item = $line->item())
