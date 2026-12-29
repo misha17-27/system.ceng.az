@@ -77,6 +77,8 @@ class OfferController extends Controller
     {
         $offer = $this->find($request, $id);
         $changed = $this->offers->setPrices($offer, $typed = $this->typed($request), fn (Collection $rows) => $this->mustBeSeen($request, $rows));
+        // They are saved now, whatever is wrong below. The old mark would say that a colleague has changed them, see partials/mark.
+        unset($request['version']);
         if ($request->input('action') === 'send') {
             $this->offers->send($offer);
 
