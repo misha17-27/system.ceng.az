@@ -134,10 +134,12 @@ class Warehouse
 
     private function write(Receipt $receipt, array $values): void
     {
-        foreach ($receipt->lines()->with('uses')->get() as $line) {
+        $lines = $receipt->lines()->with('uses')->get();
+        foreach ($lines as $line) {
             // Where the buildings were named there is no tick on the page, so whoever sends one has an old page.
-            $line->update(array_diff_key($values[$line->id] ?? [], ['uses' => 0] + ($line->uses->isEmpty() ? [] : ['used_up' => 0])));
+            $line->fill(array_diff_key($values[$line->id] ?? [], ['uses' => 0] + ($line->uses->isEmpty() ? [] : ['used_up' => 0])));
         }
+        rewrite('receipt_lines', $lines->filter(fn (ReceiptLine $line) => $line->isDirty())->map(fn (ReceiptLine $line) => $line->getAttributes())->values()->all());
     }
 
     /** @param array<int, BigDecimal> $wanted by building: what of this line was used up at once. Whatever is not named goes to the store */

@@ -200,13 +200,17 @@ class Supply
     /** @return array<int, BigDecimal> received by order line, without the receipts that were turned back */
     public static function received(array $orderLineIds): array
     {
+        return self::come()->whereIntegerInRaw('receipt_lines.order_line_id', $orderLineIds)
+            ->groupBy('receipt_lines.order_line_id')->get(['receipt_lines.order_line_id', Exact::sum('stock_movements.quantity', 'quantity')])
+            ->mapWithKeys(fn (object $row) => [$row->order_line_id => decimal($row->quantity)])->all();
+    }
+
+    private static function come(): Builder
+    {
         return DB::table('receipt_lines')
             ->join('stock_movements', 'stock_movements.receipt_line_id', '=', 'receipt_lines.id')
             ->where('stock_movements.kind', 'receipt')->whereNull('stock_movements.reverses_id')
-            ->whereNotExists(fn (Builder $query) => $query->from('stock_movements as back')->whereColumn('back.reverses_id', 'stock_movements.id'))
-            ->whereIntegerInRaw('receipt_lines.order_line_id', $orderLineIds)
-            ->groupBy('receipt_lines.order_line_id')->get(['receipt_lines.order_line_id', Exact::sum('stock_movements.quantity', 'quantity')])
-            ->mapWithKeys(fn (object $row) => [$row->order_line_id => decimal($row->quantity)])->all();
+            ->whereNotExists(fn (Builder $query) => $query->from('stock_movements as back')->whereColumn('back.reverses_id', 'stock_movements.id'));
     }
 
     /**
@@ -221,11 +225,12 @@ class Supply
             ->whereIntegerInRaw('request_line_id', $requestLineIds)
             ->when(! $withDrafts, fn (Builder $query) => $query->where('status', '!=', 'draft'))
             ->when($exceptOrder, fn (Builder $query) => $query->where('order_id', '!=', $exceptOrder))
-            ->get(['purchase_order_lines.id', 'request_line_id', 'quantity', 'status']);
-        $received = self::received($rows->pluck('id')->all());
+            ->select('request_line_id', 'quantity', 'status')
+            // Asked in one go: the panel needs this of every project on the page.
+            ->selectSub(self::come()->whereColumn('receipt_lines.order_line_id', 'purchase_order_lines.id')->select(Exact::sum('stock_movements.quantity', 'quantity')), 'came')->get();
         $sums = [];
         foreach ($rows as $row) {
-            $came = $received[$row->id] ?? BigDecimal::zero();
+            $came = decimal($row->came);
             $quantity = $row->status === 'cancelled' ? $came : BigDecimal::max(decimal($row->quantity), $withSurplus ? $came : 0);
             $sums[$row->request_line_id] = ($sums[$row->request_line_id] ?? BigDecimal::zero())->plus($quantity);
         }
