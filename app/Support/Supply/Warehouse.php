@@ -163,12 +163,14 @@ class Warehouse
                 }
                 $line->approval_id = $approval;
             }));
-            $unagreed = $lines->filter(fn (ReceiptLine $line) => $clearance->lacksFor($line));
-            if (! $unagreedConfirmed && $unagreed->isNotEmpty()) {
-                throw ValidationException::withMessages(['unagreed' => 'Sifarişçinin təsdiqi olmadan gəlib: '.$unagreed->map(fn (ReceiptLine $line) => $line->item()->name)->unique()->implode(', ').'. Yoxlayın, qəbul edirsinizsə, aşağıda təsdiq edin.']);
+            // Both are asked at once: somebody stands beside the goods and waits.
+            $doubts = $overConfirmed ? [] : $this->excess($lines);
+            $unagreed = $unagreedConfirmed ? collect() : $lines->filter(fn (ReceiptLine $line) => $clearance->lacksFor($line));
+            if ($unagreed->isNotEmpty()) {
+                $doubts['unagreed'] = 'Sifarişçinin təsdiqi olmadan gəlib: '.$unagreed->map(fn (ReceiptLine $line) => $line->item()->name)->unique()->implode(', ').'. Yoxlayın, qəbul edirsinizsə, aşağıda təsdiq edin.';
             }
-            if (! $overConfirmed) {
-                $this->warnAboutExcess($lines);
+            if ($doubts) {
+                throw ValidationException::withMessages($doubts);
             }
             foreach ($empty as $line) {
                 $line->delete();
@@ -226,7 +228,8 @@ class Warehouse
         }
     }
 
-    private function warnAboutExcess(iterable $lines): void
+    /** @return array<string, string> what is said about more than was ordered */
+    private function excess(Collection $lines): array
     {
         $received = Supply::received($lines->pluck('order_line_id')->filter()->all());
         $problems = [];
@@ -238,9 +241,8 @@ class Warehouse
                 }
             }
         }
-        if ($problems) {
-            throw ValidationException::withMessages([...$problems, 'over' => 'Sifariş ediləndən çox yazılıb. Miqdarı düzəldin və ya aşağıda təsdiq edin.']);
-        }
+
+        return $problems ? [...$problems, 'over' => 'Sifariş ediləndən çox yazılıb. Miqdarı düzəldin və ya aşağıda təsdiq edin.'] : [];
     }
 
     /**
