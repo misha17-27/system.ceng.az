@@ -2,7 +2,7 @@
 @section('title', $title)
 @section('content')
 <div class="narrow"><p class="crumb"><a href="{{ route('stock.item', [$project->id, $item->ref()]) }}">{{ $item->code() }} {{ $item->name }}</a></p><h1>{{ $title }}</h1>
-@foreach ($owners as $owner => $name)<p>{{ count($owners) > 1 || $owner === 'customer' ? $name : $item->name }}: @foreach ($places as $place){{ $place === 'stock' ? 'anbarda' : 'sahədə' }} <strong>{{ qty($stock->at($place, $owner)) }} {{ $item->unit }}</strong>{{ $loop->last ? '.' : ', ' }}@endforeach @if (in_array('stock', $places, true) && $kept->total($owner)->isPositive())<br><span class="hint">{{ $kept->told($project, $owner) }}</span>@endif</p>@endforeach
+@foreach ($owners as $owner => $name)<p>{{ count($owners) > 1 || $owner === 'customer' ? $name : $item->name }}: @foreach ($places as $place){{ $place === 'stock' ? 'anbarda' : 'sahədə' }} <strong>{{ qty($stock->at($place, $owner)) }} {{ $item->unit }}</strong>{{ $loop->last ? '.' : ', ' }}@endforeach @if (in_array('stock', $places, true) && $kept->total($owner)->isPositive())<br><span class="hint">{{ $kept->told($project, $owner, $isShared) }}</span>@endif</p>@endforeach
 @if ($isShared && $kept->total()->isPositive())<p><a href="{{ route('stock.item', [$project->id, $item->ref()]) }}#rezerv">Rezervə bax</a></p>@endif
 @foreach ($borrowed as $some)<p class="note">{{ qty($some->quantity) }} {{ $item->unit }} {{ $some->from }} köçürülüb. Onu qaytarmaq üçün əvvəlcə {{ $some->home }} <a href="{{ route('transfers.create', [$project->id, $item->ref(), 'hara' => $some->code]) }}">geri köçürün</a>.</p>@endforeach
 @if ($kind === 'supplier_return' && $sources->isEmpty())<p class="empty">Burada təchizatçıdan alınmış material yoxdur.</p></div>

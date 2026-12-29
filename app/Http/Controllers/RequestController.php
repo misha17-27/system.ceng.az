@@ -146,10 +146,11 @@ class RequestController extends Controller
         $item = $ref === '' ? $gap : Items::find($project, $ref, $request->user());
         $need = $item ? Supply::needs($project, [$item], $check)[$item->ref()] : null;
 
-        // General material may lie in the store and be meant for another building.
-        $inStore = $item && ! $item instanceof Gap && $project->shares($item) ? Kept::ofItem($item, $project->id) : null;
+        $isKnown = $item && ! $item instanceof Gap;
 
-        return $this->pick($request, $project, ['title' => $title, 'back' => $back, 'backText' => $backText, 'fields' => 'requests.fields', 'need' => $need, 'inStore' => $inStore, ...$gap ? [
+        return $this->pick($request, $project, ['title' => $title, 'back' => $back, 'backText' => $backText, 'fields' => 'requests.fields', 'need' => $need,
+            // It may lie in the store and be meant for another building or another request.
+            'inStore' => $isKnown ? Kept::ofItem($item, $project->id) : null, 'isShared' => $isKnown && $project->shares($item), ...$gap ? [
             'keep' => ['ferq' => $gap->ref], 'preset' => $this->preset($gap, Supply::lacking($gap, $ref === '' ? null : $item, $check)[1], isNew: $ref === ''),
         ] : ['preset' => $planned]]);
     }

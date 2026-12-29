@@ -8,6 +8,9 @@
 @if ($what === 'maya')<div><dt>İşlədilən material, AZN</dt><dd>{{ azn($panel->money()->used()) }}</dd></div><div><dt>Əlavə xərclər, AZN</dt><dd>{{ azn($panel->money()->expenses) }}</dd></div>@endif</dl>
 @if ($unknown)<p class="note warning">Natamam hesab: {{ $unknown }} materialın alış qiyməti məlum deyil və cəmə daxil edilməyib.</p>@endif
 @if ($partly)<p class="note warning">{{ $partly }} materialın bəzi qəbullarının qiyməti məlum deyil. Dəyəri qiyməti məlum olan qəbulların orta qiyməti ilə hesablanıb.</p>@endif
+@if ($buildings->isNotEmpty())<h2>Binalar üzrə işlədilən material, AZN</h2>
+<dl class="sums small">@foreach ($buildings as $building)<div><dt>{{ $building['name'] }}</dt><dd>@if ($building['value'] === null)<span class="unknown">məlum deyil</span>@else{{ azn($building['value']) }}@if ($building['isPartial']) <span class="partial">natamam</span>@endif @endif</dd></div>@endforeach</dl>
+<h2>Materiallar və xərclər</h2>@endif
 <div>@forelse ($rows as $row)@php($tag = $row['url'] ? 'a' : 'div')
 <{{ $tag }} class="row" @if ($row['url']) href="{{ $row['url'] }}" @endif><strong>{{ $row['title'] }}</strong><span class="hint">{{ value($row['hint']) }}@foreach (value($row['links'] ?? []) as $url => $text)@if ($loop->first)<br>Hesabatlar: @endif<a href="{{ $url }}">{{ $text }}</a>@unless ($loop->last), @endunless @endforeach</span>
 @if (array_key_exists('value', $row))<b>@if ($row['value'] === null)<span class="unknown">qiymət məlum deyil</span>@else{{ azn($row['value']) }}@endif</b>@endif</{{ $tag }}>

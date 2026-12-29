@@ -14,6 +14,7 @@ use App\Support\Estimate\Estimates;
 use App\Support\Money\Coverage;
 use App\Support\Money\ProjectMoney;
 use App\Support\Supply\ItemStock;
+use App\Support\Supply\Kept;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\UniqueConstraintViolationException;
@@ -114,13 +115,16 @@ class Projects
     public function unfinished(Project $project, User $user): array
     {
         $unbilled = array_filter(Coverage::load([$project->id]), fn (Coverage $goods) => collect($goods->open)->contains(fn (BigDecimal $rest) => $rest->isPositive()));
+        $stock = Supply::amounts($project->id);
         $counts = array_filter([
             // Two suppliers may have brought the same material.
             'Gəlib, amma invoysu yoxdur: %d material' => collect($unbilled)->keys()->unique(fn (string $key) => Str::afterLast($key, '.'))->count(),
             'Təsdiq gözləyir: %d hesabat' => DailyReport::where('project_id', $project->id)->where('status', 'sent')->count(),
             'Təsdiq gözləyir: %d material köçürməsi' => Transfer::where('project_id', $project->id)->where('status', 'waiting')->count(),
             'Təchizatçıdan hələ tam gəlməyib: %d sifariş' => PurchaseOrder::where('project_id', $project->id)->whereIn('status', PurchaseOrder::OPEN)->count(),
-            'Anbarda və sahədə qalıb: %d material' => count(array_filter(Supply::amounts($project->id), fn (ItemStock $item) => $item->onHand()->isPositive())),
+            // Whoever has asked for it still waits. What is only put aside for a building waits for nobody.
+            'Sifarişlər üçün ayrılıb, hələ sahəyə verilməyib: %d material' => count(array_filter(Kept::of($project->id, $stock, isWhole: true), fn (Kept $item) => $item->claims() !== [])),
+            'Anbarda və sahədə qalıb: %d material' => count(array_filter($stock, fn (ItemStock $item) => $item->onHand()->isPositive())),
         ]);
         $debt = (new ProjectMoney($project))->debt;
 
