@@ -16,6 +16,7 @@ use App\Models\Project;
 use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
 use App\Models\StockMovement;
+use App\Models\Transfer;
 use App\Support\Estimate\Estimates;
 use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
@@ -120,6 +121,70 @@ class TwoPeopleTest extends TestCase
         $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
         $this->assertSame(self::ROUNDS, StockMovement::where('kind', 'issue')->count());
         $this->assertNumbers(['70'], [$this->stock($items[0])->at('stock')]);
+    }
+
+    /** 40 m² lie in one building, and two others want 30 of them. */
+    public function test_the_last_goods_given_to_two_buildings_at_once_go_to_one_of_them(): void
+    {
+        $lines = array_map(fn (int $round) => array_map(fn (string $site) => $this->line((string) $round, '100', $site), ['B01', 'B02', 'B03']), range(1, self::ROUNDS));
+        foreach ($lines as [$item]) {
+            $this->bring($item, '40');
+        }
+        $to = fn (int $building) => array_map(fn (array $places) => "30:{$places[0]->id}:{$places[$building]->id}", $lines);
+        [1 => $first, 2 => $second] = $this->together(['manager', 'director'], 'give', $to(1), $to(2));
+        foreach ($lines as $round => [$item, $one, $two]) {
+            $this->assertEqualsCanonicalizing(['passed', 'refused'], [$first[$round], $second[$round]]);
+            $this->assertNumbers(['10', $first[$round] === 'passed' ? '30' : '0', $second[$round] === 'passed' ? '30' : '0'], array_map(fn ($line) => $this->stock($line)->at('stock'), [$item, $one, $two]));
+        }
+        $this->assertSame(range(1, self::ROUNDS), Transfer::orderBy('number')->pluck('number')->all());
+    }
+
+    public function test_a_transfer_pressed_twice_at_once_is_written_once(): void
+    {
+        $lines = array_map(fn (int $round) => [$this->line((string) $round, '100'), $this->line((string) $round, '100', 'B02')], range(1, self::ROUNDS));
+        foreach ($lines as [$item]) {
+            $this->bring($item, '100');
+        }
+        $answers = $this->together('manager', 'give', array_map(fn (array $both) => "30:{$both[0]->id}:{$both[1]->id}:{$this->key()}", $lines));
+        $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
+        $this->assertSame([self::ROUNDS, 2 * self::ROUNDS], [Transfer::count(), StockMovement::where('kind', 'transfer')->count()]);
+        foreach ($lines as [$item, $target]) {
+            $this->assertNumbers(['70', '30'], [$this->stock($item)->at('stock'), $this->stock($target)->at('stock')]);
+        }
+    }
+
+    /** While one person allows it, whoever has asked for it takes it back, or somebody else allows it as well. */
+    #[TestWith(['storekeeper', 'withdraw', ['passed', 'refused']])]
+    #[TestWith(['director', 'confirm', ['passed', 'passed']])]
+    public function test_a_transfer_is_decided_once(string $who, string $action, array $expected): void
+    {
+        [$item, $target] = [$this->line('1', '100'), $this->line('1', '100', 'B02')];
+        $this->bring($item, '100');
+        $transfers = array_map(fn () => $this->give($item, $target, '10', who: 'storekeeper'), range(1, self::ROUNDS));
+        [1 => $first, 2 => $second] = $this->together(['manager', $who], ['confirm', $action], array_map(fn (Transfer $transfer) => (string) $transfer->id, $transfers));
+        $moved = 0;
+        foreach ($transfers as $round => $transfer) {
+            $this->assertEqualsCanonicalizing($expected, [$first[$round], $second[$round]]);
+            $this->assertSame($isMoved = $first[$round] === 'passed', $transfer->refresh()->status === 'confirmed');
+            $this->assertSame($isMoved ? 2 : 0, StockMovement::where('transfer_id', $transfer->id)->count());
+            $moved += $isMoved ? 10 : 0;
+        }
+        $this->assertNumbers([(string) (100 - $moved), (string) $moved], [$this->stock($item)->at('stock'), $this->stock($target)->at('stock')]);
+    }
+
+    public function test_goods_handed_out_while_they_are_called_back_do_not_do_both(): void
+    {
+        $lines = array_map(fn (int $round) => [$this->line((string) $round, '100'), $this->line((string) $round, '100', 'B02')], range(1, self::ROUNDS));
+        $transfers = array_map(function (array $both): Transfer {
+            $this->bring($both[0], '40');
+
+            return $this->give($both[0], $both[1], '30');
+        }, $lines);
+        [1 => $undone, 2 => $issued] = $this->together(['manager', 'storekeeper'], ['undo', 'issue'], array_map(fn (Transfer $transfer) => (string) $transfer->id, $transfers), array_map(fn (array $both) => "10:{$both[1]->id}", $lines));
+        foreach ($lines as $round => [$item, $target]) {
+            $this->assertNotSame($undone[$round], $issued[$round]);
+            $this->assertNumbers($undone[$round] === 'passed' ? ['40', '0', '0'] : ['10', '20', '10'], [$this->stock($item)->at('stock'), $this->stock($target)->at('stock'), $this->stock($target)->at('site')]);
+        }
     }
 
     public function test_a_waybill_sent_twice_at_once_is_kept_once(): void
