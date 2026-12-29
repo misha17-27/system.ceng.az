@@ -38,13 +38,18 @@ readonly class Score
     /** @return array{days: int, sent: int, inTime: int, late: int, returned: int} for how many days a report counts and has come, and how the works came out */
     public function numbers(): array
     {
-        [$reports, $works] = collect($this->marks)->partition(fn (Mark $mark) => $mark->kind === 'report')->all();
+        $numbers = ['days' => 0, 'sent' => 0, 'inTime' => 0, 'late' => 0, 'returned' => 0];
+        foreach ($this->marks as $mark) {
+            if ($mark->kind === 'report') {
+                $numbers['days']++;
+                $numbers['sent'] += $mark->id ? 1 : 0;
+                $numbers['returned'] += $mark->why === self::RETURNED ? 1 : 0;
+            } else {
+                $numbers[$mark->halves === 2 ? 'inTime' : 'late']++;
+            }
+        }
 
-        return [
-            'days' => $reports->count(), 'sent' => $reports->whereNotNull('id')->count(),
-            'inTime' => $works->where('halves', 2)->count(), 'late' => $works->where('halves', '<', 2)->count(),
-            'returned' => $reports->where('why', self::RETURNED)->count(),
-        ];
+        return $numbers;
     }
 
     /** "4 / 7", or in words why there is nothing to count. */
@@ -128,10 +133,15 @@ readonly class Score
     /** Of several buildings the one with the worst report says how the day was: sent back, or else the latest. @param array<int, object> $reports */
     private static function worst(array $reports, string $day, string $until): Mark
     {
-        $late = fn (object $report): int => $report->return_reason === null ? max(0, Workdays::daysBetween($until, $report->first_sent_at)) : PHP_INT_MAX;
-        $worst = collect($reports)->sortByDesc($late)->first();
-        $why = match ($days = $late($worst)) {
-            0 => '', PHP_INT_MAX => self::RETURNED, default => "{$days} gün gec göndərilib"
+        $late = -1;
+        foreach ($reports as $report) {
+            $days = $report->return_reason === null ? max(0, Workdays::daysBetween($until, $report->first_sent_at)) : PHP_INT_MAX;
+            if ($days > $late) {
+                [$worst, $late] = [$report, $days];
+            }
+        }
+        $why = match ($late) {
+            0 => '', PHP_INT_MAX => self::RETURNED, default => "{$late} gün gec göndərilib"
         };
 
         return new Mark('report', $worst->id, $day, $why === '' ? 2 : 1, $why, "Gündəlik hesabat, {$worst->code}", $worst->project_id);
