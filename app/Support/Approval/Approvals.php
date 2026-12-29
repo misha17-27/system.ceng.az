@@ -361,14 +361,14 @@ class Approvals
             if ($items->isEmpty()) {
                 throw ValidationException::withMessages(['project' => 'Smetada bu mövqe indi materialsız işdir, ona görə sifarişçidən soruşulmur.']);
             }
-            // What has left the estimate is not asked about any more, unless there is nothing else: then the site still needs that very material.
-            $present = $items->reject(fn (ApprovalItem $row) => $row->item() instanceof EstimateLine && $row->item()->isRemoved());
-            $items = $present->isEmpty() ? $items : $present;
             $taken = self::taken($project, $items->map(fn (ApprovalItem $row) => $row->item()), $last->number);
             $items = $items->reject(fn (ApprovalItem $row) => isset($taken[$row->ref()]));
             if ($items->isEmpty()) {
                 throw ValidationException::withMessages(['project' => 'Bu material üzrə sorğu artıq var, № '.reset($taken)->number.'. Davamını orada yazın.']);
             }
+            // What has left the estimate is not asked about any more, unless there is nothing else: then the site still needs that very material.
+            $present = $items->reject(fn (ApprovalItem $row) => $row->item() instanceof EstimateLine && $row->item()->isRemoved());
+            $items = $present->isEmpty() ? $items : $present;
             $positions = $items->map(fn (ApprovalItem $row) => [$row->item(), $row->quantity])->values()->all();
             $this->mustBeFree($project, array_column($positions, 0), $last->number);
             $next = Approval::create([

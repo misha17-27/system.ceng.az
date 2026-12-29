@@ -2,9 +2,11 @@
 @section('title', $approval->title())
 @section('content')
 @php([$inside, $holds] = [$approval->isInside(), (bool) $use?->agreed->isPositive()])
+@php($cancels = $sends && ($isLast || $holds) && ! $inside && $approval->status !== 'cancelled')
 <p class="crumb"><a href="{{ route('approvals', $project->id) }}">Sifarişçinin təsdiqi</a></p>
 <div class="head"><div><h1>{{ $approval->title() }}</h1><p class="hint"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a>. Yazıb: {{ $approval->user->full_name }}</p></div>@include('partials.status', ['status' => $approval->status, 'names' => $approval::STATUSES])</div>
 @foreach (['files', 'lines'] as $key)@error($key)<p class="note error" role="alert">{{ $message }}</p>@enderror @endforeach
+@if (! $cancels && $errors->getBag('legv')->any())<p class="note error" role="alert">{{ $errors->getBag('legv')->first() }}</p>@endif
 @if ($approval->return_reason)<p class="note warning">Düzəlişə qaytarılıb: {{ $approval->return_reason }}</p>@endif
 @if ($approval->status === 'cancelled')<p class="note warning">Ləğv edilib. Səbəb: {{ $approval->cancel_reason }}</p>@endif
 @unless ($isLast)<p class="note">{{ $holds ? 'Yeni versiya var, amma bu təsdiq hələ qüvvədədir.' : 'Bu, köhnə versiyadır.' }} <a href="{{ route('approvals.show', $versions->first()->id) }}">Son versiyaya bax</a></p>@endunless
@@ -51,6 +53,6 @@
 @if ($approval->status === 'check' && $sends)@include('partials.danger', ['bag' => 'geri', 'action' => route('approvals.back', $approval->id), 'text' => 'Düzəlişə qaytar', 'question' => 'Nəyi düzəltmək lazımdır?', 'yes' => 'Qaytar'])@endif
 @if ($edits)@include('partials.danger', ['bag' => 'sil', 'action' => route('approvals.drop', [$project->id, $approval->id]), 'mark' => $version, 'text' => 'Qaralamanı sil', 'question' => $approval->version > 1 ? 'Bu versiya faylları ilə birlikdə silinəcək. Əvvəlki versiyalar qalır.' : 'Sorğu faylları ilə birlikdə silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])@endif
 @if ($approval->isWaiting() && $sends)@include('approvals.paper')@endif
-@if ($sends && ($isLast || $holds) && ! $inside && $approval->status !== 'cancelled')@include('partials.danger', ['bag' => 'legv', 'mark' => $approval->status, 'action' => route('approvals.cancel', $approval->id), 'text' => $approval->isWaiting() ? 'Sorğunu geri götür' : 'Ləğv et', 'question' => $approval->status === 'approved' ? 'Təsdiq ləğv ediləndən sonra bu materialı almaq olmayacaq. Əvvəl verilmiş sifarişlər qalır.' : 'Sorğu tarixçədə qalacaq.', 'yes' => 'Bəli, ləğv et'])@endif
+@if ($cancels)@include('partials.danger', ['bag' => 'legv', 'mark' => $approval->status, 'action' => route('approvals.cancel', $approval->id), 'text' => $approval->isWaiting() ? 'Sorğunu geri götür' : 'Ləğv et', 'question' => $approval->status === 'approved' ? 'Təsdiq ləğv ediləndən sonra bu materialı almaq olmayacaq. Əvvəl verilmiş sifarişlər qalır.' : 'Sorğu tarixçədə qalacaq.', 'yes' => 'Bəli, ləğv et'])@endif
 </div>
 @endsection

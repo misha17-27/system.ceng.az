@@ -82,7 +82,7 @@ class ApprovalRightsTest extends TestCase
         }
     }
 
-    /** The same tiles go into two buildings, and the customer chooses between two products. Such a question is changed and gets its files like any other. */
+    /** The same tiles go into two buildings, and the customer chooses between two products. Such a question is changed, gets its files and is deleted like any other. */
     public function test_two_products_for_two_buildings_and_their_files(): void
     {
         [$approval] = $this->forTwoBuildings();
@@ -94,6 +94,8 @@ class ApprovalRightsTest extends TestCase
         $this->attach($second, [$this->picture(), $this->upload('pasport.pdf', self::PDF)])->assertSessionHas('success', '2 fayl əlavə edildi.');
         $this->attach($first, [$this->picture()])->assertSessionHas('success', 'Fayl əlavə edildi.');
         $this->assertSame([1, 2], [$first->attachments()->count(), $second->attachments()->count()]);
+        $this->dropQuestion($approval)->assertSessionHas('success', 'Qaralama silindi.');
+        $this->assertModelMissing($approval);
     }
 
     /** The van has brought the tiles for the second building too, which nobody has ordered. The storekeeper sees at each of the two lines what the customer has chosen. */
@@ -143,8 +145,10 @@ class ApprovalRightsTest extends TestCase
         $told = $cancel($seen)->assertSee('Bu arada sifarişçi cavab verib: Təsdiqlənib. Yuxarıda qərara baxın, lazımdırsa, yenidən basın.')->assertSee('value="Cavab gəlmir"', false);
         $this->assertSame('approved', $approval->refresh()->status);
         // Now it has been seen.
-        $cancel($this->markOn($told))->assertSee('Sorğu ləğv edildi. O, tarixçədə qalır.');
+        $cancel($mark = $this->markOn($told))->assertSee('Sorğu ləğv edildi. O, tarixçədə qalır.');
         $this->assertSame('cancelled', $approval->refresh()->status);
+        // A colleague had the same page: the form is gone, and the refusal is seen all the same.
+        $cancel($mark)->assertSee('Bunu ləğv etmək olmur, vəziyyəti: Ləğv edilib.');
     }
 
     /** Several people prepare one question. What one of them has written is neither overwritten nor deleted from a page that another one opened before: that page tells of it first, and does it when the button is pressed again. */

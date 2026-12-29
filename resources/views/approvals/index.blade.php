@@ -13,7 +13,7 @@
 @include('partials.pages', ['list' => $lacking, 'back' => 'Əvvəlkilər', 'next' => 'Növbətilər'])</section>@endif
 <section id="sorgular" style="margin-top:28px"><h2>Sorğular</h2>
 @forelse ($approvals as $approval)<a class="row" href="{{ route('approvals.show', $approval->id) }}"><strong>№ {{ $approval->number }}{{ $approval->version > 1 ? ", versiya {$approval->version}" : '' }}. {{ $approval->name() }}</strong><span class="hint">{{ $approval->places() }}, {{ $approval->amount() }}<br>@include('approvals.when')</span>@include('partials.status', ['status' => $approval->status, 'names' => $approval::STATUSES])</a>
-@empty<p class="empty">Hələ sorğu yoxdur.{{ $edits ? ' Sifarişçinin görməli olduğu materialı seçin: “Yeni sorğu” düyməsini basın.' : '' }}</p>@endforelse
+@empty @if ($approvals->onFirstPage())<p class="empty">Hələ sorğu yoxdur.{{ $edits ? ' Sifarişçinin görməli olduğu materialı seçin: “Yeni sorğu” düyməsini basın.' : '' }}</p>@endif @endforelse
 @include('partials.pages', ['list' => $approvals])</section>
 <div class="actions" style="margin-top:28px">@if ($sets)<a class="btn quiet" href="{{ route('approvals.rules', $project->id) }}">Nə təsdiq olunmalıdır?</a>@endif @if ($approvals->isNotEmpty())<a class="btn quiet" href="{{ route('approvals.excel', $project->id) }}">Tarixçə, Excel</a>@endif</div>
 @endsection

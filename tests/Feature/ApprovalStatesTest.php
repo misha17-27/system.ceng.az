@@ -157,4 +157,15 @@ class ApprovalStatesTest extends TestCase
         $this->askCustomer($last, '100');
         $this->assertSays(['Sorğu hazırlanmalıdır', 'Material 1 '], $second());
     }
+
+    /** The only question of the last page was deleted. The page before it has others, so nobody is told that there are none. */
+    public function test_an_empty_page_of_questions_does_not_say_that_there_are_none(): void
+    {
+        $this->sendToCustomer($this->askCustomer($this->line('14', '100')));
+        foreach (['approvals' => ['buyer', 'Hələ sorğu yoxdur'], 'cabinet.approvals' => ['customer', 'Hələ sizdən heç nə soruşulmayıb']] as $list => [$who, $none]) {
+            $page = $this->page($list, ['id' => $this->project->id, 'sehife' => 2], $who);
+            $this->assertStringNotContainsString($none, $page);
+            $this->assertStringContainsString('Yenilər', $page);
+        }
+    }
 }

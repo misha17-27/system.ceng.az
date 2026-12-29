@@ -125,6 +125,22 @@ class ApprovalScheduleTest extends TestCase
         $this->assertSame(['ordered', $next->id], [PurchaseOrder::sole()->status, PurchaseOrder::sole()->lines->sole()->approval_id]);
     }
 
+    /** The customer has refused a product for two buildings. One of them is asked about elsewhere by now, and the other has left the estimate and still needs the material: the question goes on with that one, or it could never be bought. */
+    public function test_a_question_goes_on_with_a_removed_line_when_the_rest_is_asked_about_elsewhere(): void
+    {
+        [$gone, $present] = [$this->line('1', '100'), $this->line('1', '100', 'B02')];
+        $this->represent('customer');
+        $this->decided($gone, '50');
+        $approval = $this->sendToCustomer($this->askCustomer($gone, '100', ['lines' => [$present->ref() => ['on' => '1', 'quantity' => '100']]]));
+        $this->customerSays($approval, 'refused', ['comment' => 'Rəngi uyğun deyil'])->assertSessionHasNoErrors();
+        $draft = $this->askAgain($approval, ['lines' => []]);
+        $this->askCustomer($present, '100', ['model' => 'X-300']);
+        $this->dropQuestion($draft)->assertSessionHasNoErrors();
+        $this->correct($this->row('1', 'Dam örtüyü', '100', ['site' => 'B02']));
+        $next = $this->askAgain($approval, ['model' => 'X-400']);
+        $this->assertSame([2, [$gone->id]], [$next->version, $next->items->pluck('estimate_line_id')->all()]);
+    }
+
     /** The questions were taken back, and then the new estimate has made mere works of two lines and has left another one out. Nothing is bought for them any more: a new version asks about the rest, and if there is none the page says why. */
     public function test_a_new_version_leaves_out_what_is_no_material_any_more(): void
     {
