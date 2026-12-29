@@ -113,10 +113,13 @@ readonly class Score
      */
     private static function sent(array $people, string $from, string $to): array
     {
-        $rows = DB::table('daily_reports')->join('sites', 'sites.id', '=', 'daily_reports.site_id')->leftJoin('daily_reports as first', 'first.id', '=', 'daily_reports.corrects_id')
-            ->whereIntegerInRaw(DB::raw('coalesce(first.user_id, daily_reports.user_id)'), $people)->whereNotNull('daily_reports.first_sent_at')
+        // A correction can be corrected as well. Further back it is not looked: hardly anybody writes three of them for one report.
+        $author = 'coalesce(first.user_id, corrected.user_id, daily_reports.user_id)';
+        $rows = DB::table('daily_reports')->join('sites', 'sites.id', '=', 'daily_reports.site_id')
+            ->leftJoin('daily_reports as corrected', 'corrected.id', '=', 'daily_reports.corrects_id')->leftJoin('daily_reports as first', 'first.id', '=', 'corrected.corrects_id')
+            ->whereIntegerInRaw(DB::raw($author), $people)->whereNotNull('daily_reports.first_sent_at')
             ->where('daily_reports.work_date', '>=', $from)->where('daily_reports.work_date', '<', day_after($to))->orderBy('daily_reports.first_sent_at')->orderBy('daily_reports.id')
-            ->get(['daily_reports.id', 'daily_reports.project_id', 'daily_reports.site_id', 'sites.code', 'daily_reports.work_date', 'daily_reports.status', 'daily_reports.return_reason', 'daily_reports.first_sent_at', 'daily_reports.corrects_id', DB::raw('coalesce(first.user_id, daily_reports.user_id) as author_id')]);
+            ->get(['daily_reports.id', 'daily_reports.project_id', 'daily_reports.site_id', 'sites.code', 'daily_reports.work_date', 'daily_reports.status', 'daily_reports.return_reason', 'daily_reports.first_sent_at', 'daily_reports.corrects_id', DB::raw("{$author} as author_id")]);
         $sent = $moved = [];
         foreach ($rows as $row) {
             $day = substr($row->work_date, 0, 10);

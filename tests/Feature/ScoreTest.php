@@ -117,8 +117,9 @@ class ScoreTest extends TestCase
     /** What people had written before the update knows only when it was sent for the last time. */
     public function test_reports_sent_before_the_update_stand_by_the_day_on_which_they_were_sent(): void
     {
-        [$sent, $returned] = [$this->sendReport('15', '15 18:00'), $this->sendReport('16', '16 18:00')];
-        $draft = $this->report(more: ['work_date' => '2026-12-14']);
+        $this->reportsSince('14');
+        [$sent, $late, $returned] = [$this->sendReport('14', '14 18:00'), $this->sendReport('15', '17 18:00'), $this->sendReport('16', '17 19:00')];
+        $draft = $this->report(more: ['work_date' => '2026-12-17']);
         $this->sendBack($returned);
         $this->travelTo('2026-12-18 09:00');
         $this->send($returned);
@@ -127,7 +128,8 @@ class ScoreTest extends TestCase
         $update->down();
         $this->assertFalse(Schema::hasColumn('daily_reports', 'first_sent_at'));
         $update->up();
-        $this->assertSame([[null, null], ['2026-12-15 18:00', '2026-12-15 18:00'], ['2026-12-18 09:00', '2026-12-18 09:00']], array_map($this->sendings(...), [$draft, $sent, $returned]));
+        $this->assertSame([[null, null], ['2026-12-14 18:00', '2026-12-14 18:00'], ['2026-12-17 18:00', '2026-12-17 18:00'], ['2026-12-18 09:00', '2026-12-18 09:00']], array_map($this->sendings(...), [$draft, $sent, $late, $returned]));
+        $this->assertSame(['17.12' => '0 göndərilməyib', '16.12' => '½ geri qaytarılıb', '15.12' => '½ 1 gün gec göndərilib', '14.12' => '1'], $this->days($this->score('19')));
     }
 
     public function test_seven_in_time_two_late_and_one_missing_of_ten_reports_give_eighty(): void
@@ -246,6 +248,19 @@ class ScoreTest extends TestCase
         $this->assertSame(['17.12' => '1', '16.12' => '1'], $this->days($this->score('18')));
         // And for the manager the correction of somebody else's report is no report.
         $this->assertSame([], $this->score('18', 'manager')->marks);
+        // Now another report can be written about the 16th. For its mark the one that came first still counts.
+        $this->sendReport('16', '19 18:00');
+        $this->assertSame(['17.12' => '1', '16.12' => '1'], $this->days($this->score('19', to: '17')));
+    }
+
+    /** The manager has corrected the report of the foreman, and the correction once more: this time the day was wrong. */
+    public function test_a_report_stays_that_of_its_author_when_a_correction_is_corrected(): void
+    {
+        $this->reportsSince('14');
+        $this->approve($report = $this->sendReport('16', '16 18:00'))->assertSessionHasNoErrors();
+        $this->approve($first = $this->correct($report, 'manager'), 'director')->assertSessionHasNoErrors();
+        $this->correct($first, 'manager', '15');
+        $this->assertSame(['16.12' => '1', '14.12' => '0 göndərilməyib'], $this->days($this->score('17')));
     }
 
     public function test_only_days_on_which_the_person_had_to_report_count(): void
