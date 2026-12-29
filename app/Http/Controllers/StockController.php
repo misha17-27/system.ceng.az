@@ -131,7 +131,7 @@ class StockController extends Controller
     /**
      * If a project has several buildings, it has to be said which one general material is for, or whose part of it goes away.
      *
-     * @return array<string, string> the answers, with how much there is, see part()
+     * @return array<string, string> the answers, with how much there is, see part(). If there are several, none of them is chosen yet
      */
     private static function parts(Project $project, EstimateLine|ExtraMaterial $item, Kept $kept, string $kind, array $owners): array
     {
@@ -156,7 +156,7 @@ class StockController extends Controller
         if ($kind === 'write_off') {
             $parts['stock:free'] = ['Anbardan, sərbəst', $say($kept->free(...))];
             foreach ($kepts as $site => $some) {
-                $parts["stock:{$site}"] = ["Anbardan, {$names[$site]} üçün ayrılmış", $some];
+                $parts["stock:{$site}"] = ["Anbardan, {$project->sites->firstWhere('id', $site)->purpose()} ayrılmış", $some];
             }
             $parts['stock:none'] = ['Anbardan, binası bilinməyən sifarişlər üçün ayrılmış', $say(fn (string $owner) => $kept->forSite(null, $owner))];
         }
@@ -165,7 +165,9 @@ class StockController extends Controller
             $parts["{$where[0]}{$site}"] = [$where[1].($where[1] || $site !== 'none' ? $name : 'Binası bilinməyən'), $say(fn (string $owner) => $handed->held($site === 'none' ? null : $site, $owner))];
         }
 
-        return array_map(fn (array $part) => "{$part[0]}: {$part[1]}", array_filter($parts, fn (array $part) => $part[1] !== ''));
+        $parts = array_map(fn (array $part) => "{$part[0]}: {$part[1]}", array_filter($parts, fn (array $part) => $part[1] !== ''));
+
+        return count($parts) > 1 ? ['' => $kind === 'write_off' ? 'Haradan silindiyini seçin' : 'Binanı seçin'] + $parts : $parts;
     }
 
     /**
@@ -202,7 +204,7 @@ class StockController extends Controller
             'reason' => ($needsReason ? 'required' : 'nullable').'|string|max:300',
             'sure' => $kind === 'write_off' ? 'accepted' : 'exclude',
             'form_key' => 'required|uuid',
-        ], ['reason.required' => 'Səbəbi yazın.', 'taken_by.required' => 'Kim aldığını yazın.', 'given_by.required' => 'Kim verdiyini yazın.', 'sure.accepted' => 'Silinməni təsdiq edin.', 'for_site_id.required' => 'Binanı seçin.']);
+        ], ['reason.required' => 'Səbəbi yazın.', 'taken_by.required' => 'Kim aldığını yazın.', 'given_by.required' => 'Kim verdiyini yazın.', 'sure.accepted' => 'Silinməni təsdiq edin.', 'for_site_id.required' => 'Binanı seçin.', 'place.required' => 'Haradan silindiyini seçin.']);
         unset($data['sure']);
         $data['quantity'] = (string) Amount::parse($data['quantity']);
         if ($isShared) {

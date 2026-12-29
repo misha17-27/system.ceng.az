@@ -114,11 +114,12 @@ class Reserves
         return ['site_id' => $item->site_id, 'estimate_line_id' => $item instanceof EstimateLine ? $item->id : null, 'extra_material_id' => $item instanceof ExtraMaterial ? $item->id : null];
     }
 
-    /** What still lies in the store for a request is not needed there. The decision of the buyer stands: nothing has to be bought instead. */
-    public function letGo(MaterialRequestLine $line, string $reason): void
+    /** What still lies in the store for a request is not needed there. The decision of the buyer stands: nothing has to be bought instead. @return Kept what is kept after that */
+    public function letGo(MaterialRequestLine $line, string $reason): Kept
     {
         $project = $line->request->project;
-        $project->exclusively(function () use ($project, $line, $reason) {
+
+        return $project->exclusively(function () use ($project, $line, $reason) {
             [$item, $kept] = [$line->item(), Kept::ofItem($line->item(), $project->id)];
             if (! $left = $kept->claims()[$line->id] ?? null) {
                 throw ValidationException::withMessages(['reason' => 'Bu sifariş üçün anbarda artıq heç nə ayrılmayıb.']);
@@ -129,6 +130,8 @@ class Reserves
             if ($project->shares($item)) {
                 Project::mustWarn();
             }
+
+            return $kept;
         }, warns: false);
     }
 

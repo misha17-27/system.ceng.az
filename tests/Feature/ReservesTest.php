@@ -144,6 +144,10 @@ class ReservesTest extends TestCase
         $this->undecide($line)->assertSessionHasNoErrors();
         $this->assertKept(['100', '60', '0', '40']);
         $this->assertNumbers(['60'], [Kept::ofItem($this->cement, $this->project->id)->aside($this->one->id)]);
+        // The same when the request does not need it any more: it is not free for everybody, and that is said.
+        $this->decide($line, '40')->assertSessionHasNoErrors();
+        $this->letGo($line)->assertSessionHas('success', 'Material sifarişi № 1 üçün ayrılmış material sərbəst buraxıldı. Sərbəst: 40. Ayrılıb: Bina B01 üçün 60.');
+        $this->assertKept(['100', '60', '0', '40']);
     }
 
     /** What the buyer sees of the store is what there is for this building. */
@@ -175,6 +179,9 @@ class ReservesTest extends TestCase
             $this->post(route('purchases.decide', $second->id), ['stock' => '60'])->assertSessionHasErrorsIn("line{$second->id}", ['stock']);
             $this->assertNull($second->refresh()->stock_quantity);
             $this->assertSame(['60', '0'], [$this->claimOf($first), $this->claimOf($second)]);
+            // The refusal has all the numbers, and so nothing else beside the box repeats them.
+            $page = $this->post(route('purchases.decide', $second->id), ['stock' => '60'])->assertRedirect();
+            $this->assertSame(1, substr_count($this->said($this->get($page->headers->get('Location'))), "Bu sifariş üçün anbardan ən çox 40 {$item->unit} götürmək olar."));
             $this->get(route('purchases'))->assertSee('autocomplete="off" value="40"', false)->assertSee("Bu sifariş üçün anbardan ən çox 40 {$item->unit} götürmək olar.");
             $this->post(route('purchases.decide', $second->id), ['stock' => '40'])->assertSessionHasNoErrors();
             $this->assertNumbers(['0'], [Kept::ofItem($item, $this->project->id)->free()]);
@@ -205,6 +212,7 @@ class ReservesTest extends TestCase
         $this->assertKept(['50', '0', '50', '0']);
         $this->move($this->cement, 'ver', '1', ['for_site_id' => $this->one->id])->assertSessionHasErrors(['quantity' => 'Bina B01 üçün ən çox 0 kisə vermək olar. Sərbəst: 0. Ayrılıb: Bina B02 üçün 50.']);
         $this->setAside([$this->one->id => '1'])->assertSessionHasErrors(['kept' => 'Anbarda 50 kisə var, sifarişlər üçün 50 ayrılıb. Binalara cəmi 0 kisə ayırmaq olar, siz 1 yazmısınız.']);
+        $this->switchTo('manager')->get($this->reservePage())->assertSee('Sifarişlər üçün 50 kisə ayrılıb. Binalara cəmi 0 kisə ayırmaq olar.');
         $this->move($this->cement, 'ver', '50', ['for_site_id' => $this->two->id])->assertSessionHasNoErrors();
     }
 
@@ -400,7 +408,8 @@ class ReservesTest extends TestCase
         $this->assertKept(['100', '30', '40', '30']);
         // What was typed is still there, and beside it stands what is put aside now.
         $answer->assertSee("name=\"kept[company][{$this->one->id}]\" value=\"25\"", false)->assertSee("name=\"kept[company][{$this->two->id}]\" value=\"\"", false)->assertSee('value="Bina 02 gözləyir"', false);
-        $this->assertMatchesRegularExpression('/indi ayrılıb: 30 kisə .* indi ayrılıb: 40 kisə/u', $this->said($answer));
+        $this->assertMatchesRegularExpression('/indi ayrılıb: 30 kisə .* indi ayrılıb: 40 kisə/u', $said = $this->said($answer));
+        $this->assertSame(2, substr_count($said, 'indi ayrılıb'));
         // The second attempt is a conscious one.
         preg_match('/name="version" value="(\w+)"/', $answer->getContent(), $new);
         $this->post($page, [...$typed, 'version' => $new[1]])->assertSessionHasNoErrors();
@@ -559,5 +568,48 @@ class ReservesTest extends TestCase
             return $count;
         };
         $this->assertSame($ask(2), $ask(5));
+    }
+
+    /** The words of every page about the buildings, for a request, a handout and the general works. */
+    public function test_the_pages_say_whom_the_material_is_for(): void
+    {
+        $general = $this->cement->site;
+        $this->bring($this->cement, '100');
+        $this->setAside([$this->one->id => '30', $general->id => '15'])->assertSessionHasNoErrors();
+        [$first, $second] = [$this->askFor($this->one, '40'), $this->askFor($general, '20', ['excess_reason' => 'Bir də lazımdır'])];
+        $this->switchTo('buyer');
+        $this->assertStringContainsString('tarixinə, Bina B01 üçün', $page = $this->said($this->get(route('purchases'))));
+        $this->assertStringContainsString('tarixinə, Ümumi işlər üçün', $page);
+        $this->assertStringContainsString('Sərbəst: 55. Ayrılıb: Bina B01 üçün 30, Ümumi işlər üçün 15.', $page);
+        $this->decide($first, '10')->assertSessionHasNoErrors();
+        $this->decide($second, '20')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('tarixinə, Bina B01 üçün', $this->said($this->get(route('orders.create', $this->project->id))));
+        $this->assertStringContainsString('Ümumi işlər üçün', $this->said($this->get(route('requests.show', $second->request_id))));
+        $this->move($this->cement, 'ver', '5', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $this->switchTo('storekeeper');
+        $page = $this->said($this->get(route('stock', $this->project->id)));
+        $this->assertStringContainsString('tarixinə, Bina B01 üçün', $page);
+        $this->assertStringContainsString('tarixinə, Ümumi işlər üçün', $page);
+        $this->assertStringContainsString('Anbar → Sahə, Bina B01', $this->said($this->get(route('stock.item', [$this->project->id, $this->cement->ref()]))));
+        $this->move($this->cement, 'ver', '80', ['for_site_id' => $general->id])->assertSessionHasErrors(['quantity' => 'Ümumi işlər üçün ən çox 70 kisə vermək olar. Sərbəst: 50. Ayrılıb: Bina B01 üçün 25, Ümumi işlər üçün 20.']);
+        $this->move($this->cement, 'qaytar', '1', ['for_site_id' => $general->id])->assertSessionHasErrors(['quantity' => 'Ümumi işlər üçün sahədə cəmi 0 kisə var. Bundan çox yazmaq olmaz.']);
+        $this->get(route('stock.move', [$this->project->id, $this->cement->ref(), 'silinme']))->assertSee('Anbardan, Ümumi işlər üçün ayrılmış: 20 kisə');
+    }
+
+    /** An answer that stands there from the start is no answer: somebody in a hurry would write it down for the wrong building. */
+    public function test_which_building_it_was_is_never_chosen_by_the_page(): void
+    {
+        $this->bring($this->cement, '100');
+        $page = fn (string $action) => $this->switchTo('storekeeper')->get(route('stock.move', [$this->project->id, $this->cement->ref(), $action]))->assertOk();
+        // There is one answer only: it lies in the store and is kept for nobody.
+        $page('silinme')->assertSee('<option value="stock:free"', false)->assertDontSee('Haradan silindiyini seçin');
+        $this->move($this->cement, 'ver', '30', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $page('ver')->assertSee('<option value="" selected>Binanı seçin</option>', false);
+        $page('qaytar')->assertDontSee('Binanı seçin');
+        $page('silinme')->assertSee('<option value="" selected>Haradan silindiyini seçin</option>', false);
+        $this->move($this->cement, 'ver', '30', ['for_site_id' => $this->two->id])->assertSessionHasNoErrors();
+        $page('qaytar')->assertSee('<option value="" selected>Binanı seçin</option>', false);
+        $this->post(route('stock.move', [$this->project->id, $this->cement->ref(), 'silinme']), ['owner' => 'company', 'place' => '', 'quantity' => '1', 'happened_on' => today()->format('Y-m-d'), 'reason' => 'Zay', 'sure' => 1, 'form_key' => $this->key()])
+            ->assertSessionHasErrors(['place' => 'Haradan silindiyini seçin.']);
     }
 }

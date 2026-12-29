@@ -441,7 +441,7 @@ class Warehouse
     {
         $most = Reserves::most($kept, $places, $owner);
         if ($quantity->isGreaterThan($most)) {
-            $for = $site ? $project->sites->firstWhere('id', $site)->name.' üçün ən' : 'Ən';
+            $for = $site ? $project->sites->firstWhere('id', $site)->purpose().' ən' : 'Ən';
             throw ValidationException::withMessages(['quantity' => "{$for} çox ".qty($most)." {$item->unit} ".($site === false ? 'yazmaq' : 'vermək').' olar. '.$kept->told($project, $owner)]);
         }
     }
@@ -451,7 +451,7 @@ class Warehouse
     {
         $here = Handed::ofItem($item, $project->id)->held($site, $owner);
         if ($quantity->isGreaterThan($here)) {
-            throw ValidationException::withMessages(['quantity' => ($site ? $project->sites->firstWhere('id', $site)->name.' üçün sahədə' : 'Sahədə binası bilinməyən').' cəmi '.qty($here)." {$item->unit} var. Bundan çox yazmaq olmaz."]);
+            throw ValidationException::withMessages(['quantity' => ($site ? $project->sites->firstWhere('id', $site)->purpose().' sahədə' : 'Sahədə binası bilinməyən').' cəmi '.qty($here)." {$item->unit} var. Bundan çox yazmaq olmaz."]);
         }
     }
 
@@ -545,7 +545,7 @@ class Warehouse
                 if ($movement->to_place === 'site' && $isShared) {
                     $handed = Handed::of($project->id, [$item->ref() => $stock[$item->ref()]])[$item->ref()];
                     $here = $handed->held(null, $movement->owner)->plus($movement->for_site_id ? $handed->held($movement->for_site_id, $movement->owner) : 0);
-                    $for = $movement->for_site_id ? $project->sites->firstWhere('id', $movement->for_site_id)->name.' üçün ' : '';
+                    $for = $movement->for_site_id ? $project->sites->firstWhere('id', $movement->for_site_id)->purpose().' ' : '';
                 }
                 if (BigDecimal::of($movement->quantity)->isGreaterThan($here)) {
                     $refuse("{$item->code()}: {$for}".($movement->to_place === 'stock' ? 'anbarda' : 'sahədə').' cəmi '.qty($here)." {$item->unit} qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.");

@@ -97,8 +97,9 @@ class ReserveController extends Controller
             ->whereHas('request', fn (Builder $query) => $query->where('status', '!=', 'draft')->whereIn('project_id', $request->user()->visibleProjects()->select('projects.id')))->findOrFail($line);
         $project = $this->mustBeOpen($found->request->project);
         $reason = $this->reason($request, "free{$line}");
-        $this->inBag("free{$line}", fn () => $this->reserves->letGo($found, $reason));
+        $kept = $this->inBag("free{$line}", fn () => $this->reserves->letGo($found, $reason));
 
-        return redirect()->route('stock.item', [$project->id, $found->ref()])->with('success', "{$found->request->title()} üçün ayrılmış material sərbəst buraxıldı.");
+        // What was put aside for the building before goes back there, and so not all of it is free now.
+        return redirect()->route('stock.item', [$project->id, $found->ref()])->with('success', "{$found->request->title()} üçün ayrılmış material sərbəst buraxıldı. {$kept->told($project)}");
     }
 }
