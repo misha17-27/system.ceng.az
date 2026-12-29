@@ -9,10 +9,12 @@ use App\Models\MaterialRequestLine;
 use App\Models\Notice;
 use App\Models\PurchaseOrder;
 use App\Models\ScheduleTask;
+use App\Models\StockMovement;
 use App\Models\User;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\WorkMaterial;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
@@ -49,7 +51,7 @@ class ScheduleReservesTest extends TestCase
     }
 
     /** @param array<string, string> $kept what is put aside from now on, by the code of the building */
-    private function putAside(array $kept, EstimateLine|ExtraMaterial|null $item = null, string $owner = 'company'): TestResponse
+    private function putAside(array $kept, EstimateLine|ExtraMaterial|null $item = null, string $owner = 'company', ?string $key = null): TestResponse
     {
         $version = $this->switchTo('storekeeper')->versionOf($url = route('stock.reserve', [$this->project->id, ($item ?? $this->cement)->ref()]));
         $sites = [];
@@ -57,7 +59,7 @@ class ScheduleReservesTest extends TestCase
             $sites[$this->site($code)] = $quantity;
         }
 
-        return $this->post($url, ['kept' => [$owner => $sites], 'reason' => 'Qrafik dəyişib', 'version' => $version, 'form_key' => $this->key()]);
+        return $this->post($url, ['kept' => [$owner => $sites], 'reason' => 'Qrafik dəyişib', 'version' => $version, 'form_key' => $key ?? $this->key()]);
     }
 
     /** What the page proposes by the schedule. @return array<string, string> by the code of the building, in the order of the page */
@@ -476,10 +478,12 @@ class ScheduleReservesTest extends TestCase
         $this->assertSame(['(oxunub): '.$says('60', '50', '50', '50')], $this->toldOf());
         $this->done($earlier, '50', 'B02');
         $this->assertSame(['(oxunub): '.$says('30', '50', '50', '30')], $this->toldOf());
-        // Somebody has changed it, and not enough.
-        $this->putAside(['B01' => '45'])->assertSessionHasNoErrors();
+        // Somebody has changed it, and not enough. Pressed twice, that is no second change.
+        $this->putAside(['B01' => '45'], key: $key = $this->key())->assertSessionHasNoErrors();
         $this->assertSame([$says('25', '45', '45', '25')], $this->toldOf());
         $this->reads('manager');
+        $this->putAside(['B01' => '45'], key: $key)->assertSessionHas('success', 'Rezerv saxlanıldı.');
+        $this->assertSame(['(oxunub): '.$says('25', '45', '45', '25')], $this->toldOf());
         $this->change($earlier, ['ends_on' => '2027-03-25'])->assertSessionHasNoErrors();
         $this->approveSchedule('Usta azdır')->assertSessionHasNoErrors();
         $this->assertSame(['(oxunub): '.$says('25', '45', '45', '25')], $this->toldOf());
@@ -511,6 +515,32 @@ class ScheduleReservesTest extends TestCase
         $this->assertSame(['storekeeper'], $told());
         $this->people['storekeeper']->forceFill(['is_active' => false])->save();
         $this->assertSame(['director'], $told());
+    }
+
+    /** Whoever opens the page where it is put aside has read of it, in whatever way they came there. For the others it is as new as before. */
+    public function test_whoever_opens_the_page_of_the_reserve_has_read_of_it(): void
+    {
+        [$this->needing('B01', '30', '2027-03-22'), $this->needing('B02', '30', '2027-03-15')];
+        $this->bring($this->cement, '30');
+        $this->putAside(['B01' => '30'])->assertSessionHasNoErrors();
+        $isRead = fn (string $who): bool => Notice::where('type', 'reserve')->where('notifiable_id', $this->people[$who]->id)->sole()->read_at !== null;
+        $this->reservePage(who: 'estimator');
+        $this->assertSame([false, false], [$isRead('manager'), $isRead('storekeeper')]);
+        $this->reservePage(who: 'storekeeper');
+        $this->assertSame([false, true], [$isRead('manager'), $isRead('storekeeper')]);
+    }
+
+    /** While the storekeeper saves a reserve, the manager has another plan approved. Whoever comes second counts what the first one has left. */
+    public function test_two_people_leave_one_true_notification(): void
+    {
+        [$this->needing('B01', '30', '2027-03-15'), $two = $this->needing('B02', '30', '2027-03-22')];
+        $this->bring($this->cement, '40');
+        $this->putAside(['B01' => '30'])->assertSessionHasNoErrors();
+        $this->meanwhile(fn () => ScheduleTask::whereKey($two->id)->update(['starts_on' => '2027-03-08', 'ends_on' => '2027-03-13']));
+        $this->putAside(['B01' => '35'])->assertSessionHasNoErrors();
+        $this->assertSame(['Sement (UM-001): Bina B02 üçün 08.03.2027 tarixindən 25 kisə çatmır. Bina B01 üçün 35 kisə ayrılıb, qrafikə görə ondan 30 kisə 15.03.2027 tarixindən lazımdır. Bina B01 üçün 10, Bina B02 üçün 25 kisə ayırın'], $this->toldOf());
+        $this->assertSame(1, Notice::where('type', 'reserve')->where('notifiable_id', $this->people['manager']->id)->count());
+        $this->assertWarningsAreTrue();
     }
 
     /** Nobody needs anything in a project that is handed over or closed, and with one building there is nobody else to give it to. */
@@ -606,6 +636,85 @@ class ScheduleReservesTest extends TestCase
         $this->assertNumbers(['3.3333', '3.3333'], [$this->need($task)->needed, $this->need($task)->own]);
         $this->assertNumbers(['0.0001'], [$this->need($task)->spare]);
         $this->assertSame([], $this->toldOf());
+    }
+
+    // ---- when it is counted
+
+    /** How often the warnings are counted anew while this is done. After it they must be true in any case. */
+    private function counted(callable $do): int
+    {
+        $count = 0;
+        $isOver = false;
+        DB::listen(function (QueryExecuted $query) use (&$count, &$isOver): void {
+            $count += ! $isOver && str_starts_with($query->sql, 'update "projects" set "reminded_on"') ? 1 : 0;
+        });
+        $do();
+        $isOver = true;
+        $this->assertWarningsAreTrue();
+
+        return $count;
+    }
+
+    /** To count the warnings of a big project takes longer than to hand something out. So that is only done where a work may have more or less now: with material that several buildings share, and with whatever comes and goes. */
+    public function test_the_warnings_are_counted_when_a_building_gets_or_loses_something(): void
+    {
+        [$this->needing('B01', '60', '2027-03-22'), $this->needing('B02', '60', '2027-03-15')];
+        $wood = $this->line('5', '100', 'B01', ['kind' => 'material', 'name' => 'Taxta']);
+        $this->bring($this->cement, '100');
+        $this->bring($wood, '100');
+        $asked = fn (EstimateLine $item, string $quantity) => $this->ask($item, $quantity, $item->site->isGeneral() ? $this->forSite('B01') : ['excess_reason' => 'Yenə lazımdır']);
+        $undo = fn () => $this->switchTo('storekeeper')->post(route('stock.reverse', StockMovement::latest('id')->first()->id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        foreach ([[$this->cement, 1], [$wood, 0]] as [$item, $expected]) {
+            $for = $expected ? ['for_site_id' => $this->site('B01')] : [];
+            $line = null;
+            foreach ([
+                'handed out' => fn () => $this->move($item, 'ver', '10', $for)->assertSessionHasNoErrors(),
+                'taken back' => fn () => $this->move($item, 'qaytar', '5', $for)->assertSessionHasNoErrors(),
+                'a mistake' => $undo,
+                'kept for a request' => function () use (&$line, $item, $asked): void {
+                    $this->decide($line = $asked($item, '20'), '20')->assertSessionHasNoErrors();
+                },
+                'the buyer thinks again' => function () use (&$line): void {
+                    $this->switchTo('buyer')->post(route('purchases.decide', $line->id), ['undo' => '1'])->assertSessionHasNoErrors();
+                },
+                'kept once more' => function () use (&$line): void {
+                    $this->decide($line, '15')->assertSessionHasNoErrors();
+                },
+                'nobody needs it for the request' => function () use (&$line): void {
+                    $this->switchTo('manager')->post(route('stock.release', $line->id), ['reason' => 'Lazım deyil'])->assertSessionHasNoErrors();
+                },
+            ] as $what => $do) {
+                $this->assertSame($expected, $this->counted($do), "{$item->name}: {$what}");
+            }
+            $this->decide($line = $asked($item, '10'), '5')->assertSessionHasNoErrors();
+            $this->assertSame($expected, $this->counted(fn () => $this->switchTo('manager')->post(route('requests.cancel', $line->request_id), ['reason' => 'Lazım deyil'])->assertSessionHasNoErrors()), "{$item->name}: the request is cancelled");
+            $this->assertSame(0, $this->counted(fn () => $asked($item, '1')), "{$item->name}: asked for");
+            $this->assertSame(1, $this->counted(fn () => $this->move($item, 'silinme', '1', ['place' => 'stock', 'reason' => 'Yaş olub', 'sure' => 1])->assertSessionHasNoErrors()), "{$item->name}: spoilt");
+        }
+        $this->assertSame(1, $this->counted(fn () => $this->putAside(['B01' => '30'])->assertSessionHasNoErrors()));
+        $this->assertSame(0, $this->counted(fn () => $this->putAside(['B01' => '30'])->assertSessionHas('warning', 'Heç nə dəyişməyib.')));
+    }
+
+    /** With one building all of it is for the same works, wherever it lies. */
+    public function test_with_one_building_nothing_is_counted_for_what_is_handed_out(): void
+    {
+        $this->needing('B01', '60', '2027-03-22');
+        $this->bring($this->cement, '100');
+        $this->assertSame(0, $this->counted(fn () => $this->move($this->cement, 'ver', '10')->assertSessionHasNoErrors()));
+        $this->assertSame(0, $this->counted(fn () => $this->move($this->cement, 'qaytar', '5')->assertSessionHasNoErrors()));
+    }
+
+    /** The notification calls the building by its name, so another name must not leave the old one there. */
+    public function test_a_building_that_is_called_otherwise_is_called_so_in_the_notification(): void
+    {
+        [$this->needing('B01', '30', '2027-03-22'), $this->needing('B02', '30', '2027-03-15')];
+        $this->bring($this->cement, '30');
+        $this->assertSame(0, $this->counted(fn () => $this->renameSite('B01', 'Məktəb')->assertSessionHas('success')));
+        $this->putAside(['B01' => '30'])->assertSessionHasNoErrors();
+        $this->reads('manager');
+        $this->assertSame(1, $this->counted(fn () => $this->renameSite('B02', 'Yataqxana')->assertSessionHas('success')));
+        // Nothing else has changed, so nobody has to read it once more.
+        $this->assertSame(['(oxunub): Sement (UM-001): Yataqxana üçün 15.03.2027 tarixindən 30 kisə çatmır. Məktəb üçün 30 kisə ayrılıb, qrafikə görə 22.03.2027 tarixindən lazımdır. Məktəb üçün 0, Yataqxana üçün 30 kisə ayırın'], $this->toldOf());
     }
 
     /** @param list<int|string> $quantities @return list<string> in the order in which they stand on the page */

@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\DailyReport;
+use App\Models\Notice;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Site;
@@ -78,6 +79,10 @@ class Projects
             }
             $unchanged();
             $site->update(['name' => $name]);
+            // This is the only reminder that calls a building by its name.
+            if (Notice::where('project_id', $project->id)->where('type', 'reserve')->exists()) {
+                Project::mustWarn();
+            }
             journal("Binanın adı dəyişdirildi: {$site->code} {$former} → {$name}", $project);
         }, warns: false);
     }

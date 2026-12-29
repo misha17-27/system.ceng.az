@@ -240,7 +240,7 @@ class Purchasing
     {
         $request->project->exclusively(function () use ($request, $only, $user, $reason) {
             $request->refresh();
-            $lines = $request->lines()->when($only, fn ($query) => $query->whereKey($only->id))->whereNotIn('status', ['cancelled', 'done'])->get();
+            $lines = $request->lines()->with(MaterialRequestLine::ITEM)->when($only, fn ($query) => $query->whereKey($only->id))->whereNotIn('status', ['cancelled', 'done'])->get();
             if (! in_array($request->status, MaterialRequest::OPEN, true) || $lines->isEmpty()) {
                 throw ValidationException::withMessages(['project' => 'Bunu artıq ləğv etmək olmur: sifariş bağlanıb.']);
             }
@@ -268,7 +268,10 @@ class Purchasing
         foreach ($lines as $line) {
             if (isset(($kept[$line->ref()] ?? null)?->claims()[$line->id])) {
                 $this->reserves->release($kept[$line->ref()], $line, $project->id, $reason);
-                Project::mustWarn();
+                // As in decide(): only what several buildings share is there for others now.
+                if ($project->shares($line->item())) {
+                    Project::mustWarn();
+                }
             }
         }
         Notices::handouts($project);
