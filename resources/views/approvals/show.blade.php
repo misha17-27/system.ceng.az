@@ -9,7 +9,8 @@
 @if ($approval->status === 'cancelled')<p class="note warning">Ləğv edilib. Səbəb: {{ $approval->cancel_reason }}</p>@endif
 @unless ($isLast)<p class="note">{{ $holds ? 'Yeni versiya var, amma bu təsdiq hələ qüvvədədir.' : 'Bu, köhnə versiyadır.' }} <a href="{{ route('approvals.show', $versions->first()->id) }}">Son versiyaya bax</a></p>@endunless
 @if ($approval->status === 'check' && ! $sends && ! $project->isClosed())<p class="note">Layihə rəhbəri yoxlayır. O, sorğunu sifarişçiyə göndərəcək və ya sizə qaytaracaq.</p>@endif
-@if ($approval->isWaiting())<p class="note {{ $approval->isOverdue() ? 'warning' : '' }}">{{ $approval->isOverdue() ? 'Cavab vaxtında gəlməyib. ' : '' }}{{ $approval->seen_at ? "Sifarişçi sorğuya baxıb: {$approval->viewer->full_name}, {$approval->seen_at->format('d.m.Y H:i')}." : 'Sifarişçi sorğunu hələ açmayıb.' }}
+@if ($approval->isWaiting() && $project->isClosed())<p class="note">Layihə bağlanıb, cavab artıq gözlənilmir.</p>
+@elseif ($approval->isWaiting())<p class="note {{ $approval->isOverdue() ? 'warning' : '' }}">{{ $approval->isOverdue() ? 'Cavab vaxtında gəlməyib. ' : '' }}{{ $approval->seen_at ? "Sifarişçi sorğuya baxıb: {$approval->viewer->full_name}, {$approval->seen_at->format('d.m.Y H:i')}." : 'Sifarişçi sorğunu hələ açmayıb.' }}
 @if ($people->isEmpty())<br>Sistemdə cavab verə bilən şəxs yoxdur.@if ($sends) <a href="{{ route('approvals.rules', $project->id) }}#numayende">Şəxsi seçin</a> və ya cavabı kağız üzərində alın.@endif
 @else<br>Cavab verə bilər: {{ $people->map(fn ($person) => $person->phone ? "{$person->full_name} ({$person->phone})" : $person->full_name)->implode(', ') }}.@endif</p>@endif
 
@@ -33,7 +34,7 @@
 
 <section><h2>Harada və nə qədər?</h2>@include('approvals.positions', ['marksGone' => true])@include('approvals.already')
 @if ($need)<p class="note warning">İş qrafikinə görə cavab {{ $need->decideBy()->isBefore(today()) ? "{$need->decideBy()->format('d.m.Y')} tarixində lazım idi" : "ən gec {$need->decideBy()->format('d.m.Y')} tarixində lazımdır" }}: “{{ $need->work->task->title }}” işi üçün material {{ $need->neededOn()->format('d.m.Y') }} tarixinə sahədə olmalıdır.</p>@endif
-<dl class="facts" style="margin-top:16px"><div><dt>Cavab lazımdır</dt><dd class="{{ $approval->isOverdue() ? 'loss' : '' }}">{{ $approval->decide_by->format('d.m.Y') }} tarixinə qədər</dd></div>
+<dl class="facts" style="margin-top:16px"><div><dt>Cavab lazımdır</dt><dd class="{{ $approval->isOverdue() && ! $project->isClosed() ? 'loss' : '' }}">{{ $approval->decide_by->format('d.m.Y') }} tarixinə qədər</dd></div>
 @if ($approval->effect)<div><dt>Cavab gecikərsə</dt><dd>{{ $approval->effect }}</dd></div>@endif
 @if ($approval->note)<div><dt>Qeyd</dt><dd class="lines">{{ $approval->note }}</dd></div>@endif
 @if ($approval->sent_at)<div><dt>Göndərilib</dt><dd>{{ $approval->sender->full_name }}, {{ $approval->sent_at->format('d.m.Y H:i') }}</dd></div>@endif</dl></section>

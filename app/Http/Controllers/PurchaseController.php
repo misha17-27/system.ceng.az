@@ -147,7 +147,7 @@ class PurchaseController extends Controller
         $saved = $this->purchasing->saveOrder($project, $order, $request->user(), $head, $lines, $place, fn () => $this->guardVersion($request, $order));
 
         if ($saved->objections) {
-            return redirect()->route('orders.show', $saved->id)->withErrors($saved->objections)->withInput()->with('warning', 'Sifariş hələ verilməyib, qaralama kimi saxlanıldı: sifarişçinin təsdiqi çatmır. Səbəbi materialların altında yazılıb.');
+            return redirect()->route('orders.show', $saved->id)->withErrors($saved->objections)->withInput()->with('warning', 'Sifariş hələ verilməyib, qaralama kimi saxlanıldı. Sifarişçinin təsdiqinə baxın: səbəb materialların altında yazılıb.');
         }
 
         return redirect()->route('orders.show', $saved->id)->with(...match (true) {

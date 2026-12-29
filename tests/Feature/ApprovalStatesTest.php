@@ -71,6 +71,51 @@ class ApprovalStatesTest extends TestCase
         $this->assertSame([[true, true], [false, false]], [$says($first->id), $says($second->id)]);
     }
 
+    /** The project is closed and a question was never answered: nobody waits for it any more, and no page says so. */
+    public function test_nobody_waits_for_an_answer_in_a_closed_project(): void
+    {
+        $this->represent('customer');
+        $approval = $this->sendToCustomer($this->askCustomer($this->line('14', '100')));
+        $this->sendToCustomer($this->askCustomer($this->line('15', '100')));
+        $this->travelTo($approval->decide_by->addWeek());
+        $pages = fn (): array => [
+            $this->page('cabinet.approval', [$this->project->id, $approval->id], 'customer'), $this->page('cabinet.approvals', $this->project->id, 'customer'), $this->page('approvals', $this->project->id, 'manager'),
+            $this->page('approvals.show', $approval->id, 'manager'), $this->page('approvals.print', $approval->id, 'manager'),
+        ];
+        $waits = '/gözlənilir|tarixinə qədər lazımdır|hələ açmayıb|vaxtında gəlməyib|Cavab verə bilər|İmza/u';
+        foreach ($pages() as $at => $page) {
+            $this->assertMatchesRegularExpression($waits, $page, "page {$at}");
+        }
+        $this->project->update(['status' => 'closed']);
+        foreach ($pages() as $at => $page) {
+            $this->assertDoesNotMatchRegularExpression($waits, $page, "page {$at}");
+            $this->assertMatchesRegularExpression('/ayihə bağlanıb/u', $page, "page {$at}");
+        }
+    }
+
+    /** Agreed to 60, and 100 are needed: that is too little, but it is not nothing. */
+    public function test_the_reminder_tells_too_little_from_none(): void
+    {
+        $item = $this->line('14', '100');
+        $this->putMaterial($this->inForce($item, '100', '2027-03-08', '2027-03-19'), $item, ['delivery_days' => '5', 'approval_days' => '3'])->assertSessionHasNoErrors();
+        $this->agreed($item, '60');
+        $this->travelTo('2027-02-24 09:00');
+        $told = implode("\n", $this->told('buyer'));
+        $this->assertStringContainsString('Sifarişçinin təsdiqi: təsdiqlənən miqdar çatmır, yeni versiya lazımdır.', $told);
+        $this->assertStringNotContainsString('təsdiqi yoxdur', $told);
+    }
+
+    /** The colour and the size already stand in the name of the product, beside what has come. */
+    public function test_the_receipt_names_the_agreed_product_once(): void
+    {
+        $item = $this->line('14', '100');
+        $this->agreed($item, '100', ['colour' => 'Bej', 'size' => '60 × 60 sm', 'spec' => 'Sürüşmür']);
+        $receipt = $this->startReceipt($this->ordered($item, '100'));
+        $page = $this->page('receipts.show', $receipt->id, 'storekeeper');
+        $this->assertSays(['Sifarişçinin təsdiqlədiyi: Kafel, Marazzi X-200, Bej, 60 × 60 sm', 'Texniki göstəricilər: Sürüşmür'], $page);
+        $this->assertSame([1, 1], [substr_count($page, 'Bej'), substr_count($page, '60 × 60 sm')]);
+    }
+
     /** Somebody has asked about the last material of the second page, and a colleague still has that page open. */
     public function test_the_list_of_what_has_to_be_asked_about_never_ends_in_an_empty_page(): void
     {

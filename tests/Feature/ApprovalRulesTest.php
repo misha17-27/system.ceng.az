@@ -103,15 +103,27 @@ class ApprovalRulesTest extends TestCase
         $this->renewEstimate([$this->row('1', 'Dam örtüyü', '100', ['section' => 'Dam örtüyü işləri'])]);
         $this->assertSame([['Dam işləri'], 'Dam örtüyü işləri', 'free'], [ApprovalRules::lost($this->project)->all(), $item->refresh()->section, $this->state($item)]);
         $notice = Notice::where('type', 'approval_rule')->where('notifiable_id', $this->people['manager']->id)->sole();
-        $this->assertStringContainsString('“Dam işləri”: bu bölmə smetada yoxdur. Adı dəyişibsə, sifarişçinin təsdiqi üçün yeni adı ilə seçilməlidir', $notice->data['text']);
-        $this->switchTo('manager')->get(route('approvals', $this->project->id))->assertSee('“Dam işləri”: bu bölmə smetada yoxdur');
-        $this->get($this->rules())->assertSee('smetada yoxdur');
+        $this->assertStringContainsString('“Dam işləri”: smetada bu bölmə üzrə material yoxdur. Adı dəyişibsə, sifarişçinin təsdiqi üçün yeni adı ilə seçilməlidir', $notice->data['text']);
+        $this->switchTo('manager')->get(route('approvals', $this->project->id))->assertSee('“Dam işləri”: smetada bu bölmə üzrə material yoxdur');
+        $this->get($this->rules())->assertSee('material yoxdur');
         $this->get(route('notices.open', $notice->id))->assertRedirect($this->rules());
         // The new name is ticked and the old one is taken away.
         $this->save(['ticked' => ['Dam örtüyü işləri']])->assertSessionHasNoErrors();
         $this->assertSame('none', $this->state($item));
         $this->assertSame(0, Notice::where('type', 'approval_rule')->whereNull('read_at')->count());
         $this->assertSame([], ApprovalRules::lost($this->project)->all());
+    }
+
+    /** The section is still there and has only works in it, so nothing of it can be agreed to. The words are true then as well. */
+    public function test_a_section_with_nothing_but_works_is_told_of_in_true_words(): void
+    {
+        [$item, $work] = [$this->line('1', '100'), $this->work('2', '100', more: ['section' => 'Dam işləri'])];
+        $this->demandApproval('Dam işləri');
+        $item->forceFill(['removed_in' => 2])->save();
+        $this->assertSame([['Dam işləri'], null], [ApprovalRules::lost($this->project)->all(), $work->refresh()->removed_in]);
+        foreach ([route('approvals', $this->project->id) => '“Dam işləri”: smetada bu bölmə üzrə material yoxdur', $this->rules() => 'material yoxdur'] as $url => $text) {
+            $this->switchTo('manager')->get($url)->assertSee($text)->assertDontSee('bölmə smetada yoxdur')->assertDontSee('smetada yoxdur');
+        }
     }
 
     // ---- who

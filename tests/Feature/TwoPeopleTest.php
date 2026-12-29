@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Approval;
 use App\Models\AssistantKey;
 use App\Models\Attachment;
 use App\Models\Contract;
@@ -12,10 +13,12 @@ use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Notice;
 use App\Models\Offer;
+use App\Models\PurchaseOrderLine;
 use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
 use App\Models\StockMovement;
 use App\Support\Estimate\Estimates;
+use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -386,5 +389,42 @@ class TwoPeopleTest extends TestCase
             $this->assertNotSame($first[$round], $second[$round]);
             $this->assertSame([1, 1], [ScheduleVersion::where('project_id', $id)->count(), ScheduleTask::where('project_id', $id)->whereNotNull('quantity')->count()]);
         }
+    }
+
+    /** Two orders are placed by one agreement at the same moment. One of them fits into what is left of it, both together do not, and what the customer has not agreed to is not bought. */
+    public function test_what_was_agreed_to_is_not_ordered_twice(): void
+    {
+        $this->agreed($item = $this->line('1', '100'));
+        $line = $this->decided($item, '100');
+        // In every round there is room for one: of 100, of the 40 that are left, of the last 10 and so on.
+        $quantities = ['60', '30', '6', '3', '0.6', '0.3'];
+        [1 => $first, 2 => $second] = $this->together('buyer', 'order', array_map(fn (string $quantity) => "{$quantity}:{$line->id}", $quantities));
+        foreach ($first as $round => $answer) {
+            $this->assertNotSame($answer, $second[$round]);
+        }
+        // What came too late is kept as a draft.
+        foreach (['ordered', 'draft'] as $status) {
+            $this->assertNumbers($quantities, PurchaseOrderLine::whereRelation('order', 'status', $status)->orderBy('id')->pluck('quantity')->map(fn (string $quantity) => decimal($quantity))->all());
+        }
+    }
+
+    /** One representative agrees while the other one refuses, or while the company takes the question back. Whoever comes first has decided it, and the other one leaves no trace. */
+    public function test_a_question_decided_by_two_at_once_has_one_answer(): void
+    {
+        $this->people['second'] = $this->person('second', [Role::Customer]);
+        $this->project->members()->attach($this->people['second']);
+        $this->represent('customer', 'second');
+        foreach (['refused' => ['second', 'answer', ':refused'], 'cancelled' => ['manager', 'withdraw', '']] as $otherwise => [$who, $action, $what]) {
+            $questions = array_map(fn (int $round) => $this->sendToCustomer($this->askCustomer($this->line("{$round}", '100', $otherwise), who: 'manager')), range(1, 4));
+            $all = fn (string $what) => array_map(fn (Approval $question) => $question->id.$what, $questions);
+            [1 => $first, 2 => $second] = $this->together(['customer', $who], ['answer', $action], $all(':approved'), $all($what));
+            foreach ($questions as $round => $question) {
+                $this->assertNotSame($first[$round], $second[$round]);
+                $agreed = $first[$round] === 'passed';
+                $this->assertSame([$agreed ? 'approved' : $otherwise, $agreed], [$question->refresh()->status, (bool) $question->options()->sole()->is_chosen]);
+            }
+        }
+        // Written, sent and decided.
+        $this->assertSame(3 * 8, LogEntry::where('text', 'like', 'Təsdiq sorğusu №%')->count());
     }
 }

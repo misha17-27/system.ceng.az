@@ -7,8 +7,10 @@
  *        ... pay <amount>:<account>[:<form key>], settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
  *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>
  *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
+ *        ... order <quantity>:<request line>, answer <question to the customer>:<answer>, withdraw <question to the customer>
  */
 
+use App\Models\Approval;
 use App\Models\AssistantKey;
 use App\Models\DailyReport;
 use App\Models\Estimate;
@@ -23,6 +25,7 @@ use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Support\Approval\Approvals;
 use App\Support\Estimate\EstimateChanges;
 use App\Support\Estimate\Estimates;
 use App\Support\Money\Billing;
@@ -30,6 +33,7 @@ use App\Support\Money\Money;
 use App\Support\Report\Reporting;
 use App\Support\Schedule\Planning;
 use App\Support\Schedule\Schedule;
+use App\Support\Supply\Purchasing;
 use App\Support\Supply\Warehouse;
 use App\Support\Tender\Contracts;
 use App\Support\Tender\Offers;
@@ -148,12 +152,34 @@ $prepare = [
             }
         });
     },
+    'order' => function (string $what) use ($project, $user): Closure {
+        [$quantity, $id] = explode(':', $what);
+        $supplier = Supplier::firstOrFail();
+
+        return function () use ($project, $user, $supplier, $quantity, $id): void {
+            $order = app(Purchasing::class)->saveOrder($project, null, $user, ['supplier_id' => $supplier->id, 'form_key' => (string) Str::uuid()], [(int) $id => ['quantity' => $quantity, 'price' => '5', 'excess_reason' => 'x']], true);
+            if ($order->objections) {
+                throw ValidationException::withMessages($order->objections);
+            }
+        };
+    },
+    'answer' => function (string $what) use ($user): Closure {
+        [$id, $answer] = explode(':', $what);
+        $approval = Approval::with(['project', 'options'])->findOrFail($id);
+
+        return fn () => app(Approvals::class)->answer($approval, $user, $answer, $approval->options->first()->id, 'x');
+    },
+    'withdraw' => function (string $what): Closure {
+        $approval = Approval::with('project')->findOrFail($what);
+
+        return fn () => app(Approvals::class)->cancel($approval, 'x', 'sent');
+    },
 ][$action];
 // Every second round has a pause between reading the balance and writing the movement:
 // without a lock both people then read the same 40. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments)"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|approvals|approval_items)"/', $query->sql)) {
         usleep($pause);
     }
 });

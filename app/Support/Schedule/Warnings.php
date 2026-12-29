@@ -127,7 +127,8 @@ class Warnings
             $mark = self::mark($day = $need->buyBy());
             $isMissed = $day->isBefore(today());
 
-            $approval = $need->lacksApproval() ? '. Sifarişçinin təsdiqi yoxdur: '.Str::lcfirst(Clearance::STATES[$need->approval]) : '';
+            // Too little is agreed to: that is no "there is none".
+            $approval = $need->lacksApproval() ? '. Sifarişçinin təsdiqi'.($need->approval === 'used' ? ': ' : ' yoxdur: ').Str::lcfirst(Clearance::STATES[$need->approval]) : '';
 
             return $mark === null ? null : self::about($need, 'buy', qty($need->missing)." {$need->item()->unit} alınmalıdır, son alış günü ".($isMissed ? "{$day->format('d.m.Y')} keçib" : self::said($day)).($need->lacksTerm() ? ' (çatdırılma müddəti yazılmayıb)' : '').$approval, $day, $mark, $isMissed);
         })->filter()->values();
@@ -203,7 +204,7 @@ class Warnings
         $day = $approval->decide_by;
         $isLate = $day->isBefore(today());
 
-        return new Warning("ask{$approval->id}", $approval->name(), $isLate ? "qərarınız {$day->format('d.m.Y')} tarixinə qədər lazım idi" : 'qərarınız '.self::until($day).' lazımdır', $day, self::mark($day) ?? 'sent', $isLate);
+        return new Warning("ask{$approval->id}", Str::limit($approval->name(), 150), $isLate ? "qərarınız {$day->format('d.m.Y')} tarixinə qədər lazım idi" : 'qərarınız '.self::until($day).' lazımdır', $day, self::mark($day) ?? 'sent', $isLate);
     }
 
     /**
@@ -220,13 +221,17 @@ class Warnings
         $said = ['sifarişçi hələ cavab verməyib', $isLate ? "son tarix {$day->format('d.m.Y')} keçib" : "qərar ".self::until($day).' lazımdır', $approval->seen_at ? 'baxıb: '.$approval->viewer->full_name : 'hələ baxmayıb'];
         $phones = $representatives->map(fn (User $person) => trim("{$person->full_name} {$person->phone}"))->implode(', ');
 
-        return new Warning("due{$approval->id}", "{$approval->title()}, {$approval->name()}", implode(', ', $said).'. '.($phones === '' ? 'Cavab verəcək nümayəndə seçilməyib' : "Nümayəndə: {$phones}"), $day, $mark, $isLate);
+        $risk = implode(', ', $said).'. '.($phones === '' ? 'Cavab verəcək nümayəndə seçilməyib' : "Nümayəndə: {$phones}");
+        // Whom to call stands at the end, and a long notice loses its end, see Notices::data(). So the name of the product gives way.
+        $name = Str::limit($approval->name(), max(30, 205 - mb_strlen($risk)));
+
+        return new Warning("due{$approval->id}", "{$approval->title()}, {$name}", $risk, $day, $mark, $isLate);
     }
 
     /** A rule of the customer's that may have stopped working, and nothing else would show it. */
     public static function idleRule(string $section): Warning
     {
-        return new Warning("rule{$section}", "“{$section}”", 'bu bölmə smetada yoxdur. Adı dəyişibsə, sifarişçinin təsdiqi üçün yeni adı ilə seçilməlidir', today(), 'lost', true);
+        return new Warning("rule{$section}", "“{$section}”", 'smetada bu bölmə üzrə material yoxdur. Adı dəyişibsə, sifarişçinin təsdiqi üçün yeni adı ilə seçilməlidir', today(), 'lost', true);
     }
 
     /** "bu gün", "sabaha qədər", "28.12.2026 tarixinə qədər" */
