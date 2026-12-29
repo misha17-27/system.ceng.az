@@ -299,11 +299,13 @@ class Notices
     /**
      * What happens in a project brings its warnings up to date, a new day does not. So this is done with the first page that a person opens in a day,
      * and only for the projects that may have something to say to this person: the others wait for their own people.
+     * One of the customer who has left a project may still have a warning from there.
      */
     public static function ofToday(User $user): void
     {
         Project::whereNotIn('status', ['closed', ...array_keys(Project::TENDERS)])
-            ->when($user->isOutsider(), fn (Builder $query) => $query->whereIn('id', $user->visibleProjects()->select('projects.id')))
+            ->when($user->isOutsider(), fn (Builder $query) => $query->where(fn (Builder $query) => $query->whereIn('id', $user->visibleProjects()->select('projects.id'))
+                ->orWhereIn('id', Notice::where('notifiable_id', $user->id)->whereIn('type', self::WARNINGS)->select('project_id'))))
             ->where(fn (Builder $query) => $query->whereNull('reminded_on')->orWhereDate('reminded_on', '<', today()))->orderBy('id')->get()
             ->filter(fn (Project $project) => self::isWarned($project, $user))->each(fn (Project $project) => $project->exclusively(fn () => null));
     }

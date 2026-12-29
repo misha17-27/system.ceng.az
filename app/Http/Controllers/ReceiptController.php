@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\PicksItems;
+use App\Models\Approval;
 use App\Models\Attachment;
 use App\Models\PurchaseOrder;
 use App\Models\Receipt;
@@ -89,7 +90,8 @@ class ReceiptController extends Controller
 
         $clearance = Clearance::in($receipt->project, $receipt->source === 'company' ? $receipt->lines->map(fn (ReceiptLine $line) => $line->item()) : []);
         $agreed = $receipt->lines->mapWithKeys(fn (ReceiptLine $line) => [$line->id => $clearance->ofReceipt($line)])->filter();
-        Collection::make($agreed->unique('id')->values())->loadMissing('options.attachments');
+        // Several lines may be about one agreement, and each of them has its own copy of it.
+        Collection::make($agreed->values())->loadMissing('options.attachments');
 
         return view('receipts.draft', [
             'receipt' => $receipt, 'project' => $receipt->project, 'received' => Supply::received($receipt->lines->pluck('order_line_id')->filter()->all()),
@@ -137,7 +139,7 @@ class ReceiptController extends Controller
 
             return redirect()->route($action === 'add' ? 'receipts.line' : 'receipts.show', $id);
         }
-        $posted = $this->warehouse->post($receipt, $request->user(), $values, $request->boolean('confirm_over'));
+        $posted = $this->warehouse->post($receipt, $request->user(), $values, $request->boolean('confirm_over'), $request->boolean('confirm_unagreed'));
 
         return redirect()->route('receipts.show', $id)->with(...$posted
             ? ['success', 'Qəbul təsdiqləndi. Material anbardadır.']
@@ -148,6 +150,9 @@ class ReceiptController extends Controller
     {
         $input = $request->input('lines');
         $values = $problems = [];
+        // Which agreement stood beside the answer when it was given.
+        $said = collect(is_array($input) ? $input : [])->map(fn ($typed) => is_array($typed) && is_string($typed['agreed'] ?? null) && ctype_digit($typed['agreed']) ? (int) $typed['agreed'] : null)->filter();
+        $agreed = $said->isEmpty() ? $said : Approval::where('project_id', $receipt->project_id)->whereIntegerInRaw('id', $said->unique())->pluck('id', 'id');
         foreach ($receipt->lines()->get() as $line) {
             $typed = is_array($input) ? ($input[$line->id] ?? null) : null;
             if (! is_array($typed)) {
@@ -165,7 +170,9 @@ class ReceiptController extends Controller
             // Asked only about what the customer has agreed to.
             if (array_key_exists('fits', $typed)) {
                 $fits = ['1' => true, '0' => false][is_string($typed['fits']) ? $typed['fits'] : ''] ?? null;
-                $values[$line->id] += ['fits' => $fits, 'misfit' => $fits === false && is_string($typed['misfit'] ?? null) ? mb_substr(trim($typed['misfit']), 0, 300) : null];
+                $misfit = $fits === false && is_string($typed['misfit'] ?? null) ? trim($typed['misfit']) : null;
+                $problems["lines.{$line->id}.misfit"] = mb_strlen((string) $misfit) > 300 ? 'Ən çox 300 simvol ola bilər.' : null;
+                $values[$line->id] += ['fits' => $fits, 'misfit' => $misfit, 'approval_id' => $agreed[$said[$line->id] ?? 0] ?? null];
             }
             if ($line->order_line_id === null && $this->entersPrice($request, $receipt) && array_key_exists('price', $typed)) {
                 $price = is_string($typed['price']) && trim($typed['price']) !== '' ? $typed['price'] : null;

@@ -9,7 +9,7 @@
 <p><a class="btn" href="{{ route('receipts.line', $receipt->id) }}">Material əlavə et</a></p>
 @else
 <p>Gələn miqdarı yoxlayın. Bir material gəlməyibsə, xanasını boş saxlayın.</p>
-@foreach (['lines', 'over'] as $key)@error($key)<p class="note error" role="alert">{{ $message }}</p>@enderror @endforeach
+@foreach (['lines', 'over', 'unagreed'] as $key)@error($key)<p class="note error" role="alert">{{ $message }}</p>@enderror @endforeach
 @if ($errors->has('lines.*') && ! $errors->has('over'))<p class="note error" role="alert">Qırmızı xanaları düzəldin.</p>@endif
 <form method="post" action="{{ route('receipts.save', $receipt->id) }}">@csrf
 <button class="first" name="action" value="keep" tabindex="-1" aria-hidden="true">Saxla</button>
@@ -21,7 +21,8 @@
 @if ($priced)@if ($line->order_line_id)<td class="n" data-l="Qiymət, AZN">@if ($line->price === null)<span class="unknown">məlum deyil</span>@else{{ price($line->price) }}@endif</td>@else<td class="n edit">@include('partials.cell', ['key' => "lines.{$line->id}.price", 'label' => "1 {$item->unit} üçün qiymət, AZN", 'value' => str_replace("\u{00A0}", '', qty($line->price))])</td>@endif @endif
 <td>@unless ($line->order_line_id)<button class="btn quiet" name="action" value="remove-{{ $line->id }}">Sil</button>@endunless</td>
 </tr>@endforeach</tbody></table>
-@error('over')<label class="check"><input type="checkbox" name="confirm_over" value="1"> <span>Bəli, miqdar düzdür, sifarişdən çox gəlib</span></label>@enderror
+@if ($errors->has('over') || old('confirm_over'))<label class="check"><input type="checkbox" name="confirm_over" value="1" @checked(old('confirm_over'))> <span>Bəli, miqdar düzdür, sifarişdən çox gəlib</span></label>@endif
+@if ($errors->has('unagreed') || old('confirm_unagreed'))<label class="check"><input type="checkbox" name="confirm_unagreed" value="1" @checked(old('confirm_unagreed'))> <span>Bəli, bu material gəlib, sifarişçi onu təsdiqləməyib</span></label>@endif
 <div class="actions" style="margin-top:20px"><button class="btn" name="action" value="post">Qəbulu təsdiqlə</button><button class="btn quiet" name="action" value="add">Material əlavə et</button></div></form>@endif
 <hr>@include('partials.danger', ['bag' => 'drop', 'action' => route('receipts.drop', [$project->id, $receipt->id]), 'text' => 'Qaralamanı sil', 'question' => 'Yazdıqlarınız və əlavə etdiyiniz fayllar silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])
 @endsection

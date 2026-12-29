@@ -51,10 +51,13 @@ class WorkMaterial
     public readonly int $day;
 
     /** The last day to buy it. */
-    public readonly int $buyBy;
+    public int $buyBy;
 
-    /** @param string $approval whether the customer has agreed to it, see Clearance::state() */
-    public function __construct(public readonly ScheduleMaterial $row, public readonly PlannedWork $work, public readonly string $approval = 'free')
+    /**
+     * @param  string  $approval  whether the customer has agreed to it, see Clearance::state()
+     * @param  ?int  $question  where the customer is asked about it
+     */
+    public function __construct(public readonly ScheduleMaterial $row, public readonly PlannedWork $work, public string $approval = 'free', public ?int $question = null)
     {
         $this->needed = $row->neededFor(BigDecimal::max($work->quantity->minus($work->done), 0));
         $this->day = $work->start - $row->days_before;
@@ -81,7 +84,7 @@ class WorkMaterial
         // Most works need the very material that the estimate names in their line.
         ScheduleMaterial::loadItems($schedule->project, $rows, $schedule->tasks->mapWithKeys(fn (ScheduleTask $task) => [$task->estimate_line_id => $task->line])->all());
         $clearance = Clearance::in($schedule->project, $rows->map(fn (ScheduleMaterial $row) => $row->item()));
-        $all = $rows->map(fn (ScheduleMaterial $row) => new self($row->setRelation('task', $works[$row->task_id]->task), $works[$row->task_id], $clearance->state($row->item())))
+        $all = $rows->map(fn (ScheduleMaterial $row) => new self($row->setRelation('task', $works[$row->task_id]->task), $works[$row->task_id], $state = $clearance->state($row->item()), $clearance->questionId($row->item(), $state)))
             ->filter(fn (self $need) => $need->needed->isPositive() && ! $need->row->isGone())
             ->sortBy(fn (self $need) => [$need->buyBy, $need->day, $need->row->id])->values();
         if ($all->isEmpty()) {
@@ -114,8 +117,20 @@ class WorkMaterial
             }
             $asked[$heap] = $asked[$heap]->minus($need->asked = BigDecimal::min($need->missing, $asked[$heap]));
         }
+        // What the customer has agreed to is shared out as well. Whoever gets less than is missing waits for another answer.
+        $agreed = $all->filter(fn (self $need) => $need->approval === 'approved' && $need->missing->isPositive())->sortBy(fn (self $need) => [$need->day, $need->buyBy, $need->row->id]);
+        $left = $clearance->left($schedule->project, $agreed->map(fn (self $need) => $need->item()));
+        foreach ($agreed as $need) {
+            [$id, $rest] = [$need->question, $left[$need->question]];
+            if ($need->missing->isGreaterThan($rest)) {
+                $need->approval = $clearance->stateOfMore($need->item());
+                $need->question = $clearance->questionId($need->item(), $need->approval);
+                $need->buyBy -= $need->row->approval_days;
+            }
+            $left[$id] = BigDecimal::max($rest->minus($need->missing), 0);
+        }
 
-        return $all;
+        return $all->sortBy(fn (self $need) => [$need->buyBy, $need->day, $need->row->id])->values();
     }
 
     /**

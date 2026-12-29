@@ -67,6 +67,7 @@ class UserController extends Controller
         // Whoever is new, switched on or off or has another role is another one in all projects.
         $isAnother = ! $person->exists || $person->isDirty('is_active') || $person->roles()->pluck('role')->sort()->values()->all() !== collect($data['roles'])->sort()->values()->all();
         $person->save();
+        $isCalledOtherwise = $person->wasChanged(['full_name', 'phone']);
         $person->setRoles($data['roles']);
         // Only the ticks that were changed count. While the form was open, others may have taken this person into a project or out of it.
         [$had, $has] = [array_filter(explode(',', $data['had'] ?? '')), $data['projects'] ?? []];
@@ -74,10 +75,12 @@ class UserController extends Controller
         $person->memberProjects()->detach($left);
         $person->memberProjects()->syncWithoutDetaching($joined);
         Duties::sync();
-        if ($isAnother || $left || $joined) {
+        // The manager is told whom of the customer to call, and by which phone.
+        $answers = $isCalledOtherwise ? $person->memberProjects()->wherePivot('may_approve', true)->pluck('projects.id')->all() : [];
+        if ($isAnother || $left || $joined || $answers) {
             Money::exclusively(fn () => Notices::payments());
             // Who is warned of what depends on the team, and where nobody has a role the directors are asked, in every project: whatever happens there next counts it again.
-            DB::table('projects')->when(! $isAnother, fn ($query) => $query->whereIn('id', [...$left, ...$joined]))->update(['reminded_on' => null]);
+            DB::table('projects')->when(! $isAnother, fn ($query) => $query->whereIn('id', [...$left, ...$joined, ...$answers]))->update(['reminded_on' => null]);
             // What concerns this person is counted at once, they may have opened the first page of the day already. Each project by itself: nobody else has to wait for all of them.
             DB::afterCommit(fn () => rescue(fn () => Notices::ofToday($person->fresh())));
         }

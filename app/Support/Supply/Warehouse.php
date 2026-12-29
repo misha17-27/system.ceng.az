@@ -139,9 +139,9 @@ class Warehouse
      *
      * @return bool false if it was already posted
      */
-    public function post(Receipt $receipt, User $user, array $values, bool $overConfirmed): bool
+    public function post(Receipt $receipt, User $user, array $values, bool $overConfirmed, bool $unagreedConfirmed = false): bool
     {
-        return $receipt->project->exclusively(function () use ($receipt, $user, $values, $overConfirmed) {
+        return $receipt->project->exclusively(function () use ($receipt, $user, $values, $overConfirmed, $unagreedConfirmed) {
             if ($receipt->refresh()->posted_at) {
                 return false;
             }
@@ -156,7 +156,17 @@ class Warehouse
                 throw ValidationException::withMessages(['lines' => 'Heç bir material yoxdur. Gələn miqdarı yazın.']);
             }
             $clearance = Clearance::in($receipt->project, $receipt->source === 'company' ? $lines->map(fn (ReceiptLine $line) => $line->item()) : []);
-            $this->mustBeCompared($lines->each(fn (ReceiptLine $line) => $line->approval_id = $clearance->ofReceipt($line)?->id));
+            $this->mustBeCompared($lines->each(function (ReceiptLine $line) use ($clearance) {
+                $approval = $clearance->ofReceipt($line)?->id;
+                if ($line->approval_id !== null && $line->approval_id !== $approval) {
+                    $line->fits = $line->misfit = null;
+                }
+                $line->approval_id = $approval;
+            }));
+            $unagreed = $lines->filter(fn (ReceiptLine $line) => $clearance->lacksFor($line));
+            if (! $unagreedConfirmed && $unagreed->isNotEmpty()) {
+                throw ValidationException::withMessages(['unagreed' => 'Sifarişçinin təsdiqi olmadan gəlib: '.$unagreed->map(fn (ReceiptLine $line) => $line->item()->name)->unique()->implode(', ').'. Yoxlayın, qəbul edirsinizsə, aşağıda təsdiq edin.']);
+            }
             if (! $overConfirmed) {
                 $this->warnAboutExcess($lines);
             }

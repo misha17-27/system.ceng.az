@@ -24,7 +24,7 @@ class CabinetApprovalController extends Controller
         $project = $this->project($request, $id);
 
         return view('cabinet.approvals', [
-            'project' => $project, 'answers' => $request->user()->mayApprove($project), 'approvals' => self::questions($project)->simplePaginate(self::PAGE, pageName: 'sehife'),
+            'project' => $project, 'answers' => ! $project->isClosed() && $request->user()->mayApprove($project), 'approvals' => self::questions($project)->simplePaginate(self::PAGE, pageName: 'sehife'),
         ]);
     }
 

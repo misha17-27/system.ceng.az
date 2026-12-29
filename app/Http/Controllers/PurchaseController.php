@@ -147,7 +147,7 @@ class PurchaseController extends Controller
         $saved = $this->purchasing->saveOrder($project, $order, $request->user(), $head, $lines, $place, fn () => $this->guardVersion($request, $order));
 
         if ($saved->objections) {
-            return redirect()->route('orders.show', $saved->id)->withErrors($saved->objections)->with('warning', 'Sifariş hələ verilməyib, qaralama kimi saxlanıldı: sifarişçinin təsdiqi çatmır. Səbəbi materialların altında yazılıb.');
+            return redirect()->route('orders.show', $saved->id)->withErrors($saved->objections)->withInput()->with('warning', 'Sifariş hələ verilməyib, qaralama kimi saxlanıldı: sifarişçinin təsdiqi çatmır. Səbəbi materialların altında yazılıb.');
         }
 
         return redirect()->route('orders.show', $saved->id)->with(...match (true) {
@@ -172,7 +172,7 @@ class PurchaseController extends Controller
             $problems["lines.{$id}.quantity"] = (new Amount)->problem($line['quantity'] ?? null);
             $problems["lines.{$id}.price"] = $price === null ? null : (new Amount(allowZero: true))->problem($price);
             $reason = is_string($line['excess_reason'] ?? null) ? trim(mb_substr($line['excess_reason'], 0, 300)) : null;
-            $lines[$id] = ['quantity' => (string) Amount::parse($line['quantity'] ?? null), 'price' => $price === null ? null : (string) Amount::parse($price), 'excess_reason' => $reason ?: null, 'former' => ! empty($line['former'])];
+            $lines[$id] = ['quantity' => (string) Amount::parse($line['quantity'] ?? null), 'price' => $price === null ? null : (string) Amount::parse($price), 'excess_reason' => $reason ?: null, 'former' => ! empty($line['former']), 'agreed' => is_string($line['agreed'] ?? null) && ctype_digit($line['agreed']) ? (int) $line['agreed'] : null];
         }
         if ($problems = array_filter($problems)) {
             throw ValidationException::withMessages($problems);

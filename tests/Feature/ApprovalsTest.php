@@ -7,6 +7,7 @@ use App\Models\ApprovalOption;
 use App\Models\Attachment;
 use App\Models\ExtraMaterial;
 use App\Models\LogEntry;
+use App\Models\MaterialRequestLine;
 use App\Models\Notice;
 use App\Models\Project;
 use App\Models\User;
@@ -181,7 +182,7 @@ class ApprovalsTest extends TestCase
         $approval = $this->sendToCustomer($this->askCustomer($this->line('14', '100')));
         $this->customerSays($approval)->assertSessionHas('success');
         $this->customerSays($approval)->assertSessionHas('warning', 'Qərarınız artıq qeyd olunub.');
-        $this->customerSays($approval, 'refused', ['comment' => 'Yox'])->assertSessionHasErrors(['project' => 'Bu sorğuya artıq cavab verilib: Təsdiqlənib.']);
+        $this->customerSays($approval, 'refused', ['comment' => 'Yox'])->assertSessionHasErrors(['project' => 'Bu sorğuya artıq cavab verilib. Təsdiqlənib: Kafel, Marazzi X-200. Səhvdirsə, şirkətə xəbər verin.']);
         $this->customerSays($approval, 'approved', who: $second)->assertSessionHasErrors('project');
         $this->assertSame(['approved', $this->people['customer']->id, null], [$approval->refresh()->status, $approval->decided_by, $approval->comment]);
         $this->assertSame(1, LogEntry::where('text', 'like', '%Təsdiqlənib: Kafel%')->count());
@@ -224,7 +225,7 @@ class ApprovalsTest extends TestCase
         $second = $this->person('second', [Role::Customer]);
         $second->memberProjects()->attach($school);
         $this->represent('customer');
-        $this->switchTo('manager')->post(route('approvals.people', $school->id), ['ticked' => [$second->id, $this->people['customer']->id]])->assertSessionHasNoErrors();
+        $this->representIn($school, $second, 'customer');
         $this->assertSame([$second->id], $school->representatives()->modelKeys(), 'only people of this project');
 
         $here = $this->sendToCustomer($this->askCustomer($this->line('14', '100')));
@@ -334,7 +335,7 @@ class ApprovalsTest extends TestCase
         $actions = [
             ['post', route('approvals.create', $id), $edits], ['put', route('approvals.edit', $draft->id), $edits], ['post', route('approvals.option', $draft->id), $edits], ['put', route('approvals.option.edit', [$draft->id, $option]), $edits],
             ['post', route('approvals.attach', [$draft->id, $option]), $edits], ['post', route('approvals.send', $sent->id), $sends], ['post', route('approvals.back', $draft->id), $sends], ['post', route('approvals.paper', $sent->id), $sends],
-            ['post', route('approvals.cancel', $sent->id), $sends], ['post', route('approvals.rules', $id), $sends], ['post', route('approvals.rule', $id), $sends], ['post', route('approvals.people', $id), $sends, ['ticked' => [$this->people['customer']->id]]], ['post', $this->cabinet($sent), ['customer']],
+            ['post', route('approvals.cancel', $sent->id), $sends], ['post', route('approvals.rules', $id), $sends], ['post', route('approvals.rule', $id), $sends], ['post', $this->cabinet($sent), ['customer']],
         ];
         foreach (array_column(Role::cases(), 'value') as $role) {
             $this->switchTo($role);
@@ -424,7 +425,7 @@ class ApprovalsTest extends TestCase
         $next = Approval::latest('version')->first();
         $this->assertSame(2, Attachment::count(), 'the photo goes on in a copy of its own');
         foreach ([1, 2] as $time) {
-            $this->delete(route('approvals.drop', [$this->project->id, $next->id]))->assertRedirect(route('approvals', $this->project->id))->assertSessionHasNoErrors();
+            $this->dropQuestion($next, 'manager')->assertRedirect(route('approvals', $this->project->id))->assertSessionHasNoErrors();
         }
         $this->assertSame([1, 1], [Approval::count(), Attachment::count()]);
         Storage::disk('local')->assertExists(Attachment::sole()->path);
@@ -619,8 +620,11 @@ class ApprovalsTest extends TestCase
         $extra = ExtraMaterial::sole();
         $approval = Approval::sole();
         $this->assertSame('Lampa, Marazzi X-200', $approval->name());
-        $this->ask($extra, '12');
-        $this->switchTo('buyer')->delete(route('approvals.drop', [$this->project->id, $approval->id]))->assertSessionHasNoErrors();
+        // For the others it does not exist yet: it stands only in a draft.
+        $this->switchTo('foreman')->get(route('stock.item', [$this->project->id, $extra->ref()]))->assertNotFound();
+        $this->switchTo('buyer')->post(route('requests.create', $this->project->id), $form = $this->requestForm($extra, '12'))->assertSessionHasNoErrors();
+        $this->post(route('requests.send', MaterialRequestLine::where('form_key', $form['form_key'])->sole()->request_id))->assertSessionHasNoErrors();
+        $this->dropQuestion($approval)->assertSessionHasNoErrors();
         $this->assertNotNull($extra->fresh());
     }
 

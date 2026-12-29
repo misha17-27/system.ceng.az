@@ -105,6 +105,8 @@ return new class extends Migration
             DB::statement("drop index {$name}_approval_id_index");
             DB::statement("alter table {$name} drop column approval_id");
         }
+        DB::table('attachments')->whereIn('attachable_type', ['approval', 'approval_option'])->delete();
+        DB::table('notifications')->where('type', 'like', 'approval_%')->orWhere('type', 'misfit')->delete();
         Schema::table('receipt_lines', fn (Blueprint $table) => $table->dropColumn(['fits', 'misfit']));
         foreach (['approval_options', 'approval_items', 'approvals', 'approval_rules'] as $table) {
             Schema::dropIfExists($table);

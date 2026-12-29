@@ -223,10 +223,10 @@ class Warnings
         return new Warning("due{$approval->id}", "{$approval->title()}, {$approval->name()}", implode(', ', $said).'. '.($phones === '' ? 'Cavab verəcək nümayəndə seçilməyib' : "Nümayəndə: {$phones}"), $day, $mark, $isLate);
     }
 
-    /** A rule of the customer's that has stopped working, and nothing else would show it. */
+    /** A rule of the customer's that may have stopped working, and nothing else would show it. */
     public static function idleRule(string $section): Warning
     {
-        return new Warning("rule{$section}", "“{$section}”", 'bu bölmə smetada yoxdur, ona görə sifarişçinin təsdiqi daha tələb olunmur. Yeni bölməni seçin', today(), 'lost', true);
+        return new Warning("rule{$section}", "“{$section}”", 'bu bölmə smetada yoxdur. Adı dəyişibsə, sifarişçinin təsdiqi üçün yeni adı ilə seçilməlidir', today(), 'lost', true);
     }
 
     /** "bu gün", "sabaha qədər", "28.12.2026 tarixinə qədər" */

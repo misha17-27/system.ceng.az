@@ -65,7 +65,7 @@ class ApprovalSheet
         $price = $this->user->seesAgreedPrices() && $option->price !== null ? decimal($option->price) : null;
 
         return array_combine(range('A', 'W'), [
-            $approval->number, $approval->version, Approval::STATUSES[$approval->status], $approval->items->map(fn (ApprovalItem $row) => "{$row->item()->code()} {$row->item()->name}")->implode("\n"), $approval->places(),
+            $approval->number, $approval->version, Approval::STATUSES[$approval->status].($approval->status === 'cancelled' && $approval->answer !== null ? ', cavab: '.Approval::STATUSES[$approval->answer] : ''), $approval->items->map(fn (ApprovalItem $row) => "{$row->item()->code()} {$row->item()->name}")->implode("\n"), $approval->places(),
             $approval->quantity(), $approval->unit(), $option->name, $option->brand, $option->model, $option->colour, $option->size, $option->spec, $price, $option->is_chosen ? 'bəli' : null,
             $approval->sender?->full_name, self::moment($approval->sent_at), self::moment($approval->decide_by), self::moment($approval->seen_at),
             $approval->answer === null ? null : ($approval->isOnPaper() ? "{$approval->decided_name} (kağız üzərində)" : $approval->decider->full_name), self::moment($approval->isOnPaper() ? $approval->decided_on : $approval->decided_at),

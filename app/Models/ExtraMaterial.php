@@ -69,7 +69,7 @@ class ExtraMaterial extends Model
             ->orWhereExists(self::rows(InvoiceLine::class)->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', '!=', 'draft')))
             ->orWhereExists(self::rows(StockMovement::class))
             ->orWhereExists(self::rows(ScheduleMaterial::class))
-            ->orWhereExists(self::rows(ApprovalItem::class)));
+            ->orWhereExists(self::rows(ApprovalItem::class)->when(! $user->editsApprovals(), fn (Builder $query) => $query->whereHas('approval', fn (Builder $approval) => $approval->whereNotNull('sent_at')))));
     }
 
     /** What that table says about the material in question. There are few of these materials and very many rows there, so each of them is looked up. */

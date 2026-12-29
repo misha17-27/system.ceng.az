@@ -5,6 +5,7 @@ namespace Tests;
 use App\Models\Account;
 use App\Models\Approval;
 use App\Models\ApprovalItem;
+use App\Models\ApprovalRule;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\DailyReport;
@@ -253,7 +254,7 @@ trait BuildsProject
     {
         $receipt = $this->startReceipt(null, $source, 'pricer');
         $this->post(route('receipts.line', $receipt->id), ['movqe' => $item->ref(), 'quantity' => $quantity, 'price' => $price, 'form_key' => $this->key()])->assertSessionHasNoErrors();
-        $this->postReceipt($receipt, [$quantity])->assertSessionHasNoErrors();
+        $this->postReceipt($receipt, [$quantity], ['confirm_unagreed' => '1'])->assertSessionHasNoErrors();
 
         return $receipt->refresh();
     }
@@ -686,7 +687,26 @@ trait BuildsProject
     /** These of the customer's people may answer in the project, and nobody else. */
     protected function represent(User|string ...$people): void
     {
-        $this->switchTo('manager')->post(route('approvals.people', $this->project->id), ['ticked' => array_map(fn (User|string $person) => (is_string($person) ? $this->people[$person] : $person)->id, $people)])->assertSessionHasNoErrors();
+        $this->representIn($this->project, ...$people);
+    }
+
+    /** What the customer has to agree to is saved with the same button, and stays as it is. */
+    protected function representIn(Project $project, User|string ...$people): void
+    {
+        $version = $this->switchTo('manager')->versionOf($url = route('approvals.rules', $project->id));
+        $rules = $project->approvalRules()->get();
+        $this->post($url, [
+            'version' => $version, 'named' => '1', 'people' => array_map(fn (User|string $person) => (is_string($person) ? $this->people[$person] : $person)->id, $people),
+            'ticked' => $rules->pluck('section')->filter()->values()->all(), ...$rules->contains(fn (ApprovalRule $rule) => $rule->isWhole()) ? ['whole' => '1'] : [],
+        ])->assertSessionHasNoErrors();
+    }
+
+    /** A question that nobody has sent yet is deleted by the button on its page. */
+    protected function dropQuestion(Approval $approval, string $who = 'buyer'): TestResponse
+    {
+        $version = $this->switchTo($who)->versionOf(route('approvals.show', $approval->id));
+
+        return $this->delete(route('approvals.drop', [$approval->project_id, $approval->id]), ['version' => $version]);
     }
 
     /** The customer wants to agree to what is bought for these sections of the estimate, or, without sections, for the whole project. */

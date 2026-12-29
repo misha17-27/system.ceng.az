@@ -1,14 +1,14 @@
 @extends('layout')
 @section('title', $approval->title())
 @section('content')
-@php($inside = $approval->isInside())
+@php([$inside, $holds] = [$approval->isInside(), (bool) $use?->agreed->isPositive()])
 <p class="crumb"><a href="{{ route('approvals', $project->id) }}">Sifarişçinin təsdiqi</a></p>
 <div class="head"><div><h1>{{ $approval->title() }}</h1><p class="hint"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a>. Yazıb: {{ $approval->user->full_name }}</p></div>@include('partials.status', ['status' => $approval->status, 'names' => $approval::STATUSES])</div>
-@error('files')<p class="note error" role="alert">{{ $message }}</p>@enderror
+@foreach (['files', 'lines'] as $key)@error($key)<p class="note error" role="alert">{{ $message }}</p>@enderror @endforeach
 @if ($approval->return_reason)<p class="note warning">Düzəlişə qaytarılıb: {{ $approval->return_reason }}</p>@endif
 @if ($approval->status === 'cancelled')<p class="note warning">Ləğv edilib. Səbəb: {{ $approval->cancel_reason }}</p>@endif
-@unless ($isLast)<p class="note">Bu, köhnə versiyadır. <a href="{{ route('approvals.show', $versions->first()->id) }}">Son versiyaya bax</a></p>@endunless
-@if ($approval->status === 'check' && ! $sends)<p class="note">Layihə rəhbəri yoxlayır. O, sorğunu sifarişçiyə göndərəcək və ya sizə qaytaracaq.</p>@endif
+@unless ($isLast)<p class="note">{{ $holds ? 'Yeni versiya var, amma bu təsdiq hələ qüvvədədir.' : 'Bu, köhnə versiyadır.' }} <a href="{{ route('approvals.show', $versions->first()->id) }}">Son versiyaya bax</a></p>@endunless
+@if ($approval->status === 'check' && ! $sends && ! $project->isClosed())<p class="note">Layihə rəhbəri yoxlayır. O, sorğunu sifarişçiyə göndərəcək və ya sizə qaytaracaq.</p>@endif
 @if ($approval->isWaiting())<p class="note {{ $approval->isOverdue() ? 'warning' : '' }}">{{ $approval->isOverdue() ? 'Cavab vaxtında gəlməyib. ' : '' }}{{ $approval->seen_at ? "Sifarişçi sorğuya baxıb: {$approval->viewer->full_name}, {$approval->seen_at->format('d.m.Y H:i')}." : 'Sifarişçi sorğunu hələ açmayıb.' }}
 @if ($people->isEmpty())<br>Sistemdə cavab verə bilən şəxs yoxdur.@if ($sends) <a href="{{ route('approvals.rules', $project->id) }}#numayende">Şəxsi seçin</a> və ya cavabı kağız üzərində alın.@endif
 @else<br>Cavab verə bilər: {{ $people->map(fn ($person) => $person->phone ? "{$person->full_name} ({$person->phone})" : $person->full_name)->implode(', ') }}.@endif</p>@endif
@@ -16,7 +16,7 @@
 @if ($approval->answer)<section style="margin-top:22px"><h2>Sifarişçinin qərarı</h2><p><strong>{{ $approval::STATUSES[$approval->answer] }}{{ $approval->answer === 'approved' ? ": {$approval->name()}" : '' }}</strong><br><span class="hint">{{ $approval->decidedText() }}@if ($approval->isOnPaper()). Sistemə yazıb: {{ $approval->decider->full_name }}@endif</span></p>
 @if ($approval->comment)<p class="note lines">{{ $approval->comment }}</p>@endif
 @include('partials.files', ['files' => $approval->attachments])
-@if ($use)<dl class="sums small">@foreach (['Təsdiqlənib' => $use->agreed, 'Alınıb' => $use->bought, 'Yoldadır' => $use->coming, 'Almaq olar' => Brick\Math\BigDecimal::max($use->left, 0)] as $name => $count)<div><dt>{{ $name }}</dt><dd>{{ qty($count) }} {{ $approval->unit() }}</dd></div>@endforeach</dl>@endif</section>@endif
+@if ($holds)<dl class="sums small">@foreach (['Təsdiqlənib' => $use->agreed, 'Alınıb' => $use->bought, 'Yoldadır' => $use->coming, 'Almaq olar' => Brick\Math\BigDecimal::max($use->left, 0)] as $name => $count)<div><dt>{{ $name }}</dt><dd>{{ qty($count) }} {{ $approval->unit() }}</dd></div>@endforeach</dl>@endif</section>@endif
 
 <section id="mehsul" style="margin-top:28px"><h2>{{ $approval->options->count() > 1 ? 'Məhsullar: sifarişçi birini seçir' : 'Məhsul' }}</h2>
 @include('partials.said', ['at' => 'mehsul'])
@@ -31,7 +31,7 @@
 </section>@endforeach
 @if ($edits && $approval->options->count() < $approval::OPTIONS)<p><a class="btn quiet" href="{{ route('approvals.option', $approval->id) }}">Başqa variant təklif et</a></p>@endif</section>
 
-<section><h2>Harada və nə qədər?</h2>@include('approvals.positions')@include('approvals.already')
+<section><h2>Harada və nə qədər?</h2>@include('approvals.positions', ['marksGone' => true])@include('approvals.already')
 @if ($need)<p class="note warning">İş qrafikinə görə cavab {{ $need->decideBy()->isBefore(today()) ? "{$need->decideBy()->format('d.m.Y')} tarixində lazım idi" : "ən gec {$need->decideBy()->format('d.m.Y')} tarixində lazımdır" }}: “{{ $need->work->task->title }}” işi üçün material {{ $need->neededOn()->format('d.m.Y') }} tarixinə sahədə olmalıdır.</p>@endif
 <dl class="facts" style="margin-top:16px"><div><dt>Cavab lazımdır</dt><dd class="{{ $approval->isOverdue() ? 'loss' : '' }}">{{ $approval->decide_by->format('d.m.Y') }} tarixinə qədər</dd></div>
 @if ($approval->effect)<div><dt>Cavab gecikərsə</dt><dd>{{ $approval->effect }}</dd></div>@endif
@@ -48,8 +48,8 @@
 @if ($edits)<a class="btn quiet" href="{{ route('approvals.edit', $approval->id) }}">Düzəliş et</a>@endif
 @if ($edits || ! $inside)<a class="btn quiet" href="{{ route('approvals.print', $approval->id) }}">Çap üçün</a>@endif
 @if ($approval->status === 'check' && $sends)@include('partials.danger', ['bag' => 'geri', 'action' => route('approvals.back', $approval->id), 'text' => 'Düzəlişə qaytar', 'question' => 'Nəyi düzəltmək lazımdır?', 'yes' => 'Qaytar'])@endif
-@if ($edits)@include('partials.danger', ['bag' => 'sil', 'action' => route('approvals.drop', [$project->id, $approval->id]), 'text' => 'Qaralamanı sil', 'question' => $approval->version > 1 ? 'Bu versiya faylları ilə birlikdə silinəcək. Əvvəlki versiyalar qalır.' : 'Sorğu faylları ilə birlikdə silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])@endif
+@if ($edits)@include('partials.danger', ['bag' => 'sil', 'action' => route('approvals.drop', [$project->id, $approval->id]), 'mark' => $version, 'text' => 'Qaralamanı sil', 'question' => $approval->version > 1 ? 'Bu versiya faylları ilə birlikdə silinəcək. Əvvəlki versiyalar qalır.' : 'Sorğu faylları ilə birlikdə silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])@endif
 @if ($approval->isWaiting() && $sends)@include('approvals.paper')@endif
-@if ($sends && $isLast && ! $inside && $approval->status !== 'cancelled')@include('partials.danger', ['bag' => 'legv', 'action' => route('approvals.cancel', $approval->id), 'text' => $approval->isWaiting() ? 'Sorğunu geri götür' : 'Ləğv et', 'question' => $approval->status === 'approved' ? 'Təsdiq ləğv ediləndən sonra bu materialı almaq olmayacaq. Əvvəl verilmiş sifarişlər qalır.' : 'Sorğu tarixçədə qalacaq.', 'yes' => 'Bəli, ləğv et'])@endif
+@if ($sends && ($isLast || $holds) && ! $inside && $approval->status !== 'cancelled')@include('partials.danger', ['bag' => 'legv', 'mark' => $approval->status, 'action' => route('approvals.cancel', $approval->id), 'text' => $approval->isWaiting() ? 'Sorğunu geri götür' : 'Ləğv et', 'question' => $approval->status === 'approved' ? 'Təsdiq ləğv ediləndən sonra bu materialı almaq olmayacaq. Əvvəl verilmiş sifarişlər qalır.' : 'Sorğu tarixçədə qalacaq.', 'yes' => 'Bəli, ləğv et'])@endif
 </div>
 @endsection

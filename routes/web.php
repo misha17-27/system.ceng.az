@@ -390,7 +390,6 @@ Route::middleware('auth')->group(function () {
         Route::get('layihe/{id}/tesdiqler/qaydalar/movqe', [ApprovalRuleController::class, 'pick'])->name('approvals.rule');
         Route::post('layihe/{id}/tesdiqler/qaydalar/movqe', [ApprovalRuleController::class, 'store']);
         Route::delete('layihe/{id}/tesdiqler/qaydalar/movqe/{line}', [ApprovalRuleController::class, 'destroy'])->name('approvals.rule.drop');
-        Route::post('layihe/{id}/tesdiqler/numayende', [ApprovalRuleController::class, 'appoint'])->name('approvals.people');
     });
 
     // Stock and deliveries

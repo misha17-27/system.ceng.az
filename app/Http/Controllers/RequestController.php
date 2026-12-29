@@ -55,7 +55,7 @@ class RequestController extends Controller
         Notices::seen($request->user(), "request:{$id}");
 
         return view('requests.show', [
-            'found' => $found, 'project' => $found->project, 'clearance' => Clearance::in($found->project, $found->lines->toBase()->whereNotIn('status', ['cancelled', 'done'])->map(fn (MaterialRequestLine $line) => $line->item())),
+            'found' => $found, 'project' => $found->project, 'clearance' => $clearance = Clearance::in($found->project, $found->lines->toBase()->whereNotIn('status', ['cancelled', 'done'])->map(fn (MaterialRequestLine $line) => $line->item())), 'use' => $clearance->left($found->project),
             'ordered' => Supply::ordered($ids, withDrafts: false, withSurplus: false), 'reserved' => Supply::ordered($ids, withDrafts: true),
             'arrived' => $this->purchasing->provided($ids),
         ]);

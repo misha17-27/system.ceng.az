@@ -241,7 +241,7 @@ class ApprovalOrdersTest extends TestCase
         $this->place([[$line, '10', '10']])->assertSessionHasErrors("lines.{$line->id}.approval");
         // What was ordered before stays, and its page tells.
         $this->assertSame('ordered', $order->refresh()->status);
-        $this->get(route('orders.show', $order->id))->assertSee('Bu təsdiq sonra ləğv edilib.');
+        $this->get(route('orders.show', $order->id))->assertSee('Bu təsdiq daha qüvvədə deyil.');
     }
 
     public function test_agreed_for_25_is_bought_for_25_and_no_dearer(): void
@@ -276,7 +276,7 @@ class ApprovalOrdersTest extends TestCase
         $this->switchTo('buyer')->post(route('approvals.create', $this->project->id), [...$this->approvalForm($main, '50'), 'movqe' => '', 'esas' => $main->ref(), 'name' => 'Vint M6', 'unit' => 'ədəd', 'site_id' => $main->site_id, 'extra_reason' => 'Bərkitmə', 'product' => ''])->assertSessionHasNoErrors();
         $extra = ExtraMaterial::where('name', 'Vint M6')->sole();
         $this->assertSame(['Vint M6, Marazzi X-200', 'draft'], [Approval::sole()->name(), $this->state($extra)]);
-        $this->switchTo('buyer')->delete(route('approvals.drop', [$this->project->id, Approval::sole()->id]))->assertSessionHasNoErrors();
+        $this->dropQuestion(Approval::sole())->assertSessionHasNoErrors();
         $this->assertNull($extra->fresh(), 'nobody else has asked for it');
         $this->assertSame(0, Approval::count());
     }
@@ -373,7 +373,8 @@ class ApprovalOrdersTest extends TestCase
         $receipt = $this->startReceipt(null);
         $this->post(route('receipts.line', $receipt->id), ['movqe' => $item->ref(), 'quantity' => '5', 'form_key' => $this->key()])->assertSessionHasNoErrors();
         $this->get(route('receipts.show', $receipt->id))->assertSee('Sifarişçi bu materialı təsdiqləməyib. Qəbul etmək olar, amma layihə rəhbərinə xəbər gedəcək.');
-        $this->postReceipt($receipt, ['5'])->assertSessionHasNoErrors();
+        $this->postReceipt($receipt, ['5'])->assertSessionHasErrors('unagreed');
+        $this->postReceipt($receipt, ['5'], ['confirm_unagreed' => '1'])->assertSessionHasNoErrors();
         $this->assertSame('5', $this->stockOf($item));
         $this->assertStringContainsString('Dam örtüyü: sifarişçinin təsdiqi yoxdur', Notice::where('type', 'misfit')->first()->data['text']);
     }

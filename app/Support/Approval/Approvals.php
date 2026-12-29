@@ -15,6 +15,7 @@ use App\Support\Role;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\WorkMaterial;
 use App\Support\Supply\Supply;
+use App\Support\Text;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -47,7 +48,7 @@ class Approvals
             journal("{$approval->title()} yazıldı: {$approval->name()}", $project);
 
             return $approval;
-        }, warns: collect($positions)->contains($isNew));
+        });
     }
 
     /**
@@ -72,7 +73,7 @@ class Approvals
             $item = $items->first(fn (EstimateLine|ExtraMaterial $item) => $item->ref() === (string) $ref);
             throw ValidationException::withMessages(['lines' => "{$item->code()}: bu material üzrə sorğu artıq var, № {$approval->number}. Davamını orada yazın."]);
         }
-        if ($items->map(fn (EstimateLine|ExtraMaterial $item) => $item->unit)->unique()->count() > 1) {
+        if ($items->map(fn (EstimateLine|ExtraMaterial $item) => Text::plain($item->unit))->unique()->count() > 1) {
             throw ValidationException::withMessages(['lines' => 'Bir sorğuda yalnız eyni ölçü vahidi olan materiallar ola bilər.']);
         }
     }
@@ -81,7 +82,7 @@ class Approvals
     private function writeItems(Approval $approval, array $positions): void
     {
         $approval->items()->delete();
-        foreach ($positions as [$item, $quantity]) {
+        foreach (collect($positions)->unique(fn (array $position) => $position[0]->ref()) as [$item, $quantity]) {
             $row = new ApprovalItem(['quantity' => $quantity]);
             $row->approval_id = $approval->id;
             $row->setItem($item)->save();
@@ -105,6 +106,7 @@ class Approvals
     {
         $this->editing($approval, $user, function () use ($approval, $about, $positions, $product, $unchanged) {
             $unchanged();
+            Project::mustWarn();
             $this->mustBeFree($approval->project, array_column($positions, 0), $approval->number);
             $approval->update($about);
             $this->writeItems($approval, $positions);
@@ -160,23 +162,18 @@ class Approvals
      */
     public function attach(Approval $approval, User $user, ApprovalOption $option, array $photos, array $papers): int
     {
-        return $this->editing($approval, $user, function () use ($user, $option, $photos, $papers) {
-            $known = $option->attachments()->get();
-            if ($known->count() + count($photos) + count($papers) > ApprovalOption::FILES) {
+        return $this->editing($approval, $user, function () use ($approval, $user, $option, $photos, $papers) {
+            $known = $option->setRelation('approval', $approval)->attachments()->get();
+            // What is here already takes no second place: the button was pressed twice.
+            $isNew = fn (string $name, int $size) => ! $known->contains(fn (Attachment $file) => $file->original_name === $name && (int) $file->size === $size);
+            $photos = collect($photos)->unique('content')->filter(fn (array $photo) => $isNew($photo['name'], strlen($photo['content'])));
+            $papers = collect($papers)->filter(fn (UploadedFile $paper) => $isNew(mb_substr($paper->getClientOriginalName(), 0, 200), $paper->getSize()));
+            if ($known->count() + $photos->count() + $papers->count() > ApprovalOption::FILES) {
                 throw ValidationException::withMessages(['files' => 'Bir məhsulda ən çox '.ApprovalOption::FILES." fayl ola bilər. İndi {$known->count()} fayl var."]);
             }
-            $new = 0;
-            foreach ($photos as $photo) {
-                if (! $known->contains(fn (Attachment $file) => $file->original_name === $photo['name'] && (int) $file->size === strlen($photo['content']))) {
-                    Attachment::keepPhoto($photo['content'], $photo['name'], $option, $user);
-                    $new++;
-                }
-            }
-            foreach ($papers as $paper) {
-                $new += (int) Attachment::keep($paper, $option, $user);
-            }
+            $photos->each(fn (array $photo) => Attachment::keepPhoto($photo['content'], $photo['name'], $option, $user));
 
-            return $new;
+            return $photos->count() + $papers->filter(fn (UploadedFile $paper) => Attachment::keep($paper, $option, $user))->count();
         });
     }
 
@@ -185,12 +182,18 @@ class Approvals
         $this->editing($approval, $user, fn () => $file->delete());
     }
 
-    /** A question that nobody outside has seen leaves nothing behind. */
-    public function drop(Approval $approval, User $user): void
+    /**
+     * A question that nobody outside has seen leaves nothing behind.
+     *
+     * @param  callable  $unchanged  refuses if someone else has changed it since the page was opened
+     */
+    public function drop(Approval $approval, User $user, callable $unchanged): void
     {
-        $this->editing($approval, $user, function () use ($approval) {
+        $this->editing($approval, $user, function () use ($approval, $unchanged) {
+            $unchanged();
             $extras = $approval->items()->with('extraMaterial')->get()->pluck('extraMaterial')->filter();
             $approval->options()->get()->each(fn (ApprovalOption $option) => $this->remove($option));
+            Project::mustWarn();
             Notices::forget("approval:{$approval->id}");
             $approval->delete();
             $extras->each->dropIfUnused();
@@ -207,6 +210,7 @@ class Approvals
             }
             $this->mustBeReady($approval);
             $approval->forceFill(['status' => 'check', 'return_reason' => null])->save();
+            Notices::settle("approval:{$approval->id}", 'approval_back');
             journal("{$approval->title()} yoxlamaya verildi", $approval->project);
             Notices::tell('approval_check', "approval:{$approval->id}", $approval->project, $approval->project->inCharge(Role::Manager), "{$approval->title()}: {$approval->name()}, {$user->full_name}");
         });
@@ -215,9 +219,11 @@ class Approvals
     /** Not by its name alone: the customer must know what exactly is meant, and still have time to answer. */
     private function mustBeReady(Approval $approval): void
     {
-        foreach ($approval->load('options.attachments')->options as $option) {
+        foreach ($approval->load('options.attachments')->options as $at => $option) {
             if ($option->facts() === [] && $option->attachments->isEmpty()) {
-                throw ValidationException::withMessages(['project' => "“{$option->name}”: hansı məhsul olduğu bilinmir. Markasını, modelini və ya texniki göstəricilərini yazın, ya da foto əlavə edin."]);
+                // They often have one name, so it is told which of them is meant, as the page calls it.
+                $which = $approval->options->count() === 1 ? '' : ($at === 0 ? 'Bizim təklifimiz, ' : 'Variant '.($at + 1).', ');
+                throw ValidationException::withMessages(['project' => "{$which}“{$option->name}”: hansı məhsul olduğu bilinmir. Markasını, modelini və ya texniki göstəricilərini yazın, ya da foto əlavə edin."]);
             }
         }
         if ($approval->decide_by->isBefore(today())) {
@@ -233,7 +239,7 @@ class Approvals
             }
             $approval->forceFill(['status' => 'draft', 'return_reason' => $reason])->save();
             Notices::settle("approval:{$approval->id}", 'approval_check');
-            Notices::tell('approval_back', "approval:{$approval->id}", $approval->project, [$approval->user], "{$approval->title()}: {$reason}");
+            Notices::tell('approval_back', "approval:{$approval->id}", $approval->project, [$approval->user, ...$approval->project->inCharge(Role::Buyer)], "{$approval->title()}: {$reason}");
             journal("{$approval->title()} düzəlişə qaytarıldı: {$reason}", $approval->project);
         }, warns: false);
     }
@@ -246,8 +252,11 @@ class Approvals
     public function send(Approval $approval, User $user, callable $unchanged): void
     {
         $approval->project->exclusively(function () use ($approval, $user, $unchanged) {
-            if (! $approval->refresh()->isInside()) {
+            if ($approval->refresh()->isWaiting()) {
                 return;
+            }
+            if (! $approval->isInside()) {
+                throw ValidationException::withMessages(['project' => 'Sorğunun vəziyyəti: '.Approval::STATUSES[$approval->status].'. Onu indi göndərmək olmaz.']);
             }
             $unchanged();
             $this->mustBeReady($approval);
@@ -257,11 +266,11 @@ class Approvals
         });
     }
 
-    /** The first time that the customer opens it. */
+    /** The first time that the customer opens it. The manager, who may have to ask by phone, is reminded in other words from then on. */
     public function seen(Approval $approval, User $user): void
     {
-        if ($approval->isWaiting() && $approval->seen_at === null) {
-            Approval::whereKey($approval->id)->whereNull('seen_at')->update(['seen_by' => $user->id, 'seen_at' => now()]);
+        if ($approval->isWaiting() && $approval->seen_at === null && ! $approval->project->isClosed()) {
+            $approval->project->exclusively(fn () => Approval::whereKey($approval->id)->where('status', 'sent')->whereNull('seen_at')->update(['seen_by' => $user->id, 'seen_at' => now()]));
         }
         Notices::seen($user, $approval->subject());
     }
@@ -278,13 +287,14 @@ class Approvals
     {
         return $approval->project->exclusively(function () use ($approval, $user, $answer, $option, $comment, $paper, $files) {
             $approval->refresh();
-            if ($approval->status === $answer && $approval->decided_by === $user->id) {
-                return false;
-            }
-            if (! $approval->isWaiting()) {
-                throw ValidationException::withMessages(['project' => $approval->status === 'cancelled' ? 'Bu sorğu ləğv edilib, cavab lazım deyil.' : 'Bu sorğuya artıq cavab verilib: '.Approval::STATUSES[$approval->status].'.']);
-            }
             $chosen = $answer === 'approved' ? $approval->options()->find($option) : null;
+            if (! $approval->isWaiting()) {
+                if ($this->isRepeated($approval, $user, $answer, $chosen, $comment, $paper)) {
+                    return false;
+                }
+                throw ValidationException::withMessages(['project' => $approval->status === 'cancelled' ? 'Bu sorğu ləğv edilib, cavab lazım deyil.'
+                    : 'Bu sorğuya artıq cavab verilib. '.Approval::STATUSES[$approval->status].($approval->status === 'approved' ? ": {$approval->name()}" : '').'. '.($paper ? 'Səhvdirsə, onu ləğv edin və yeni versiya hazırlayın.' : 'Səhvdirsə, şirkətə xəbər verin.')]);
+            }
             if ($answer === 'approved' && ! $chosen) {
                 throw ValidationException::withMessages(['option' => 'Hansı məhsulu təsdiq edirsiniz? Seçin.']);
             }
@@ -303,12 +313,26 @@ class Approvals
         });
     }
 
-    /** What was agreed to before it is not in force again: a question that has been answered closes the one before it. */
-    public function cancel(Approval $approval, string $reason): void
+    /** The button was pressed twice. The same word about another product or with another comment is another answer: whoever goes back to correct the choice has to know which one is recorded. */
+    private function isRepeated(Approval $approval, User $user, string $answer, ?ApprovalOption $chosen, ?string $comment, ?array $paper): bool
     {
-        $approval->project->exclusively(function () use ($approval, $reason) {
+        return $approval->status === $answer && $approval->decided_by === $user->id && $approval->comment === $comment && ($answer !== 'approved' || $chosen?->is_chosen)
+            && (! $paper || [$approval->decided_name, $approval->decided_on->format('Y-m-d')] === [$paper['decided_name'], $paper['decided_on']]);
+    }
+
+    /**
+     * What was agreed to before it is not in force again: a question that has been answered closes the one before it.
+     *
+     * @param  ?string  $seen  the status that stood on the page, null if nobody has seen any
+     */
+    public function cancel(Approval $approval, string $reason, ?string $seen = null): void
+    {
+        $approval->project->exclusively(function () use ($approval, $reason, $seen) {
             if ($approval->refresh()->isInside() || $approval->status === 'cancelled') {
                 throw ValidationException::withMessages(['reason' => 'Bunu ləğv etmək olmur, vəziyyəti: '.Approval::STATUSES[$approval->status].'.']);
+            }
+            if ($seen !== null && $seen !== $approval->status) {
+                throw ValidationException::withMessages(['reason' => 'Bu arada sifarişçi cavab verib: '.Approval::STATUSES[$approval->status].'. Yuxarıda qərara baxın, lazımdırsa, yenidən basın.']);
             }
             $approval->forceFill(['status' => 'cancelled', 'cancel_reason' => $reason])->save();
             Notices::tell('approval_answer', "approval:{$approval->id}", $approval->project, [...$approval->project->inCharge(Role::Buyer), ...$approval->project->inCharge(Role::Manager)], "{$approval->title()}: ".Approval::STATUSES['cancelled'].". {$reason}");
@@ -330,9 +354,17 @@ class Approvals
             if ($last->isWaiting()) {
                 throw ValidationException::withMessages(['project' => "{$last->title()} hələ cavab gözləyir. Dəyişiklik lazımdırsa, əvvəlcə onu ləğv edin."]);
             }
-            $items = $last->items()->with(ApprovalItem::ITEM)->get()->reject(fn (ApprovalItem $row) => $row->item() instanceof EstimateLine && ($row->item()->isRemoved() || $row->item()->kind === 'work'));
+            $items = $last->items()->with(ApprovalItem::ITEM)->get()->reject(fn (ApprovalItem $row) => $row->item() instanceof EstimateLine && $row->item()->kind === 'work');
             if ($items->isEmpty()) {
-                throw ValidationException::withMessages(['project' => 'Bu material artıq smetada yoxdur. Yeni sorğu yazın.']);
+                throw ValidationException::withMessages(['project' => 'Smetada bu mövqe indi materialsız işdir, ona görə sifarişçidən soruşulmur.']);
+            }
+            // What has left the estimate is not asked about any more, unless there is nothing else: then the site still needs that very material.
+            $present = $items->reject(fn (ApprovalItem $row) => $row->item() instanceof EstimateLine && $row->item()->isRemoved());
+            $items = $present->isEmpty() ? $items : $present;
+            $taken = self::taken($project, $items->map(fn (ApprovalItem $row) => $row->item()), $last->number);
+            $items = $items->reject(fn (ApprovalItem $row) => isset($taken[$row->ref()]));
+            if ($items->isEmpty()) {
+                throw ValidationException::withMessages(['project' => 'Bu material üzrə sorğu artıq var, № '.reset($taken)->number.'. Davamını orada yazın.']);
             }
             $positions = $items->map(fn (ApprovalItem $row) => [$row->item(), $row->quantity])->values()->all();
             $this->mustBeFree($project, array_column($positions, 0), $last->number);
@@ -349,13 +381,17 @@ class Approvals
             journal("{$next->title()} başlandı: {$next->name()}", $project);
 
             return $next;
-        }, warns: false);
+        });
     }
 
-    /** @param Collection<int, EstimateLine|ExtraMaterial> $items */
+    /**
+     * The work that waits for the answer first. What has been bought already waits for none.
+     *
+     * @param  Collection<int, EstimateLine|ExtraMaterial>  $items
+     */
     public static function needOf(Project $project, Collection $items): ?WorkMaterial
     {
-        return Schedule::needsIn($project, $items->values())->sortBy(fn (WorkMaterial $need) => $need->day)->first();
+        return Schedule::needsIn($project, $items->values())->filter(fn (WorkMaterial $need) => $need->missing->isPositive())->sortBy(fn (WorkMaterial $need) => $need->decideBy())->first();
     }
 
     /** When the answer has to be here so that the material comes in time. */

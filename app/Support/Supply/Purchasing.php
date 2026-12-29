@@ -295,7 +295,7 @@ class Purchasing
             $order->save();
             $order->lines()->delete();
             foreach ($lines as $id => $line) {
-                $order->lines()->create(['request_line_id' => $id, 'approval_id' => $place ? $clearance->inForce($wanted[$id]->item())?->id : null, ...Arr::except($line, 'former')]);
+                $order->lines()->create(['request_line_id' => $id, 'approval_id' => $place ? $clearance->inForce($wanted[$id]->item())?->id : null, ...Arr::except($line, ['former', 'agreed'])]);
             }
             if ($place) {
                 journal("{$order->title()} verildi: {$order->supplier()->value('name')}", $project);
