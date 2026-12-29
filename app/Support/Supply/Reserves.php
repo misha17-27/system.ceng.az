@@ -80,7 +80,9 @@ class Reserves
             $guard($kept = Kept::ofItem($item, $project->id));
             [$changes, $names] = [[], $project->sites->pluck('name', 'id')];
             foreach ($wanted as $owner => $sites) {
-                $sum = array_reduce($sites, fn (BigDecimal $sum, BigDecimal $one) => $sum->plus($one), BigDecimal::zero());
+                // A building that the form has left out keeps what it has.
+                $all = $sites + $names->map(fn (string $name, int $site) => $kept->aside($site, $owner))->all();
+                $sum = array_reduce($all, fn (BigDecimal $sum, BigDecimal $one) => $sum->plus($one), BigDecimal::zero());
                 $most = $kept->stock->at('stock', $owner)->minus($claimed = $kept->claimed('any', $owner));
                 if ($sum->isGreaterThan(BigDecimal::max($most, 0))) {
                     throw ValidationException::withMessages(['kept' => ($owner === 'customer' ? 'Sifarişçinin materialı: anbarda ' : 'Anbarda ').qty($kept->stock->at('stock', $owner))." {$item->unit} var".($claimed->isPositive() ? ', sifarişlər üçün '.qty($claimed).' ayrılıb' : '').'. Binalara cəmi '.qty($most)." {$item->unit} ayırmaq olar, siz ".qty($sum).' yazmısınız.']);

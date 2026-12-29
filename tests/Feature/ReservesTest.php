@@ -373,4 +373,114 @@ class ReservesTest extends TestCase
         $this->move($item, 'qaytar', '1', ['for_site_id' => $second->id])->assertSessionHasErrors(['quantity' => 'Bina B02 üçün sahədə cəmi 0 kisə var. Bundan çox yazmaq olmaz.']);
         $this->move($item, 'qaytar', '100', ['for_site_id' => $only->id])->assertSessionHasNoErrors();
     }
+
+    /** The page always sends all the buildings, but whoever leaves one out must not get more than there is. */
+    public function test_a_building_that_is_not_in_the_form_keeps_its_part(): void
+    {
+        $this->bring($this->cement, '100');
+        $this->setAside([$this->one->id => '30', $this->two->id => '40'])->assertSessionHasNoErrors();
+        $this->setAside([$this->one->id => '61'])->assertSessionHasErrors(['kept' => 'Anbarda 100 kisə var. Binalara cəmi 100 kisə ayırmaq olar, siz 101 yazmısınız.']);
+        $this->assertKept(['100', '30', '40', '30']);
+        $this->setAside([$this->one->id => '60'])->assertSessionHasNoErrors();
+        $this->assertKept(['100', '60', '40', '0']);
+    }
+
+    public function test_of_two_people_with_the_same_page_the_second_sees_what_has_changed(): void
+    {
+        $this->bring($this->cement, '100');
+        $this->setAside([$this->one->id => '10'])->assertSessionHasNoErrors();
+        $old = $this->switchTo('storekeeper')->versionOf($page = $this->reservePage());
+        $this->setAside([$this->one->id => '30', $this->two->id => '40'])->assertSessionHasNoErrors();
+        $typed = ['kept' => ['company' => [$this->one->id => '25', $this->two->id => '']], 'reason' => 'Bina 02 gözləyir', 'version' => $old, 'form_key' => $this->key()];
+        $answer = $this->switchTo('storekeeper')->from($page)->followingRedirects()->post($page, $typed)->assertOk()->assertSee('başqa əməkdaş rezervi dəyişib');
+        $this->assertKept(['100', '30', '40', '30']);
+        // What was typed is still there, and beside it stands what is put aside now.
+        $answer->assertSee("name=\"kept[company][{$this->one->id}]\" value=\"25\"", false)->assertSee("name=\"kept[company][{$this->two->id}]\" value=\"\"", false)->assertSee('value="Bina 02 gözləyir"', false);
+        $this->assertMatchesRegularExpression('/indi ayrılıb: 30 kisə .* indi ayrılıb: 40 kisə/u', $this->said($answer));
+        // The second attempt is a conscious one.
+        preg_match('/name="version" value="(\w+)"/', $answer->getContent(), $new);
+        $this->post($page, [...$typed, 'version' => $new[1]])->assertSessionHasNoErrors();
+        $this->assertKept(['100', '25', '0', '75']);
+        $this->assertStringNotContainsString('indi ayrılıb', $this->said($this->get($page)));
+    }
+
+    public function test_less_is_put_aside_only_with_a_reason(): void
+    {
+        $this->bring($this->cement, '100');
+        $this->setAside([$this->one->id => '30', $this->two->id => '40'])->assertSessionHasNoErrors();
+        $page = $this->reservePage();
+        $this->setAside([$this->one->id => '20', $this->two->id => '50'])->assertSessionHasErrors(['reason' => 'Rezervi azaldırsınız. Səbəbini yazın.']);
+        $this->assertKept(['100', '30', '40', '30']);
+        $this->setAside([$this->one->id => '20', $this->two->id => '50'], ['reason' => 'Bina 02 əvvəl başlayır'])->assertSessionHasNoErrors();
+        $this->assertKept(['100', '20', '50', '30']);
+        $this->assertDatabaseHas('log_entries', ['project_id' => $this->project->id, 'text' => 'Rezerv dəyişdi: UM-007 Sement, Bina B01 30 → 20, Bina B02 40 → 50. Səbəb: Bina 02 əvvəl başlayır']);
+        // Nothing else was typed than what stands there already.
+        $rows = StockReserve::count();
+        $this->setAside([$this->one->id => '20', $this->two->id => '50'])->assertRedirect(route('stock.item', [$this->project->id, $this->cement->ref()]))->assertSessionHas('warning', 'Heç nə dəyişməyib.');
+        $this->assertSame($rows, StockReserve::count());
+    }
+
+    public function test_a_mistyped_number_stands_at_its_building(): void
+    {
+        $this->bring($this->cement, '100');
+        $box = fn (Site $site) => "kept.company.{$site->id}";
+        foreach (['-1' => 'Rəqəm mənfi ola bilməz.', 'on' => 'Rəqəm yazın. Məsələn: 12,5', '1,23456' => 'Vergüldən sonra ən çox 4 rəqəm yazın.', '10000000000' => 'Rəqəm çox böyükdür.'] as $typed => $problem) {
+            $this->setAside([$this->one->id => '5', $this->two->id => (string) $typed])->assertSessionHasErrors([$box($this->two) => $problem])->assertSessionDoesntHaveErrors($box($this->one));
+        }
+        $this->assertDatabaseCount('stock_reserves', 0);
+        $this->setAside([$this->one->id => '99,5', $this->two->id => '0'])->assertSessionHasNoErrors();
+        $this->assertKept(['100', '99.5', '0', '0.5']);
+    }
+
+    public function test_pressing_twice_changes_nothing_twice(): void
+    {
+        $this->bring($this->cement, '100');
+        $page = $this->reservePage();
+        $form = ['kept' => ['company' => [$this->one->id => '30', $this->two->id => '40']], 'version' => $this->switchTo('manager')->versionOf($page), 'form_key' => $this->key()];
+        foreach ([1, 2] as $press) {
+            $this->post($page, $form)->assertSessionHasNoErrors()->assertSessionHas('success');
+        }
+        $this->assertKept(['100', '30', '40', '30']);
+        $this->assertSame(2, StockReserve::count());
+        $line = $this->askFor($this->one, '20');
+        foreach ([1, 2] as $press) {
+            $this->decide($line, '20')->assertSessionHasNoErrors();
+        }
+        $this->assertSame('20', $this->claimOf($line));
+        $this->letGo($line)->assertSessionHasNoErrors();
+        $rows = StockReserve::count();
+        $this->letGo($line)->assertSessionHasErrorsIn("free{$line->id}", ['reason' => 'Bu sifariş üçün anbarda artıq heç nə ayrılmayıb.']);
+        $this->assertSame($rows, StockReserve::count());
+    }
+
+    /** What the customer has given and what the company has bought are never mixed. */
+    public function test_the_customers_material_has_a_reserve_of_its_own(): void
+    {
+        $this->bring($this->cement, '100');
+        $this->bring($this->cement, '40', source: 'customer');
+        $page = $this->reservePage();
+        $this->switchTo('manager')->get($page)->assertSee('Şirkətin materialı')->assertSee('Sifarişçinin materialı');
+        $this->setAside([$this->one->id => '41'], owner: 'customer')->assertSessionHasErrors(['kept' => 'Sifarişçinin materialı: anbarda 40 kisə var. Binalara cəmi 40 kisə ayırmaq olar, siz 41 yazmısınız.']);
+        $this->post($page, ['kept' => ['company' => [$this->one->id => '60'], 'customer' => [$this->one->id => '10', $this->two->id => '20']], 'version' => $this->versionOf($page), 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->assertKept(['100', '60', '0', '40'], 'company');
+        $this->assertKept(['40', '10', '20', '10'], 'customer');
+        $this->move($this->cement, 'ver', '31', ['owner' => 'customer', 'for_site_id' => $this->two->id])->assertSessionHasErrors('quantity');
+        // The buyer asks for so many bags, whoever they belong to: first those that wait for this building.
+        $line = $this->askFor($this->one, '90');
+        $this->decide($line, '90')->assertSessionHasNoErrors();
+        $kept = Kept::ofItem($this->cement, $this->project->id);
+        $this->assertNumbers(['80', '10', '0', '0'], [$kept->claimed('any', 'company'), $kept->claimed('any', 'customer'), $kept->aside($this->one->id, 'company'), $kept->aside($this->one->id, 'customer')]);
+        // The list of what has to be handed out leads to a form about one of the two, with as much as there is of it.
+        $filled = function (string $owner, string $quantity) use ($line): void {
+            $form = $this->switchTo('storekeeper')->get(route('stock.move', [$this->project->id, $this->cement->ref(), 'ver', 'sifaris' => $line->id]))->assertOk()->assertSee("<option value=\"{$owner}\" selected>", false);
+            $this->assertMatchesRegularExpression("/name=\"quantity\" type=\"text\"\s+value=\"{$quantity}\"/", $form->getContent());
+        };
+        $filled('company', '80');
+        $this->move($this->cement, 'ver', '80', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $filled('customer', '10');
+        $this->move($this->cement, 'ver', '10', ['owner' => 'customer', 'for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $this->assertSame('0', $this->claimOf($line));
+        $this->assertKept(['20', '0', '0', '20'], 'company');
+        $this->assertKept(['30', '0', '20', '10'], 'customer');
+    }
 }

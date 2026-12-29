@@ -110,18 +110,22 @@ class StockController extends Controller
             'project' => $project, 'item' => $found, 'stock' => $stock, 'kind' => $kind, 'title' => $title, 'places' => $places,
             'owners' => array_intersect_key(StockMovement::OWNERS, array_flip($owners)),
             'sources' => $kind === 'supplier_return' ? $this->warehouse->returnable($found, $id) : collect(),
-            'preset' => $kind === 'issue' ? self::wanted($kept, $this->word($request, 'sifaris')) : [],
+            'preset' => $kind === 'issue' ? self::wanted($kept, $this->word($request, 'sifaris'), $owners) : [],
             'kept' => $kept, 'isShared' => $project->shares($found), 'parts' => $project->shares($found) ? self::parts($project, $found, $kept, $kind, $owners) : [],
             'people' => $project->members()->where('is_active', true)->orderBy('full_name')->pluck('full_name'),
         ]);
     }
 
-    /** What stands in the boxes already if somebody comes from the list of what has to be handed out for requests. */
-    private static function wanted(Kept $kept, string $line): array
+    /** What stands in the boxes already if somebody comes from the list of what has to be handed out for requests. If some of it is the customer's, that is handed out after the company's own. */
+    private static function wanted(Kept $kept, string $line, array $owners): array
     {
-        $left = ctype_digit($line) ? $kept->claims()[(int) $line] ?? null : null;
+        foreach (ctype_digit($line) ? $owners : [] as $owner) {
+            if ($left = $kept->claims('any', $owner)[(int) $line] ?? null) {
+                return ['owner' => $owner, 'quantity' => box($left), 'for_site_id' => $kept->siteOf((int) $line) ?? 'none', 'reason' => MaterialRequestLine::with('request')->find((int) $line)->request->title()];
+            }
+        }
 
-        return $left ? ['quantity' => box($left), 'for_site_id' => $kept->siteOf((int) $line) ?? 'none', 'reason' => MaterialRequestLine::with('request')->find((int) $line)->request->title()] : [];
+        return [];
     }
 
     /**
