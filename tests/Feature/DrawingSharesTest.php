@@ -98,6 +98,46 @@ class DrawingSharesTest extends TestCase
         $this->assertNumbers(['0', '0'], [$this->need($line->fresh())->toBuy(), $this->need(ExtraMaterial::sole())->toBuy()]);
     }
 
+    /** Asked for because of the drawings, and nobody has ordered it yet. */
+    private function askedFor(string $quantity): MaterialRequestLine
+    {
+        $film = $this->volume($this->drawing(), 'Hidroizolyasiya', $quantity);
+        $this->decideGap($this->gap($film), 'extra')->assertSessionHasNoErrors();
+        $this->orderFrom($this->gap($film))->assertSessionHasNoErrors();
+        $this->send()->assertSessionHasNoErrors();
+        $line = MaterialRequestLine::sole();
+        $this->decide($line, '0')->assertSessionHasNoErrors();
+
+        return $line;
+    }
+
+    /** 100 were ordered under the first code, and the other 50 are asked for under the second one. Then the order is called off, and the estimate falls to 100. */
+    public function test_one_order_under_both_codes_does_not_buy_more_than_is_needed(): void
+    {
+        $first = $this->askedFor('100');
+        $order = $this->buy([[$first, '100', '12']]);
+        $second = $this->decided($this->planned('150'), '50', ['needed_on' => '2026-12-31']);
+        $this->switchTo('buyer')->post(route('orders.cancel', $order->id), ['reason' => 'Təchizatçı gecikir'])->assertSessionHasNoErrors();
+        $this->planned('100');
+        $this->switchTo('buyer')->get(route('orders.create', $this->project->id))->assertOk()->assertSeeInOrder(['data-l="Almaq lazımdır">100 m²', 'data-l="Almaq lazımdır">0 m²'], false);
+        $order = fn (string $one, string $other) => $this->post(route('orders.store', $this->project->id), $this->orderForm([[$first, $one, '12'], [$second, $other, '12']]));
+        $order('100', '50')->assertSessionHasErrors("lines.{$second->id}.excess_reason")->assertSessionDoesntHaveErrors("lines.{$first->id}.excess_reason");
+        // Less under the first code leaves more for the second one.
+        $order('50', '50')->assertSessionHasNoErrors();
+        $this->assertNumbers(['0'], [$this->need($second->item())->toBuy()]);
+    }
+
+    /** Somebody has said why they want 20 more than is needed, and that was ordered first. */
+    public function test_more_with_a_reason_under_one_code_takes_nothing_away_from_the_other(): void
+    {
+        $first = $this->askedFor('150');
+        $line = $this->planned('150');
+        $this->travel(1)->minutes();
+        $this->ordered($line, '20', more: ['excess_reason' => 'Tullantı üçün']);
+        $this->switchTo('buyer')->get(route('orders.create', $this->project->id))->assertOk()->assertSee('data-l="Almaq lazımdır">150 m²', false)->assertDontSee('indi cəmi');
+        $this->buy([[$first, '150', '12']]);
+    }
+
     /** The estimate has got the material, and then its volume or the whole document is deleted: what was ordered is still on its way. */
     public function test_an_order_counts_for_the_estimate_without_its_drawing(): void
     {
