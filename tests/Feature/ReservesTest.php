@@ -927,9 +927,32 @@ class ReservesTest extends TestCase
         $this->assertSame($few, $open('"stock_'));
     }
 
-    public function test_four_roles_change_the_reserve_and_the_others_only_see_it(): void
+    /** What no form sends is turned away, and every refusal is in the language of the page. */
+    public function test_a_broken_form_puts_nothing_aside(): void
     {
         $this->bring($this->cement, '100');
+        $form = ['version' => $this->switchTo('manager')->versionOf($page = $this->reservePage()), 'form_key' => $this->key()];
+        foreach (['x', ['company' => 'x'], ['company' => [$this->one->id => ['1']]]] as $broken) {
+            $this->post($page, [...$form, 'kept' => $broken])->assertStatus(400);
+        }
+        $line = $this->askFor($this->one, '5');
+        foreach ([[$page, []], [$page, ['kept' => ['company' => [$this->one->id => 'x']]]], [$page, ['kept' => ['company' => [$this->one->id => 'x']], 'reason' => str_repeat('x', 301), 'form_key' => 'x']], [$page, [...$form, 'kept' => ['company' => [$this->one->id => 'x']]]], [route('stock.release', $line->id), []], [route('stock.release', $line->id), ['reason' => str_repeat('x', 301)]]] as [$url, $junk]) {
+            $this->switchTo('manager')->post($url, $junk)->assertStatus(302)->assertSessionHas('errors');
+            foreach (array_merge(...array_map(fn ($bag) => $bag->all(), array_values(session('errors')->getBags()))) as $text) {
+                $this->assertDoesNotMatchRegularExpression('/validation\.|\b(The|field|must|is|be|required|selected)\b/', $text);
+            }
+        }
+        // Nobody has an owner or a building that does not exist.
+        $foreign = $this->line('1', '10', project: $this->makeProject('Bağça'))->site_id;
+        $this->switchTo('manager')->post($page, [...$form, 'kept' => ['nobody' => [$this->one->id => '5'], 'company' => [$foreign => '5', 999 => '5', 'x' => '5']]])->assertSessionHas('warning', 'Heç nə dəyişməyib.');
+        $this->assertSame(0, StockReserve::count());
+    }
+
+    public function test_four_roles_change_the_reserve_and_the_others_only_see_it(): void
+    {
+        // A price that nobody would meet by chance.
+        $this->bring($this->cement, '100', '13,57');
+        $hasNoPrice = fn (TestResponse $page) => $page->assertDontSee('13,57')->assertDontSee('13.57')->assertDontSee(azn('1357'));
         [$page, $item] = [$this->reservePage(), route('stock.item', [$this->project->id, $this->cement->ref()])];
         $claimed = function (): MaterialRequestLine {
             $this->decide($line = $this->askFor($this->two, '5'), '5')->assertSessionHasNoErrors();
@@ -938,7 +961,9 @@ class ReservesTest extends TestCase
         };
         foreach (['director', 'manager', 'estimator', 'storekeeper'] as $number => $role) {
             $line = $claimed();
-            $this->switchTo($role)->get($item)->assertOk()->assertSee('Binalara ayır')->assertSee('Sərbəst burax');
+            $seen = $this->switchTo($role)->get($item)->assertOk()->assertSee('Binalara ayır')->assertSee('Sərbəst burax');
+            $role === 'director' ? $seen->assertSee('13,57') : $hasNoPrice($seen);
+            $hasNoPrice($this->get($page)->assertOk());
             $this->setAside([$this->one->id => (string) (10 + $number)], who: $role)->assertRedirect($item)->assertSessionHas('success', 'Rezerv saxlanıldı.');
             $this->letGo($line, who: $role)->assertRedirect($item)->assertSessionHas('success');
             $this->assertKept(['100', (string) (10 + $number), '0', (string) (90 - $number)]);
@@ -950,7 +975,7 @@ class ReservesTest extends TestCase
             $seen = $this->switchTo($role)->get($item)->assertStatus($sees ? 200 : 403);
             if ($sees) {
                 $this->assertStringContainsString('Anbarda 100 kisə Binalara ayrılıb 18 kisə Sərbəst 82 kisə', $this->said($seen));
-                $seen->assertDontSee('Binalara ayır')->assertDontSee('Sərbəst burax');
+                $hasNoPrice($seen->assertDontSee('Binalara ayır')->assertDontSee('Sərbəst burax'));
             }
             $this->get($page)->assertForbidden();
             $this->post($page, $form)->assertForbidden();
