@@ -119,6 +119,9 @@ class KeptFiguresTest extends TestCase
         $this->decide($roof, '40')->assertSessionHasNoErrors();
         $this->ask($this->roof, '5', ['excess_reason' => 'Bir də lazımdır']);
         $this->assertStringContainsString('Anbarda sərbəst material yoxdur. Sərbəst: 0. Sifarişlər üçün ayrılıb: 100.', $this->reads('buyer', route('purchases')));
+        // Nobody may know yet for which building somebody has asked. What is kept for him is named all the same, or the figures would not add up.
+        $this->decide($this->ask($this->cement, '5', ['for_site_id' => 'none', 'excess_reason' => 'Bir də lazımdır']), '5')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Sərbəst: 15. Ayrılıb: Bina B01 üçün 50, Bina B02 üçün 30, binası bilinməyən sifarişlər üçün 5.', $this->reads('buyer', route('purchases')));
     }
 
     public function test_whoever_hands_it_out_sees_what_is_kept(): void

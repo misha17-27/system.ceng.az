@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
@@ -111,10 +112,23 @@ class BuildingCostsTest extends TestCase
             'Bina 1' => '0 m³ 0 m³ 60 m³ 4 800,00 AZN', 'Bina 2' => '0 m³ 0 m³ 30 m³ 2 400,00 AZN', 'Bina 3' => '0 m³ 0 m³ 0 m³ 0,00 AZN', 'Ümumi (bütün layihə üçün)' => '0 m³ 0 m³ 0 m³ 0,00 AZN',
         ], $this->buildings($concrete));
         $this->assertAddsUp($concrete);
-        // The works of the whole project are a line of their own, and what a corrected report has used is counted once.
+        // The works of the whole project are a line of their own.
         $this->spent($concrete, ['UM' => '5'], daysAgo: 1);
         $this->assertSame(['0 m³ 0 m³ 60 m³ 4 800,00 AZN', '0 m³ 0 m³ 30 m³ 2 400,00 AZN', '0 m³ 0 m³ 0 m³ 0,00 AZN', '0 m³ 0 m³ 5 m³ 400,00 AZN'], array_values($this->buildings($concrete)));
         $this->assertAddsUp($concrete);
+        // A corrected report counts once, with what it says now. The rest lies on the site again, and it was handed out for nobody in particular.
+        $wrong = DailyReport::whereRelation('site', 'code', 'B02')->sole();
+        $this->switchTo('foreman')->post(route('reports.correct', $wrong->id), ['reason' => '20 yazılmalı idi'])->assertSessionHasNoErrors();
+        $right = DailyReport::where('corrects_id', $wrong->id)->sole();
+        $this->fill($right, [], [[$concrete, '20']]);
+        $this->post(route('reports.send', $right->id))->assertSessionHasNoErrors();
+        $this->assertSame('0 m³ 0 m³ 30 m³ 2 400,00 AZN', $this->buildings($concrete)['Bina 2']);
+        $this->approve($right)->assertSessionHasNoErrors();
+        $said = $this->buildings($concrete);
+        $this->assertSame(['0 m³ 0 m³ 60 m³ 4 800,00 AZN', '0 m³ 0 m³ 20 m³ 1 600,00 AZN', '0 m³ 10 m³ 0 m³ 0,00 AZN'], [$said['Bina 1'], $said['Bina 2'], $said['Binası bilinmir'] ?? '']);
+        $this->assertSame(['Bina 1 4 800,00', 'Bina 2 1 600,00', 'Ümumi (bütün layihə üçün) 400,00'], $this->costs());
+        $this->assertAddsUp($concrete);
+        $this->assertCostsAddUp();
     }
 
     public function test_an_unknown_price_is_not_zero(): void
@@ -272,6 +286,22 @@ class BuildingCostsTest extends TestCase
         $page = $this->switchTo('director')->get(route('panel.show', [$house->id, 'maya']))->assertOk()->assertSee('60,00')->assertDontSee('Binalar üzrə');
         $this->assertStringContainsString('İşlədilən material, AZN 60,00', $this->said($page));
         $this->assertStringNotContainsString('İstifadənin dəyəri', $this->page($sand));
+    }
+
+    /** Whoever leafs through a long list of expenses has seen the buildings already. The sums at the top stay. */
+    public function test_the_buildings_stand_on_the_first_page_alone(): void
+    {
+        $this->bring($concrete = $this->general('1', 'Beton', 'm³'), '10', '80');
+        $this->spent($concrete, ['B01' => '2', 'B02' => '1']);
+        $expense = $this->spend('5');
+        foreach (range(1, 50) as $number) {
+            $expense->replicate()->forceFill(['form_key' => $this->key()])->save();
+        }
+        $this->assertSame(['Bina 1 160,00', 'Bina 2 80,00'], $this->costs());
+        $page = $this->said($this->get(route('panel.show', [$this->project->id, 'maya', 'sehife' => 2]))->assertOk());
+        $this->assertStringContainsString('İşlədilən material, AZN 240,00', $page);
+        $this->assertStringContainsString('Usta Əli', $page);
+        $this->assertStringNotContainsString('Binalar üzrə', $page);
     }
 
     /** However many materials there are, the sums of the buildings are read at once. */
