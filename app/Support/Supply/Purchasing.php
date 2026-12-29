@@ -400,7 +400,6 @@ class Purchasing
             $order->save();
         }
         $this->refresh($this->requestsOf($order));
-        Notices::surplus($order->project);
     }
 
     private function requestsOf(PurchaseOrder $order): array

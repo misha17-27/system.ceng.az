@@ -218,6 +218,7 @@ class Warehouse
             $receipt->posted_at = now();
             $receipt->save();
             self::ordersOf($receipt)->each($this->purchasing->received(...));
+            Notices::surplus($receipt->project);
             journal("{$receipt->title()} təsdiqləndi: {$receipt->sourceText()}, {$lines->count()} sətir", $receipt->project);
             $this->remind($receipt);
             Notices::extras($receipt->project, $lines->pluck('extraMaterial'));
@@ -466,6 +467,7 @@ class Warehouse
             }
             $this->turnBack($movements, $reason, $user);
             self::ordersOf($receipt)->each($this->purchasing->received(...));
+            Notices::surplus($receipt->project);
             $this->remind($receipt);
             Notices::extrasChecked($receipt->project_id);
             Notices::settle("receipt:{$receipt->id}");

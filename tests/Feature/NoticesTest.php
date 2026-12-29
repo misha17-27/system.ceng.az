@@ -376,7 +376,7 @@ class NoticesTest extends TestCase
         // In a closed project nobody can call anything off.
         $this->get(route('orders.show', $bricks->id))->assertOk()->assertSee('artıqdır');
         Notice::where('type', 'surplus')->update(['read_at' => null]);
-        $this->switchTo('director')->put(route('projects.update', $this->project->id), ['name' => 'Məktəb', 'customer_id' => $this->project->customer_id, 'status' => 'closed'])->assertSessionHasNoErrors();
+        $this->closeProject()->assertSessionHasNoErrors();
         $this->assertSame([], $this->surplus());
         $this->switchTo('buyer')->get(route('orders.show', $bricks->id))->assertOk()->assertDontSee('artıqdır');
     }
