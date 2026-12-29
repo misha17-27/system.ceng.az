@@ -6,6 +6,7 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\MaterialRequestLine;
 use App\Models\Notice;
+use App\Models\PurchaseOrder;
 use App\Models\StockMovement;
 use App\Models\Transfer;
 use App\Support\Approval\Clearance;
@@ -454,8 +455,12 @@ class TransfersTest extends TestCase
         $this->assertSame(['50', '50'], $left());
         foreach ([$this->here, $this->there] as $item) {
             $line = $this->decided($item, '51', ['excess_reason' => 'Bir də lazımdır']);
-            $this->post(route('orders.store', $this->project->id), $this->orderForm([[$line, '51', '10']]))->assertSessionHasErrors();
-            $this->buy([[$line, '50', '10']]);
+            $this->post(route('orders.store', $this->project->id), $this->orderForm([[$line, '51', '10']]))
+                ->assertSessionHasErrors(["lines.{$line->id}.quantity" => 'Sifarişçi cəmi 100 m² təsdiqləyib, ondan 50 m² qalıb. Çox lazımdırsa, təsdiqin yeni versiyasını hazırlayın.']);
+            // What was typed is kept as a draft. One less, and it is placed.
+            $draft = PurchaseOrder::latest('id')->first();
+            $this->put(route('orders.update', $draft->id), $this->orderForm([[$line, '50', '10']], ['version' => $this->versionOf(route('orders.show', $draft->id))]))->assertSessionHasNoErrors();
+            $this->assertSame('ordered', $draft->refresh()->status);
         }
         $this->assertSame(['0', '0'], $left());
     }
