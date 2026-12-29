@@ -7,7 +7,7 @@
  *        ... pay <amount>:<account>[:<form key>], settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
  *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>
  *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
- *        ... order <quantity>:<request line>, answer <question to the customer>:<answer>, withdraw <question to the customer>
+ *        ... order <quantity>:<request line>, answer <question to the customer>:<answer, or "cancelled">
  */
 
 use App\Models\Approval;
@@ -166,13 +166,10 @@ $prepare = [
     'answer' => function (string $what) use ($user): Closure {
         [$id, $answer] = explode(':', $what);
         $approval = Approval::with(['project', 'options'])->findOrFail($id);
+        // The staff writes down what stands on a paper, or takes the question back.
+        $paper = $user->isOutsider() ? null : ['decided_name' => 'x', 'decided_on' => today()->format('Y-m-d')];
 
-        return fn () => app(Approvals::class)->answer($approval, $user, $answer, $approval->options->first()->id, 'x');
-    },
-    'withdraw' => function (string $what): Closure {
-        $approval = Approval::with('project')->findOrFail($what);
-
-        return fn () => app(Approvals::class)->cancel($approval, 'x', 'sent');
+        return fn () => $answer === 'cancelled' ? app(Approvals::class)->cancel($approval, 'x', 'sent') : app(Approvals::class)->answer($approval, $user, $answer, $approval->options->first()->id, 'x', $paper);
     },
 ][$action];
 // Every second round has a pause between reading the balance and writing the movement:

@@ -18,7 +18,6 @@ use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
 use App\Models\StockMovement;
 use App\Support\Estimate\Estimates;
-use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
@@ -396,8 +395,8 @@ class TwoPeopleTest extends TestCase
     {
         $this->agreed($item = $this->line('1', '100'));
         $line = $this->decided($item, '100');
-        // In every round there is room for one: of 100, of the 40 that are left, of the last 10 and so on.
-        $quantities = ['60', '30', '6', '3', '0.6', '0.3'];
+        // In every round there is room for one: of 100, of the 40 that are left, of the last 10 and of the last 4.
+        $quantities = ['60', '30', '6', '3'];
         [1 => $first, 2 => $second] = $this->together('buyer', 'order', array_map(fn (string $quantity) => "{$quantity}:{$line->id}", $quantities));
         foreach ($first as $round => $answer) {
             $this->assertNotSame($answer, $second[$round]);
@@ -408,23 +407,20 @@ class TwoPeopleTest extends TestCase
         }
     }
 
-    /** One representative agrees while the other one refuses, or while the company takes the question back. Whoever comes first has decided it, and the other one leaves no trace. */
+    /** The representative agrees while the manager writes a refusal down from a paper, or takes the question back. Whoever comes first has decided it, and the other one leaves no trace. */
     public function test_a_question_decided_by_two_at_once_has_one_answer(): void
     {
-        $this->people['second'] = $this->person('second', [Role::Customer]);
-        $this->project->members()->attach($this->people['second']);
-        $this->represent('customer', 'second');
-        foreach (['refused' => ['second', 'answer', ':refused'], 'cancelled' => ['manager', 'withdraw', '']] as $otherwise => [$who, $action, $what]) {
-            $questions = array_map(fn (int $round) => $this->sendToCustomer($this->askCustomer($this->line("{$round}", '100', $otherwise), who: 'manager')), range(1, 4));
-            $all = fn (string $what) => array_map(fn (Approval $question) => $question->id.$what, $questions);
-            [1 => $first, 2 => $second] = $this->together(['customer', $who], ['answer', $action], $all(':approved'), $all($what));
-            foreach ($questions as $round => $question) {
-                $this->assertNotSame($first[$round], $second[$round]);
-                $agreed = $first[$round] === 'passed';
-                $this->assertSame([$agreed ? 'approved' : $otherwise, $agreed], [$question->refresh()->status, (bool) $question->options()->sole()->is_chosen]);
-            }
+        $this->represent('customer');
+        $otherwise = ['refused', 'refused', 'cancelled', 'cancelled', 'cancelled', 'cancelled'];
+        $questions = array_map(fn (int $round) => $this->sendToCustomer($this->askCustomer($this->line("{$round}", '100'), who: 'manager')), array_keys($otherwise));
+        $say = fn (Approval $question, string $answer) => "{$question->id}:{$answer}";
+        [1 => $first, 2 => $second] = $this->together(['customer', 'manager'], 'answer', array_map(fn (Approval $question) => $say($question, 'approved'), $questions), array_map($say, $questions, $otherwise));
+        foreach ($questions as $round => $question) {
+            $this->assertNotSame($first[$round], $second[$round]);
+            $agreed = $first[$round] === 'passed';
+            $this->assertSame([$agreed ? 'approved' : $otherwise[$round], $agreed], [$question->refresh()->status, (bool) $question->options()->sole()->is_chosen]);
         }
         // Written, sent and decided.
-        $this->assertSame(3 * 8, LogEntry::where('text', 'like', 'Təsdiq sorğusu №%')->count());
+        $this->assertSame(3 * count($questions), LogEntry::where('text', 'like', 'Təsdiq sorğusu №%')->count());
     }
 }

@@ -20,7 +20,7 @@ class ApprovalNoticesTest extends TestCase
 {
     use ChecksSchedule, RefreshDatabase;
 
-    /** @return array<string, string> what calls the people now, by person */
+    /** @return array<string, string> what the bell tells each person now, for one kind of notice */
     private function bells(string $type): array
     {
         $names = array_flip(array_map(fn (User $person) => $person->id, $this->people));
