@@ -8,7 +8,7 @@
 @if ($undecided > $waiting->count())<p class="hint">Cəmi {{ $undecided }} material qərar gözləyir, burada ilk {{ $waiting->count() }} material var. Qərar verdikcə qalanları da görünəcək.</p>@endif
 @forelse ($waiting as $line)@php($item = $line->item())@php($bag = $errors->getBag("line{$line->id}"))
 <div class="task" id="line{{ $line->id }}"><div><h3><span class="code">{{ $item->code() }}</span> {{ $item->name }}</h3>
-<p><strong>{{ qty($line->quantity) }} {{ $item->unit }}</strong>, {{ $line->needed_on->format('d.m.Y') }} tarixinə @if ($line->forSite), {{ $line->forSite->name }} üçün @endif @if ($line->needed_on->isPast() && ! $line->needed_on->isToday())<span class="tag loss plain">gecikir</span>@endif</p>
+<p><strong>{{ qty($line->quantity) }} {{ $item->unit }}</strong>, {{ $line->needed_on->format('d.m.Y') }} tarixinə{{ $line->forSite ? ", {$line->forSite->name} üçün" : '' }} @if ($line->needed_on->isPast() && ! $line->needed_on->isToday())<span class="tag loss plain">gecikir</span>@endif</p>
 @include('purchases.need')
 <p class="hint">{{ $line->request->project->title() }}, <a href="{{ route('requests.show', $line->request_id) }}">sifariş № {{ $line->request->number }}</a>, {{ $line->request->user->full_name }}</p>
 @if ($line->extraMaterial)@include('items.extra', ['extra' => $line->extraMaterial])@endif
