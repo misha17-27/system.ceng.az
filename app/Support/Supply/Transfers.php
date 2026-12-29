@@ -112,6 +112,8 @@ class Transfers
             if (is_array($target)) {
                 Items::mustBeNew($project, $user, $target);
                 $target = ExtraMaterial::create([...$target, 'project_id' => $project->id, 'user_id' => $user->id])->load('site');
+                // See ExtraMaterial::dropIfUnused().
+                Project::mustWarn();
             } else {
                 $target->refresh();
             }
@@ -205,7 +207,7 @@ class Transfers
     }
 
     /**
-     * Whether nobody else has decided in the meantime.
+     * Whether nobody else has decided or withdrawn it in the meantime.
      *
      * @return bool false if it is what this person wants already
      */
@@ -213,7 +215,7 @@ class Transfers
     {
         $now = $transfer->refresh()->status;
         if ($now !== $status && $now !== $wanted) {
-            throw ValidationException::withMessages(['project' => "Bu səhifə açıq ikən başqa əməkdaş qərar verib. {$transfer->title()} indi belədir: ".Text::lower(Transfer::STATUSES[$now]).'.']);
+            throw ValidationException::withMessages(['project' => "Bu səhifə açıq ikən köçürmənin vəziyyəti dəyişib. {$transfer->title()} indi belədir: ".Text::lower(Transfer::STATUSES[$now]).'.']);
         }
         $transfer->load(Transfer::PLACES);
 

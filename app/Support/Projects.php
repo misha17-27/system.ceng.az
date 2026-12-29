@@ -6,6 +6,7 @@ use App\Models\DailyReport;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Site;
+use App\Models\Transfer;
 use App\Models\User;
 use App\Support\Control\Duties;
 use App\Support\Estimate\Estimates;
@@ -94,6 +95,7 @@ class Projects
             // Two suppliers may have brought the same material.
             'Gəlib, amma invoysu yoxdur: %d material' => collect($unbilled)->keys()->unique(fn (string $key) => Str::afterLast($key, '.'))->count(),
             'Təsdiq gözləyir: %d hesabat' => DailyReport::where('project_id', $project->id)->where('status', 'sent')->count(),
+            'Təsdiq gözləyir: %d material köçürməsi' => Transfer::where('project_id', $project->id)->where('status', 'waiting')->count(),
             'Təchizatçıdan hələ tam gəlməyib: %d sifariş' => PurchaseOrder::where('project_id', $project->id)->whereIn('status', PurchaseOrder::OPEN)->count(),
             'Anbarda və sahədə qalıb: %d material' => count(array_filter(Supply::amounts($project->id), fn (ItemStock $item) => $item->onHand()->isPositive())),
         ]);

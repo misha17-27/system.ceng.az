@@ -4,13 +4,17 @@ namespace Tests\Feature;
 
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
+use App\Models\LogEntry;
 use App\Models\MaterialRequestLine;
 use App\Models\Notice;
+use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\StockMovement;
 use App\Models\Transfer;
 use App\Support\Approval\Clearance;
+use App\Support\Estimate\Estimates;
 use App\Support\Role;
+use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
 use App\Support\Supply\Kept;
 use App\Support\Supply\Supply;
@@ -139,8 +143,9 @@ class TransfersTest extends TestCase
 
         // The button once more, and the other button on a page that is old by now.
         $this->decideAs('manager', $transfer, 'tesdiq')->assertSessionHasNoErrors()->assertSessionHas('warning');
-        $this->decideAs('director', $transfer, 'imtina', ['reason' => 'Lazım deyil'])->assertSessionHasErrors('project');
-        $this->decideAs('storekeeper', $transfer, 'geri')->assertSessionHasErrors('project');
+        $now = 'Bu səhifə açıq ikən köçürmənin vəziyyəti dəyişib. Material köçürməsi № 1 indi belədir: təsdiqlənib.';
+        $this->decideAs('director', $transfer, 'imtina', ['reason' => 'Lazım deyil'])->assertSessionHasErrors(['project' => $now]);
+        $this->decideAs('storekeeper', $transfer, 'geri')->assertSessionHasErrors(['project' => $now]);
         $this->assertNumbers(['50', '50'], $this->lies($this->here, $this->there));
         $this->assertSame('confirmed', $transfer->refresh()->status);
     }
@@ -173,7 +178,7 @@ class TransfersTest extends TestCase
         $this->decideAs('storekeeper', $transfer, 'geri')->assertSessionHas('success');
         $this->assertSame(['withdrawn', []], [$transfer->refresh()->status, $this->news('manager')]);
         $this->decideAs('storekeeper', $transfer, 'geri')->assertSessionHas('warning');
-        $this->decideAs('manager', $transfer, 'tesdiq')->assertSessionHasErrors('project');
+        $this->decideAs('manager', $transfer, 'tesdiq')->assertSessionHasErrors(['project' => 'Bu səhifə açıq ikən köçürmənin vəziyyəti dəyişib. Material köçürməsi № 1 indi belədir: geri götürülüb.']);
         $this->assertNumbers(['100', '0'], $this->lies($this->here, $this->there));
     }
 
@@ -552,5 +557,270 @@ class TransfersTest extends TestCase
         }
         $this->decideAs('manager', $transfer, 'imtina', ['reason' => 'Yox'])->assertSessionHasNoErrors();
         $this->assertStringNotContainsString('50 m² B02 üçün təsdiq gözləyir', $page($this->there));
+    }
+
+    public function test_inside_one_building_it_goes_from_one_line_to_another(): void
+    {
+        [$other, $third] = [$this->line('9', '400', more: ['spec' => 'Rockwool']), $this->line('10', '400', more: ['unit' => 'ədəd'])];
+        $this->bring($this->here, '100', '12');
+        // It is not offered to itself, and in its own building it does not become a new material.
+        $page = $this->switchTo('manager')->form($this->here, ['hara' => 'B01'])->assertOk()->assertSee("movqe={$other->id}\"", false)
+            ->assertDontSee("movqe={$this->here->id}\"", false)->assertDontSee("movqe={$third->id}\"", false)->assertDontSee('elave=1', false);
+        $this->assertStringContainsString('Burada “Dam örtüyü” adlı başqa mövqe yoxdur. Eyni materialdırsa, aşağıdan seçin.', $this->said($page));
+        $transfer = $this->give($this->here, $other, '30');
+        $this->assertSame(['B01-001 → B01-009', 'B01-009'], [$transfer->way(), $transfer->goal()]);
+        $this->assertNumbers(['70', '30', '360'], [...$this->lies($this->here, $other), $this->stock($other)->value()]);
+        $page = $this->switchTo('storekeeper')->get("/layihe/{$this->project->id}/anbar/{$other->id}/techizatciya")->assertOk()->assertSee('/kocurme?hara=B01', false);
+        $this->assertStringContainsString('30 m² B01-001 mövqeyindən köçürülüb. Onu qaytarmaq üçün əvvəlcə həmin mövqeyə geri köçürün', $this->said($page));
+        // Alone in its unit it has nowhere to go here.
+        $this->bring($third, '5');
+        $page = $this->switchTo('manager')->form($third, ['hara' => 'B01'])->assertOk();
+        $this->assertStringContainsString('Burada başqa ədəd ilə ölçülən material yoxdur.', $this->said($page));
+    }
+
+    public function test_every_role_does_what_is_its_own(): void
+    {
+        $this->bring($this->here, '100');
+        [$waits, $done] = [$this->give($this->here, $this->there, '10', who: 'storekeeper'), $this->give($this->here, $this->there, '10')];
+        [$id, $item] = [$this->project->id, $this->here->id];
+        $sees = ['director', 'manager', 'estimator', 'foreman', 'buyer', 'storekeeper', 'finance'];
+        $writes = ['director', 'manager', 'estimator', 'storekeeper'];
+        $decides = ['director', 'manager'];
+        foreach (['admin', 'customer', 'foreman', 'buyer', 'finance', 'storekeeper', 'estimator', 'manager', 'director'] as $role) {
+            $this->switchTo($role);
+            foreach ([["/layihe/{$id}/kocurmeler", $sees], ["/kocurme/{$waits->id}", $sees], ["/kocurme/{$done->id}", $sees], ["/layihe/{$id}/anbar/{$item}/kocurme", $writes], ["/layihe/{$id}/anbar/{$item}/kocurme?hara=B02", $writes]] as [$url, $allowed]) {
+                $this->assertSame(in_array($role, $allowed, true) ? 200 : 403, $this->get($url)->getStatusCode(), "{$url} for {$role}");
+            }
+            // Nothing is typed, so nothing happens. Only 403 says that the button is not theirs.
+            foreach (["/layihe/{$id}/anbar/{$item}/kocurme" => $writes, "/kocurme/{$waits->id}/imtina" => $decides, "/kocurme/{$done->id}/legv" => $decides, "/kocurme/{$waits->id}/geri" => ['storekeeper'], "/kocurme/{$done->id}/tesdiq" => $decides] as $url => $allowed) {
+                if ($role !== 'storekeeper' || ! str_ends_with($url, 'geri')) {
+                    $this->assertSame(in_array($role, $allowed, true) ? 302 : 403, $this->post($url, ['hara' => 'B02'])->getStatusCode(), "{$url} for {$role}");
+                }
+            }
+            // Nobody is shown what is not for them.
+            if (in_array($role, $sees, true)) {
+                $may = fn (string $text, string $url, array $allowed) => $this->assertSame(in_array($role, $allowed, true), str_contains($this->get($url)->getContent(), $text), "{$text} for {$role}");
+                $may('Başqa binaya ver', "/layihe/{$id}/anbar/{$item}", $writes);
+                $may('/kocurmeler"', "/layihe/{$id}", $sees);
+                foreach (['Təsdiqlə və köçür' => $decides, 'Rədd et' => $decides, 'Vermək olar' => $decides, 'Geri götür' => ['storekeeper']] as $text => $allowed) {
+                    $may(">{$text}</", "/kocurme/{$waits->id}", $allowed);
+                }
+                $may('>Köçürməni ləğv et</', "/kocurme/{$done->id}", $decides);
+            }
+        }
+        $this->assertSame(['waiting', 'confirmed', 2], [$waits->refresh()->status, $done->refresh()->status, Transfer::count()]);
+        // Nobody who is not signed in gets further than the first page.
+        $this->app['auth']->forgetGuards();
+        $this->flushSession();
+        $this->get("/kocurme/{$done->id}")->assertRedirect(route('login'));
+    }
+
+    public function test_another_project_does_not_exist(): void
+    {
+        $this->bring($this->here, '100');
+        $transfer = $this->give($this->here, $this->there, '10', who: 'storekeeper');
+        $stranger = $this->person('stranger', [Role::Manager, Role::Storekeeper, Role::Estimator]);
+        $id = $this->project->id;
+        $this->switchTo($stranger);
+        foreach (["/layihe/{$id}/kocurmeler", "/kocurme/{$transfer->id}", "/layihe/{$id}/anbar/{$this->here->id}/kocurme", '/kocurme/999999', '/kocurme/abc'] as $url) {
+            $this->get($url)->assertNotFound();
+        }
+        foreach (["/layihe/{$id}/anbar/{$this->here->id}/kocurme", ...array_map(fn (string $action) => "/kocurme/{$transfer->id}/{$action}", ['tesdiq', 'imtina', 'legv', 'geri'])] as $url) {
+            $this->post($url, $this->transferForm($this->there, '10'))->assertNotFound();
+        }
+
+        // Neither its positions nor its buildings can be named from here.
+        $far = $this->line('1', '400', 'B07', project: $other = $this->makeProject('Bağça'));
+        $this->switchTo('manager');
+        $this->form($far)->assertNotFound();
+        $this->form($this->here, ['hara' => 'B02', 'movqe' => $far->id])->assertNotFound();
+        $this->form($this->here, ['hara' => 'B07'])->assertOk()->assertSee('Material haraya verilir?')->assertDontSee('B07');
+        $url = "/layihe/{$id}/anbar/{$this->here->id}/kocurme";
+        $this->post($url, $this->transferForm($far, '10'))->assertNotFound();
+        $this->post($url, $this->transferForm($far, '10', ['movqe' => null, 'hara' => 'B07', 'esas' => 'yox', 'name' => 'Dam örtüyü']))->assertNotFound();
+        $this->post($url, $this->transferForm($this->there, '10', ['movqe' => null, 'esas' => (string) $far->id, 'name' => 'Vint']))->assertNotFound();
+        $this->assertSame([1, 0, 'waiting'], [Transfer::count(), ExtraMaterial::count(), $transfer->refresh()->status]);
+        // A tender has no store.
+        $other->forceFill(['status' => 'tender'])->save();
+        $other->members()->attach($this->people['manager']);
+        $this->get("/layihe/{$other->id}/kocurmeler")->assertNotFound();
+    }
+
+    public function test_a_closed_project_is_only_read(): void
+    {
+        $this->bring($this->here, '100');
+        [$waits, $done] = [$this->give($this->here, $this->there, '10', who: 'storekeeper'), $this->give($this->here, $this->there, '20')];
+        $home = "/layihe/{$this->project->id}";
+        $this->assertStringContainsString('Təsdiq gözləyir: 1 material köçürməsi', $this->said($this->switchTo('director')->get("{$home}?bagla=1")));
+        $this->closeProject()->assertSessionHasNoErrors();
+        foreach (['manager', 'storekeeper'] as $who) {
+            $this->switchTo($who)->get("{$home}/kocurmeler")->assertOk()->assertSee('Dam örtüyü, 10 m²');
+            foreach ([$waits, $done] as $transfer) {
+                $this->assertStringNotContainsString('<form', explode('<main>', $this->get("/kocurme/{$transfer->id}")->assertOk()->getContent())[1]);
+            }
+            $this->get("{$home}/anbar/{$this->here->id}")->assertOk()->assertDontSee('Başqa binaya ver');
+            $this->form($this->here)->assertRedirect($home)->assertSessionHas('warning', Project::CLOSED);
+            $this->post("{$home}/anbar/{$this->here->id}/kocurme", $this->transferForm($this->there, '10'))->assertRedirect($home)->assertSessionHas('warning', Project::CLOSED);
+        }
+        foreach (['tesdiq' => 'manager', 'imtina' => 'manager', 'legv' => 'manager', 'geri' => 'storekeeper'] as $action => $who) {
+            $this->decideAs($who, $action === 'legv' ? $done : $waits, $action, ['reason' => 'x'])->assertRedirect($home)->assertSessionHas('warning', Project::CLOSED);
+        }
+        $this->assertSame(['waiting', 'confirmed', 2], [$waits->refresh()->status, $done->refresh()->status, Transfer::count()]);
+        $this->assertSame([], $this->news('manager'));
+        $this->assertNumbers(['80', '20'], $this->lies($this->here, $this->there));
+
+        // Opened again, what waited can still be decided.
+        $this->reopenProject()->assertSessionHasNoErrors();
+        $this->decideAs('manager', $waits, 'tesdiq')->assertSessionHas('success');
+        $this->assertNumbers(['70', '30'], $this->lies($this->here, $this->there));
+    }
+
+    public function test_its_page_says_what_has_become_of_it_and_offers_only_what_is_still_possible(): void
+    {
+        $this->bring($this->here, '100');
+        $all = array_map(fn (string $status) => $this->give($this->here, $this->there, '10', who: 'storekeeper'), $names = array_combine(array_keys(Transfer::STATUSES), array_keys(Transfer::STATUSES)));
+        $this->decideAs('manager', $all['confirmed'], 'tesdiq')->assertSessionHasNoErrors();
+        $this->decideAs('manager', $all['refused'], 'imtina', ['reason' => 'Burada da lazımdır'])->assertSessionHasNoErrors();
+        $this->decideAs('storekeeper', $all['withdrawn'], 'geri')->assertSessionHasNoErrors();
+        $this->decideAs('manager', $all['cancelled'], 'tesdiq')->assertSessionHasNoErrors();
+        $this->decideAs('director', $all['cancelled'], 'legv', ['reason' => 'Səhv bina'])->assertSessionHasNoErrors();
+        $this->assertSame($names, array_map(fn (Transfer $transfer) => $transfer->refresh()->status, $all));
+
+        $buttons = ['Təsdiqlə və köçür', 'Rədd et', 'Köçürməni ləğv et', 'Geri götür'];
+        foreach (['manager' => ['waiting' => [$buttons[0], $buttons[1]], 'confirmed' => [$buttons[2]]], 'storekeeper' => ['waiting' => [$buttons[3]]], 'foreman' => []] as $who => $allowed) {
+            foreach ($all as $status => $transfer) {
+                $answer = $this->switchTo($who)->get("/kocurme/{$transfer->id}")->assertOk();
+                $this->assertStringStartsWith("Binalar arası köçürmə Material köçürməsi № {$transfer->number} L-001 Məktəb ".Transfer::STATUSES[$status], $page = $this->said($answer));
+                $this->assertSame($allowed[$status] ?? [], array_values(array_filter($buttons, fn (string $button) => str_contains($answer->getContent(), ">{$button}</"))), "{$status} for {$who}");
+                foreach (['refused' => 'Rədd edilib, material yerində qalıb. Səbəb: Burada da lazımdır', 'cancelled' => 'Ləğv edilib, material əvvəlki yerinə qayıdıb. Səbəb: Səhv bina'] as $of => $text) {
+                    $this->assertSame($status === $of, str_contains($page, $text));
+                }
+                $this->assertSame($status === 'waiting' && $who !== 'manager', str_contains($page, 'Layihə rəhbərinin qərarı gözlənilir. Material hələ yerindədir.'));
+            }
+        }
+        // What waits stands first, then the newest.
+        $page = $this->said($this->get("/layihe/{$this->project->id}/kocurmeler")->assertOk());
+        preg_match_all('/№ (\d+)/u', $page, $found);
+        $this->assertSame([1, 5, 4, 3, 2], array_map(intval(...), $found[1]));
+    }
+
+    public function test_an_empty_list_says_what_to_do_first(): void
+    {
+        $url = "/layihe/{$this->project->id}/kocurmeler";
+        $this->assertStringEndsWith('Hələ köçürmə yoxdur. Bir binanın materialını başqasına vermək üçün onu anbarda açın və “Başqa binaya ver” düyməsini basın.', $this->said(strstr($this->switchTo('storekeeper')->get($url)->assertOk()->getContent(), '</main>', true)));
+        $this->assertStringEndsWith('Hələ köçürmə yoxdur.', $this->said(strstr($this->switchTo('foreman')->get($url)->assertOk()->getContent(), '</main>', true)));
+    }
+
+    public function test_an_old_form_is_refused_and_nothing_typed_is_lost(): void
+    {
+        $this->bring($this->here, '100');
+        $page = "/layihe/{$this->project->id}/anbar/{$this->here->id}/kocurme?hara=B02";
+        $this->switchTo('manager')->get($page)->assertOk();
+        // While it was being typed, a colleague has handed most of it out.
+        $this->move($this->here, 'ver', '70')->assertSessionHasNoErrors();
+        $answer = $this->switchTo('manager')->from($page)->followingRedirects()->post("/layihe/{$this->project->id}/anbar/{$this->here->id}/kocurme", $this->transferForm($this->there, '50', ['reason' => 'Orada iş dayanıb', 'happened_on' => $day = today()->subDays(2)->format('Y-m-d')]))->assertOk();
+        $answer->assertSee('Anbardan ən çox 30 m² vermək olar.')->assertSee('value="50"', false)->assertSee('value="Orada iş dayanıb"', false)->assertSee("value=\"{$day}\"", false);
+        $this->assertStringContainsString('Vermək olar 30 m²', $this->said($answer));
+        $this->assertSame(0, Transfer::count());
+
+        // The same with whoever decides: the page says what there is now.
+        $transfer = $this->give($this->here, $this->there, '30', who: 'storekeeper');
+        $this->move($this->here, 'ver', '10')->assertSessionHasNoErrors();
+        $answer = $this->switchTo('manager')->from("/kocurme/{$transfer->id}")->followingRedirects()->post("/kocurme/{$transfer->id}/tesdiq")->assertOk()->assertSee('Anbardan ən çox 20 m² vermək olar.')->assertSee('Rədd et');
+        $this->assertStringContainsString('Vermək olar 20 m²', $this->said($answer));
+        $this->assertSame('waiting', $transfer->refresh()->status);
+    }
+
+    public function test_nobody_reads_a_price_there(): void
+    {
+        [$price, $sale, $plan, $labour] = ['17,35', '29,31', '18,47', '6,53'];
+        [$item, $target, $other] = [$this->line('20', '400', more: ['name' => 'Kərpic', 'sale_price' => '29.31', 'purchase_price' => '18.47', 'labor_price' => '6.53']), $this->line('20', '400', 'B02', ['name' => 'Kərpic', 'sale_price' => '29.31', 'purchase_price' => '18.47', 'labor_price' => '6.53']), $this->line('21', '400', 'B02', ['name' => 'Kərpic blok'])];
+        $this->bring($item, '100', $price);
+        [$waits, $done] = [$this->give($item, $target, '10', who: 'storekeeper'), $this->give($item, $target, '20')];
+        $gone = $this->give($item, $target, '5');
+        $this->decideAs('manager', $gone, 'legv', ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $id = $this->project->id;
+        // Not even whoever may see them elsewhere.
+        foreach (['director', 'pricer', 'manager', 'storekeeper'] as $who) {
+            $this->switchTo($who);
+            foreach (["/layihe/{$id}/kocurmeler", ...array_map(fn (Transfer $transfer) => "/kocurme/{$transfer->id}", [$waits, $done, $gone]), ...array_map(fn (string $query) => "/layihe/{$id}/anbar/{$item->id}/kocurme{$query}", ['', '?hara=B02', '?hara=B02&siyahi=1', "?hara=B02&movqe={$other->id}", '?hara=B02&elave=1&esas=yox'])] as $url) {
+                $page = $this->get($url)->assertOk()->getContent();
+                foreach ([$price, $sale, $plan, $labour, '17.35', '29.31', '18.47', '6.53', 'AZN', '347', '520,50'] as $number) {
+                    $this->assertStringNotContainsString($number, $page, "{$url} for {$who}");
+                }
+            }
+        }
+        $told = LogEntry::where('text', 'like', '%köçürməsi%')->pluck('text')->merge(Notice::pluck('data')->map(fn (array $data) => $data['text']))->implode("\n");
+        $this->assertStringContainsString('Material köçürməsi № 1: Kərpic, 10 m², Bina B01 → Bina B02, təsdiq gözləyir. Səbəb: Orada iş gözləyir', $told);
+        $this->assertStringContainsString('Material köçürməsi № 3: Kərpic, 5 m², Bina B01 → Bina B02 ləğv edildi. Səbəb: Səhv', $told);
+        $this->assertDoesNotMatchRegularExpression('/17[.,]35|29[.,]31|18[.,]47|6[.,]53|AZN/', $told);
+    }
+
+    public function test_the_schedule_counts_with_it_where_it_lies_now(): void
+    {
+        $this->travelTo('2026-12-23 10:00');
+        $this->bring($this->here, '100');
+        $this->inForce($this->there, '100', '2026-12-28', '2027-01-09');
+        $missing = fn (): array => Notice::where('type', 'purchase')->where('notifiable_id', $this->people['buyer']->id)->whereNull('read_at')->get()->map(fn (Notice $notice) => $notice->data['text'])->all();
+        $this->assertCount(1, $before = $missing());
+        $this->assertStringContainsString('100 m²', $before[0]);
+
+        // As long as it waits, it has not come.
+        $transfer = $this->give($this->here, $this->there, '100', who: 'storekeeper');
+        $this->assertSame($before, $missing());
+        $this->assertWarningsAreTrue();
+        $this->decideAs('manager', $transfer, 'tesdiq')->assertSessionHasNoErrors();
+        $this->assertSame([], $missing());
+        $this->assertWarningsAreTrue();
+        $this->decideAs('manager', $transfer, 'legv', ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->assertSame($before, $missing());
+        $this->assertWarningsAreTrue();
+    }
+
+    public function test_what_a_transfer_names_stays_known(): void
+    {
+        $this->bring($this->here, '100');
+        $done = fn (EstimateLine ...$lines): array => array_map(fn (EstimateLine $line) => Estimates::operations([$this->here->id, $this->there->id])[$line->id] ?? [], $lines);
+        $transfer = $this->give($this->here, $this->there, '10', who: 'storekeeper');
+        $this->assertSame([['qəbul', 'material köçürməsi'], ['material köçürməsi']], $done($this->here, $this->there));
+        $this->decideAs('manager', $transfer, 'tesdiq')->assertSessionHasNoErrors();
+        $this->assertSame([['qəbul', 'material köçürməsi'], ['material köçürməsi']], $done($this->here, $this->there));
+        // Its invoice comes for the position that it was bought for, wherever it lies now.
+        EstimateLine::whereKey([$this->here->id, $this->there->id])->update(['removed_in' => 2]);
+        $this->assertSame([$this->here->id], Items::leftBehind($this->project));
+        EstimateLine::whereKey([$this->here->id, $this->there->id])->update(['removed_in' => null]);
+        $this->decideAs('manager', $transfer, 'legv', ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->assertSame([['qəbul'], []], $done($this->here, $this->there));
+
+        // A new material that goes on to the next building is named by both papers.
+        $this->switchTo('storekeeper')->post("/layihe/{$this->project->id}/anbar/{$this->here->id}/kocurme", $this->transferForm($this->there, '40', ['movqe' => null, 'esas' => 'yox', 'name' => 'Dam plitəsi']))->assertSessionHasNoErrors();
+        $extra = ExtraMaterial::sole();
+        // Everybody knows of it from now on, not only whoever has written it down.
+        foreach ($this->people as $who => $person) {
+            $this->assertSame($person->seesStock(), $this->switchTo($who)->get("/layihe/{$this->project->id}/anbar/{$extra->ref()}")->getStatusCode() === 200, $who);
+        }
+        $this->switchTo('estimator')->get("/layihe/{$this->project->id}/anbar")->assertOk()->assertSee('Yoxlama gözləyən materiallar')->assertSee("{$extra->code()}");
+        $this->decideAs('manager', Transfer::latest('id')->first(), 'tesdiq')->assertSessionHasNoErrors();
+        $this->switchTo('estimator')->post(route('extras.approve', $extra->id))->assertSessionHasNoErrors();
+        $onward = $this->give($extra->refresh(), $this->here, '5');
+        $this->decideAs('manager', $onward, 'legv', ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $extra->dropIfUnused();
+        $this->assertNotNull($extra->fresh());
+    }
+
+    public function test_the_store_and_the_search_find_it_in_the_new_place(): void
+    {
+        $this->bring($this->here, '100');
+        $this->give($this->here, $this->there, '30');
+        $store = $this->said($this->switchTo('storekeeper')->get("/layihe/{$this->project->id}/anbar")->assertOk());
+        foreach (['B01-001 Dam örtüyü Smeta S-1, Dam işləri 70 m² 0 m² 70 m²', 'B02-001 Dam örtüyü Smeta S-1, Dam işləri 30 m² 0 m² 30 m²'] as $row) {
+            $this->assertStringContainsString($row, $store);
+        }
+        $found = $this->said($this->get('/axtaris?q='.urlencode('qalıq dam örtüyü'))->assertOk());
+        $this->assertStringContainsString('70 m²', $found);
+        $this->assertStringContainsString('30 m²', $found);
+        // Nothing of it was ever here, but it is offered to come.
+        $this->give($this->here, $this->line('1', '400', 'B03'), '7', who: 'storekeeper');
+        $this->assertStringNotContainsString('B03-001', $this->said($this->switchTo('storekeeper')->get("/layihe/{$this->project->id}/anbar")));
     }
 }
