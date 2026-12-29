@@ -306,7 +306,7 @@ class Purchasing
         $this->free($project, $lines, 'Binalar arası köçürmə: qərar yenidən verilməlidir');
         MaterialRequestLine::whereKey($lines->modelKeys())->update(['stock_quantity' => null]);
         $this->refresh($requestIds = $lines->pluck('request_id')->unique()->values()->all());
-        [$requests, $buyers] = [MaterialRequest::findMany($requestIds), $project->inCharge(Role::Buyer)];
+        [$requests, $buyers] = [MaterialRequest::whereKey($requestIds)->orderBy('number')->get(), $project->inCharge(Role::Buyer)];
         foreach ($requests as $request) {
             Notices::tell('request', "request:{$request->id}", $project, $buyers, "{$request->title()}: {$item->name}. Binalar arası köçürmədən sonra anbarda qalıq dəyişib, qərarı yenidən verin");
         }
