@@ -9,10 +9,12 @@ use App\Models\ExtraMaterial;
 use App\Models\ImportDraft;
 use App\Models\Notice;
 use App\Models\PreparationTemplate;
+use App\Models\Receipt;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
+use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
 use Tests\FillsTables;
 use Tests\MakesWorkbook;
@@ -99,6 +101,13 @@ class SpeedTest extends TestCase
         $this->move($cement, 'ver', '4', ['for_site_id' => $other->site_id])->assertSessionHasNoErrors();
         $this->post(route('stock.release', $taken->id), ['reason' => 'Daha lazım deyil'])->assertSessionHas('success');
         $this->ask($cement, '7', ['for_site_id' => $line->site_id]);
+        $come = $draftReceipt->lines()->sole();
+        $this->post(route('receipts.uses', [$draftReceipt->id, $come->id]), ['rows' => [$line->site_id => '2']])->assertSessionHasNoErrors();
+        $poured = $this->startReceipt(null, who: 'pricer');
+        foreach ([$line, $other] as $item) {
+            $this->post(route('receipts.line', $poured->id), ['movqe' => $item->ref(), 'quantity' => '3', 'price' => '10', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        }
+        $this->postUsedUp($poured, '3')->assertSessionHas('success');
 
         $report = $this->reported([[$line, '10']], [[$line, '5']], $number);
         $this->approve($report)->assertSessionHasNoErrors();
@@ -146,7 +155,7 @@ class SpeedTest extends TestCase
         $this->places = [
             '' => [], 'layihe/{id}' => [$project->id], 'panel/{project}' => [$project->id, 'maya'], 'kabinet/{id}' => [$project->id],
             'layihe/{id}/anbar/{item}' => [$project->id, $line->ref(), 'ver'], 'layihe/{id}/anbar/{item}/rezerv' => [$project->id, $cement->ref()], 'layihe/{id}/bina/{line}' => [$project->id, $line->site_id], 'layihe/{id}/ferq' => [$project->id, $gap->ref], 'layihe/{id}/ferq/{ref}/movqe' => [$project->id, "c{$outside->root()}"], 'layihe/{id}/muqavile' => [$signed->id], 'layihe/{id}/muqavile/yeni' => [$won->id],
-            'sifaris/{id}' => [$waiting->request_id], 'sifaris/{id}/material' => [$draft->request_id], 'satinalma/{id}' => [$order->id], 'qebul/{id}' => [$receipt->id], 'qebul/{id}/material' => [$draftReceipt->id], 'kocurme/{id}' => [$offered->id],
+            'sifaris/{id}' => [$waiting->request_id], 'sifaris/{id}/material' => [$draft->request_id], 'satinalma/{id}' => [$order->id], 'qebul/{id}' => [$receipt->id], 'qebul/{id}/material' => [$draftReceipt->id], 'qebul/{id}/istifade/{line}' => [$draftReceipt->id, $come->id], 'kocurme/{id}' => [$offered->id],
             'hesabat/{id}' => [$report->id], 'hesabat/{id}/duzelis' => [$draftReport->id], 'hesabat/{id}/is' => [$draftReport->id], 'hesabat/{id}/material' => [$draftReport->id],
             'invoys/{id}' => [$invoice->id], 'invoys/{id}/duzelis' => [$draftInvoice->id], 'invoys/{id}/material' => [$draftInvoice->id, $project->id], 'odenis/{id}' => [$payment->id], 'xerc/{id}' => [$expense->id], 'kassa/{form}' => ['kocurme'],
             'tapsiriq/{id}' => [$task->id], 'bildiris/{notice}' => [Notice::where('notifiable_id', $this->people['foreman']->id)->value('id')], 'emekdaslar' => [$this->people['foreman']->id], 'sifarisciler' => [$project->customer_id], 'techizatci' => [$this->supplier->id],
@@ -155,6 +164,12 @@ class SpeedTest extends TestCase
             'tesdiq/{id}' => [$question->id], 'tesdiq/{id}/duzelis' => [$draftQuestion->id], 'tesdiq/{id}/variant' => [$draftQuestion->id, $draftQuestion->options->sole()->id], 'kabinet/{id}/tesdiq/{line}' => [$project->id, $question->id],
             'smeta/{id}' => [$estimate->id, 1], 'layihe/{id}/smeta/yeni' => [$tender->id], 'smeta/{id}/duzelis' => [$written->id], 'smeta/{id}/setir' => [$written->id, $written->lines()->sole()->id], 'smeta/yoxlama' => [$draftEstimate->id],
         ];
+    }
+
+    /** Every line of it is used up the moment it comes. */
+    private function postUsedUp(Receipt $receipt, string $quantity): TestResponse
+    {
+        return $this->post(route('receipts.save', $receipt->id), ['action' => 'post', 'lines' => $receipt->lines()->pluck('id')->mapWithKeys(fn (int $id) => [$id => ['quantity' => $quantity, 'used_up' => '1']])->all()]);
     }
 
     private function uploadEstimate(string $url, string $number, string $quantity): ImportDraft
@@ -337,6 +352,14 @@ class SpeedTest extends TestCase
             $this->post(route('receipts.cancel', $receipt->id), ['reason' => 'Səhv qaimə'])->assertSessionHasNoErrors();
             // Every line has a movement of its own.
             $counts['a cancelled receipt'][] = end($this->asked)[1] - $length;
+
+            $poured = $this->startReceipt(null);
+            $lines->each(fn (EstimateLine $line) => $this->post(route('receipts.line', $poured->id), ['movqe' => $line->ref(), 'quantity' => '5', 'form_key' => $this->key()])->assertSessionHasNoErrors());
+            $this->postUsedUp($poured, '5')->assertSessionHas('success');
+            // What is used up at once leaves again with a second one.
+            $counts['a receipt that is used up at once'][] = end($this->asked)[1] - 2 * $length;
+            $this->post(route('receipts.cancel', $poured->id), ['reason' => 'Səhv qaimə'])->assertSessionHasNoErrors();
+            $counts['the same, cancelled'][] = end($this->asked)[1] - 2 * $length;
         }
         foreach ($counts as $what => [$short, $long]) {
             $this->assertSame($short, $long, $what);

@@ -13,6 +13,7 @@ use App\Rules\Amount;
 use App\Support\Approval\Clearance;
 use App\Support\Money\Coverage;
 use App\Support\Notices;
+use App\Support\Supply\DirectUse;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use App\Support\Supply\Warehouse;
@@ -28,6 +29,8 @@ class ReceiptController extends Controller
     use PicksItems;
 
     private const FILE_TEXTS = ['photo.required' => 'Fayl seçin.', 'photo.max' => 'Fayl 10 MB-dan böyükdür.', 'photo.uploaded' => 'Fayl yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.'];
+
+    private const GONE = 'Bu sətir artıq qəbulda yoxdur.';
 
     public function __construct(private Warehouse $warehouse) {}
 
@@ -82,7 +85,7 @@ class ReceiptController extends Controller
 
     public function show(Request $request, int $id)
     {
-        $receipt = $this->find($request, $id)->load(['user', 'attachments', 'lines.orderLine.approval', 'lines.orderLine.order', 'lines.approval.options', 'lines.movement.reversal', ...array_map(fn ($name) => "lines.{$name}", ReceiptLine::ITEM)]);
+        $receipt = $this->find($request, $id)->load(['user', 'attachments', 'lines.orderLine.approval', 'lines.orderLine.order', 'lines.approval.options', 'lines.movement.reversal', 'lines.uses.site', ...array_map(fn ($name) => "lines.{$name}", ReceiptLine::ITEM)]);
         Notices::seen($request->user(), "receipt:{$id}");
         if ($receipt->posted_at) {
             $unknown = $receipt->lines->whereNull('price')->map->ref()->unique()->values()->all();
@@ -135,6 +138,47 @@ class ReceiptController extends Controller
         return redirect()->route('receipts.show', $id)->with(...$added ? ['success', 'Material əlavə edildi.'] : ['warning', 'Bu material artıq əlavə edilib, təkrar yazılmadı. Miqdarı aşağıda düzəltmək olar.']);
     }
 
+    /** What of a line was used up the moment it came, and in which building. */
+    public function uses(Request $request, int $id, int $line)
+    {
+        $receipt = $this->find($request, $id, draft: true);
+        $found = $receipt->lines()->with([...ReceiptLine::ITEM, 'uses'])->find($line);
+        $back = redirect()->route('receipts.show', $id);
+
+        return match (true) {
+            $receipt->posted_at !== null => $back->with('warning', Receipt::FIXED),
+            $found === null => $back->with('warning', self::GONE),
+            ! $found->item()->isApproved() => $back->with('warning', DirectUse::UNAPPROVED),
+            BigDecimal::of($found->quantity)->isZero() => $back->withErrors(["lines.{$line}.quantity" => 'Əvvəlcə gələn miqdarı yazın.']),
+            default => view('receipts.uses', ['receipt' => $receipt, 'line' => $found, 'sites' => $sites = DirectUse::sites($receipt->project, $found->item()), 'used' => match (true) {
+                // Somebody has ticked all of it already and only has to say how much less it was.
+                $found->used_up && $sites->count() === 1 => [$sites[0]->id => $found->quantity],
+                default => $found->uses->pluck('quantity', 'site_id'),
+            }]),
+        };
+    }
+
+    public function saveUses(Request $request, int $id, int $line)
+    {
+        $receipt = $this->find($request, $id, draft: true);
+        $found = $receipt->lines()->with(ReceiptLine::ITEM)->find($line);
+        if (! $found) {
+            return redirect()->route('receipts.show', $id)->with('warning', self::GONE);
+        }
+        [$typed, $wanted, $problems] = [$request->input('rows'), [], []];
+        foreach (DirectUse::sites($receipt->project, $found->item()) as $site) {
+            $quantity = is_array($typed) && is_string($typed[$site->id] ?? null) ? trim($typed[$site->id]) : '';
+            $problems["rows.{$site->id}"] = $quantity === '' ? null : (new Amount(allowZero: true))->problem($quantity);
+            $wanted[$site->id] = $quantity === '' ? BigDecimal::zero() : Amount::parse($quantity);
+        }
+        if ($problems = array_filter($problems)) {
+            throw ValidationException::withMessages($problems);
+        }
+        $this->warehouse->saveUses($receipt, $found, $wanted);
+
+        return redirect()->route('receipts.show', $id)->with('success', $found->uses()->exists() ? 'Dərhal istifadə yadda saxlanıldı.' : 'Dərhal istifadə yazılmayıb. Gələn material anbara yazılacaq.');
+    }
+
     /** One form, several buttons: whatever is pressed, the typed quantities are kept. */
     public function save(Request $request, int $id)
     {
@@ -143,7 +187,10 @@ class ReceiptController extends Controller
         $values = $this->values($request, $receipt, whole: $action === 'post');
         if ($action !== 'post') {
             $this->warehouse->saveDraft($receipt, $values);
-            if (preg_match('/^remove-(\d{1,15})$/', $action, $found) && $line = $receipt->lines()->find((int) $found[1])) {
+            if (preg_match('/^(remove|uses)-(\d{1,15})$/', $action, $found) && $line = $receipt->lines()->find((int) $found[2])) {
+                if ($found[1] === 'uses') {
+                    return redirect()->route('receipts.uses', [$id, $line->id]);
+                }
                 $this->warehouse->removeLine($receipt, $line);
             }
 
@@ -152,8 +199,20 @@ class ReceiptController extends Controller
         $posted = $this->warehouse->post($receipt, $request->user(), $values, $request->boolean('confirm_over'), $request->boolean('confirm_unagreed'));
 
         return redirect()->route('receipts.show', $id)->with(...$posted
-            ? ['success', 'Qəbul təsdiqləndi. Material anbardadır.']
+            ? ['success', self::said($receipt)]
             : ['warning', 'Bu qəbul əvvəl təsdiqlənib, təkrar yazılmadı. Miqdar səhvdirsə, qəbulu ləğv edin və yenisini yaradın.']);
+    }
+
+    /** Where the goods are now. */
+    private static function said(Receipt $receipt): string
+    {
+        $lines = $receipt->lines()->with('uses')->get();
+
+        return 'Qəbul təsdiqləndi. '.match (true) {
+            $lines->every(fn (ReceiptLine $line) => $line->uses->isEmpty()) => 'Material anbardadır.',
+            $lines->every(fn (ReceiptLine $line) => $line->usedAtOnce()->isEqualTo($line->quantity)) => 'Material dərhal istifadə olunub, anbara yazılmayıb.',
+            default => 'Dərhal istifadə olunan çıxılıb, qalan material anbardadır.',
+        };
     }
 
     private function values(Request $request, Receipt $receipt, bool $whole): array
@@ -176,7 +235,10 @@ class ReceiptController extends Controller
             // An empty box means nothing of this has arrived.
             $quantity = is_string($typed['quantity'] ?? null) && trim($typed['quantity']) !== '' ? $typed['quantity'] : '0';
             $problems["lines.{$line->id}.quantity"] = (new Amount(allowZero: true))->problem($quantity);
-            $values[$line->id] = ['quantity' => (string) Amount::parse($quantity)];
+            $values[$line->id] = ['quantity' => (string) Amount::parse($quantity), 'uses' => is_string($typed['uses'] ?? null) ? $typed['uses'] : ''];
+            if (array_key_exists('used_up', $typed)) {
+                $values[$line->id]['used_up'] = $typed['used_up'] === '1';
+            }
             // Asked only about what the customer has agreed to.
             if (array_key_exists('fits', $typed)) {
                 $fits = ['1' => true, '0' => false][is_string($typed['fits']) ? $typed['fits'] : ''] ?? null;
@@ -224,7 +286,8 @@ class ReceiptController extends Controller
         $this->mustBeOpen($receipt->project);
         $reason = $this->reason($request, 'cancel');
         $this->inBag('cancel', fn () => $this->warehouse->cancelReceipt($receipt, $reason, $request->user()));
+        $wasUsed = $receipt->lines()->whereHas('uses')->exists();
 
-        return redirect()->route('receipts.show', $id)->with('success', 'Qəbul ləğv edildi. Material anbardan çıxarıldı.');
+        return redirect()->route('receipts.show', $id)->with('success', 'Qəbul ləğv edildi. '.($wasUsed ? 'Dərhal istifadə də geri alındı.' : 'Material anbardan çıxarıldı.'));
     }
 }

@@ -16,6 +16,7 @@ use App\Models\Notice;
 use App\Models\Offer;
 use App\Models\Project;
 use App\Models\PurchaseOrderLine;
+use App\Models\ReceiptLine;
 use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
 use App\Models\StockMovement;
@@ -243,6 +244,63 @@ class TwoPeopleTest extends TestCase
         $this->together('storekeeper', 'attach', $receipts);
         $this->assertSame(array_fill(0, self::ROUNDS, 1), Attachment::orderBy('attachable_id')->get()->countBy('attachable_id')->values()->all());
         $this->assertCount(self::ROUNDS, File::allFiles("{$this->folder}/files"));
+    }
+
+    /** 90 are accepted, and 60 of them are used up at once. */
+    public function test_a_receipt_used_up_at_once_is_posted_once_and_turned_back_once(): void
+    {
+        $lines = $this->pouredDrafts();
+        $receipts = array_map(fn (ReceiptLine $line) => (string) $line->receipt_id, $lines);
+        // The second press finds it posted already.
+        $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $this->together('storekeeper', 'come', $receipts));
+        $this->assertSame(['receipt' => self::ROUNDS, 'use' => self::ROUNDS], StockMovement::orderBy('kind')->get()->countBy('kind')->all());
+        foreach ($lines as $line) {
+            $this->assertNumbers(['30', '60'], [$this->stock($line->item())->at('stock'), $this->stock($line->item())->used()]);
+        }
+
+        [1 => $first, 2 => $second] = $this->together(['storekeeper', 'manager'], 'turn', $receipts);
+        foreach ($lines as $round => $line) {
+            $this->assertEqualsCanonicalizing(['passed', 'refused'], [$first[$round], $second[$round]]);
+            $this->assertNumbers(['0', '0'], [$this->stock($line->item())->at('stock'), $this->stock($line->item())->used()]);
+        }
+        $this->assertSame(['receipt' => 2 * self::ROUNDS, 'use' => 2 * self::ROUNDS], StockMovement::orderBy('kind')->get()->countBy('kind')->all());
+    }
+
+    /** It never lies in the store, not even for the moment between the two movements. */
+    public function test_what_is_used_up_at_once_is_not_there_for_anybody_else(): void
+    {
+        $lines = $this->pouredDrafts();
+        [1 => $posted, 2 => $issued] = $this->together('storekeeper', ['come', 'issue'], array_map(fn (ReceiptLine $line) => (string) $line->receipt_id, $lines), array_map(fn (ReceiptLine $line) => "31:{$line->estimate_line_id}", $lines));
+        $this->assertSame([array_fill(0, self::ROUNDS, 'passed'), array_fill(0, self::ROUNDS, 'refused')], [$posted, $issued]);
+        foreach ($lines as $line) {
+            $this->assertNumbers(['30', '0'], [$this->stock($line->item())->at('stock'), $this->stock($line->item())->at('site')]);
+        }
+    }
+
+    /** Whoever comes second is refused: the receipt says what its page has shown, or it is posted already. */
+    public function test_uses_corrected_while_the_receipt_is_posted_are_not_lost(): void
+    {
+        $lines = $this->pouredDrafts();
+        [1 => $posted, 2 => $corrected] = $this->together(['storekeeper', 'manager'], ['come', 'pour'], array_map(fn (ReceiptLine $line) => (string) $line->receipt_id, $lines), array_map(fn (ReceiptLine $line) => "50:{$line->id}", $lines));
+        foreach ($lines as $round => $line) {
+            $this->assertEqualsCanonicalizing(['passed', 'refused'], [$posted[$round], $corrected[$round]]);
+            $isPosted = $posted[$round] === 'passed';
+            $this->assertNumbers([$isPosted ? '60' : '50'], [$line->refresh()->usedAtOnce()]);
+            $this->assertNumbers($isPosted ? ['30', '60'] : ['0', '0'], [$this->stock($line->item())->at('stock'), $this->stock($line->item())->used()]);
+        }
+    }
+
+    /** @return list<ReceiptLine> 90 of a material each, 60 of them used up at once, not posted yet */
+    private function pouredDrafts(): array
+    {
+        return array_map(function (int $round): ReceiptLine {
+            $receipt = $this->startReceipt(null);
+            $this->post(route('receipts.line', $receipt->id), ['movqe' => $this->line((string) $round, '100')->ref(), 'quantity' => '90', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+            $line = $receipt->lines()->sole();
+            $this->post(route('receipts.uses', [$receipt->id, $line->id]), ['rows' => [$line->site_id => '60']])->assertSessionHasNoErrors();
+
+            return $line->load(ReceiptLine::ITEM);
+        }, range(1, self::ROUNDS));
     }
 
     public function test_two_reports_of_30_from_40_on_the_site_only_one_is_approved(): void

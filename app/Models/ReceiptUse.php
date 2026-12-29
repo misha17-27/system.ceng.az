@@ -17,6 +17,11 @@ class ReceiptUse extends Model
         return ['quantity' => 'decimal:4'];
     }
 
+    public function line(): BelongsTo
+    {
+        return $this->belongsTo(ReceiptLine::class, 'receipt_line_id');
+    }
+
     public function site(): BelongsTo
     {
         return $this->belongsTo(Site::class);

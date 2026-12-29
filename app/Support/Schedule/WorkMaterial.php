@@ -9,6 +9,7 @@ use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
 use App\Support\Approval\Clearance;
 use App\Support\Drawing\DrawingCheck;
+use App\Support\Supply\DirectUse;
 use App\Support\Supply\Handed;
 use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
@@ -27,8 +28,8 @@ class WorkMaterial
 {
     public const STATES = ['ready' => 'Yerindədir', 'coming' => 'Yoldadır', 'delayed' => 'Gec gələcək', 'short' => 'Alınmalıdır', 'missed' => 'Alış vaxtı keçib'];
 
-    /** What is left of the work needs so much. */
-    public readonly BigDecimal $needed;
+    /** What is left of the work needs so much, without what it has had at a receipt already. */
+    public BigDecimal $needed;
 
     /** On the site or in the store. */
     public BigDecimal $here;
@@ -111,8 +112,11 @@ class WorkMaterial
         $items = $all->map(fn (self $need) => $need->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref());
         $check ??= DrawingCheck::shared($schedule->project, $items);
         $heaps = self::heaps($check?->codes($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => [$item->ref()]])->all());
-        self::giveOut($schedule->project, $all->sortBy(fn (self $need) => $need->turn), $heaps, $check?->wanting($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => ['item' => $item]])->all());
         $codes = array_map(strval(...), array_keys($heaps));
+        if (($all = self::withoutPoured($all, $heaps, DirectUse::unreported($schedule->project->id, $refs === null ? null : $codes)))->isEmpty()) {
+            return $all;
+        }
+        self::giveOut($schedule->project, $all->sortBy(fn (self $need) => $need->turn), $heaps, $check?->wanting($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => ['item' => $item]])->all());
         // What the customer has agreed to is shared out as well, among all the places that it was agreed to for. Whoever gets less than is missing waits for another answer.
         $agreed = $all->filter(fn (self $need) => $isShared && $need->approval === 'approved' && $need->missing->isPositive());
         if ($refs !== null && $others = array_diff($clearance->alongside($agreed->map(fn (self $need) => $need->item())), $codes)) {
@@ -254,6 +258,37 @@ class WorkMaterial
         }
 
         return $some;
+    }
+
+    /**
+     * Concrete is used up the moment it comes, and the report that counts the work follows a day later. The work has had it all the same, or somebody would be told to buy it once more.
+     *
+     * @param  Collection<int, self>  $needs
+     * @param  array<string, string>  $heaps  see heaps()
+     * @param  array<string, array<int, BigDecimal>>  $poured  see DirectUse::unreported()
+     * @return Collection<int, self> those that still need something
+     */
+    private static function withoutPoured(Collection $needs, array $heaps, array $poured): Collection
+    {
+        $had = [];
+        foreach (array_intersect_key($poured, $heaps) as $ref => $sites) {
+            foreach ($sites as $site => $quantity) {
+                $had[$heaps[$ref]][$site] = $quantity->plus($had[$heaps[$ref]][$site] ?? 0);
+            }
+        }
+        foreach ($had ? $needs->sortBy(fn (self $need) => [$need->work->task->line->site->isGeneral(), $need->turn]) : [] as $need) {
+            [$heap, $site] = [$heaps[$need->row->ref()], $need->work->task->line->site];
+            // A work of the general area is done in all the buildings, and any of their reports may count it. So it has had what their own works did not need.
+            foreach ($site->isGeneral() ? array_keys($had[$heap] ?? []) : [$site->id] as $from) {
+                $part = BigDecimal::min($need->needed, $had[$heap][$from] ?? 0);
+                if ($part->isPositive()) {
+                    $had[$heap][$from] = $had[$heap][$from]->minus($part);
+                    $need->needed = $need->missing = $need->needed->minus($part);
+                }
+            }
+        }
+
+        return $needs->filter(fn (self $need) => $need->needed->isPositive())->values();
     }
 
     /** Takes what it lacks from an order. */
