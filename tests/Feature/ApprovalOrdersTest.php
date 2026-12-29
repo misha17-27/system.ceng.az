@@ -237,9 +237,9 @@ class ApprovalOrdersTest extends TestCase
         $next = $this->sendToCustomer($this->askAgain($approval, ['model' => 'X-300']));
         $this->customerSays($next)->assertSessionHasNoErrors();
         $this->switchTo('manager')->post(route('approvals.cancel', $next->id), ['reason' => 'İstehsaldan çıxıb'])->assertSessionHasNoErrors();
-        $this->assertSame('none', $this->state($item));
+        $this->assertSame('cancelled', $this->state($item));
         $line = $this->decided($item, '10');
-        $this->place([[$line, '10', '10']])->assertSessionHasErrors("lines.{$line->id}.approval");
+        $this->place([[$line, '10', '10']])->assertSessionHasErrors(["lines.{$line->id}.approval" => 'Təsdiq sorğusu ləğv edilib. Bunu almaq üçün yeni sorğu lazımdır.']);
         // What was ordered before stays, and its page tells.
         $this->assertSame('ordered', $order->refresh()->status);
         $this->get(route('orders.show', $order->id))->assertSee('Bu təsdiq daha qüvvədə deyil.');

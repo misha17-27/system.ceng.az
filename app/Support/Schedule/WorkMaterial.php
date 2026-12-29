@@ -9,6 +9,7 @@ use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
 use App\Support\Approval\Clearance;
 use App\Support\Drawing\DrawingCheck;
+use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
@@ -72,9 +73,10 @@ class WorkMaterial
      *
      * @param  ?array<string>  $refs  only these positions, with all that is counted together with them. Null for all
      * @param  ?DrawingCheck  $check  if the drawings have been compared with the estimate already
+     * @param  bool  $isShared  false: as if nobody else needed anything of what the customer has agreed to
      * @return Collection<int, self>
      */
-    public static function of(Schedule $schedule, ?array $refs = null, ?DrawingCheck $check = null): Collection
+    public static function of(Schedule $schedule, ?array $refs = null, ?DrawingCheck $check = null, bool $isShared = true): Collection
     {
         $works = $schedule->works->filter(fn (PlannedWork $work) => $work->isOpen());
         if ($works->isEmpty()) {
@@ -117,10 +119,13 @@ class WorkMaterial
             }
             $asked[$heap] = $asked[$heap]->minus($need->asked = BigDecimal::min($need->missing, $asked[$heap]));
         }
-        // What the customer has agreed to is shared out as well. Whoever gets less than is missing waits for another answer.
-        $agreed = $all->filter(fn (self $need) => $need->approval === 'approved' && $need->missing->isPositive())->sortBy(fn (self $need) => [$need->day, $need->buyBy, $need->row->id]);
+        // What the customer has agreed to is shared out as well, among all the places that it was agreed to for. Whoever gets less than is missing waits for another answer.
+        $agreed = $all->filter(fn (self $need) => $isShared && $need->approval === 'approved' && $need->missing->isPositive());
+        if ($refs !== null && $others = array_diff($clearance->alongside($agreed->map(fn (self $need) => $need->item())), $codes)) {
+            $agreed = $agreed->concat($schedule->needsBeside(Items::many($schedule->project, $others))->filter(fn (self $need) => $need->approval === 'approved' && $need->missing->isPositive() && $agreed->contains('question', $need->question)));
+        }
         $left = $clearance->left($schedule->project, $agreed->map(fn (self $need) => $need->item()));
-        foreach ($agreed as $need) {
+        foreach ($agreed->sortBy(fn (self $need) => [$need->day, $need->buyBy, $need->row->id]) as $need) {
             [$id, $rest] = [$need->question, $left[$need->question]];
             if ($need->missing->isGreaterThan($rest)) {
                 $need->approval = $clearance->stateOfMore($need->item());

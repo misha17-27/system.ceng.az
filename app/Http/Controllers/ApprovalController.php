@@ -350,6 +350,6 @@ class ApprovalController extends Controller
     /** For a customer who wants a paper, and for a PDF. */
     public function print(Request $request, int $id)
     {
-        return view('approvals.print', ['approval' => $approval = $this->find($request, $id), 'project' => $approval->project->load(['customer', 'contract']), 'prices' => $request->user()->seesAgreedPrices(), 'already' => $approval->isInside() || $approval->isWaiting() ? Clearance::already($approval) : null]);
+        return view('approvals.print', ['approval' => $approval = $this->find($request, $id), 'project' => $approval->project->load(['customer', 'contract']), 'prices' => $request->user()->seesAgreedPrices(), 'isReplaced' => Clearance::isReplaced($approval), 'already' => $approval->isInside() || $approval->isWaiting() ? Clearance::already($approval) : null]);
     }
 }
