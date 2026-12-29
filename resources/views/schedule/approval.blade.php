@@ -1,4 +1,4 @@
 {{-- What has to be bought for a work waits for the customer too, if the customer has to agree to it. --}}
-@if ($need->approval !== 'free' && $need->missing->isPositive())<span class="hint">Sifarişçinin təsdiqi: <span class="tag plain {{ App\Support\Approval\Clearance::TONES[$need->approval] }}">{{ App\Support\Approval\Clearance::STATES[$need->approval] }}</span>
+@if ($need->approval !== 'free' && $need->missing->isPositive())<span class="hint consent">Sifarişçinin təsdiqi: <span class="tag plain {{ App\Support\Approval\Clearance::TONES[$need->approval] }}">{{ App\Support\Approval\Clearance::STATES[$need->approval] }}</span>
 @if ($need->lacksApproval())<br>cavab ən gec {{ $need->decideBy()->format('d.m.Y') }} tarixində lazımdır @if ($need->lacksAnswerDays())<br><span class="unknown">sifarişçinin cavabı üçün gün yazılmayıb</span>@endif @endif
 @can('edit-approvals')@unless ($project->isClosed())<a href="{{ $need->question ? route('approvals.show', $need->question) : route('approvals.create', [$project->id, 'movqe' => $item->ref()]) }}">{{ $need->question ? 'Sorğuya bax' : 'Sorğu hazırla' }}</a>@endunless @endcan</span>@endif
