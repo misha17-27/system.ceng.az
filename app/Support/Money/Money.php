@@ -343,7 +343,7 @@ class Money
             $before = $debts();
             try {
                 $back = $this->write($user, [
-                    ...$operation->only(['kind', 'project_id', 'supplier_id', 'amount']), 'from_account_id' => $operation->to_account_id, 'to_account_id' => $operation->from_account_id,
+                    ...$operation->only(['kind', 'project_id', 'supplier_id', 'performer_id', 'purpose', 'amount']), 'from_account_id' => $operation->to_account_id, 'to_account_id' => $operation->from_account_id,
                     'happened_on' => today()->format('Y-m-d'), 'reason' => $reason, 'reverses_id' => $operation->id,
                 ]);
             } catch (ValidationException $refusal) {

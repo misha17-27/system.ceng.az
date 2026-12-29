@@ -6,6 +6,7 @@ use App\Models\Concerns\QuickRows;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /** The volume of one line of the estimate, for this day only. */
 class ReportWork extends Model
@@ -29,6 +30,12 @@ class ReportWork extends Model
     public function line(): BelongsTo
     {
         return $this->belongsTo(EstimateLine::class, 'estimate_line_id');
+    }
+
+    /** Which masters have done how much of it. */
+    public function labours(): HasMany
+    {
+        return $this->hasMany(ReportLabour::class)->orderBy('id');
     }
 
     /** As the foreman wrote it. Approval only splits it in two. */

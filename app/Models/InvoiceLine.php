@@ -7,6 +7,7 @@ use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class InvoiceLine extends Model
 {
@@ -14,13 +15,13 @@ class InvoiceLine extends Model
 
     public $timestamps = false;
 
-    protected $fillable = ['project_id', 'receipt_line_id', 'quantity', 'price', 'discount', 'delivery', 'form_key'];
+    protected $fillable = ['project_id', 'receipt_line_id', 'quantity', 'price', 'discount', 'delivery', 'is_labour', 'form_key'];
 
-    protected $attributes = ['discount' => '0.00', 'delivery' => '0.00'];
+    protected $attributes = ['discount' => '0.00', 'delivery' => '0.00', 'is_labour' => false];
 
     protected function casts(): array
     {
-        return ['quantity' => 'decimal:4', 'price' => 'decimal:4', 'discount' => 'decimal:2', 'delivery' => 'decimal:2'];
+        return ['quantity' => 'decimal:4', 'price' => 'decimal:4', 'discount' => 'decimal:2', 'delivery' => 'decimal:2', 'is_labour' => 'boolean'];
     }
 
     public function invoice(): BelongsTo
@@ -36,6 +37,12 @@ class InvoiceLine extends Model
     public function receiptLine(): BelongsTo
     {
         return $this->belongsTo(ReceiptLine::class);
+    }
+
+    /** What has been said about installation in the price of these goods. The last one counts, the others say how it was before. */
+    public function labours(): HasMany
+    {
+        return $this->hasMany(InvoiceLineLabour::class)->orderBy('id');
     }
 
     /** As on the paper, before the discount and the delivery. Null while the price is not typed. */

@@ -398,7 +398,7 @@ class Answers
     public function cash(): string
     {
         $balances = Cash::balances();
-        $about = ['project', 'supplier', 'allocations.expense', 'allocations.project'];
+        $about = ['project', 'supplier', 'performer', 'allocations.expense', 'allocations.project'];
         $last = MoneyOperation::with([...$about, 'fromAccount', 'toAccount', 'reversal', ...array_map(fn (string $name) => "reverses.{$name}", $about)])->orderByDesc('happened_on')->orderByDesc('id')->limit(self::LAST)->get();
 
         return self::answer(route('cash'), self::part('Kassa və bank', $accounts = Account::orderBy('id')->get(), fn (Account $account) => "{$account->name} (".Account::KINDS[$account->kind].'): '.self::money($balances[$account->id]), 'Hələ hesab yoxdur.'),
@@ -408,10 +408,10 @@ class Answers
     private function moved(MoneyOperation $operation): string
     {
         $first = $operation->reverses ?? $operation;
-        $isMine = $first->isWithin($this->mine()->keys()->all());
+        $isMine = $first->isHiddenFrom($this->user) || $first->isWithin($this->mine()->keys()->all());
 
-        return self::row(self::day($operation->happened_on).', '.($operation->reverses_id ? 'geri alındı: ' : '').MoneyOperation::KINDS[$operation->kind], [
-            self::money($operation->amount), $isMine ? $first->about() : 'başqa layihə', implode(' → ', array_filter([$operation->fromAccount?->name, $operation->toAccount?->name])), $operation->reversal ? 'sonra geri alınıb' : null,
+        return self::row(self::day($operation->happened_on).', '.($operation->reverses_id ? 'geri alındı: ' : '').$operation->kindFor($this->user), [
+            self::money($operation->amount), $isMine ? $first->about($this->user) : 'başqa layihə', implode(' → ', array_filter([$operation->fromAccount?->name, $operation->toAccount?->name])), $operation->reversal ? 'sonra geri alınıb' : null,
         ]);
     }
 

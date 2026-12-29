@@ -14,8 +14,8 @@ class Menu
         // name, route, whether the person sees it, other pages that belong to it
         $sections = [
             'Panel' => [['Panel', 'panel', $user->isDirector()]],
-            'Layihələr' => [['Layihələr', 'home', true, 'projects.*', 'sites.*', 'estimates.*', 'requests*', 'stock*', 'receipts*', 'reports*', 'cabinet*', 'contracts*', 'drawings*', 'gaps*', 'check', 'preparations*', 'visits*', 'schedule*', 'approvals*'], ['Tenderlər', 'tenders', $user->seesTenders(), 'offers*']],
-            'Tapşırıqlar' => [['Tapşırıqlar', 'tasks', $user->seesTasks()], ['Nəzarət', 'control', $user->editsTasks()]],
+            'Layihələr' => [['Layihələr', 'home', true, 'projects.*', 'sites.*', 'estimates.*', 'requests*', 'stock*', 'receipts*', 'reports*', 'cabinet*', 'contracts*', 'drawings*', 'gaps*', 'check', 'preparations*', 'visits*', 'schedule*', 'approvals*', 'deals*', 'accruals*', 'attendance*', 'salaries*'], ['Tenderlər', 'tenders', $user->seesTenders(), 'offers*']],
+            'Tapşırıqlar' => [['Tapşırıqlar', 'tasks', $user->seesTasks()], ['Nəzarət', 'control', $user->editsTasks(), 'days-off*']],
             'Satınalma' => [['Satınalma', 'purchases', $user->seesPurchases(), 'orders*'], ['Təchizatçılar', 'suppliers', $user->seesPurchases()]],
             'Maliyyə' => [['İnvoyslar', 'invoices', $user->seesMoney()], ['Ödənişlər', 'payments', $user->seesMoney()], ['Əlavə xərclər', 'expenses', $user->seesMoney()], ['Kassa və bank', 'cash', $user->seesCash()]],
             'İdarəetmə' => [['Sifarişçilər', 'customers', $user->editsProjects()], ['Əməkdaşlar', 'users', $user->managesUsers()], ['Jurnal', 'journal', $user->isDirector()]],

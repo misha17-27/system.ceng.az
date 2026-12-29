@@ -177,7 +177,9 @@ class Panel
 
     private function payments(): Collection
     {
-        return PaymentAllocation::with(['operation.supplier', 'invoice', 'expense.category'])->where('project_id', $this->project->id)->whereHas('operation', fn ($query) => $query->whereDoesntHave('reversal'))
+        return PaymentAllocation::with(['operation.supplier', 'invoice', 'expense.category'])->where('project_id', $this->project->id)
+            // The figure above does not have what masters were paid yet, see ProjectMoney::$paid, and the rows have to add up to it.
+            ->whereHas('operation', fn ($query) => $query->where('kind', '!=', 'performer_payment')->whereDoesntHave('reversal'))
             ->get()->toBase()->sortByDesc(fn (PaymentAllocation $part) => [$part->operation->happened_on->format('Y-m-d'), $part->id])->values()->map(fn (PaymentAllocation $part) => [
                 'title' => self::hint($part->operation->title(), $part->operation->supplier?->name ?? $part->expense?->payee),
                 'hint' => self::hint($part->operation->happened_on->format('d.m.Y'), $part->invoice?->title() ?? ($part->expense ? "{$part->expense->title()}, {$part->expense->category->name}" : 'Avans')),

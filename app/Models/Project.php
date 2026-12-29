@@ -120,6 +120,12 @@ class Project extends Model
         return $this->hasOne(Contract::class)->chaperone();
     }
 
+    /** What was agreed with masters, crews and contractors here. */
+    public function deals(): HasMany
+    {
+        return $this->hasMany(Deal::class)->orderBy('id');
+    }
+
     /** Documents for the customer. They stay closed until the manager opens them. */
     public function attachments(): MorphMany
     {

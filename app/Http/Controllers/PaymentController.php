@@ -16,7 +16,7 @@ use Illuminate\Http\Request;
 class PaymentController extends Controller
 {
     /** Everything the lists tell about a payment. */
-    public const FULL = ['supplier', 'fromAccount', 'user', 'reversal.user', 'allocations.project', 'allocations.invoice', 'allocations.expense.category'];
+    public const FULL = ['supplier', 'performer', 'fromAccount', 'user', 'reversal.user', 'allocations.project', 'allocations.invoice', 'allocations.expense.category'];
 
     public function __construct(private Money $money) {}
 

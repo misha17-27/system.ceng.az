@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
 use LogicException;
 
 /** Money that came, left or moved between accounts. It never changes: a mistake is corrected by the opposite operation. */
@@ -16,13 +17,25 @@ class MoneyOperation extends Model
     public const UPDATED_AT = null;
 
     public const KINDS = [
-        'customer_income' => 'Sifarişçidən daxilolma', 'supplier_payment' => 'Təchizatçıya ödəniş', 'expense_payment' => 'Xərcin ödənişi',
+        'customer_income' => 'Sifarişçidən daxilolma', 'supplier_payment' => 'Təchizatçıya ödəniş', 'performer_payment' => 'Ustaya ödəniş', 'expense_payment' => 'Xərcin ödənişi',
         'supplier_refund' => 'Təchizatçıdan qaytarılan pul', 'transfer' => 'Köçürmə', 'correction' => 'Qalığın düzəlişi',
     ];
 
-    public const PAYMENTS = ['supplier_payment', 'expense_payment'];
+    public const PAYMENTS = ['supplier_payment', 'performer_payment', 'expense_payment'];
 
-    protected $fillable = ['kind', 'from_account_id', 'to_account_id', 'project_id', 'supplier_id', 'amount', 'happened_on', 'document', 'reason', 'reverses_id', 'user_id', 'form_key'];
+    /** All that somebody reads about the payment of a master who sees the cash, but not what people earn. */
+    public const WAGE = 'İş haqqı';
+
+    /** Of a payment to a master. The system says it itself, see Money::payPerformer(). */
+    public const PURPOSES = ['advance' => 'Avans', 'part' => 'Qismən', 'last' => 'Son ödəniş'];
+
+    /** Of the money of a customer. Whoever writes it down chooses. */
+    public const INCOMES = ['advance' => 'Avans', 'part' => 'Aralıq ödəniş', 'last' => 'Yekun ödəniş'];
+
+    /** Written before anybody was asked what it was for. */
+    public const UNSAID = 'növü yazılmayıb';
+
+    protected $fillable = ['kind', 'from_account_id', 'to_account_id', 'project_id', 'supplier_id', 'performer_id', 'purpose', 'list_key', 'amount', 'happened_on', 'document', 'reason', 'reverses_id', 'user_id', 'form_key'];
 
     protected function casts(): array
     {
@@ -60,6 +73,12 @@ class MoneyOperation extends Model
         return $this->belongsTo(Supplier::class);
     }
 
+    /** The master, crew or contractor who was paid. */
+    public function performer(): BelongsTo
+    {
+        return $this->belongsTo(Performer::class);
+    }
+
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
@@ -80,10 +99,16 @@ class MoneyOperation extends Model
         return $this->belongsTo(MoneyOperation::class, 'reverses_id');
     }
 
-    /** Payments, or another kind with allocations, that say something about one of the person's projects. */
+    /** The paper of a payment to a master or of the money of a customer. Of payments that were written as one list it hangs on the first of them, and the others find it by their list_key. */
+    public function attachments(): MorphMany
+    {
+        return $this->morphMany(Attachment::class, 'attachable')->orderBy('id');
+    }
+
+    /** Payments, or another kind with allocations, that say something about one of the person's projects. What people earn is not for everybody who sees the money. */
     public function scopePaymentsFor(Builder $query, User $user, array $kinds = self::PAYMENTS): void
     {
-        $query->whereIn('kind', $kinds)->whereNull('reverses_id')
+        $query->whereIn('kind', $user->seesWages() ? $kinds : array_diff($kinds, ['performer_payment']))->whereNull('reverses_id')
             ->whereHas('allocations', fn (Builder $query) => $query->whereIn('project_id', $user->visibleProjects()->select('projects.id')));
     }
 
@@ -98,12 +123,35 @@ class MoneyOperation extends Model
         return array_diff([...$this->allocations->pluck('project_id'), ...array_filter([$this->project_id])], $projectIds) === [];
     }
 
-    /** What it was for. This is told only about one's own projects, see isWithin(). */
-    public function about(): string
+    /** Without the balance adding up nobody would believe it, so such a payment stands in the list, but only as a sum: no name, no project, no paper. */
+    public function isHiddenFrom(User $user): bool
     {
-        return collect([
-            $this->supplier?->name, $this->allocations->first()?->expense?->payee, $this->project?->title() ?? $this->allocations->map(fn (PaymentAllocation $part) => $part->project->title())->unique()->implode(', '), $this->document,
+        return $this->kind === 'performer_payment' && ! $user->seesWages();
+    }
+
+    /** What kind of operation this is, as far as this person may know. */
+    public function kindFor(User $user): string
+    {
+        return $this->isHiddenFrom($user) ? self::WAGE : self::KINDS[$this->kind];
+    }
+
+    /** What it was for. This is told only about one's own projects, see isWithin(). */
+    public function about(User $user): string
+    {
+        return $this->isHiddenFrom($user) ? '' : collect([
+            $this->supplier?->name ?? $this->performer?->name, $this->purpose === null ? null : $this->purposeName(), $this->allocations->first()?->expense?->payee,
+            $this->project?->title() ?? $this->allocations->map(fn (PaymentAllocation $part) => $part->project->title())->unique()->implode(', '), $this->document,
         ])->filter()->implode(', ');
+    }
+
+    /** "Avans", "Qismən", "Yekun ödəniş". Null for operations that have no purpose of their own. */
+    public function purposeName(): ?string
+    {
+        return match ($this->kind) {
+            'performer_payment' => self::PURPOSES[$this->purpose] ?? null,
+            'customer_income' => self::INCOMES[$this->purpose] ?? self::UNSAID,
+            default => null,
+        };
     }
 
     public function title(): string
