@@ -205,9 +205,10 @@ class WorkMaterial
         }
         foreach ([true, false] as $isOwn) {
             foreach ($needs as $need) {
-                $heap = $heaps[$need->row->ref()];
-                foreach ($isOwn ? [$need->building()] : array_keys($open[$heap]) as $site) {
-                    $need->asked = $need->asked->plus(self::take($asked[$heap], $site, $need->missing->minus($need->asked)));
+                foreach (array_keys($asked[$heap = $heaps[$need->row->ref()]] ?? []) as $site) {
+                    if ($isOwn ? $site === $need->building() : isset($open[$heap][$site])) {
+                        $need->asked = $need->asked->plus(self::take($asked[$heap], $site, $need->missing->minus($need->asked)));
+                    }
                 }
             }
         }
@@ -240,9 +241,9 @@ class WorkMaterial
     /**
      * As much as is lacking, if there is so much.
      *
-     * @param  array<int, BigDecimal>|null  $parts  by building
+     * @param  array<int, BigDecimal>  $parts  by building
      */
-    private static function take(?array &$parts, int $site, BigDecimal $lacks): BigDecimal
+    private static function take(array &$parts, int $site, BigDecimal $lacks): BigDecimal
     {
         $some = BigDecimal::min($lacks, BigDecimal::max($parts[$site] ?? 0, 0));
         if ($some->isPositive()) {

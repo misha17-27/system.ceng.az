@@ -717,6 +717,18 @@ class ScheduleReservesTest extends TestCase
         $this->assertSame(['(oxunub): Sement (UM-001): Yataqxana üçün 15.03.2027 tarixindən 30 kisə çatmır. Məktəb üçün 30 kisə ayrılıb, qrafikə görə 22.03.2027 tarixindən lazımdır. Məktəb üçün 0, Yataqxana üçün 30 kisə ayırın'], $this->toldOf());
     }
 
+    /** A notification has room for 250 characters, and what has to be done stands at the end of it. With names like these it says the codes of the buildings, and the page where it leads says the names. */
+    public function test_what_has_to_be_done_is_not_cut_off_by_long_names(): void
+    {
+        [$this->needing('B01', '40', '2027-03-22'), $this->needing('B02', '30', '2027-03-15')];
+        $this->renameSite('B01', '14 nömrəli yaşayış binası')->assertSessionHas('success');
+        $this->renameSite('B02', 'Mətbəx və yeməkxana bloku')->assertSessionHas('success');
+        $this->bring($this->cement, '60');
+        $this->putAside(['B01' => '60'])->assertSessionHasNoErrors();
+        $this->assertSame(['Sement (UM-001): B02 üçün 15.03.2027 tarixindən 30 kisə çatmır. B01 üçün 60 kisə ayrılıb, qrafikə görə ondan 40 kisə 22.03.2027 tarixindən lazımdır. B01 üçün 30, B02 üçün 30 kisə ayırın'], $this->toldOf());
+        $this->assertStringContainsString('Mətbəx və yeməkxana bloku üçün 15.03.2027 tarixindən 30 kisə çatmır. 14 nömrəli yaşayış binası üçün 60 kisə ayrılıb, qrafikə görə ondan 40 kisə 22.03.2027 tarixindən lazımdır. 14 nömrəli yaşayış binası üçün 30, Mətbəx və yeməkxana bloku üçün 30 kisə ayırın.', $this->reservePage());
+    }
+
     /** @param list<int|string> $quantities @return list<string> in the order in which they stand on the page */
     private function inTurn(string $page, array $quantities): array
     {

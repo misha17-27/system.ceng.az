@@ -12,6 +12,7 @@ readonly class Warning
      * @param  string  $key  the same for as long as it is about the same thing
      * @param  string  $mark  whoever has read of it is told again when this changes, see Warnings::mark()
      * @param  bool  $isProblem  false: it only comes near
+     * @param  ?string  $short  the risk in fewer words, if a notification has no room for all of them
      */
     public function __construct(
         public string $key,
@@ -23,6 +24,7 @@ readonly class Warning
         public ?PlannedWork $work = null,
         public ?WorkMaterial $material = null,
         public ?PurchaseOrder $order = null,
+        public ?string $short = null,
     ) {}
 
     /** It is ordered and will come too late. */
@@ -33,6 +35,6 @@ readonly class Warning
 
     public function text(): string
     {
-        return "{$this->title}: {$this->risk}";
+        return "{$this->title}: ".($this->short ?? $this->risk);
     }
 }

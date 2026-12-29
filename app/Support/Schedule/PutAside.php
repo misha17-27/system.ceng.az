@@ -7,6 +7,7 @@ use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\Site;
 use App\Support\Exact;
+use App\Support\Notices;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
@@ -158,24 +159,28 @@ class PutAside
         $since ??= $this->parts[0][0];
         $wanted = self::needed($this->parts, $since);
 
+        $first = $lacking[0] ?? null;
         $amount = fn (BigDecimal $quantity) => qty($quantity)." {$item->unit}";
         $from = fn (WorkMaterial $need) => "{$need->neededOn()->format('d.m.Y')} tarixindən";
-        [$here, $first] = [$sites[$this->site]->purpose(), $lacking[0] ?? null];
-        $text = "{$here} {$amount($this->quantity)} ayrılıb, qrafikə görə ".match (true) {
+        $why = "{$amount($this->quantity)} ayrılıb, qrafikə görə ".match (true) {
             $since === null => 'artıq lazım deyil',
             self::matters($this->quantity->minus($wanted)) => "ondan {$amount($wanted)} {$from($since)} lazımdır",
             default => "{$from($since)} lazımdır",
         };
         $rest = self::until($parts) === PHP_INT_MAX ? ', qalanı sərbəst olsun' : '';
-        $text = match (true) {
-            $first !== null => "{$sites[$first->building()]->purpose()} {$from($first)} {$amount($lacks)} çatmır. {$text}. {$here} ".qty(self::needed($parts)).", {$sites[$first->building()]->purpose()} {$amount($has->plus($given))} ayırın{$rest}",
-            $since === null => "{$text}. Bu rezervi sərbəst buraxın",
-            default => "{$text}. {$here} {$amount(self::needed($parts))} ayırın{$rest}",
+        $words = fn (string $here, string $there) => match (true) {
+            $first !== null => "{$there} {$from($first)} {$amount($lacks)} çatmır. {$here} {$why}. {$here} ".qty(self::needed($parts)).", {$there} {$amount($has->plus($given))} ayırın{$rest}",
+            $since === null => "{$here} {$why}. Bu rezervi sərbəst buraxın",
+            default => "{$here} {$why}. {$here} {$amount(self::needed($parts))} ayırın{$rest}",
         };
+        [$here, $there] = [$sites[$this->site], $sites[$first?->building() ?? $this->site]];
+        // The words end with what has to be done, and a notification has no room for long names. The codes of the buildings are short, and the page where it leads calls them by their names.
+        [$title, $text] = [Str::limit($item->name, 40)." ({$item->code()})", $words($here->purpose(), $there->purpose())];
+        $code = fn (Site $site) => $site->isGeneral() ? $site->purpose() : "{$site->code} üçün";
+        $short = mb_strlen("{$title}: {$text}") > Notices::ROOM ? $words($code($here), $code($there)) : null;
         // Reports, receipts and handouts change the quantities every day, and that alone is no news. The buildings, the days, the plan of these works and what people put aside are.
         $plan = fn (?WorkMaterial $need) => $need ? "{$need->building()} {$need->day} ".qty($need->row->neededFor($need->work->quantity)) : '-';
 
-        // The words end with what has to be done, so a long name must not take their place in the notification.
-        return new Warning("reserve{$item->ref()}", Str::limit($item->name, 40)." ({$item->code()})", $text, ($first ?? $since)?->neededOn() ?? today(), implode(' ', [$this->site, qty($this->decided), $plan($since), $plan($first)]), $first !== null);
+        return new Warning("reserve{$item->ref()}", $title, $text, ($first ?? $since)?->neededOn() ?? today(), implode(' ', [$this->site, qty($this->decided), $plan($since), $plan($first)]), $first !== null, short: $short);
     }
 }
