@@ -111,7 +111,7 @@ class StockController extends Controller
             'owners' => array_intersect_key(StockMovement::OWNERS, array_flip($owners)),
             'sources' => $kind === 'supplier_return' ? $this->warehouse->returnable($found, $id) : collect(),
             'preset' => $kind === 'issue' ? self::wanted($kept, $this->word($request, 'sifaris'), $owners) : [],
-            'kept' => $kept, 'isShared' => $project->shares($found), 'parts' => $project->shares($found) ? self::parts($project, $found, $kept, $kind, $owners) : [],
+            'kept' => $kept, 'isShared' => $project->shares($found), 'parts' => $project->shares($found) && $kind !== 'supplier_return' ? self::parts($project, $found, $kept, $kind, $owners) : [],
             'people' => $project->members()->where('is_active', true)->orderBy('full_name')->pluck('full_name'),
         ]);
     }

@@ -17,6 +17,6 @@
 @if ($row->first)<td class="n" data-l="Qrafikə görə lazımdır">{{ qty($row->needed) }} {{ $item->unit }}</td>@else<td></td>@endif<td class="n" data-l="Sahədə var">{{ qty($row->held) }} {{ $item->unit }}</td><td class="n" data-l="Sifarişlər üçün ayrılıb">{{ qty($row->claimed) }} {{ $item->unit }}</td>
 @foreach ($owners as $owner => $name)@php([$box, $now] = ["kept.{$owner}.{$row->site->id}", box($kept->aside($row->site->id, $owner))])@php($filled = $wanted ? box($wanted[$owner][$row->site->id]) : $now)<td class="n edit">@include('partials.cell', ['key' => $box, 'label' => $row->site->name.(count($owners) > 1 ? ($owner === 'company' ? ', şirkətin' : ', sifarişçinin') : '').", {$item->unit}", 'value' => $filled])@if ((Arr::has(old(), $box) ? old($box) : $filled) !== $now)<span class="hint">indi ayrılıb: {{ $now }} {{ $item->unit }}</span>@endif</td>@endforeach</tr>@endforeach
 </tbody></table>
-<div class="narrow left">@include('partials.input', ['name' => 'reason', 'label' => 'Səbəb', 'optional' => true, 'hint' => 'Rezervi azaldırsınızsa, səbəbini yazın.', 'extra' => ['maxlength' => 300]])
+<div class="narrow left" style="margin-top:20px">@include('partials.input', ['name' => 'reason', 'label' => 'Səbəb', 'optional' => true, 'hint' => 'Rezervi azaldırsınızsa, səbəbini yazın.', 'extra' => ['maxlength' => 300]])
 <button class="btn wide">Yadda saxla</button></div></form>
 @endsection

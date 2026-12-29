@@ -831,7 +831,9 @@ class ReservesTest extends TestCase
         $page('silinme')->assertSee('<option value="" selected>Haradan silindiyini seçin</option>', false);
         $this->move($this->cement, 'ver', '30', ['for_site_id' => $this->two->id])->assertSessionHasNoErrors();
         $page('qaytar')->assertSee('<option value="" selected>Binanı seçin</option>', false);
-        $this->post(route('stock.move', [$this->project->id, $this->cement->ref(), 'silinme']), ['owner' => 'company', 'place' => '', 'quantity' => '1', 'happened_on' => today()->format('Y-m-d'), 'reason' => 'Zay', 'sure' => 1, 'form_key' => $this->key()])
+        // What goes back to the supplier leaves the store, whoever has some of it on the site.
+        $page('techizatciya')->assertDontSee('binadan?')->assertDontSee('Binanı seçin');
+        $this->switchTo('storekeeper')->post(route('stock.move', [$this->project->id, $this->cement->ref(), 'silinme']), ['owner' => 'company', 'place' => '', 'quantity' => '1', 'happened_on' => today()->format('Y-m-d'), 'reason' => 'Zay', 'sure' => 1, 'form_key' => $this->key()])
             ->assertSessionHasErrors(['place' => 'Haradan silindiyini seçin.']);
     }
 
