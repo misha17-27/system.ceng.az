@@ -9,6 +9,7 @@ use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
 use App\Support\Approval\Clearance;
 use App\Support\Drawing\DrawingCheck;
+use App\Support\Supply\DirectUse;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
@@ -24,8 +25,8 @@ class WorkMaterial
 {
     public const STATES = ['ready' => 'Yerindədir', 'coming' => 'Yoldadır', 'delayed' => 'Gec gələcək', 'short' => 'Alınmalıdır', 'missed' => 'Alış vaxtı keçib'];
 
-    /** What is left of the work needs so much. */
-    public readonly BigDecimal $needed;
+    /** What is left of the work needs so much, without what it has had at a receipt already. */
+    public BigDecimal $needed;
 
     /** On the site or in the store. */
     public BigDecimal $here;
@@ -96,6 +97,9 @@ class WorkMaterial
         $check ??= DrawingCheck::shared($schedule->project, $items);
         $heaps = self::heaps($check?->codes($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => [$item->ref()]])->all());
         $codes = array_map(strval(...), array_keys($heaps));
+        if (($all = self::withoutPoured($all, $heaps, DirectUse::unreported($schedule->project->id, $refs === null ? null : $codes)))->isEmpty()) {
+            return $all;
+        }
         [$stock, $requested] = [Supply::amounts($schedule->project->id, $codes), Supply::requested($schedule->project->id, $codes)];
         $here = $asked = array_fill_keys($heaps, BigDecimal::zero());
         foreach ($heaps as $ref => $heap) {
@@ -159,6 +163,33 @@ class WorkMaterial
         }
 
         return $heaps;
+    }
+
+    /**
+     * Concrete is used up the moment it comes, and the report that counts the work follows a day later. The work has had it all the same, or somebody would be told to buy it once more.
+     *
+     * @param  Collection<int, self>  $needs
+     * @param  array<string, string>  $heaps  see heaps()
+     * @param  array<string, array<int, BigDecimal>>  $poured  see DirectUse::unreported()
+     * @return Collection<int, self> those that still need something
+     */
+    private static function withoutPoured(Collection $needs, array $heaps, array $poured): Collection
+    {
+        $had = [];
+        foreach (array_intersect_key($poured, $heaps) as $ref => $sites) {
+            foreach ($sites as $site => $quantity) {
+                $had[$heaps[$ref]][$site] = $quantity->plus($had[$heaps[$ref]][$site] ?? 0);
+            }
+        }
+        foreach ($had ? $needs->sortBy(fn (self $need) => [$need->day, $need->buyBy, $need->row->id]) : [] as $need) {
+            [$heap, $site] = [$heaps[$need->row->ref()], $need->work->task->line->site_id];
+            if (isset($had[$heap][$site])) {
+                $had[$heap][$site] = $had[$heap][$site]->minus($part = BigDecimal::min($need->needed, $had[$heap][$site]));
+                $need->needed = $need->missing = $need->needed->minus($part);
+            }
+        }
+
+        return $needs->filter(fn (self $need) => $need->needed->isPositive())->values();
     }
 
     /** Takes what it lacks from an order. */

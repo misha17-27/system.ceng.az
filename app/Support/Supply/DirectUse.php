@@ -10,10 +10,12 @@ use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\ReceiptUse;
 use App\Models\Site;
-use App\Models\StockMovement;
+use App\Support\Exact;
 use App\Support\Text;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Builder as Query;
 use Illuminate\Database\Eloquent\Collection;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection as Rows;
 use Illuminate\Validation\ValidationException;
 
@@ -162,17 +164,47 @@ class DirectUse
             return [];
         }
         $day = $reports->first()->work_date->format('Y-m-d');
-        $movements = StockMovement::with(['estimateLine', 'extraMaterial', 'receiptLine.receipt'])->join('receipt_lines', 'receipt_lines.id', '=', 'stock_movements.receipt_line_id')->join('receipts', 'receipts.id', '=', 'receipt_lines.receipt_id')
-            ->whereIntegerInRaw('receipts.project_id', $reports->pluck('project_id')->unique())->where('received_on', '>=', $day)->where('received_on', '<', day_after($day))
-            ->where('kind', 'use')->whereNull('reverses_id')->whereDoesntHave('reversal')->orderBy('stock_movements.id')->get('stock_movements.*');
+        $uses = self::standing()->with(['line.receipt', 'line.estimateLine', 'line.extraMaterial'])->whereIntegerInRaw(aside('receipts.project_id'), $reports->pluck('project_id')->unique())
+            ->where('received_on', '>=', $day)->where('received_on', '<', day_after($day))->orderBy('receipt_uses.id')->get('receipt_uses.*');
         $found = [];
-        foreach ($movements as $movement) {
-            $receipt = $movement->receiptLine->receipt;
-            $use = $found[$movement->for_site_id ?? $movement->site_id]["{$receipt->id}.{$movement->ref()}"] ??= new self($movement->item(), $receipt);
-            $use->quantity = $use->quantity->plus($movement->quantity);
+        foreach ($uses as $use) {
+            $line = $use->line;
+            $one = $found[$use->site_id]["{$line->receipt_id}.{$line->ref()}"] ??= new self($line->item(), $line->receipt);
+            $one->quantity = $one->quantity->plus($use->quantity);
         }
 
         return array_map(array_values(...), $found);
+    }
+
+    /**
+     * What was used up in a building on a day of which nothing is approved there yet. Only the report counts the work, and until then the work seems to need all of it still.
+     *
+     * @param  ?array<string>  $refs  null for the whole project
+     * @return array<string, array<int, BigDecimal>> by position and building
+     */
+    public static function unreported(int $projectId, ?array $refs = null): array
+    {
+        $found = [];
+        $rows = Supply::only(self::standing()->toBase(), 'receipt_lines', $refs)->where(aside('receipts.project_id'), $projectId)
+            ->whereNotExists(fn (Builder $query) => $query->from('daily_reports')->whereColumn('daily_reports.site_id', 'receipt_uses.site_id')->whereColumn('work_date', 'received_on')->where('daily_reports.status', 'approved'))
+            ->groupBy('receipt_lines.estimate_line_id', 'receipt_lines.extra_material_id', 'receipt_uses.site_id')
+            ->get(['receipt_lines.estimate_line_id', 'receipt_lines.extra_material_id', 'receipt_uses.site_id', Exact::sum('receipt_uses.quantity', 'quantity')]);
+        foreach ($rows as $row) {
+            $found[Supply::ref($row)][$row->site_id] = decimal($row->quantity);
+        }
+
+        return $found;
+    }
+
+    /**
+     * What posted receipts have used up. A cancelled one has turned it back. Few lines are used up at once, so the database is to begin with these and not with all the receipts of a project, see aside().
+     *
+     * @return Query<ReceiptUse>
+     */
+    private static function standing(): Query
+    {
+        return ReceiptUse::join('receipt_lines', 'receipt_lines.id', '=', 'receipt_uses.receipt_line_id')->join('receipts', 'receipts.id', '=', 'receipt_lines.receipt_id')->whereNotNull('posted_at')
+            ->whereNotExists(fn (Builder $query) => $query->from('stock_movements as back')->whereColumn('back.receipt_line_id', 'receipt_lines.id')->where('back.kind', 'use')->whereNotNull('back.reverses_id'));
     }
 
     /** @return Rows<int, self> what this report does not have to say */
