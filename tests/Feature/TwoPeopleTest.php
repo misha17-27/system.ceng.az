@@ -333,6 +333,17 @@ class TwoPeopleTest extends TestCase
         $this->assertSame(1, $this->people['director']->fresh()->is_active + $this->people['second']->fresh()->is_active);
     }
 
+    /** Both have found it free. */
+    #[TestWith(['person'])]
+    #[TestWith(['list'])]
+    public function test_a_name_that_two_want_at_once_is_given_to_one_of_them(string $action): void
+    {
+        $answers = $this->together(['director', 'manager'], $action, array_map(fn (int $round) => "yeni{$round}", range(1, self::ROUNDS)));
+        foreach (array_map(null, $answers[1], $answers[2]) as $both) {
+            $this->assertEqualsCanonicalizing(['passed', 'refused'], $both);
+        }
+    }
+
     public function test_of_two_new_versions_saved_at_once_the_second_has_to_be_looked_at_again(): void
     {
         [$estimates, $first, $second] = [[], [], []];
