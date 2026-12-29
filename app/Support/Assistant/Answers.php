@@ -256,7 +256,7 @@ class Answers
 
         return self::answer($project === '' ? route('home') : route('requests', $this->one($project)->id), self::part('Material sifarişləri', $found, fn (MaterialRequest $request) => self::row("{$request->title()}, {$request->project->title()}", [
             MaterialRequest::STATUSES[$request->status], $request->user->full_name, self::day($request->sent_at ?? $request->created_at),
-            Text::some($request->lines->map(fn (MaterialRequestLine $line) => self::asked($line, $line->quantity).($line->forSite ? ", {$line->forSite->name} üçün" : '').', '.self::day($line->needed_on).' tarixinə'.($request->status === 'draft' ? '' : ', '.Text::lower(MaterialRequestLine::STATUSES[$line->status]).$given($line)))->all(), self::THINGS),
+            Text::some($request->lines->map(fn (MaterialRequestLine $line) => self::asked($line, $line->quantity).($line->forSite ? ", {$line->forSite->purpose()}" : '').', '.self::day($line->needed_on).' tarixinə'.($request->status === 'draft' ? '' : ', '.Text::lower(MaterialRequestLine::STATUSES[$line->status]).$given($line)))->all(), self::THINGS),
         ]), 'Material sifarişi yoxdur.', $all->count()));
     }
 
@@ -269,7 +269,7 @@ class Answers
     {
         $ids = $this->among($project)->reject(fn (Project $project) => $project->isClosed())->pluck('id');
         $about = fn (MaterialRequestLine $line, BigDecimal|string $quantity, ?Kept $here = null) => self::row(self::asked($line, $quantity), [
-            $line->forSite ? "{$line->forSite->name} üçün" : null, self::day($line->needed_on).' tarixinə', $line->needed_on->isBefore(today()) ? 'gecikir' : null, $here ? self::forRequest($line, $here) : null, $line->item()->isApproved() ? null : 'material yoxlama gözləyir',
+            $line->forSite?->purpose(), self::day($line->needed_on).' tarixinə', $line->needed_on->isBefore(today()) ? 'gecikir' : null, $here ? self::forRequest($line, $here) : null, $line->item()->isApproved() ? null : 'material yoxlama gözləyir',
             $line->note ? "qeyd: {$line->note}" : null, $line->excess_reason ? "artıq sifarişin səbəbi: {$line->excess_reason}" : null, $line->request->project->title(), "sifariş № {$line->request->number}", $line->request->user->full_name,
         ]);
         $parts = [];

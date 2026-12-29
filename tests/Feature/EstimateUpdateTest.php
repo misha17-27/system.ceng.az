@@ -840,7 +840,7 @@ class EstimateUpdateTest extends TestCase
             'project_id' => $this->project->id, 'number' => 1, 'site_id' => $from->site_id, 'estimate_line_id' => $from->id, 'to_site_id' => $to->site_id, 'to_line_id' => $to->id,
             'owner' => 'company', 'quantity' => '5', 'happened_on' => today(), 'reason' => 'Orada lazımdır', 'status' => 'waiting', 'user_id' => $this->people['manager']->id, 'form_key' => $this->key(),
         ]);
-        foreach (['refused' => [], 'withdrawn' => [], 'waiting' => ['köçürmə'], 'confirmed' => ['köçürmə'], 'cancelled' => ['köçürmə']] as $status => $done) {
+        foreach (['refused' => [], 'withdrawn' => [], 'waiting' => ['material köçürməsi'], 'confirmed' => ['material köçürməsi'], 'cancelled' => ['material köçürməsi']] as $status => $done) {
             DB::table('transfers')->where('id', $transfer)->update(['status' => $status]);
             $this->assertSame(array_filter([$from->id => $done, $to->id => $done]), Estimates::operations([$from->id, $to->id]), $status);
         }
@@ -848,7 +848,7 @@ class EstimateUpdateTest extends TestCase
             (new StockMovement(['project_id' => $this->project->id, 'owner' => 'company', 'kind' => 'transfer', 'from_place' => $out, 'to_place' => $in, 'quantity' => '5', 'transfer_id' => $transfer, 'user_id' => $this->people['manager']->id, 'happened_on' => today()]))->setItem($to)->save();
         }
         $page = $this->compared([$this->row('1', '100'), $this->row('1', '100', ['kind' => 'İş'], 'B02')]);
-        $this->assertStringContainsString('B02-001 Dam örtüyü: bu mövqe üzrə material əməliyyatları var (köçürmə). Onun növü “İş” ola bilməz.', $page);
+        $this->assertStringContainsString('B02-001 Dam örtüyü: bu mövqe üzrə material əməliyyatları var (material köçürməsi). Onun növü “İş” ola bilməz.', $page);
         $this->keep()->assertSessionHasErrors('project');
         $this->switchTo('storekeeper')->get(route('stock', $this->project->id))->assertOk()->assertSee($page = route('stock.item', [$this->project->id, $to->ref()]));
         $this->get($page)->assertOk()->assertSee('Binalar arası köçürmə');

@@ -178,9 +178,9 @@ class Kept
     public function parts(Project $project, ?string $owner = null): array
     {
         $parts = [];
-        foreach ($project->loadMissing('sites')->sites->pluck('name', 'id')->all() + ['none' => 'binası bilinməyən sifarişlər'] as $site => $name) {
-            if (($some = $this->forSite($site === 'none' ? null : $site, $owner))->isPositive()) {
-                $parts[] = "{$name} üçün ".qty($some);
+        foreach ([...$project->loadMissing('sites')->sites, null] as $site) {
+            if (($some = $this->forSite($site?->id, $owner))->isPositive()) {
+                $parts[] = ($site?->purpose() ?? 'binası bilinməyən sifarişlər üçün').' '.qty($some);
             }
         }
 

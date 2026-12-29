@@ -200,6 +200,32 @@ class KeptFiguresTest extends TestCase
         $this->assertStringContainsString('Sement 70 kisə, Bina B02 üçün, 05.01.2027 tarixinə, qismən təmin olunub (anbardan 50, təchizatçıya sifariş 0, gəlib 0, anbarda bu sifariş üçün ayrılıb 35)', $this->asks('manager', 'requests'));
     }
 
+    /** The general area is a place like the buildings when something is kept for it. Its own name says for what it is already. */
+    public function test_what_is_kept_for_the_general_works_is_called_so(): void
+    {
+        $this->allow('manager', 'buyer');
+        $this->store();
+        $this->setAside($this->cement, ['UM' => '15']);
+        $asked = $this->ask($this->cement, '40', ['for_site_id' => $this->cement->site_id]);
+        $kept = 'Sərbəst: 5. Ayrılıb: Bina B01 üçün 50, Bina B02 üçün 30, Ümumi işlər üçün 15.';
+        $pages = [
+            'store' => $this->reads('storekeeper', route('stock.move', [$this->project->id, $this->cement->ref(), 'ver'])), 'request' => $this->reads('foreman', route('requests.create', [$this->project->id, 'movqe' => $this->cement->ref()])),
+            'purchases' => $this->reads('buyer', route('purchases')),
+        ];
+        foreach ($pages as $page) {
+            $this->assertStringContainsString($kept, $page);
+        }
+        $this->assertStringContainsString('tarixinə, Ümumi işlər üçün', $pages['purchases']);
+        $this->assertStringContainsString('Ümumi işlər üçün', $this->reads('foreman', route('requests.show', $asked->request_id)));
+        $told = $this->asks('buyer', 'purchases');
+        $this->assertStringContainsString('- Sement 40 kisə: Ümumi işlər üçün, ', $told);
+        $this->assertStringContainsString('(Bina B01 üçün 50, Bina B02 üçün 30, Ümumi işlər üçün 15)', $told);
+        $this->decide($asked, '20')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Sement 40 kisə, Ümumi işlər üçün, ', $this->asks('manager', 'requests'));
+        $this->assertStringContainsString('tarixinə, Ümumi işlər üçün', $this->reads('storekeeper', route('stock', $this->project->id)));
+        $this->assertStringContainsString('tarixinə, Ümumi işlər üçün', $this->reads('buyer', route('orders.create', $this->project->id)));
+    }
+
     /** Nobody writes the name of a building down: a reserve, a request and what was handed out know the building itself. */
     public function test_a_renamed_building_has_its_new_name_everywhere(): void
     {

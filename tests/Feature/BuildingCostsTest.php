@@ -5,11 +5,13 @@ namespace Tests\Feature;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
+use App\Models\StockMovement;
 use App\Support\Control\Panel;
 use App\Support\Money\Debts;
 use App\Support\Supply\Handed;
 use App\Support\Supply\Supply;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\BuildsProject;
 use Tests\TestCase;
 
@@ -175,6 +177,9 @@ class BuildingCostsTest extends TestCase
                     $this->assertStringNotContainsString($sum, $page, $who);
                 }
             }
+            // The page behind the real cost belongs to the director alone, whoever else sees prices.
+            $page = $this->get(route('panel.show', [$this->project->id, 'maya']));
+            $person->isDirector() ? $page->assertOk()->assertSee('Binalar üzrə işlədilən material') : $page->assertForbidden();
         }
     }
 
@@ -216,5 +221,84 @@ class BuildingCostsTest extends TestCase
         $this->useOnSite($concrete, '2');
         $this->assertSame('Binası bilinmir 160,00', $this->costs()[5]);
         $this->assertCostsAddUp();
+    }
+
+    /** What the estimate does not have is general as well, or belongs to one building, and costs the same. */
+    public function test_material_outside_the_estimate_costs_the_buildings_too(): void
+    {
+        $extra = function (string $site, string $name): ExtraMaterial {
+            $material = ExtraMaterial::create(['project_id' => $this->project->id, 'site_id' => $this->project->sites()->where('code', $site)->value('id'), 'name' => $name, 'unit' => 'm', 'reason' => 'Lazımdır', 'user_id' => $this->people['pricer']->id]);
+            $this->bring($material, '30', '3.3333');
+            $this->switchTo('estimator')->post(route('extras.approve', $material->id))->assertSessionHasNoErrors();
+
+            return $material->refresh();
+        };
+        [$rope, $tape, $pipe] = [$extra('UM', 'Kəndir'), $extra('UM', 'Lent'), $extra('B02', 'Boru')];
+        $this->spent($rope, ['B01' => '10', 'B02' => '10', 'B03' => '10']);
+        $this->spent($tape, ['B03' => '15'], daysAgo: 1);
+        $this->spent($pipe, ['B02' => '30'], daysAgo: 1);
+        $this->assertSame(['0 m 0 m 10 m 33,34 AZN', '0 m 0 m 10 m 33,33 AZN', '0 m 0 m 10 m 33,33 AZN', '0 m 0 m 0 m 0,00 AZN'], array_values($this->buildings($rope)));
+        $this->assertAddsUp($rope);
+        $this->assertSame(['Bina 1 33,34', 'Bina 2 133,33', 'Bina 3 83,33'], $this->costs());
+        $this->assertCostsAddUp();
+    }
+
+    /** Bought for one building and given to another: it costs the one that has used it up. */
+    public function test_what_another_building_has_given_costs_the_one_that_used_it(): void
+    {
+        [$one, $two] = [$this->line('1', '100', 'B01', ['kind' => 'material']), $this->line('1', '100', 'B02', ['kind' => 'material'])];
+        $this->bring($one, '100', '12');
+        $transfer = DB::table('transfers')->insertGetId([
+            'project_id' => $this->project->id, 'number' => 1, 'site_id' => $one->site_id, 'estimate_line_id' => $one->id, 'to_site_id' => $two->site_id, 'to_line_id' => $two->id,
+            'owner' => 'company', 'quantity' => '50', 'happened_on' => today(), 'reason' => 'Orada lazımdır', 'status' => 'confirmed', 'user_id' => $this->people['manager']->id, 'form_key' => $this->key(),
+        ]);
+        foreach ([[$one, 'stock', null], [$two, null, 'stock']] as [$item, $out, $in]) {
+            (new StockMovement(['project_id' => $this->project->id, 'owner' => 'company', 'kind' => 'transfer', 'from_place' => $out, 'to_place' => $in, 'quantity' => '50', 'transfer_id' => $transfer, 'user_id' => $this->people['manager']->id, 'happened_on' => today()]))->setItem($item)->save();
+        }
+        $this->spent($two, ['B02' => '30']);
+        $this->assertSame(['Bina 2 360,00'], $this->costs());
+        $this->assertCostsAddUp();
+    }
+
+    /** One building: its general material is its own, and the list would say the same sum once more. */
+    public function test_one_building_has_no_list_of_buildings(): void
+    {
+        $house = $this->project = $this->makeProject('Villa');
+        $house->members()->attach(array_map(fn ($person) => $person->id, $this->people));
+        $this->line('1', '10', 'V01', project: $house);
+        $sand = $this->line('2', '100', 'UM', ['name' => 'Qum', 'unit' => 'ton', 'kind' => 'material'], $house);
+        $this->bring($sand, '10', '15');
+        $this->spent($sand, ['V01' => '4']);
+        $page = $this->switchTo('director')->get(route('panel.show', [$house->id, 'maya']))->assertOk()->assertSee('60,00')->assertDontSee('Binalar üzrə');
+        $this->assertStringContainsString('İşlədilən material, AZN 60,00', $this->said($page));
+        $this->assertStringNotContainsString('İstifadənin dəyəri', $this->page($sand));
+    }
+
+    /** However many materials there are, the sums of the buildings are read at once. */
+    public function test_more_general_materials_do_not_ask_the_database_more_often(): void
+    {
+        $asked = [];
+        DB::listen(function ($query) use (&$asked) {
+            $asked[] = $query->sql;
+        });
+        $read = function () use (&$asked): array {
+            $counts = [];
+            foreach ([route('panel.show', [$this->project->id, 'maya']), route('stock.item', [$this->project->id, EstimateLine::where('seq', '1')->sole()->ref()]), route('stock', $this->project->id)] as $page) {
+                $this->switchTo('director')->get($page)->assertOk();
+                $asked = [];
+                $this->get($page)->assertOk();
+                $counts[] = count($asked);
+            }
+
+            return $counts;
+        };
+        $this->bring($this->general('1', 'Beton', 'm³'), '10', '80');
+        $this->spent(EstimateLine::where('seq', '1')->sole(), ['B01' => '2', 'B02' => '2']);
+        $before = $read();
+        foreach (range(2, 6) as $number) {
+            $this->bring($item = $this->general((string) $number, "Material {$number}"), '10', '5');
+            $this->spent($item, ['B01' => '1', 'B02' => '1', 'B03' => '1'], daysAgo: $number);
+        }
+        $this->assertSame($before, $read());
     }
 }
