@@ -282,7 +282,10 @@ class ReceiptUseTest extends TestCase
         $this->useUp($line, ['B01' => '60', 'B02' => '30'])->assertSessionHasNoErrors();
         $this->assertSame(['60.0000', '30.0000'], $line->uses()->pluck('quantity')->all());
         // Empty boxes mean that all of it goes to the store.
-        $this->useUp($line, ['B01' => '', 'B02' => '0'])->assertSessionHas('success', 'Dərhal istifadə silindi. Gələn material anbara yazılacaq.');
+        // The same is true of a form that was opened and sent back empty, though there was nothing to take away.
+        foreach ([1, 2] as $press) {
+            $this->useUp($line, ['B01' => '', 'B02' => '0'])->assertSessionHas('success', 'Dərhal istifadə yazılmayıb. Gələn material anbara yazılacaq.');
+        }
         $this->assertSame(0, ReceiptUse::count());
         // Before that the quantity has to be known.
         $this->press($receipt, "uses-{$line->id}", [$line->id => ['quantity' => '']]);

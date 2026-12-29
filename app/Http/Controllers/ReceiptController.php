@@ -173,7 +173,7 @@ class ReceiptController extends Controller
         }
         $this->warehouse->saveUses($receipt, $found, $wanted);
 
-        return redirect()->route('receipts.show', $id)->with('success', $found->uses()->exists() ? 'Dərhal istifadə yadda saxlanıldı.' : 'Dərhal istifadə silindi. Gələn material anbara yazılacaq.');
+        return redirect()->route('receipts.show', $id)->with('success', $found->uses()->exists() ? 'Dərhal istifadə yadda saxlanıldı.' : 'Dərhal istifadə yazılmayıb. Gələn material anbara yazılacaq.');
     }
 
     /** One form, several buttons: whatever is pressed, the typed quantities are kept. */
