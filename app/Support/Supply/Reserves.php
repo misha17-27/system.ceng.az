@@ -9,6 +9,7 @@ use App\Models\Project;
 use App\Models\Site;
 use App\Models\StockMovement;
 use App\Models\StockReserve;
+use App\Support\Exact;
 use App\Support\Notices;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\WorkMaterial;
@@ -122,7 +123,7 @@ class Reserves
             if (! $left = $kept->claims()[$line->id] ?? null) {
                 throw ValidationException::withMessages(['reason' => 'Bu sifariş üçün anbarda artıq heç nə ayrılmayıb.']);
             }
-            $this->release($kept, $line, $project->id, $reason);
+            $this->release([$item->ref() => $kept], collect([$line]), $project->id, $reason);
             journal("Rezerv sərbəst buraxıldı: {$line->request->title()}, {$item->code()} {$item->name}, ".qty($left)." {$item->unit}. Səbəb: {$reason}", $project);
             Notices::handouts($project);
             if ($project->shares($item)) {
@@ -202,27 +203,38 @@ class Reserves
     private function cut(Kept $kept, StockMovement $movement, array $lost): array
     {
         $why = mb_substr(implode(': ', array_filter([StockMovement::KINDS[$movement->kind], $movement->reason])), 0, 300);
-        foreach (array_keys($lost) as $line) {
-            $this->put($kept, $movement, $kept->siteOf($line), $lost[$line]->negated(), ['request_line_id' => $line, 'is_claim' => true, 'reason' => $why]);
-        }
-        $lines = MaterialRequestLine::where('stock_quantity', '>', 0)->findMany(array_keys($lost));
-        foreach ($lines as $line) {
-            $line->stock_quantity = (string) BigDecimal::max(BigDecimal::of($line->stock_quantity)->minus($lost[$line->id]), 0);
-            $line->save();
+        $lines = MaterialRequestLine::where('stock_quantity', '>', 0)->findMany(array_keys($lost))->keyBy('id');
+        foreach (array_keys($lost) as $id) {
+            $of = ['request_line_id' => $id, 'is_claim' => true, 'reason' => $why];
+            $again = BigDecimal::min($lost[$id], $lines->get($id)->stock_quantity ?? 0);
+            $this->put($kept, $movement, $kept->siteOf($id), $again->negated(), $of);
+            // What had been bought for the request already is not bought once more. So it comes back if the loss was a mistake.
+            $this->put($kept, $movement, $kept->siteOf($id), $lost[$id]->minus($again)->negated(), [...$of, 'movement_id' => $movement->id]);
+            if ($line = $lines->get($id)) {
+                $line->stock_quantity = (string) BigDecimal::of($line->stock_quantity)->minus($again);
+                $line->save();
+            }
         }
 
         return $lines->pluck('request_id')->unique()->values()->all();
     }
 
-    /** One more row. @param StockMovement|MaterialRequestLine|array $of whose position and owner it is about */
+    /** One more row. @param StockMovement|array $of whose position and owner it is about */
     private function put(Kept $kept, StockMovement|array $of, ?int $site, BigDecimal $quantity, array $more = []): void
     {
+        StockReserve::insert(array_filter([$this->row($kept, $of, $site, $quantity, $more)]));
+    }
+
+    /** @return ?array one more row, still to be written. Null if it says nothing */
+    private function row(Kept $kept, StockMovement|array $of, ?int $site, BigDecimal $quantity, array $more): ?array
+    {
         if ($quantity->isZero()) {
-            return;
+            return null;
         }
         $of = $of instanceof StockMovement ? $of->only(['project_id', 'site_id', 'estimate_line_id', 'extra_material_id', 'owner']) : $of;
-        StockReserve::forceCreate([...$of, 'for_site_id' => $site, 'quantity' => (string) $quantity, 'user_id' => auth()->id(), ...$more]);
         $kept->add($of['owner'], $site, ($more['is_claim'] ?? false) ? $more['request_line_id'] : null, $quantity);
+
+        return [...$of, 'for_site_id' => $site, 'quantity' => (string) $quantity, 'user_id' => auth()->id(), 'created_at' => now(), 'request_line_id' => null, 'is_claim' => false, 'reason' => null, ...$more];
     }
 
     /**
@@ -275,18 +287,28 @@ class Reserves
         return ['project_id' => $projectId, ...$line->only(['site_id', 'estimate_line_id', 'extra_material_id']), 'owner' => $owner];
     }
 
-    /** What is still kept for this line is not needed for it. What it had out of the part of its building goes back there, the rest is free. */
-    public function release(Kept $kept, MaterialRequestLine $line, int $projectId, ?string $reason = null): void
+    /**
+     * What is still kept for these lines is not needed for them. What they had out of the part of their building goes back there, the rest is free.
+     *
+     * @param  array<string, Kept>  $kept  by position
+     * @param  Collection<int, MaterialRequestLine>  $lines  of one project
+     */
+    public function release(array $kept, Collection $lines, int $projectId, string $reason): void
     {
-        $taken = DB::table('stock_reserves')->where('request_line_id', $line->id)->where('is_claim', false)->groupBy('owner', 'for_site_id')->get(['owner', 'for_site_id', DB::raw('sum(quantity) as quantity')])->keyBy('owner');
-        foreach (array_keys(StockMovement::OWNERS) as $owner) {
-            $left = $kept->claims('any', $owner)[$line->id] ?? BigDecimal::zero();
-            $more = ['request_line_id' => $line->id, 'reason' => $reason];
-            $this->put($kept, self::about($line, $projectId, $owner), $kept->siteOf($line->id), $left->negated(), [...$more, 'is_claim' => true]);
-            if ($row = $taken->get($owner)) {
-                $this->put($kept, self::about($line, $projectId, $owner), $row->for_site_id, BigDecimal::min($left, decimal($row->quantity)->negated()), $more);
+        $taken = DB::table('stock_reserves')->whereIntegerInRaw('request_line_id', $lines->pluck('id'))->where('is_claim', false)->groupBy('request_line_id', 'owner', 'for_site_id')
+            ->get(['request_line_id', 'owner', 'for_site_id', Exact::sum('quantity', 'quantity')])->keyBy(fn (object $row) => "{$row->request_line_id} {$row->owner}");
+        $rows = [];
+        foreach ($lines as $line) {
+            foreach (array_keys(StockMovement::OWNERS) as $owner) {
+                [$part, $of, $more] = [$kept[$line->ref()], self::about($line, $projectId, $owner), ['request_line_id' => $line->id, 'reason' => $reason]];
+                $left = $part->claims('any', $owner)[$line->id] ?? BigDecimal::zero();
+                $rows[] = $this->row($part, $of, $part->siteOf($line->id), $left->negated(), [...$more, 'is_claim' => true]);
+                if ($row = $taken->get("{$line->id} {$owner}")) {
+                    $rows[] = $this->row($part, $of, $row->for_site_id, BigDecimal::min($left, decimal($row->quantity)->negated()), $more);
+                }
             }
         }
+        StockReserve::insert(array_filter($rows));
     }
 
     /** How much of what was kept for this line has been handed out already. */

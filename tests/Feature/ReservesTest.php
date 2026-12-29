@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\MaterialRequestLine;
@@ -9,7 +10,10 @@ use App\Models\Site;
 use App\Models\StockMovement;
 use App\Models\StockReserve;
 use App\Support\Supply\Kept;
+use App\Support\Supply\Purchasing;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
 use Tests\TestCase;
@@ -482,5 +486,78 @@ class ReservesTest extends TestCase
         $this->assertSame('0', $this->claimOf($line));
         $this->assertKept(['20', '0', '0', '20'], 'company');
         $this->assertKept(['30', '0', '20', '10'], 'customer');
+    }
+
+    /** What the first building has used up is not taken back out of what the second one has. */
+    public function test_a_handout_is_turned_back_only_out_of_the_part_of_its_building(): void
+    {
+        $this->bring($this->cement, '100');
+        $this->move($this->cement, 'ver', '50', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $first = StockMovement::where('kind', 'issue')->sole();
+        $this->move($this->cement, 'ver', '30', ['for_site_id' => $this->two->id])->assertSessionHasNoErrors();
+        $this->move($this->cement, 'ver', '20', ['for_site_id' => 'none'])->assertSessionHasNoErrors();
+        $work = $this->line('2', '500', more: ['kind' => 'work']);
+        $this->approve($report = $this->reported([[$work, '10']], [[$this->cement, '50']]))->assertSessionHasNoErrors();
+        $this->turnBack($first)->assertSessionHasErrorsIn("back{$first->id}", ['reason' => 'UM-007: Bina B01 üçün sahədə cəmi 20 kisə qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.']);
+        $this->assertNumbers(['0', '50'], [$this->stock($this->cement)->at('stock'), $this->stock($this->cement)->at('site')]);
+        // Nobody knows which of the bags they were: 20 of them may have been those that nobody has named a building for.
+        $this->move($this->cement, 'qaytar', '20', ['for_site_id' => 'none'])->assertSessionHasNoErrors();
+        $this->turnBack($first)->assertSessionHasErrorsIn("back{$first->id}", ['reason' => 'UM-007: Bina B01 üçün sahədə cəmi 0 kisə qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.']);
+        // The report was wrong, and nothing was used up at all.
+        $this->switchTo('foreman')->post(route('reports.correct', $report->id), ['reason' => 'Səhv yazılıb'])->assertSessionHasNoErrors();
+        $new = DailyReport::latest('id')->first();
+        $this->delete(route('reports.remove', [$new->id, 'material', $new->materials()->sole()->id]))->assertSessionHasNoErrors();
+        $this->post(route('reports.send', $new->id))->assertSessionHasNoErrors();
+        $this->approve($new)->assertSessionHasNoErrors();
+        $this->turnBack($first)->assertSessionHasNoErrors();
+        $this->assertNumbers(['70', '30'], [$this->stock($this->cement)->at('stock'), $this->stock($this->cement)->at('site')]);
+    }
+
+    /** A decision of the buyer that a loss has cut stays cut. But what had been bought for the request is there again, and nobody was told anything. */
+    public function test_a_mistaken_loss_gives_back_what_was_bought_for_a_request(): void
+    {
+        $line = $this->askFor($this->one, '100');
+        $this->bring($this->cement, '30');
+        $this->decide($line, '30')->assertSessionHasNoErrors();
+        $this->receive($this->buy([[$line, '70', '10']]), '70');
+        $this->assertSame('100', $this->claimOf($line));
+        $this->move($this->cement, 'silinme', '50', ['place' => "stock:{$this->one->id}", 'reason' => 'Nəm çəkib', 'sure' => 1])->assertSessionHasNoErrors();
+        $this->assertSame(['50', '0.0000'], [$this->claimOf($line), $line->refresh()->stock_quantity]);
+        $this->turnBack()->assertSessionHasNoErrors();
+        $this->assertKept(['100', '70', '0', '30']);
+        $this->assertSame(['70', '0.0000'], [$this->claimOf($line), $line->refresh()->stock_quantity]);
+    }
+
+    /** A request made from the schedule may have a hundred lines. */
+    public function test_a_cancelled_request_lets_go_of_all_its_lines_at_once(): void
+    {
+        $asked = [];
+        DB::listen(function (QueryExecuted $query) use (&$asked): void {
+            if (str_contains($query->sql, 'stock_reserves')) {
+                $asked[] = $query->sql;
+            }
+        });
+        $ask = function (int $lines) use (&$asked): int {
+            [$purchasing, $request] = [app(Purchasing::class), null];
+            for ($number = 1; $number <= $lines; $number++) {
+                $this->bring($item = $this->line("{$lines}.{$number}", '100', 'UM', ['unit' => 'kisə']), '50');
+                $version = $this->switchTo('manager')->versionOf($page = $this->reservePage($item));
+                $this->post($page, ['kept' => ['company' => [$this->one->id => '10']], 'version' => $version, 'form_key' => $this->key()])->assertSessionHasNoErrors();
+                $request = $purchasing->addLine($this->project, $request, $this->people['foreman'], $item, ['quantity' => '50', 'needed_on' => today()->addWeek(), 'for_site_id' => $this->one->id, 'form_key' => $this->key()], null)->request;
+            }
+            $purchasing->send($request, []);
+            $all = $request->lines()->with(MaterialRequestLine::ITEM)->get();
+            $all->each(fn (MaterialRequestLine $line) => $this->decide($line, '40')->assertSessionHasNoErrors());
+            $asked = [];
+            $this->switchTo('foreman')->post(route('requests.cancel', $request->id), ['reason' => 'İş dayanıb'])->assertSessionHasNoErrors();
+            $count = count($asked);
+            foreach ($all as $line) {
+                $kept = Kept::ofItem($line->item(), $this->project->id);
+                $this->assertNumbers(['10', '0', '40'], [$kept->aside($this->one->id), $kept->claimed(), $kept->free()]);
+            }
+
+            return $count;
+        };
+        $this->assertSame($ask(2), $ask(5));
     }
 }

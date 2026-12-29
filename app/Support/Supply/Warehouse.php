@@ -540,9 +540,15 @@ class Warehouse
                 $refuse("{$item->code()}: bu qəbuldan təchizatçıya qaytarma var. Əvvəlcə onu geri alın.");
             }
             if ($movement->to_place !== null) {
-                $here = $stock[$item->ref()]->at($movement->to_place, $movement->owner);
+                [$here, $for] = [$stock[$item->ref()]->at($movement->to_place, $movement->owner), ''];
+                // What another building has on the site is not taken from it. What nobody has named a building for may be the very same goods.
+                if ($movement->to_place === 'site' && $isShared) {
+                    $handed = Handed::of($project->id, [$item->ref() => $stock[$item->ref()]])[$item->ref()];
+                    $here = $handed->held(null, $movement->owner)->plus($movement->for_site_id ? $handed->held($movement->for_site_id, $movement->owner) : 0);
+                    $for = $movement->for_site_id ? $project->sites->firstWhere('id', $movement->for_site_id)->name.' üçün ' : '';
+                }
                 if (BigDecimal::of($movement->quantity)->isGreaterThan($here)) {
-                    $refuse("{$item->code()}: ".($movement->to_place === 'stock' ? 'anbarda' : 'sahədə').' cəmi '.qty($here)." {$item->unit} qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.");
+                    $refuse("{$item->code()}: {$for}".($movement->to_place === 'stock' ? 'anbarda' : 'sahədə').' cəmi '.qty($here)." {$item->unit} qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.");
                 }
             }
             $places = $movement->to_place === 'stock' ? Reserves::forLeaving($isShared, $movement->kind === 'receipt' ? $arrived[$movement->receipt_line_id] ?? [] : []) : [];

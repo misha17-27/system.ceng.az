@@ -261,14 +261,13 @@ class Purchasing
     }
 
     /** Nobody needs what is still kept for these lines of requests. */
-    private function free(Project $project, Collection $lines, ?string $reason = null): void
+    private function free(Project $project, Collection $lines, string $reason): void
     {
         $kept = Kept::of($project->id, Supply::amounts($project->id, $lines->map(fn (MaterialRequestLine $line) => $line->ref())->unique()->all()));
-        foreach ($lines as $line) {
-            if (isset(($kept[$line->ref()] ?? null)?->claims()[$line->id])) {
-                $this->reserves->release($kept[$line->ref()], $line, $project->id, $reason);
-                Project::mustWarn();
-            }
+        $lines = $lines->filter(fn (MaterialRequestLine $line) => isset(($kept[$line->ref()] ?? null)?->claims()[$line->id]));
+        if ($lines->isNotEmpty()) {
+            $this->reserves->release($kept, $lines, $project->id, $reason);
+            Project::mustWarn();
         }
         Notices::handouts($project);
     }
@@ -317,7 +316,7 @@ class Purchasing
             } elseif (($gone = $this->reserves->handedOut($line))->isPositive()) {
                 throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu qərara görə ".qty($gone)." {$unit} artıq sahəyə verilib. Qalanı lazım deyilsə, onu material səhifəsində sərbəst buraxın."]);
             } else {
-                $this->reserves->release($kept, $line, $request->project_id, 'Qərar geri götürüldü');
+                $this->reserves->release([$line->ref() => $kept], collect([$line]), $request->project_id, 'Qərar geri götürüldü');
             }
             Notices::handouts($request->project, isNew: $fromStock?->isPositive() ?? false);
             // What is kept for one building the works of the others do not have any more.
