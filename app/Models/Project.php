@@ -142,6 +142,20 @@ class Project extends Model
         return $people->isNotEmpty() ? $people : User::where('is_active', true)->whereHas('roles', $with(Role::Director))->whereKeyNot($exceptUser)->get();
     }
 
+    /**
+     * The other way round: the projects where inCharge() names this person.
+     *
+     * @param  ?string  $exceptUser  the column with the one who does not count, in the query around this one
+     */
+    public function scopeWhereInCharge(Builder $query, User $user, Role $role, ?string $exceptUser = null): void
+    {
+        $people = fn (Builder $members) => $members->where('is_active', true)->whereHas('roles', fn (Builder $query) => $query->where('role', $role->value))
+            ->when($exceptUser, fn (Builder $members) => $members->whereColumn('users.id', '!=', $exceptUser));
+
+        $query->where(fn (Builder $query) => $query->whereHas('members', fn (Builder $members) => $people($members)->whereKey($user->id))
+            ->when($user->isDirector(), fn (Builder $query) => $query->orWhereDoesntHave('members', $people)));
+    }
+
     public function isClosed(): bool
     {
         return $this->status === 'closed';

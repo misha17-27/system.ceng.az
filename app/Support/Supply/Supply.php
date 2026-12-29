@@ -77,14 +77,17 @@ class Supply
         return $items;
     }
 
-    /** @return array<string, ItemStock> by position, with what the company has paid for it */
-    public static function stock(int $projectId, ?array $refs = null): array
+    /**
+     * @param  ?array  $sources  if they have been read for many projects together, see sourcesOf()
+     * @return array<string, ItemStock> by position, with what the company has paid for it
+     */
+    public static function stock(int $projectId, ?array $refs = null, ?array $sources = null): array
     {
         if (! $items = self::amounts($projectId, $refs)) {
             return [];
         }
         $asked = array_keys($items);
-        $sources = array_filter($items, fn (ItemStock $item) => $item->hasCome()) ? self::sources($projectId) : [];
+        $sources = array_filter($items, fn (ItemStock $item) => $item->hasCome()) ? $sources ?? self::sources($projectId) : [];
         if ($sources && $refs !== null) {
             $refs = array_map(strval(...), array_unique([...$refs, ...array_merge(...array_map(fn ($ref) => array_keys(self::upstream((string) $ref, $sources)), $refs))]));
         }
@@ -121,18 +124,28 @@ class Supply
     }
 
     /** @return array<string, array<string, BigDecimal>> how much came to a position, by position and by where it came from. There and back is one difference */
-    private static function sources(int $projectId): array
+    public static function sources(int $projectId): array
     {
-        $net = [];
-        $rows = DB::table('transfers')->where('project_id', $projectId)->where('status', 'confirmed')->where('owner', 'company')
-            ->groupBy('estimate_line_id', 'extra_material_id', 'to_line_id', 'to_extra_id')->get(['estimate_line_id', 'extra_material_id', 'to_line_id', 'to_extra_id', Exact::sum('quantity', 'quantity')]);
-        foreach ($rows as $row) {
-            [$from, $to] = [self::ref($row), $row->to_line_id !== null ? (string) $row->to_line_id : 'e'.$row->to_extra_id];
-            $net[$to][$from] = decimal($row->quantity)->plus($net[$to][$from] ?? 0);
-            $net[$from][$to] = BigDecimal::zero()->minus(decimal($row->quantity))->plus($net[$from][$to] ?? 0);
+        return self::sourcesOf([$projectId])[$projectId];
+    }
+
+    /**
+     * The same of all projects of a page at once.
+     *
+     * @param  list<int>  $projectIds
+     * @return array<int, array<string, array<string, BigDecimal>>> by project, of every one of them
+     */
+    public static function sourcesOf(array $projectIds): array
+    {
+        $net = array_fill_keys($projectIds, []);
+        $of = ['project_id', 'estimate_line_id', 'extra_material_id', 'to_line_id', 'to_extra_id'];
+        foreach (DB::table('transfers')->whereIntegerInRaw('project_id', $projectIds)->where('status', 'confirmed')->where('owner', 'company')->groupBy($of)->get([...$of, Exact::sum('quantity', 'quantity')]) as $row) {
+            [$in, $from, $to] = [$row->project_id, self::ref($row), $row->to_line_id !== null ? (string) $row->to_line_id : 'e'.$row->to_extra_id];
+            $net[$in][$to][$from] = decimal($row->quantity)->plus($net[$in][$to][$from] ?? 0);
+            $net[$in][$from][$to] = BigDecimal::zero()->minus(decimal($row->quantity))->plus($net[$in][$from][$to] ?? 0);
         }
 
-        return array_map(fn (array $from) => array_filter($from, fn (BigDecimal $quantity) => $quantity->isPositive()), $net);
+        return array_map(fn (array $project) => array_map(fn (array $from) => array_filter($from, fn (BigDecimal $quantity) => $quantity->isPositive()), $project), $net);
     }
 
     /** @return array<string, true> every position from which something in this one has come, however long the way was */

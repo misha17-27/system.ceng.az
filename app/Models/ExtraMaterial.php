@@ -20,6 +20,11 @@ class ExtraMaterial extends Model
         return ['approved_at' => 'datetime', 'drawing_lines' => 'array'];
     }
 
+    public function project(): BelongsTo
+    {
+        return $this->belongsTo(Project::class);
+    }
+
     public function site(): BelongsTo
     {
         return $this->belongsTo(Site::class);
@@ -98,7 +103,8 @@ class ExtraMaterial extends Model
             ->whereExists(self::rows(MaterialRequestLine::class)->where('status', '!=', 'cancelled')
                 ->when(! $withDrafts, fn (Builder $query) => $query->whereHas('request', fn (Builder $request) => $request->where('status', '!=', 'draft'))))
             ->orWhereExists(self::rows(InvoiceLine::class)->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', 'posted')))
-            ->orWhereExists(self::rows(StockMovement::class)->whereNull('reverses_id')->whereDoesntHave('reversal')));
+            ->orWhereExists(self::rows(StockMovement::class)->whereNull('reverses_id')->whereDoesntHave('reversal'))
+            ->orWhereExists(self::arriving()->whereIn('status', Transfer::ALIVE)));
     }
 
     /** Some paper speaks of it, be it a draft. What was cancelled or turned back does not count. */

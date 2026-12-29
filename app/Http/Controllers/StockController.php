@@ -8,6 +8,7 @@ use App\Models\MaterialRequestLine;
 use App\Models\Project;
 use App\Models\Receipt;
 use App\Models\StockMovement;
+use App\Models\Transfer;
 use App\Rules\Amount;
 use App\Support\Approval\Clearance;
 use App\Support\Notices;
@@ -16,6 +17,7 @@ use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
 use App\Support\Supply\Kept;
 use App\Support\Supply\Supply;
+use App\Support\Supply\Transfers;
 use App\Support\Supply\Warehouse;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\Request;
@@ -78,7 +80,9 @@ class StockController extends Controller
             'project' => $project, 'item' => $found, 'clearance' => $clearance = Clearance::in($project, [$found]), 'use' => $clearance->left($project), 'stock' => $stock, 'need' => Supply::needs($project, [$found])[$found->ref()],
             'kept' => $kept, 'isShared' => $project->shares($found), 'handed' => $project->shares($found) ? Handed::of($id, [$found->ref() => $stock])[$found->ref()] : null,
             'claims' => $kept->claims(), 'asked' => MaterialRequestLine::with('request')->findMany(array_keys($kept->claims()))->keyBy('id'),
-            'movements' => StockMovement::with(['user', 'reversal', 'receiptLine', 'reportMaterial', 'forSite'])->where('project_id', $id)->where($column, $found->id)->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->fragment('hereketler'),
+            'movements' => StockMovement::with(['user', 'reversal', 'receiptLine', 'reportMaterial', 'forSite', 'transfer.site', 'transfer.toSite'])->where('project_id', $id)->where($column, $found->id)->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->fragment('hereketler'),
+            'moved' => Transfers::sums($found), 'offered' => Transfer::about($found)->where('status', 'waiting')->with(Transfer::PLACES)->orderBy('number')->get(),
+            'gives' => $request->user()->reservesStock() && ! $project->isClosed() && $found->isApproved() && $stock->at('stock')->isPositive(),
             'actions' => $request->user()->keepsStock() && ! $project->isClosed() ? array_filter(self::ACTIONS, fn (string $slug) => $this->owners($found, $stock, $slug) !== [], ARRAY_FILTER_USE_KEY) : [],
         ]);
     }
@@ -110,6 +114,7 @@ class StockController extends Controller
             'project' => $project, 'item' => $found, 'stock' => $stock, 'kind' => $kind, 'title' => $title, 'places' => $places,
             'owners' => array_intersect_key(StockMovement::OWNERS, array_flip($owners)),
             'sources' => $kind === 'supplier_return' ? $this->warehouse->returnable($found, $id) : collect(),
+            'borrowed' => $kind === 'supplier_return' ? Transfers::borrowed($project, $found) : collect(),
             'preset' => $kind === 'issue' ? self::wanted($kept, $this->word($request, 'sifaris')) : [],
             'kept' => $kept, 'isShared' => $project->shares($found), 'parts' => $project->shares($found) ? self::parts($project, $found, $kept, $kind, $owners) : [],
             'people' => $project->members()->where('is_active', true)->orderBy('full_name')->pluck('full_name'),

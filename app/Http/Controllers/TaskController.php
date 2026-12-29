@@ -7,6 +7,7 @@ use App\Models\Project;
 use App\Models\Site;
 use App\Models\Task;
 use App\Support\Control\Tasks;
+use App\Support\Control\Waiting;
 use App\Support\Notices;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -24,7 +25,7 @@ class TaskController extends Controller
             ->simplePaginate(self::PAGE, pageName: $page)->withQueryString()->fragment($page);
 
         return view('tasks.index', [
-            'projects' => $projects, 'chosen' => $chosen,
+            'projects' => $projects, 'chosen' => $chosen, 'waiting' => Waiting::of($user, $chosen),
             'mine' => $list('menim')(Task::visibleTo($user)->open()->where('assignee_id', $user->id)->orderBy('due_on')->orderBy('id')),
             'works' => Preparation::visibleTo($user)->open()->with(['project', 'responsible'])->where('responsible_id', $user->id)->when($chosen, fn ($query) => $query->where('project_id', $chosen->id))->orderBy('planned_on')->orderBy('id')->get(),
             'others' => $list('basqa')(Task::visibleTo($user)->open()->where('assignee_id', '!=', $user->id)->orderBy('due_on')->orderBy('id')),

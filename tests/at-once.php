@@ -11,6 +11,7 @@
  *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
  *        ... open <form key> (a new project), tender <form key>
  *        ... order <quantity>:<request line>, answer <question to the customer>:<answer, or "cancelled">
+ *        ... give <quantity>:<from line>:<to line>[:<form key>], confirm <transfer>, withdraw <transfer>, undo <transfer>
  */
 
 use App\Http\Controllers\UserController;
@@ -29,6 +30,7 @@ use App\Models\Project;
 use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\Supplier;
+use App\Models\Transfer;
 use App\Models\User;
 use App\Support\Approval\Approvals;
 use App\Support\Estimate\EstimateChanges;
@@ -41,6 +43,7 @@ use App\Support\Report\Reporting;
 use App\Support\Schedule\Planning;
 use App\Support\Schedule\Schedule;
 use App\Support\Supply\Purchasing;
+use App\Support\Supply\Transfers;
 use App\Support\Supply\Warehouse;
 use App\Support\Tender\Contracts;
 use App\Support\Tender\Offers;
@@ -75,6 +78,21 @@ $prepare = [
 
         return fn () => app(Warehouse::class)->move($project, $item, 'supplier_return', ['owner' => 'company', 'quantity' => $quantity, 'happened_on' => '2026-12-23', 'given_by' => 'a', 'reason' => 'x', 'receipt_line_id' => (int) $id, 'form_key' => (string) Str::uuid()], $user);
     },
+    'give' => function (string $what) use ($project, $user): Closure {
+        [$quantity, $from, $to, $key] = [...explode(':', $what), (string) Str::uuid()];
+        [$item, $target] = [EstimateLine::with('site')->findOrFail($from), EstimateLine::with('site')->findOrFail($to)];
+
+        return fn () => app(Transfers::class)->ask($project, $item, $target, $user, ['owner' => 'company', 'quantity' => $quantity, 'happened_on' => '2026-12-23', 'reason' => 'x', 'form_key' => $key], null);
+    },
+    ...array_map(fn (Closure $press) => function (string $what) use ($press): Closure {
+        $transfer = Transfer::with('project')->findOrFail($what);
+
+        return fn () => $press($transfer);
+    }, [
+        'confirm' => fn (Transfer $transfer) => app(Transfers::class)->confirm($transfer, null, $user),
+        'withdraw' => fn (Transfer $transfer) => app(Transfers::class)->withdraw($transfer),
+        'undo' => fn (Transfer $transfer) => app(Transfers::class)->cancel($transfer, 'Səhv', $user),
+    ]),
     'attach' => function (string $what) use ($signals, $user): Closure {
         $receipt = Receipt::findOrFail($what);
 
@@ -214,7 +232,7 @@ $prepare = [
 // without a lock both people then read the same 40, or the same last code of a project. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates)"|"code" from "projects"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates|stock_reserves|transfers)"|"code" from "projects"/', $query->sql)) {
         usleep($pause);
     }
 });
