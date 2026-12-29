@@ -14,7 +14,7 @@ class Notice extends Model
         'due' => 'Ödəniş vaxtı yaxınlaşır', 'late' => 'Ödəniş vaxtı keçib', 'extra' => 'Material yoxlama gözləyir', 'task' => 'Yeni tapşırıq',
         'tender' => 'Tender üzrə xatırlatma', 'offer' => 'Qiymət təklifi təsdiq gözləyir', 'offer_back' => 'Qiymət təklifi geri qaytarılıb', 'offer_ok' => 'Qiymət təklifi təsdiqlənib', 'contract' => 'Yeni müqavilə',
         'difference' => 'Smeta yoxlaması üzrə sual', 'preparation' => 'Hazırlıq işi',
-        'work_start' => 'İşin başlanması yaxınlaşır', 'work_late' => 'İş plandan geri qalır', 'work_material' => 'İşin materialı gecikir', 'purchase' => 'Materialın son alış günü', 'delivery' => 'Materialın çatdırılması',
+        'work_start' => 'İşin başlanması yaxınlaşır', 'work_late' => 'İş plandan geri qalır', 'work_material' => 'İşin materialı gecikir', 'purchase' => 'Materialın son alış günü', 'delivery' => 'Materialın çatdırılması', 'surplus' => 'Artıq sifariş',
         'approval_ask' => 'Materialı təsdiqləyin', 'approval_due' => 'Sifarişçinin təsdiqi gözlənilir', 'approval_check' => 'Təsdiq sorğusunu yoxlayın', 'approval_back' => 'Təsdiq sorğusu geri qaytarılıb', 'approval_answer' => 'Təsdiq sorğusunun nəticəsi',
         'approval_rule' => 'Təsdiq qaydasını yoxlayın', 'misfit' => 'Gələn material təsdiqlənmiş deyil',
     ];
@@ -25,7 +25,7 @@ class Notice extends Model
         'due' => 'seesMoney', 'late' => 'seesMoney', 'extra' => 'seesStock', 'task' => 'seesTasks',
         'tender' => 'seesTenders', 'offer' => 'seesTenders', 'offer_back' => 'seesTenders', 'offer_ok' => 'seesTenders', 'contract' => 'seesContracts',
         'difference' => 'checksDrawings', 'preparation' => 'seesPreparations',
-        'work_start' => 'seesSchedule', 'work_late' => 'seesSchedule', 'work_material' => 'seesSchedule', 'purchase' => 'seesSchedule', 'delivery' => 'seesPurchases',
+        'work_start' => 'seesSchedule', 'work_late' => 'seesSchedule', 'work_material' => 'seesSchedule', 'purchase' => 'seesSchedule', 'delivery' => 'seesPurchases', 'surplus' => 'seesPurchases',
         'approval_ask' => 'isOutsider', 'approval_due' => 'seesApprovals', 'approval_check' => 'editsApprovals', 'approval_back' => 'editsApprovals', 'approval_answer' => 'seesApprovals', 'approval_rule' => 'sendsApprovals', 'misfit' => 'seesStock',
     ];
 

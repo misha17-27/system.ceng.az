@@ -45,6 +45,29 @@ class Purchasing
     }
 
     /**
+     * Adds "needed" to what toOrder() has found: since somebody asked, the estimate may have become smaller, and what it does not need any more is bought only with a reason.
+     * Whoever has asked for more than was needed gave the reason already.
+     *
+     * @param  Collection<int, MaterialRequestLine>  $lines  of this project
+     * @param  array<int, string>  $bought  how much of each is bought now, if it is known: the rest is there for the next line of the same material
+     */
+    public function stillNeeded(Project $project, Collection $lines, array $bought = []): Collection
+    {
+        $silent = $lines->filter(fn (MaterialRequestLine $line) => blank($line->excess_reason));
+        $rest = array_map(fn (Need $need) => $need->toBuy(), Supply::needs($project, $silent->map(fn (MaterialRequestLine $line) => $line->item())));
+        $lines->each(fn (MaterialRequestLine $line) => $line->needed = $line->left);
+        foreach ($silent as $line) {
+            // Of a material outside the estimate nobody has said how much is needed.
+            if ($now = $rest[$line->ref()]) {
+                $line->needed = BigDecimal::max(BigDecimal::min($line->left, $now), 0);
+                $rest[$line->ref()] = $now->minus($bought[$line->id] ?? $line->needed);
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
      * What has to be bought first stands first. The schedule knows that best: when it changes, so does this order, whatever day was written in the request.
      * What no schedule asks for goes by that day. Adds "need": what the schedule says about it, or null.
      *
@@ -285,9 +308,9 @@ class Purchasing
             if ($order && $unchanged) {
                 $unchanged();
             }
-            $wanted = MaterialRequestLine::with(MaterialRequestLine::ITEM)->whereKey(array_keys($lines))->whereNotNull('stock_quantity')->where('status', '!=', 'cancelled')
-                ->whereHas('request', fn ($query) => $query->where('project_id', $project->id)->whereIn('status', MaterialRequest::OPEN))->get()->keyBy('id');
-            $ordered = Supply::ordered(array_keys($lines), withDrafts: true, exceptOrder: $order?->id);
+            $asked = MaterialRequestLine::with(MaterialRequestLine::ITEM)->whereKey(array_keys($lines))->whereNotNull('stock_quantity')->where('status', '!=', 'cancelled')
+                ->whereHas('request', fn ($query) => $query->where('project_id', $project->id)->whereIn('status', MaterialRequest::OPEN))->orderBy('needed_on')->orderBy('id')->get();
+            $wanted = $this->stillNeeded($project, $this->toOrder($asked, $order?->id), array_map(fn (array $line) => $line['quantity'], $lines))->keyBy('id');
             $problems = [];
             foreach ($lines as $id => $line) {
                 if (! $need = $wanted->get($id)) {
@@ -295,9 +318,8 @@ class Purchasing
 
                     continue;
                 }
-                $left = BigDecimal::max($need->toBuy()->minus($ordered[$id] ?? 0), 0);
-                if (blank($line['excess_reason']) && BigDecimal::of($line['quantity'])->isGreaterThan($left)) {
-                    $problems["lines.{$id}.excess_reason"] = 'Almaq lazımdır: '.qty($left)." {$need->item()->unit}. Artıq alırsınızsa, səbəbini yazın.";
+                if (blank($line['excess_reason']) && BigDecimal::of($line['quantity'])->isGreaterThan($need->needed)) {
+                    $problems["lines.{$id}.excess_reason"] = 'Almaq lazımdır: '.qty($need->needed)." {$need->item()->unit}. Artıq alırsınızsa, səbəbini yazın.";
                 }
             }
             if ($problems) {
@@ -359,6 +381,7 @@ class Purchasing
             $order->cancel_reason = $reason;
             $order->save();
             $this->refresh($this->requestsOf($order));
+            Notices::surplus($order->project);
             journal("{$order->title()} ləğv edildi: {$reason}", $order->project);
         }, warns: false);
     }
@@ -377,6 +400,7 @@ class Purchasing
             $order->save();
         }
         $this->refresh($this->requestsOf($order));
+        Notices::surplus($order->project);
     }
 
     private function requestsOf(PurchaseOrder $order): array

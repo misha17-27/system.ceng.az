@@ -385,17 +385,18 @@ class Warehouse
             if ($kind === 'supplier_return') {
                 $this->remind($source->receipt);
             }
-            self::watch($movement);
+            self::watch($project, $movement);
 
             return $movement;
         }, warns: false);
     }
 
     /** What only goes from the store to the site or back is still there, and no work lacks more or less of it than before, see WorkMaterial. */
-    private static function watch(StockMovement $movement): void
+    private static function watch(Project $project, StockMovement $movement): void
     {
         if ($movement->from_place === null || $movement->to_place === null) {
             Project::mustWarn();
+            Notices::surplus($project);
         }
     }
 
@@ -438,7 +439,7 @@ class Warehouse
                 $this->remind($movement->receiptLine->receipt);
                 Notices::extrasChecked($project->id);
             }
-            self::watch($movement);
+            self::watch($project, $movement);
         }, warns: false);
     }
 

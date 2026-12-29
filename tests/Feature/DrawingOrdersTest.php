@@ -6,6 +6,7 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
+use App\Models\Notice;
 use App\Models\PurchaseOrderLine;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\WorkMaterial;
@@ -142,6 +143,19 @@ class DrawingOrdersTest extends TestCase
         $this->decideGap($this->gap($this->plaster), 'customer')->assertSessionHasNoErrors();
         $this->assertNull($this->need($this->plaster)->beyond);
         $this->assertNumbers(['-40'], [$this->need($this->plaster)->toBuy()]);
+    }
+
+    /** The estimate has only 400 m² of it now, and the drawing still 480. What the company provides because of the drawing is needed all the same. */
+    public function test_an_order_is_not_too_much_when_the_drawings_need_it(): void
+    {
+        $this->volume($this->drawing(), $this->plaster, '480');
+        $order = $this->ordered($this->plaster, '480');
+        $this->renewEstimate([$this->row('1', 'Fasad suvağı', '400')]);
+        $said = fn () => Notice::where('type', 'surplus')->whereNull('read_at')->distinct()->pluck('data')->map(fn (array $data) => str_replace("\u{00A0}", ' ', $data['text']))->all();
+        $this->assertSame(["Sifariş № {$order->number}, Metal MMC. Fasad suvağı (B01-001): 80 m² artıqdır, indi cəmi 400 m² lazımdır"], $said());
+        $this->decideGap($this->gap($this->plaster), 'included')->assertSessionHasNoErrors();
+        $this->assertSame([], $said());
+        $this->assertStringNotContainsString('artıqdır', $this->page('orders.show', $order->id, 'buyer'));
     }
 
     /** The manager and the director order the same 40 m² from the same question. */

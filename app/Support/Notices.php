@@ -7,6 +7,7 @@ use App\Models\ExtraMaterial;
 use App\Models\Notice;
 use App\Models\Preparation;
 use App\Models\Project;
+use App\Models\PurchaseOrder;
 use App\Models\ScheduleTask;
 use App\Models\Tender;
 use App\Models\User;
@@ -16,6 +17,7 @@ use App\Support\Money\Debts;
 use App\Support\Money\Money;
 use App\Support\Schedule\Warning;
 use App\Support\Schedule\Warnings;
+use App\Support\Supply\Surplus;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
@@ -40,11 +42,14 @@ class Notices
     /** A person has one notification of a kind about one thing. */
     private const UNIQUE = ['notifiable_type', 'notifiable_id', 'type', 'subject'];
 
-    /** @param iterable<User> $people the one who has just done it is left out */
-    public static function tell(string $type, string $subject, Project $project, iterable $people, string $text): void
+    /**
+     * @param  iterable<User>  $people  the one who has just done it is left out
+     * @param  array  $more  what is kept with the words, see surplus()
+     */
+    public static function tell(string $type, string $subject, Project $project, iterable $people, string $text, array $more = []): void
     {
-        self::reword($type, $subject, $text);
-        $rows = collect($people)->unique('id')->where('id', '!=', auth()->id())->map(fn (User $user) => self::row($type, $subject, $project->id, $user, $text))->values()->all();
+        self::reword($type, $subject, $text, $more);
+        $rows = collect($people)->unique('id')->where('id', '!=', auth()->id())->map(fn (User $user) => self::row($type, $subject, $project->id, $user, $text, $more))->values()->all();
         self::renew($rows);
     }
 
@@ -120,9 +125,33 @@ class Notices
     }
 
     /** What it is about has changed. For whoever knows of that already it is nothing new, but the old words must not stay. */
-    public static function reword(string $type, string $subject, string $text): void
+    public static function reword(string $type, string $subject, string $text, array $more = []): void
     {
-        Notice::where('type', $type)->where('subject', $subject)->update(['data' => self::data($text)]);
+        Notice::where('type', $type)->where('subject', $subject)->update(['data' => self::data($text, $more)]);
+    }
+
+    /**
+     * What was ordered for the former estimate comes all the same, and only a person can call it off. Whoever can do that hears of it once for every order.
+     * Called again after everything that can put an end to it: what somebody has not read yet is brought up to date, or there is nothing to read any more.
+     *
+     * @param  array<int>  $smaller  lines of which a new version of the estimate has less
+     */
+    public static function surplus(Project $project, array $smaller = []): void
+    {
+        $told = Notice::where('type', 'surplus')->where('project_id', $project->id)->whereNull('read_at')->get()->keyBy('subject');
+        $found = $project->isClosed() ? [] : Surplus::of($project, [...$smaller, ...$told->flatMap(fn (Notice $notice) => $notice->data['lines'])]);
+        $people = $smaller && $found ? [...$project->inCharge(Role::Buyer), ...$project->inCharge(Role::Manager)] : [];
+        foreach (PurchaseOrder::with('supplier')->findMany(array_keys($found)) as $order) {
+            [$subject, $lines] = ["order:{$order->id}", array_keys($found[$order->id])];
+            $text = "Sifariş № {$order->number}, {$order->supplier->name}. ".implode('; ', $found[$order->id]);
+            if (array_intersect($lines, $smaller)) {
+                self::tell('surplus', $subject, $project, $people, $text, ['lines' => $lines]);
+            } elseif ($told->has($subject)) {
+                self::reword('surplus', $subject, $text, ['lines' => $lines]);
+            }
+            $told->forget($subject);
+        }
+        $told->each(fn (Notice $notice) => self::settle($notice->subject, 'surplus'));
     }
 
     /** Kept with a notification that nobody has read before its question went away. */

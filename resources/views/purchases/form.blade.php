@@ -14,11 +14,12 @@
 @foreach ($lines as $line)@php($item = $line->item())@php($mine = $inOrder->get($line->id))@php($key = "lines.{$line->id}")<tr>
 <td><label class="check"><input type="checkbox" name="lines[{{ $line->id }}][on]" value="1" @checked(old() ? old("{$key}.on") : ($mine || $lines->count() === 1))> <span class="code">{{ $item->code() }}</span></label></td>
 <td class="what">@include('partials.item')<span class="hint">Sifariş № {{ $line->request->number }}, {{ $line->needed_on->format('d.m.Y') }} tarixinə</span>
+@if ($line->needed->isLessThan($line->left))<span class="hint">Sifariş üzrə {{ qty($line->left) }} {{ $item->unit }} qalıb, amma {{ $line->needed->isZero() ? 'bu daha lazım deyil' : 'indi cəmi '.qty($line->needed)." {$item->unit} lazımdır" }}.</span>@endif
 <input type="hidden" name="lines[{{ $line->id }}][agreed]" value="{{ $clearance->inForce($item)?->id ?? 0 }}">@includeWhen($clearance->state($item) !== 'free', 'approvals.state')@if ($approval = $clearance->inForce($item))@if ($approval->product()->price !== null && auth()->user()->seesAgreedPrices())<span class="hint">Razılaşdırılan qiymət: {{ price($approval->product()->price) }} AZN</span>@endif
 @if ($clearance->newer($item)?->isWaiting())<label class="check"><input type="checkbox" name="lines[{{ $line->id }}][former]" value="1" @checked(old("{$key}.former") && (int) old("{$key}.agreed") === $approval->id)> <span>Əvvəl təsdiqlənmiş məhsulu alıram: {{ $approval->name() }}</span></label>@endif @endif
 @foreach (['approval', 'former'] as $why)@error("{$key}.{$why}")<p class="wrong" role="alert">{{ $message }}</p>@enderror @endforeach</td>
-<td class="n" data-l="Almaq lazımdır">{{ qty($line->left) }} {{ $item->unit }}</td>
-<td class="n edit">@include('partials.cell', ['key' => "{$key}.quantity", 'label' => "Miqdar, {$item->unit}", 'value' => str_replace("\u{00A0}", '', qty($mine?->quantity ?? $line->left))])
+<td class="n" data-l="Almaq lazımdır">{{ qty($line->needed) }} {{ $item->unit }}</td>
+<td class="n edit">@include('partials.cell', ['key' => "{$key}.quantity", 'label' => "Miqdar, {$item->unit}", 'value' => str_replace("\u{00A0}", '', qty($mine?->quantity ?? $line->needed))])
 @if ($errors->has("{$key}.excess_reason") || old("{$key}.excess_reason") || $mine?->excess_reason)@include('partials.cell', ['key' => "{$key}.excess_reason", 'label' => 'Artıq almağın səbəbi', 'value' => $mine?->excess_reason, 'number' => false])@endif</td>
 <td class="n edit">@include('partials.cell', ['key' => "{$key}.price", 'label' => "1 {$item->unit} üçün qiymət, AZN", 'value' => str_replace("\u{00A0}", '', qty($mine?->price))])</td>
 </tr>@endforeach</tbody></table>
