@@ -64,6 +64,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use Illuminate\Validation\ValidationException;
 
 /** A project with an estimate, one person for every role, and the steps a material goes through. */
 trait BuildsProject
@@ -933,6 +934,19 @@ trait BuildsProject
     protected function assertNumbers(array $expected, array $actual): void
     {
         $this->assertSame($expected, array_map(fn (?BigDecimal $number) => $number === null ? 'unknown' : (string) $number->strippedOfTrailingZeros()->toScale(max(0, $number->strippedOfTrailingZeros()->getScale())), $actual));
+    }
+
+    /** An operation that has no page yet, or one that somebody calls past it, says no at this box and with these words. */
+    protected function assertRefused(string $field, string $text, callable $work): void
+    {
+        try {
+            $work();
+        } catch (ValidationException $refusal) {
+            $this->assertSame([$field => [$text]], $refusal->errors());
+
+            return;
+        }
+        $this->fail("Nothing was refused: {$text}");
     }
 
     /** What a person reads on the page: without tags, and with ordinary spaces. */
