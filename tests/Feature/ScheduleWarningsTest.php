@@ -180,7 +180,7 @@ class ScheduleWarningsTest extends TestCase
         $this->assertSame(['m', null, $this->people['director']->id], array_values($tape->only(['unit', 'parent_line_id', 'user_id'])));
 
         // From now on they are like any other material of the work.
-        $this->assertSays(['B02-ƏM1 Şrup 3,5x25', 'Bütün işə: 4 000 ədəd. Çatdırılma: 3 iş günü.', 'B02-ƏM2 Lent', 'Bütün işə: 300 m.'], $this->page('schedule.show', $task->id));
+        $this->assertSays(["B02-ƏM{$screws->id} Şrup 3,5x25", 'Bütün işə: 4 000 ədəd. Çatdırılma: 3 iş günü.', "B02-ƏM{$tape->id} Lent", 'Bütün işə: 300 m.'], $this->page('schedule.show', $task->id));
         $this->assertSays(['Şrup 3,5x25', 'Lent'], $this->schedule('materiallar'));
         $this->assertSame(['11.03.2027', 'short'], [$this->needs($task, $screws)->buyBy()->format('d.m.Y'), $this->needs($task, $screws)->state()]);
         $this->switchTo('foreman')->get($this->needs($task, $screws)->askUrl($this->project))->assertOk()->assertSee('value="4000"', false);
