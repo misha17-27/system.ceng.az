@@ -297,8 +297,11 @@ class DealsTest extends TestCase
         $deal = $this->deal('Elşən', 'volume', null, $this->plaster, who: 'manager');
         $this->accepted($this->plaster, '10', [$deal->id => '10']);
         $this->assertSame([null, true], [Accrual::sole()->amount, $this->wages()->of($this->project->id)->isPart]);
-        $this->switchTo('director')->get(route('deals.show', $deal->id))->assertSee('natamam: qiymət yazılmayıb')->assertSee('məlum deyil');
+        $this->switchTo('director')->get(route('deals.show', $deal->id))->assertSee('natamam: qiymət yazılmayıb')->assertSee('məlum deyil')
+            // The price is what this page is for now: its form stands open, and its button is the only main one.
+            ->assertSee('Qiyməti yaz</button>', false)->assertDontSee('Qiyməti dəyiş');
         $this->price($deal, '0', who: 'finance')->assertSessionHasNoErrors();
+        $this->get(route('deals.show', $deal->id))->assertSee('Qiyməti dəyiş</summary>', false)->assertDontSee('Qiyməti yaz');
         $this->assertSame([['confirmed', '0.00'], false], [array_values(Accrual::sole()->only(['status', 'amount'])), $this->wages()->of($this->project->id)->isPart]);
     }
 

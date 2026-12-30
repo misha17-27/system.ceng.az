@@ -239,7 +239,7 @@ class SupplyRightsTest extends TestCase
         ];
         $tabs = [
             'purchases' => ['Satınalma', 'Təchizatçılar'], 'suppliers' => ['Satınalma', 'Təchizatçılar'], 'customers' => ['Sifarişçilər', 'Əməkdaşlar', 'Jurnal'], 'journal' => ['Sifarişçilər', 'Əməkdaşlar', 'Jurnal'],
-            'tasks' => ['Tapşırıqlar', 'Nəzarət'], 'control' => ['Tapşırıqlar', 'Nəzarət'], 'cash' => ['İnvoyslar', 'Ödənişlər', 'Əlavə xərclər', 'Kassa və bank'], 'home' => ['Layihələr', 'Tenderlər'], 'tenders' => ['Layihələr', 'Tenderlər'], 'panel' => [],
+            'tasks' => ['Tapşırıqlar', 'Nəzarət'], 'control' => ['Tapşırıqlar', 'Nəzarət'], 'cash' => ['İnvoyslar', 'Ödənişlər', 'Əlavə xərclər', 'Ustalar və podratçılar', 'Kassa və bank'], 'home' => ['Layihələr', 'Tenderlər'], 'tenders' => ['Layihələr', 'Tenderlər'], 'panel' => [],
         ];
         $links = function (string $page, string $nav): array {
             preg_match('/<nav [^>]*aria-label="'.$nav.'">(.*?)<\/nav>/su', $page, $found);

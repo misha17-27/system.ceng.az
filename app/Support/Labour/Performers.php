@@ -49,7 +49,7 @@ class Performers
             return $known->same;
         }
         if ($known->alike->isNotEmpty() && ($whom['same'] ?? null) !== 'other') {
-            $chosen = $known->alike->firstWhere('id', (int) ($whom['same'] ?? 0)) ?? throw ValidationException::withMessages(['same' => 'Siyahıda bu adla artıq var. Bu həmin adamdır? Aşağıda seçin.']);
+            $chosen = $known->alike->firstWhere('id', (int) ($whom['same'] ?? 0)) ?? throw ValidationException::withMessages(['same' => 'Siyahıda bu adla artıq var. Həmin adamdırsa, “Bəli” seçin, başqadırsa, “Xeyr”.']);
             // Now it is known how to reach him.
             if (blank($chosen->phone) && filled($whom['phone'] ?? null)) {
                 $chosen->update(['phone' => $whom['phone']]);
