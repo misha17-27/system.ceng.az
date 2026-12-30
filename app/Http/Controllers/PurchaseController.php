@@ -79,11 +79,11 @@ class PurchaseController extends Controller
     public function show(Request $request, int $id)
     {
         $order = $this->order($request, $id);
+        Notices::seen($request->user(), "order:{$id}");
         if ($order->status === 'draft' && ! $order->project->isClosed()) {
             return $this->form($request, $order->project, $order);
         }
         $order->load(['lines.approval.options', 'lines.requestLine.request', ...array_map(fn ($name) => "lines.requestLine.{$name}", MaterialRequestLine::ITEM)]);
-        Notices::seen($request->user(), "order:{$id}");
         [$warning, $surplus] = $order->isOpen() && ! $order->project->isClosed() ? [Warnings::ofOrder($order), Surplus::in($order)] : [null, null];
 
         return view('purchases.show', ['order' => $order, 'surplus' => $surplus, 'receipts' => $order->receipts()->get(), 'clearance' => $order->isOpen() ? Clearance::ofRequests($order->lines->pluck('requestLine')->toBase()) : null, 'received' => Supply::received($order->lines->pluck('id')->all()), 'warning' => $warning?->isProblem ? $warning : null, 'version' => self::version($order->withoutRelations())]);

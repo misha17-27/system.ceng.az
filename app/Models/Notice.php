@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class Notice extends Model
 {
     public const TYPES = [
-        'request' => 'Material sifarişi', 'report' => 'Hesabat təsdiq gözləyir', 'returned' => 'Hesabat geri qaytarılıb',
+        'request' => 'Material sifarişi', 'order_check' => 'Təchizatçıya sifarişi yoxlayın', 'report' => 'Hesabat təsdiq gözləyir', 'returned' => 'Hesabat geri qaytarılıb',
         'due' => 'Ödəniş vaxtı yaxınlaşır', 'late' => 'Ödəniş vaxtı keçib', 'extra' => 'Material yoxlama gözləyir', 'task' => 'Yeni tapşırıq',
         'tender' => 'Tender üzrə xatırlatma', 'offer' => 'Qiymət təklifi təsdiq gözləyir', 'offer_back' => 'Qiymət təklifi geri qaytarılıb', 'offer_ok' => 'Qiymət təklifi təsdiqlənib', 'contract' => 'Yeni müqavilə',
         'difference' => 'Smeta yoxlaması üzrə sual', 'preparation' => 'Hazırlıq işi',
@@ -26,7 +26,7 @@ class Notice extends Model
 
     /** The right that opens the page it leads to, see User. */
     private const RIGHTS = [
-        'request' => 'seesRequests', 'report' => 'seesReports', 'returned' => 'seesReports',
+        'request' => 'seesRequests', 'order_check' => 'seesPurchases', 'report' => 'seesReports', 'returned' => 'seesReports',
         'due' => 'seesMoney', 'late' => 'seesMoney', 'extra' => 'seesStock', 'task' => 'seesTasks',
         'tender' => 'seesTenders', 'offer' => 'seesTenders', 'offer_back' => 'seesTenders', 'offer_ok' => 'seesTenders', 'contract' => 'seesContracts',
         'difference' => 'checksDrawings', 'preparation' => 'seesPreparations',

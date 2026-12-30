@@ -80,8 +80,10 @@ return new class extends Migration
                 $table->foreignId('request_line_id')->nullable()->constrained('material_request_lines')->restrictOnDelete();
                 $table->boolean('is_claim')->default(false);
                 $table->foreignId('movement_id')->nullable()->constrained('stock_movements')->restrictOnDelete();
-                // "cut": the buyer had wanted to take it from the store, and since this movement it is to be bought. "free": somebody has let it go, because it was not needed there any more.
+                // "cut": the buyer had wanted to take it from the store, and since this movement it is to be bought. "free": somebody has let it go, because it was not needed there any more. "before": the request had had it before anything was kept, see letGo().
                 $table->string('cause', 10)->nullable();
+                // How much more was ordered for the line than it needed until it was cut. That was not ordered instead of what is lost.
+                $table->decimal('spare', 16, 4)->nullable();
                 $table->string('reason', 300)->nullable();
                 $table->foreignId('user_id')->constrained()->restrictOnDelete();
                 $table->uuid('form_key')->nullable()->unique();
@@ -100,6 +102,9 @@ return new class extends Migration
             // All of it, however much it will be, in the building of its own position.
             Schema::table('receipt_lines', fn (Blueprint $table) => $table->boolean('used_up')->default(false));
 
+            // When somebody decided that nothing more will be done of a work: it was called finished, or it left the schedule or the estimate. What its building asks for later is for something else.
+            Schema::table('schedule_tasks', fn (Blueprint $table) => $table->timestamp('over_at')->nullable());
+
             foreach (self::INDEXES as $name => $definition) {
                 DB::statement("create index {$name} on {$definition}");
             }
@@ -107,18 +112,50 @@ return new class extends Migration
             // What the reports have used of the general material belongs to the buildings of these reports.
             DB::statement("update stock_movements set for_site_id = (select daily_reports.site_id from report_materials join daily_reports on daily_reports.id = report_materials.report_id where report_materials.id = stock_movements.report_material_id)
                 where kind = 'use' and report_material_id is not null and site_id in (select id from sites where code = 'UM')");
+            $this->rememberEnds();
+            $this->letGo();
         });
+    }
+
+    /** The works that somebody has ended before. A work of which everything was done by then had ended with its last report. */
+    private function rememberEnds(): void
+    {
+        $isLeft = "quantity > (select coalesce(sum(report_works.quantity + extra_quantity), 0) from report_works join daily_reports on daily_reports.id = report_works.report_id where report_works.estimate_line_id = schedule_tasks.estimate_line_id and daily_reports.status = 'approved'
+            and not exists (select 1 from daily_reports as newer where newer.corrects_id = daily_reports.id and newer.status = 'approved'))";
+        DB::statement("update schedule_tasks set over_at = (select estimate_versions.created_at from estimate_lines join estimate_versions on estimate_versions.estimate_id = estimate_lines.estimate_id and estimate_versions.version = estimate_lines.removed_in - 1
+            where estimate_lines.id = schedule_tasks.estimate_line_id) where quantity is not null and estimate_line_id in (select id from estimate_lines where removed_in is not null) and {$isLeft}");
+        DB::statement("update schedule_tasks set over_at = (select created_at from schedule_versions where schedule_versions.project_id = schedule_tasks.project_id and number = schedule_tasks.removed_in) where quantity is not null and removed_in is not null and over_at is null and {$isLeft}");
+        foreach (DB::table('schedule_versions')->where('reason', 'like', 'İş bitib. %')->orderBy('id')->get(['changes', 'created_at']) as $version) {
+            DB::table('schedule_tasks')->whereIntegerInRaw('id', array_column(json_decode($version->changes, true), 'id'))->whereNull('removed_in')->update(['over_at' => $version->created_at]);
+        }
+    }
+
+    /** Until now nothing was kept for a request, neither of what the buyer wanted to take from the store nor of what came for it. It has had all that, so only what it still lacks will be kept when the next lorry comes. */
+    private function letGo(): void
+    {
+        $came = "(select coalesce(sum(case when to_place is null then -stock_movements.quantity else stock_movements.quantity end), 0) from purchase_order_lines join receipt_lines on receipt_lines.order_line_id = purchase_order_lines.id
+            join stock_movements on stock_movements.receipt_line_id = receipt_lines.id where purchase_order_lines.request_line_id = material_request_lines.id and stock_movements.kind in ('receipt', 'supplier_return'))";
+        $lines = DB::table('material_request_lines')->join('material_requests', 'material_requests.id', '=', 'request_id')->leftJoin('estimate_lines', 'estimate_lines.id', '=', 'estimate_line_id')->leftJoin('extra_materials', 'extra_materials.id', '=', 'extra_material_id')
+            ->whereNotNull('stock_quantity')->where('material_request_lines.status', '!=', 'cancelled')
+            // A closed request may wait for more than it has asked for.
+            ->where(fn ($query) => $query->whereIn('material_requests.status', ['sent', 'partial'])->orWhereExists(fn ($order) => $order->from('purchase_order_lines')->join('purchase_orders', 'purchase_orders.id', '=', 'order_id')->whereColumn('request_line_id', 'material_request_lines.id')->whereIn('purchase_orders.status', ['ordered', 'partial'])))
+            ->selectRaw("material_requests.project_id, coalesce(estimate_lines.site_id, extra_materials.site_id) as site_id, estimate_line_id, extra_material_id, material_request_lines.id as line, material_requests.user_id, material_request_lines.created_at, stock_quantity + {$came} as had");
+        foreach (['had' => 'null', '-had' => "'before'"] as $quantity => $cause) {
+            DB::table('stock_reserves')->insertUsing(['project_id', 'site_id', 'estimate_line_id', 'extra_material_id', 'owner', 'quantity', 'request_line_id', 'is_claim', 'cause', 'user_id', 'created_at'],
+                DB::query()->fromSub($lines, 'served')->where('had', '>', 0)->selectRaw("project_id, site_id, estimate_line_id, extra_material_id, 'company', {$quantity}, line, true, {$cause}, user_id, created_at"));
+        }
     }
 
     public function down(): void
     {
         DB::transaction(function () {
-            DB::table('notifications')->whereIn('type', ['handout', 'reserve', 'transfer_ask', 'transfer_answer'])->delete();
+            DB::table('notifications')->whereIn('type', ['handout', 'reserve', 'transfer_ask', 'transfer_answer', 'order_check'])->delete();
             foreach (array_keys(self::INDEXES) as $name) {
                 DB::statement("drop index {$name}");
             }
             Schema::dropIfExists('receipt_uses');
             Schema::table('receipt_lines', fn (Blueprint $table) => $table->dropColumn('used_up'));
+            Schema::table('schedule_tasks', fn (Blueprint $table) => $table->dropColumn('over_at'));
             Schema::dropIfExists('stock_reserves');
             foreach (self::LINKS as $name => $columns) {
                 foreach (array_keys($columns) as $column) {

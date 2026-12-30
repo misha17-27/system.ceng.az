@@ -36,7 +36,7 @@ class ScheduleTask extends Model
         return [
             'quantity' => 'decimal:4', 'from_quantity' => 'decimal:4', 'first_quantity' => 'decimal:4', 'new_quantity' => 'decimal:4',
             'starts_on' => 'date', 'ends_on' => 'date', 'from_on' => 'date', 'first_starts_on' => 'date', 'first_ends_on' => 'date', 'new_starts_on' => 'date', 'new_ends_on' => 'date',
-            'is_leaving' => 'boolean', 'responsible_id' => 'integer',
+            'is_leaving' => 'boolean', 'responsible_id' => 'integer', 'over_at' => 'datetime',
         ];
     }
 
