@@ -750,7 +750,7 @@ trait BuildsProject
     }
 
     /** The movement an approved daily report makes, without the report. */
-    protected function useOnSite(EstimateLine $item, string $quantity, string $owner = 'company'): void
+    protected function useOnSite(EstimateLine|ExtraMaterial $item, string $quantity, string $owner = 'company'): void
     {
         $movement = new StockMovement(['project_id' => $this->project->id, 'owner' => $owner, 'kind' => 'use', 'from_place' => 'site', 'quantity' => $quantity, 'user_id' => $this->people['director']->id, 'happened_on' => today()]);
         $movement->setItem($item)->save();

@@ -8,6 +8,7 @@ use App\Models\ChangeAnswer;
 use App\Models\ChangeLine;
 use App\Models\ChangeTask;
 use App\Models\EstimateLine;
+use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\ScheduleTask;
 use App\Models\User;
@@ -195,11 +196,14 @@ class Changes
         if ($about === null && $change->lines()->where('form_key', $said['form_key'])->exists()) {
             return false;
         }
-        if ($about && ! $about = $change->lines()->find($about->id)) {
+        // The rows about a line that is there are written by putKnown() alone.
+        if ($about && ! $about = $change->lines()->whereNull('estimate_line_id')->whereNull('from_line_id')->find($about->id)) {
             throw ValidationException::withMessages(['project' => 'Bu mövqe sorğudan artıq silinib.']);
         }
         $row = $about ?? new ChangeLine(['form_key' => $said['form_key'], 'what' => 'add']);
-        if ($row->fill(Arr::only($said, ['estimate_id', 'extra_material_id', ...ChangeLine::LINE]))->isClean()) {
+        $row->fill(Arr::only($said, ['estimate_id', 'extra_material_id', ...ChangeLine::LINE]));
+        self::mustFit($row, $change->project);
+        if ($row->isClean()) {
             return false;
         }
         if ($row->extra_material_id !== null && $change->lines()->where('extra_material_id', $row->extra_material_id)->whereKeyNot($row->id)->exists()) {
@@ -213,6 +217,19 @@ class Changes
         journal("{$change->title()}: yeni mövqe yazıldı: {$row->name}, ".qty($row->quantity)." {$row->unit}", $change->project);
 
         return true;
+    }
+
+    /** Whatever the form says, nothing of another project gets into a new line. And what was bought already keeps the unit in which the orders and the stock count it. */
+    private static function mustFit(ChangeLine $row, Project $project): void
+    {
+        $project->estimates()->findOrFail($row->estimate_id);
+        $project->sites()->findOrFail($row->site_id);
+        if ($row->extra_material_id !== null) {
+            $row->unit = ExtraMaterial::where('project_id', $project->id)->findOrFail($row->extra_material_id)->unit;
+            if ($row->kind === 'work') {
+                throw ValidationException::withMessages(['kind' => 'Bu materialdır, onun növü “İş” ola bilməz.']);
+            }
+        }
     }
 
     /** About a line that the estimate has, or had. @param bool $isTyped false if the system writes it, see open() */

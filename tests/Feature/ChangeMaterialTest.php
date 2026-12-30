@@ -69,6 +69,21 @@ class ChangeMaterialTest extends TestCase
         $this->assertSame(["B01, yeni: {$extra->name}: bu material artıq smetadadır"], array_column((new ChangeCheck($change->refresh()))->touched(), 'text'));
     }
 
+    /** The storekeeper and the foreman go on writing it under the code that it was bought under. */
+    public function test_a_line_whose_outside_material_is_used_cannot_be_taken_out(): void
+    {
+        $this->signed();
+        $extra = $this->extra('Membran', '100');
+        $row = $this->changeNew($change = $this->changeAsked(), 'Membran', '100', '30', ['extra_material_id' => $extra->id]);
+        $this->changeApproved($change);
+        $line = EstimateLine::findOrFail($row->refresh()->estimate_line_id);
+        $this->move($extra, 'ver', '40')->assertSessionHasNoErrors();
+        $change = $this->changeRow($this->changeAsked(), $line, isOut: true);
+        $this->useOnSite($extra, '10');
+        $this->assertSame("{$line->load('site')->code()} Membran. ".ChangeCheck::WORKED, $this->problemsOf($change)[0]);
+        $this->assertSame(['out' => ChangeCheck::WORKED], $this->refusal(fn () => $this->changeRow($this->changeAsked(), $line, isOut: true)));
+    }
+
     // ---- a part at another price
 
     /** 500 are ordered, and then 200 of them get another price: nothing is missing and nothing is too much. */

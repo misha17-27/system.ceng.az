@@ -13,6 +13,7 @@ use App\Support\Change\Changes;
 use App\Support\Change\ChangeSums;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
+use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\BuildsProject;
 use Tests\ChecksChanges;
@@ -180,6 +181,25 @@ class ChangeRowsTest extends TestCase
         $this->changeRow($change, $gone, '50', '20');
         $this->assertSame(['add 4 at 150', 'add 3 at 80', 'add 50 at 20'], $this->written($change));
         $this->assertSame([$gone->id, 'B01-007 Dam örtüyü'], [($back = $change->lines()->reorder()->latest('id')->first())->estimate_line_id, $back->load('estimateLine.site')->title()]);
+    }
+
+    /** Whatever the form says: nothing of another project gets into the request, and a row about a line that is there is no new line. */
+    public function test_a_new_line_is_about_this_project_and_nothing_else(): void
+    {
+        $this->signed();
+        $change = $this->changeRow($this->changeAsked(), $this->line('2', '100'), '40');
+        $foreign = $this->line('1', '100', project: $other = $this->makeProject('Bağça'));
+        $extra = ExtraMaterial::forceCreate(['project_id' => $other->id, 'site_id' => $foreign->site_id, 'name' => 'Membran', 'unit' => 'm²', 'reason' => 'x', 'user_id' => $this->people['manager']->id]);
+        foreach (['estimate_id' => $foreign->estimate_id, 'site_id' => $foreign->site_id, 'extra_material_id' => $extra->id] as $field => $id) {
+            $this->assertThrows(fn () => $this->changeNew($change, 'Qapı', '2', '150', [$field => $id]), ModelNotFoundException::class);
+        }
+        $this->assertArrayHasKey('project', $this->refusal(fn () => app(Changes::class)->put($change, $this->people['manager'], $change->lines()->sole(), ['name' => 'Qapı', 'quantity' => '1'], fn () => null)));
+        $this->assertSame(['volume 40 at 22'], $this->written($change));
+
+        // What was bought already is a material, and the stock counts it in the unit that it was bought in.
+        $extra->forceFill(['project_id' => $this->project->id, 'unit' => 'rulon'])->save();
+        $this->assertSame(['kind' => 'Bu materialdır, onun növü “İş” ola bilməz.'], $this->refusal(fn () => $this->changeNew($change, 'Membran', '2', '150', ['extra_material_id' => $extra->id, 'kind' => 'work'])));
+        $this->assertSame('rulon', $this->changeNew($change, 'Membran', '2', '150', ['extra_material_id' => $extra->id, 'unit' => 'ədəd'])->unit);
     }
 
     /** Where a request is opened from a report or from a material outside the estimate, its rows are known already: whoever presses the button, the system writes them. */

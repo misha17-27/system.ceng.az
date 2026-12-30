@@ -80,6 +80,28 @@ class ChangeCheck
     }
 
     /**
+     * How much of the material of these lines is used up. What was bought outside the estimate lies under the code of that material, even after a line has been made of it.
+     *
+     * @param  array<int>  $lineIds
+     * @return array<int, BigDecimal> by line, those of which nothing is used are missing
+     */
+    public static function used(Project $project, array $lineIds): array
+    {
+        if (! $lineIds) {
+            return [];
+        }
+        $lines = array_combine($lineIds, $lineIds) + ExtraMaterial::whereIntegerInRaw('line_id', $lineIds)->get(['id', 'line_id'])->mapWithKeys(fn (ExtraMaterial $extra) => [$extra->ref() => $extra->line_id])->all();
+        $used = [];
+        foreach (Supply::amounts($project->id, array_map(strval(...), array_keys($lines))) as $ref => $stock) {
+            if ($stock->used()->isPositive()) {
+                $used[$lines[$ref]] = $stock->used()->plus($used[$lines[$ref]] ?? 0);
+            }
+        }
+
+        return $used;
+    }
+
+    /**
      * A line and what goes on with it at another price are one work: what is done of them is compared with all of them together.
      *
      * @return array{array<int, list<int>>, array<int, EstimateLine>, array<int, BigDecimal>} the lines that belong together, by the first of them and only those that the request is about; all these lines by id; what is done of each
@@ -115,7 +137,7 @@ class ChangeCheck
         [$families, $lines, $done] = $this->families();
         $volumes = $this->sums->volumes();
         $out = $this->sums->rows->where('what', 'remove');
-        $used = $out->isEmpty() ? [] : Supply::amounts($this->change->project_id, $out->map(fn (ChangeLine $row) => (string) $row->estimate_line_id)->values()->all());
+        $used = self::used($this->change->project, $out->pluck('estimate_line_id')->all());
         foreach ($this->sums->rows->groupBy(fn (ChangeLine $row) => $row->estimate_line_id ?? $row->from_line_id ?? "new {$row->id}") as $rows) {
             $row = $rows->first();
             $id = $row->estimate_line_id;
@@ -129,7 +151,7 @@ class ChangeCheck
                 $this->say($row, $about, 'section', 'Bölməni yazın.');
             }
             if ($row->what === 'remove') {
-                if (($done[$id] ?? BigDecimal::zero())->isPositive() || isset($used[$id]) && $used[$id]->used()->isPositive()) {
+                if (($done[$id] ?? BigDecimal::zero())->isPositive() || isset($used[$id])) {
                     $this->say($row, $about, 'out', self::WORKED);
                     $said[$id] = true;
                 }

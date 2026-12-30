@@ -93,7 +93,6 @@ class ApprovalOptionController extends Controller
         return $this->toPart(route('approvals.show', $id), $bag)->with(...$added ? ['success', $added === 1 ? 'Fayl əlavə edildi.' : "{$added} fayl əlavə edildi."] : ['warning', 'Bu fayl artıq əlavə edilib.']);
     }
 
-
     public function detach(Request $request, int $id, int $line)
     {
         $approval = $this->find($request, $id);
