@@ -135,6 +135,22 @@ abstract class Controller
         return validator($period, ['bas' => self::DAY, 'son' => self::DAY.'|after_or_equal:bas'], ['son.after_or_equal' => 'Dövrün sonu əvvəlindən tez ola bilməz.']);
     }
 
+    /**
+     * By which day somebody has to do a work. Nobody gets one whose day is over: they could not do it in time any more, and it would lower their score at once.
+     * A day that has passed since stays only with the person who had the work before.
+     *
+     * @param  string  $day  the field of the day
+     * @param  ?Model  $work  as it was, null for a new one
+     * @param  string  $person  the field of the one who has to do it
+     * @return array{string, string} the rule for the day, and what the page says when it is over
+     */
+    protected static function lastDay(Request $request, string $day, ?Model $work = null, string $person = ''): array
+    {
+        $isKept = $work && $request->input($day) === $work->$day->format('Y-m-d');
+
+        return ['required|'.self::DAY.($isKept && (int) $request->input($person) === $work->$person ? '' : '|after_or_equal:today'), $isKept ? 'Son tarix keçib. Yeni əməkdaş üçün yeni tarix yazın.' : 'Son tarix bugündən əvvəl ola bilməz.'];
+    }
+
     /** A mark of what the person saw when the form was opened. */
     public static function version(Model $record): string
     {

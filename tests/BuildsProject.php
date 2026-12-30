@@ -609,11 +609,17 @@ trait BuildsProject
         return ['title' => 'Sahənin ətrafına hasar çəkmək', 'area' => 'site', 'responsible_id' => $this->people[$who]->id, 'planned_on' => today()->addDays(3)->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
     }
 
-    /** Planned by the manager. */
+    /** Planned by the manager. Nobody writes one for a day that is over, so what is late today was written on its last day. */
     protected function preparation(string $who = 'foreman', array $more = []): Preparation
     {
-        $form = $this->preparationForm($who, $more);
+        [$form, $now] = [$this->preparationForm($who, $more), now()];
+        if ($isLate = $form['planned_on'] < $now->format('Y-m-d')) {
+            $this->travelTo("{$form['planned_on']} 08:00");
+        }
         $this->switchTo('manager')->post(route('preparations.create', $this->project->id), $form)->assertSessionHasNoErrors();
+        if ($isLate) {
+            $this->travelTo($now);
+        }
 
         return Preparation::where('form_key', $form['form_key'])->sole();
     }

@@ -128,6 +128,8 @@ class Reporting
             $this->mustStillCorrect($report);
             $report->status = 'sent';
             $report->sent_at = now();
+            // The score asks when it came for the first time: sending it again after a return changes nothing about that.
+            $report->first_sent_at ??= $report->sent_at;
             $report->save();
             journal("{$report->title()} göndərildi", $report->project);
             Notices::settle("report:{$report->id}", 'returned');

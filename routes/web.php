@@ -100,6 +100,8 @@ Route::middleware('auth')->group(function () {
         Route::get('tapsiriqlar', [TaskController::class, 'index'])->name('tasks');
         Route::get('tapsiriq/{id}', [TaskController::class, 'show'])->name('tasks.show');
         Route::post('tapsiriq/{id}', [TaskController::class, 'move'])->name('tasks.move');
+        // The name puts it under «Tapşırıqlar» in the menu.
+        Route::get('balim', [ControlController::class, 'mine'])->name('tasks.score');
     });
     Route::middleware('can:see-notices')->group(function () {
         Route::get('bildirisler', [NoticeController::class, 'index'])->name('notices');

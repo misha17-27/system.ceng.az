@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\LogEntry;
 use App\Models\Task;
+use App\Support\Control\Mark;
+use App\Support\Control\Score;
 use App\Support\Notices;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\BuildsProject;
@@ -35,7 +37,7 @@ class TasksTest extends TestCase
         $this->get(route('tasks.show', $task->id))->assertSee('İcrada')->assertDontSee('İşə başladım')->assertSee('İşi bitirdim');
         $this->move($task, 'done', answer: 'İki vərəq dəyişdirildi');
         $task->refresh();
-        $this->assertSame(['done', true, 'İki vərəq dəyişdirildi'], [$task->status, $task->isDoneInTime(), $task->answer]);
+        $this->assertSame(['done', true, 'İki vərəq dəyişdirildi'], [$task->status, $task->done_at->isToday(), $task->answer]);
         $this->get(route('tasks.show', $task->id))->assertSee('Yerinə yetirilib')->assertSee('İki vərəq dəyişdirildi')->assertDontSee('İşi bitirdim');
         $this->switchTo('manager')->get(route('tasks'))->assertSeeInOrder(['Bağlanmış', 'Dam örtüyünü yoxla', 'Yerinə yetirilib']);
         $this->assertSame(1, LogEntry::where('text', 'like', 'Tapşırıq verildi: Dam örtüyünü yoxla. Foreman%')->count());
@@ -54,7 +56,8 @@ class TasksTest extends TestCase
         $this->switchTo('foreman')->get(route('tasks'))->assertSeeInOrder(['Boyanı sifariş et', 'Vaxtı keçib']);
         $this->get(route('projects.show', $this->project->id))->assertSee('1 vaxtı keçib');
         $this->move($second, 'done');
-        $this->assertSame([true, false], [$first->fresh()->isDoneInTime(), $second->fresh()->isDoneInTime()]);
+        $score = Score::of([$this->people['foreman']->id], '2026-12-23', '2026-12-23')[$this->people['foreman']->id];
+        $this->assertSame([[$first->id, ''], [$second->id, '1 gün gec görülüb']], array_map(fn (Mark $mark) => [$mark->id, $mark->why], $score->marks));
     }
 
     public function test_only_people_who_work_in_the_project_can_be_chosen(): void
@@ -90,6 +93,32 @@ class TasksTest extends TestCase
         $save(['due_on' => '2026-12-26'])->assertSessionHasErrors($refusal);
         $save(['due_on' => '2026-12-30'])->assertSessionHasNoErrors();
         $this->assertSame(['Dam örtüyünü yoxla', '30.12.2026', 'new'], [$task->refresh()->title, $task->due_on->format('d.m.Y'), $task->state()]);
+    }
+
+    /** The one who had it is late with it, whoever gets it now is not. */
+    public function test_whoever_takes_over_a_late_task_gets_a_new_day(): void
+    {
+        $this->travelTo('2026-12-23 09:00');
+        $task = $this->task(more: ['due_on' => '2026-12-24']);
+        $this->travelTo('2026-12-28 09:00');
+        $page = route('tasks.edit', $task->id);
+        $form = fn (string $who, string $day, array $more = []) => [...$this->taskForm($who, ['due_on' => $day, ...$more]), 'version' => $this->switchTo('manager')->versionOf($page)];
+        $now = fn () => [$task->refresh()->assignee_id, $task->due_on->format('Y-m-d')];
+        // With the same person the day stays, whatever else is put right.
+        $this->put($page, $form('foreman', '2026-12-24', ['title' => 'Damı təmir et']))->assertSessionHasNoErrors();
+        $said = 'Son tarix keçib. Yeni əməkdaş üçün yeni tarix yazın.';
+        $this->put($page, $form('storekeeper', '2026-12-24'))->assertSessionHasErrors(['due_on' => $said]);
+        $this->put($page, $form('storekeeper', '2026-12-27'))->assertSessionHasErrors(['due_on' => 'Son tarix bugündən əvvəl ola bilməz.']);
+        $this->assertSame([$this->people['foreman']->id, '2026-12-24'], $now());
+        // It is said at the day, and what was typed stays.
+        $typed = $form('storekeeper', '2026-12-24', ['title' => 'Damı yoxla', 'comment' => 'Açar anbardadır']);
+        $html = $this->followingRedirects()->from($page)->put($page, $typed)->assertOk()->getContent();
+        $this->assertStringContainsString($said, str($html)->after('name="due_on"')->before('</div>'));
+        foreach (['value="Damı yoxla"', 'value="2026-12-24"', '>Açar anbardadır</textarea>', "<option value=\"{$this->people['storekeeper']->id}\" selected"] as $kept) {
+            $this->assertStringContainsString($kept, $html);
+        }
+        $this->put($page, [...$typed, 'due_on' => '2026-12-28'])->assertSessionHasNoErrors();
+        $this->assertSame([$this->people['storekeeper']->id, '2026-12-28'], $now());
     }
 
     public function test_the_same_form_sent_twice_gives_one_task(): void

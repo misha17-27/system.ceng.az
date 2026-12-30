@@ -87,14 +87,15 @@ class PreparationController extends Controller
     }
 
     /** Whoever does not see the cost neither writes nor loses it. */
-    private function validated(Request $request, Project $project): array
+    private function validated(Request $request, Project $project, ?Preparation $work = null): array
     {
         $costs = $request->user()->seesCosts();
+        [$day, $passed] = self::lastDay($request, 'planned_on', $work, 'responsible_id');
         $data = $request->validate([
             'area' => ['required', Rule::in(array_keys(Preparation::AREAS))], 'title' => 'required|string|max:200', 'resource' => 'nullable|string|max:300',
-            'responsible_id' => $this->person(Tasks::people($project, 'seesPreparations')), 'planned_on' => 'required|'.self::DAY,
+            'responsible_id' => $this->person(Tasks::people($project, 'seesPreparations')), 'planned_on' => $day,
             ...$costs ? ['cost' => ['nullable', new Amount(allowZero: true, scale: 2)]] : [],
-        ], ['area.required' => 'Hansı sahəyə aiddir? Seçin.', 'title.required' => 'Nə hazır olmalıdır? Yazın.', 'planned_on.required' => 'Hansı tarixə hazır olmalıdır? Yazın.', ...self::personTexts('responsible_id')]);
+        ], ['area.required' => 'Hansı sahəyə aiddir? Seçin.', 'title.required' => 'Nə hazır olmalıdır? Yazın.', 'planned_on.required' => 'Hansı tarixə hazır olmalıdır? Yazın.', 'planned_on.after_or_equal' => $passed, ...self::personTexts('responsible_id')]);
 
         return ['resource' => null, ...$data, 'responsible_id' => (int) $data['responsible_id'], ...$costs ? ['cost' => isset($data['cost']) ? (string) Amount::parse($data['cost'])->toScale(2) : null] : []];
     }
@@ -122,7 +123,7 @@ class PreparationController extends Controller
     {
         $work = $this->find($request, $id);
         $this->mustBeOpen($work->project);
-        $data = $this->validated($request, $work->project);
+        $data = $this->validated($request, $work->project, $work);
         $this->preparations->change($work, $data, fn () => $this->guardVersion($request, $work->withoutRelations(), $data));
 
         return redirect()->route('preparations.show', $id)->with('success', 'Saxlanıldı.');
@@ -245,8 +246,9 @@ class PreparationController extends Controller
         $rules = $texts = [];
         $person = $this->person(Tasks::people($project, 'seesPreparations'));
         foreach (array_unique(array_column($rows, 'area')) as $area) {
-            $rules += ["lines.{$area}.responsible_id" => $person, "lines.{$area}.planned_on" => 'required|'.self::DAY];
-            $texts += [...self::personTexts("lines.{$area}.responsible_id"), "lines.{$area}.planned_on.required" => 'Hansı tarixə hazır olmalıdır? Yazın.'];
+            [$day, $passed] = self::lastDay($request, "lines.{$area}.planned_on");
+            $rules += ["lines.{$area}.responsible_id" => $person, "lines.{$area}.planned_on" => $day];
+            $texts += [...self::personTexts("lines.{$area}.responsible_id"), "lines.{$area}.planned_on.required" => 'Hansı tarixə hazır olmalıdır? Yazın.', "lines.{$area}.planned_on.after_or_equal" => $passed];
         }
         $areas = $request->validate($rules, $texts)['lines'];
         $works = array_values(array_map(fn (array $row) => [...$row, 'responsible_id' => (int) $areas[$row['area']]['responsible_id'], 'planned_on' => $areas[$row['area']]['planned_on']], $rows));
