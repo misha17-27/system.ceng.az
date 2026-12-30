@@ -71,7 +71,8 @@ class ChangeController extends Controller
         $agreed = $sums->needsConsent() && $sums->isAgreed() ? $sums->answer() : null;
         $current = $agreed ?? Changes::current($sums);
         $sheet = ($one === '' ? $current : $change->answers->find((int) $one) ?? abort(404))->setRelation('change', $change);
-        $isCurrent = ($change->isOpen() || $change->status === 'approved') && ($sheet->is($current) || $sheet->isLike($current));
+        // Under what the customer has refused nobody signs that they agree.
+        $isCurrent = $sheet->answer !== 'no' && ($change->isOpen() || $change->status === 'approved') && ($sheet->is($current) || $sheet->isLike($current));
 
         return view('changes.print', [
             'change' => $change, 'project' => $change->project, 'contract' => $change->project->contract, 'sheet' => $sheet, 'isCurrent' => $isCurrent, 'now' => $isCurrent ? CustomerView::contract($sheet) : null,

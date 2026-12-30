@@ -15,7 +15,7 @@
 <p class="brand"><img src="{{ versioned('img/logo.png') }}" alt="Caspian Engineering Group" width="146" height="54"></p>
 <h1>Müqavilə dəyişikliyi № {{ $change->number }}</h1>
 @if (in_array($change->status, ['refused', 'withdrawn'], true))<p><strong>{{ $change->status === 'refused' ? 'Rədd edilib' : 'Geri götürülüb' }}: bu dəyişiklik qüvvədə deyil.</strong></p>
-@elseif (! $isCurrent)<p><strong>Bu, köhnə vərəqdir: rəqəmlər sonra dəyişib.</strong></p>@endif
+@elseif (! $isCurrent)<p><strong>{{ $sheet->answer === 'no' ? 'Sifarişçi bu vərəqə razılıq verməyib.' : 'Bu, köhnə vərəqdir: rəqəmlər sonra dəyişib.' }}</strong></p>@endif
 <dl class="facts"><div><dt>Layihə</dt><dd>{{ $project->title() }}</dd></div><div><dt>Sifarişçi</dt><dd>{{ $contract->customer_name ?? $project->customer->name }}</dd></div>
 <div><dt>Müqavilə</dt><dd>№ {{ $contract->number }}, {{ $contract->dated_on->format('d.m.Y') }}</dd></div>
 @if ($sheet->sent_at)<div><dt>Göndərilib</dt><dd>{{ $sheet->sent_at->format('d.m.Y') }}</dd></div>@endif

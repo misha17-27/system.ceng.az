@@ -348,6 +348,31 @@ class ChangeCustomerTest extends TestCase
         $this->pressAnswer($second, 'yes')->assertSessionHas('success');
         $this->pressApprove($change)->assertSessionHas('success');
         $this->assertSame('approved', $change->refresh()->status);
+        // What they have refused is not what they are bound by, even if the numbers are the same: neither here nor on paper.
+        $page = $this->said($this->openSheet($sheet));
+        $this->assertStringContainsString('Bu, köhnə vərəqdir: sonra yenisi göndərilib.', $page);
+        $this->assertStringNotContainsString('qüvvədədir', $page);
+        $page = $this->said($this->switchTo('director')->get(route('changes.print', [$change->id, 'vereq' => $sheet->id]))->assertOk());
+        $this->assertStringContainsString('Sifarişçi bu vərəqə razılıq verməyib.', $page);
+        foreach (['İmza', 'razıdır', 'Qüvvədədir', '201 000,00'] as $text) {
+            $this->assertStringNotContainsString($text, $page);
+        }
+        $this->assertStringContainsString('Sifarişçi bu dəyişikliyə razıdır. Ad, soyad, vəzifə İmza Tarix', $this->said($this->get(route('changes.print', $change->id))));
+    }
+
+    /** Refused in the cabinet, and then agreed to on paper about the same numbers: this last sheet is what the contract has changed by. */
+    public function test_a_paper_that_follows_a_refusal_is_the_answer(): void
+    {
+        $this->mayAgree('customer');
+        $sheet = $this->changeSent($change = $this->changeForwarded($this->fortyMore()));
+        $this->pressAnswer($sheet, 'no', 'Yanlış düymə')->assertSessionHas('success');
+        $this->pressPaper($change->refresh())->assertSessionHas('success');
+        $said = 'Cavab Razı deyiləm Customer, 23.12.2026 10:00 Yanlış düymə Razıyam Aygün Quliyeva, direktor, 23.12.2026, kağız üzərində Cavabın sənədi 1';
+        $this->assertStringContainsString("Razılıq verilib. İndi qərarı şirkət verir, nəticə burada görünəcək. {$said}", $this->said($this->openSheet($sheet)));
+        $this->pressApprove($change)->assertSessionHas('success');
+        $page = $this->said($this->openSheet($sheet));
+        $this->assertStringContainsString("Bu dəyişiklik 23.12.2026 tarixindən qüvvədədir. {$said}", $page);
+        $this->assertStringContainsString('200 000,00 AZN 201 000,00 AZN', $page);
     }
 
     /** Two people of the customer have the page open. The first answer counts, and the other one reads whose it was. */
@@ -492,7 +517,7 @@ class ChangeCustomerTest extends TestCase
         $this->assertStringContainsString('№ 4. Zirzəmi kafeli +100,00 AZN Customer, 23.12.2026 10:00 Razılıq verilib', $page);
         $this->assertStringNotContainsString('Dam kafeli', $page);
         $this->assertStringNotContainsString('sərf etmir', $page);
-        $this->assertStringContainsString('№ 1. Pilləkən kafeli +25,00 AZN Customer, 23.12.2026 10:00 Qüvvədədir', $list('?deyisiklik=2'));
+        $this->assertStringContainsString('№ 1. Pilləkən kafeli +25,00 AZN Qüvvəyə minib: 23.12.2026 Qüvvədədir', $list('?deyisiklik=2'));
         $this->assertStringContainsString('Şirkət bu dəyişiklikdən imtina edib. Müqavilə dəyişmir.', $this->said($this->openSheet($refused->answers()->sole())));
 
         // Of a sheet that waits the customer with several projects reads on the first page already.

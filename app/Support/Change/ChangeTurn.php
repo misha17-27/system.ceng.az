@@ -115,7 +115,11 @@ class ChangeTurn
 
     private function asked(ChangeAnswer $sheet): string
     {
-        return $sheet->isOverdue() ? "Sifarişçi vaxtında cavab verməyib. Cavab {$sheet->answer_by->format('d.m.Y')} tarixinə qədər gözlənilirdi." : "Sifarişçinin cavabı {$sheet->answer_by->format('d.m.Y')} tarixinə qədər gözlənilir.";
+        if (! $sheet->isOverdue()) {
+            return "Sifarişçinin cavabı {$sheet->answer_by->format('d.m.Y')} tarixinə qədər gözlənilir.";
+        }
+
+        return "Sifarişçi vaxtında cavab verməyib. Cavab {$sheet->answer_by->format('d.m.Y')} tarixinə qədər gözlənilirdi.".($this->user->editsProjects() ? ' Ona zəng edin: cavabı kağız üzərində və ya mesajla da almaq olar.' : '');
     }
 
     private function ending(): string

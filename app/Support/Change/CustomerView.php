@@ -67,6 +67,10 @@ class CustomerView
     /** Whether the contract has changed by just this sheet, or still may. The customer may have agreed to other numbers on paper since. */
     public function isCurrent(ChangeAnswer $sheet): bool
     {
+        // What was refused stays refused, even if a later sheet with the same numbers was agreed to.
+        if ($sheet->answer === 'no' && $this->change->lastSheet()->isNot($sheet)) {
+            return false;
+        }
         $meant = match ($this->state) {
             'asked' => $this->change->lastSheet(),
             'yes' => $this->change->lastAnswer(),
