@@ -14,8 +14,10 @@ use App\Models\Tender;
 use App\Models\User;
 use App\Support\Money\InvoiceRows;
 use App\Support\Supply\ItemStock;
+use App\Support\Supply\Kept;
 use App\Support\Supply\Supply;
 use Illuminate\Contracts\Database\Query\Builder;
+use Illuminate\Database\Eloquent\Collection as Eloquent;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -44,8 +46,8 @@ class Search
 
     private ?string $page = null;
 
-    /** @var Collection<int, Project> the person's own, by id: open ones first, then the newest */
-    private Collection $projects;
+    /** @var Eloquent<int, Project> the person's own, by id: open ones first, then the newest */
+    private Eloquent $projects;
 
     /** @var array<int, string> */
     private array $titles;
@@ -64,7 +66,7 @@ class Search
         $this->titles = $this->projects->map(fn (Project $project) => $project->title())->all();
     }
 
-    /** @return Collection<int, array{url: string, title: string, hint: string, value: ?string, here?: ItemStock}> what the words name: one page to open, or several to choose from */
+    /** @return Collection<int, array{url: string, title: string, hint: string, value: ?string, here?: Kept, isShared?: bool, kept?: ?string}> what the words name: one page to open, or several to choose from */
     public function pages(): Collection
     {
         return $this->page && $this->rest ? $this->{$this->page}() : collect();
@@ -138,12 +140,20 @@ class Search
         }
         $found = $this->positions($this->rest, moved: true);
         $found = $found->isNotEmpty() ? $found : $this->positions($this->rest, materials: true);
-        $stock = $found->groupBy('project_id')->map(fn (Collection $items, int $project) => Supply::stock($project, $items->map->ref()->all()));
+        $stock = $found->groupBy('project_id')->map(fn (Collection $items, int $project) => Supply::amounts($project, $items->map->ref()->all()))->reduce(fn (array $all, array $some) => $all + $some, []);
+        $kept = Kept::of($found->pluck('project_id')->unique()->all(), $stock);
+        // Whether several buildings need a material, only the buildings of its project tell.
+        $this->projects->only($found->filter(fn (EstimateLine|ExtraMaterial $item) => ($kept[$item->ref()] ?? null)?->total()->isPositive())->pluck('project_id')->all())->loadMissing('sites');
 
-        return $found->map(function (EstimateLine|ExtraMaterial $item) use ($stock) {
-            $here = $stock[$item->project_id][$item->ref()] ?? new ItemStock;
+        return $found->map(function (EstimateLine|ExtraMaterial $item) use ($kept) {
+            $here = $kept[$item->ref()] ?? new Kept(new ItemStock);
+            $isKept = $here->total()->isPositive();
+            $isShared = $isKept && $this->projects[$item->project_id]->shares($item);
 
-            return [...$this->positionRow($item), 'url' => route('stock.item', [$item->project_id, $item->ref()]), 'value' => qty($here->onHand())." {$item->unit}", 'isPlan' => false, 'stock' => null, 'here' => $here];
+            return [
+                ...$this->positionRow($item), 'url' => route('stock.item', [$item->project_id, $item->ref()]), 'value' => qty($here->stock->onHand())." {$item->unit}", 'isPlan' => false, 'stock' => null,
+                'here' => $here, 'isShared' => $isShared, 'kept' => $isKept ? $here->inWords($isShared, $item->unit) : null,
+            ];
         });
     }
 

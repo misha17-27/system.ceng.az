@@ -154,8 +154,9 @@ class EstimateLineController extends Controller
     {
         $estimate = $this->estimate($request, $id);
         $this->mustBeOpen($estimate->project);
-        $changed = $this->estimates->setCosts($estimate, $typed = $this->typed($request, $estimate), $request->user(), function (Collection $lines) use ($request) {
-            if ($request->input('version') !== self::mark($lines)) {
+        $typed = $this->typed($request, $estimate);
+        $changed = $this->estimates->setCosts($estimate, $typed, $request->user(), function (Collection $lines) use ($request, $typed) {
+            if ($request->input('version') !== self::mark($lines) && ! $lines->every(fn (EstimateLine $line) => is_written($line, $typed[$line->id]))) {
                 throw ValidationException::withMessages(['project' => 'Siz yazarkən başqa əməkdaş bu qiymətləri dəyişib. Yazdıqlarınız aşağıda qalıb: yoxlayın və yenidən saxlayın.']);
             }
         });

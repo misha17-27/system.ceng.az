@@ -28,6 +28,16 @@ class ProjectsTest extends TestCase
         $this->buildProject();
     }
 
+    /** A company begins with a tender. The director sees every project, so nobody has to put this person into one. */
+    public function test_a_tender_alone_is_no_project_on_the_first_page(): void
+    {
+        $this->tender();
+        foreach ([$this->project->estimates(), $this->project->sites(), $this->project->newQuery()->whereKey($this->project->id)] as $rows) {
+            $rows->delete();
+        }
+        $this->switchTo('director')->get(route('home'))->assertOk()->assertSee('Hələ layihə yoxdur')->assertDontSee('təyin edilməyib');
+    }
+
     public function test_a_card_saved_from_an_old_page_does_not_undo_what_a_colleague_has_written(): void
     {
         $old = $this->projectForm(['name' => 'Köhnə səhifə'], who: 'manager');
@@ -146,6 +156,28 @@ class ProjectsTest extends TestCase
         $this->get($question)->assertOk()->assertDontSee('Bəli, layihəni bağla');
     }
 
+    /** Somebody still waits for what lies in the store for a request, and nothing can be handed out in a closed project. What was only put aside for a building waits for nobody. */
+    public function test_the_question_before_closing_names_what_requests_have_not_got_yet(): void
+    {
+        [$cement, $plaster] = [$this->line('7', '500', 'UM', ['name' => 'Sement', 'unit' => 'kisə', 'kind' => 'material', 'labor_price' => null]), $this->line('2', '100', more: ['name' => 'Suvaq'])];
+        $two = $this->line('1', '100', 'B02')->site_id;
+        $this->bring($cement, '100');
+        $this->bring($plaster, '40');
+        $page = route('projects.show', [$this->project->id, 'bagla' => 1]);
+        $says = fn () => $this->said($this->switchTo('manager')->get($page)->assertOk()->assertSee('Bəli, layihəni bağla'));
+        $reserve = route('stock.reserve', [$this->project->id, $cement->ref()]);
+        $this->post($reserve, ['kept' => ['company' => [$two => '30']], 'version' => $this->versionOf($reserve), 'form_key' => $this->key()])->assertSessionHas('success', 'Rezerv saxlanıldı.');
+        $this->assertStringNotContainsString('Sifarişlər üçün ayrılıb', $says());
+
+        // Two requests for one material are one material, like in the line below it.
+        foreach ([[$cement, '10', $two], [$cement, '20', null], [$plaster, '5', null]] as [$item, $quantity, $site]) {
+            $this->decide($this->ask($item, $quantity, ['for_site_id' => $site ?? 'none']), $quantity)->assertSessionHasNoErrors();
+        }
+        $this->assertStringContainsString('Sifarişlər üçün ayrılıb, hələ sahəyə verilməyib: 2 material Anbarda və sahədə qalıb: 2 material', $says());
+        $this->move($plaster, 'ver', '5')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('hələ sahəyə verilməyib: 1 material Anbarda və sahədə qalıb: 2 material', $says());
+    }
+
     public function test_the_question_before_closing_is_short_when_nothing_is_open(): void
     {
         $line = $this->line('1', '100');
@@ -175,6 +207,24 @@ class ProjectsTest extends TestCase
             $write()->assertRedirect($page)->assertSessionHas('warning', Project::CLOSED);
         }
         $this->assertSame(['Məktəb', 'closed', ['B01' => 'Bina 1']], [$this->project->refresh()->name, $this->project->status, $this->project->sites()->where('code', '!=', 'UM')->pluck('name', 'code')->all()]);
+    }
+
+    /** Two people add a building at the same moment, or the project is closed just then. */
+    public function test_a_building_that_a_colleague_has_just_added_is_not_added_twice(): void
+    {
+        [$url, $show] = [route('sites.create', $this->project->id), route('projects.show', $this->project->id)];
+        $add = fn (string $code, string $name) => $this->from($url)->post(route('sites.store', $this->project->id), ['code' => $code, 'name' => $name]);
+        $this->switchTo('manager');
+        $this->meanwhile(fn () => $this->project->sites()->create(['code' => 'B07', 'name' => 'İdman zalı']));
+        $add('b07', 'Yeməkxana')->assertRedirect($url)->assertSessionHasErrors(['code' => 'Bu kod başqa binanındır: İdman zalı. Başqa kod yazın.']);
+        $this->get($url)->assertSee('Yeməkxana');
+        foreach (range(1, 2) as $press) {
+            $add('B07', 'Yeməkxana')->assertRedirect($show)->assertSessionHas('success', 'B07 əlavə edildi.');
+        }
+        $this->assertSame([1, 1], [$this->project->sites()->where('code', 'B07')->count(), LogEntry::where('text', 'Bina əlavə edildi: B07')->count()]);
+        $this->meanwhile(fn () => $this->project->forceFill(['status' => 'closed'])->save());
+        $add('B08', 'Qazanxana')->assertSessionHasErrors('project');
+        $this->assertFalse($this->project->sites()->where('code', 'B08')->exists());
     }
 
     public function test_a_building_is_added_and_renamed_in_an_open_tender_and_not_in_a_decided_one(): void

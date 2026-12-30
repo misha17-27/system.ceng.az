@@ -9,6 +9,8 @@ use App\Models\Project;
 use App\Models\Site;
 use App\Models\StockMovement;
 use App\Rules\Amount;
+use App\Support\Notices;
+use App\Support\Schedule\Warnings;
 use App\Support\Supply\Items;
 use App\Support\Supply\Kept;
 use App\Support\Supply\Reserves;
@@ -40,16 +42,18 @@ class ReserveController extends Controller
     {
         $project = $this->openProject($request, $id);
         $found = $this->item($request, $project, $item);
+        Notices::seen($request->user(), "reserve:{$id}/{$found->ref()}");
         $kept = Kept::ofItem($found, $id);
-        // The page of the material says itself why there is nothing to put aside.
+        // The page of an unchecked material says itself why it cannot be put aside. Somebody else may be here because the last of it has gone while the form was open.
         if (! $found->isApproved() || ! $kept->stock->at('stock')->isPositive()) {
-            return redirect()->route('stock.item', [$id, $item]);
+            return redirect()->route('stock.item', [$id, $item])->with($found->isApproved() ? ['warning' => 'Anbarda bu material qalmayıb, ayırmağa heç nə yoxdur.'] : []);
         }
         $rows = Reserves::queue($project, $found, $kept);
         $filled = $request->query('qrafik') !== null;
 
         return view('stock.reserve', [
             'project' => $project, 'item' => $found, 'kept' => $kept, 'rows' => $rows, 'version' => self::mark($project, $kept),
+            'warning' => Warnings::ofReserve($project, $found->ref(), $rows->flatMap(fn (object $row) => $row->needs)),
             'wanted' => $filled ? Reserves::bySchedule($rows, $kept) : null, 'fills' => ! $filled && $kept->free()->isPositive() && $rows->contains(fn (object $row) => $row->lacks->isPositive()),
             'owners' => array_filter(StockMovement::OWNERS, fn (string $owner) => $kept->stock->at('stock', $owner)->isPositive(), ARRAY_FILTER_USE_KEY),
         ]);
@@ -97,8 +101,9 @@ class ReserveController extends Controller
             ->whereHas('request', fn (Builder $query) => $query->where('status', '!=', 'draft')->whereIn('project_id', $request->user()->visibleProjects()->select('projects.id')))->findOrFail($line);
         $project = $this->mustBeOpen($found->request->project);
         $reason = $this->reason($request, "free{$line}");
-        $this->inBag("free{$line}", fn () => $this->reserves->letGo($found, $reason));
+        $kept = $this->inBag("free{$line}", fn () => $this->reserves->letGo($found, $reason));
 
-        return redirect()->route('stock.item', [$project->id, $found->ref()])->with('success', "{$found->request->title()} üçün ayrılmış material sərbəst buraxıldı.");
+        // What was put aside for the building before goes back there, and so not all of it is free now.
+        return redirect()->route('stock.item', [$project->id, $found->ref()])->with('success', "{$found->request->title()} üçün ayrılmış material sərbəst buraxıldı. {$kept->told($project)}");
     }
 }

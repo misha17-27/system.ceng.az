@@ -44,8 +44,10 @@ use App\Support\Schedule\Warning;
 use App\Support\Schedule\Warnings;
 use App\Support\Schedule\WorkMaterial;
 use App\Support\Search;
+use App\Support\Supply\DirectUse;
 use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
+use App\Support\Supply\Kept;
 use App\Support\Supply\Need;
 use App\Support\Supply\Purchasing;
 use App\Support\Supply\Supply;
@@ -156,21 +158,22 @@ class Answers
             }
         }
         $told = $items->take(self::LINES);
-        $stock = Supply::stock($found->id, $told->map->ref()->all());
-        // For one material people want to know the need too. For the whole store that would be too much to listen to.
+        $kept = Kept::of($found->id, Supply::stock($found->id, $told->map->ref()->all()));
+        // For one material people want to know the need too, and which building has how much. For the whole store that would be too much to listen to.
         $needs = $words === '' ? [] : Supply::needs($found, $told);
 
-        return self::answer(route('stock', $found->id), self::part("Anbar, {$found->title()}", $items, fn (EstimateLine|ExtraMaterial $item) => $this->left($item, $stock[$item->ref()] ?? new ItemStock, $needs[$item->ref()] ?? null), "{$found->title()}: anbar boşdur."));
+        return self::answer(route('stock', $found->id), self::part("Anbar, {$found->title()}", $items, fn (EstimateLine|ExtraMaterial $item) => $this->left($found, $item, $kept[$item->ref()] ?? new Kept(new ItemStock), $needs[$item->ref()] ?? null), "{$found->title()}: anbar boşdur."));
     }
 
-    private function left(EstimateLine|ExtraMaterial $item, ItemStock $here, ?Need $need): string
+    private function left(Project $project, EstimateLine|ExtraMaterial $item, Kept $kept, ?Need $need): string
     {
+        $here = $kept->stock;
         $all = fn (string $what, ?BigDecimal $quantity) => $quantity === null ? null : "{$what} ".qty($quantity)." {$item->unit}";
         $some = fn (string $what, ?BigDecimal $quantity) => $quantity?->isPositive() ? $all($what, $quantity) : null;
         $buy = $need?->toBuy();
 
         return self::row("{$item->code()} {$item->name}, {$item->hint()}", [
-            $all('qalıq', $here->onHand()), $all('anbarda', $here->at('stock')), $all('sahədə', $here->at('site')), $some('o cümlədən sifarişçinin materialı', $here->onHand('customer')),
+            $all('qalıq', $here->onHand()), $kept->inWords($project->shares($item), $item->unit, $need ? $project : null), $all('sahədə', $here->at('site')), $some('o cümlədən sifarişçinin materialı', $here->onHand('customer')),
             $all('smeta üzrə', $need?->plan), $some('cizgi üzrə əlavə', $need?->beyond), $all('istifadə olunub', $need?->used), $some('yoldadır', $need?->onWay), $some('artıq sifarişlərdə', $need?->asked()), $some('başqa kodla sifariş olunub və ya alınıb', $need?->elsewhere()),
             $buy ? $all($buy->isNegative() ? 'artıqdır' : 'alınmalıdır', $buy->abs()) : null,
             $this->user->seesCosts() ? self::worth($here) : null,
@@ -200,7 +203,7 @@ class Answers
             throw new UnclearQuestion("“{$material}” heç bir layihədə tapılmadı. Daha qısa söz və ya materialın kodunu yazın.");
         }
 
-        return self::answer(route('home'), self::looked('Bütün layihələr üzrə qalıq', $found, fn (array $row) => self::row("{$row['title']}, {$row['hint']}", ["qalıq {$row['value']}", 'anbarda '.qty($row['here']->at('stock')), 'sahədə '.qty($row['here']->at('site'))]), Search::SHOWN), ['Yolda olan və alınmalı miqdarı bilmək üçün layihəni də göstərin.']);
+        return self::answer(route('home'), self::looked('Bütün layihələr üzrə qalıq', $found, fn (array $row) => self::row("{$row['title']}, {$row['hint']}", ["qalıq {$row['value']}", $row['here']->inWords($row['isShared']), 'sahədə '.qty($row['here']->stock->at('site'))]), Search::SHOWN), ['Yolda olan və alınmalı miqdarı bilmək üçün layihəni də göstərin.']);
     }
 
     public function estimate(string $project = '', string $text = ''): string
@@ -246,15 +249,15 @@ class Answers
     public function requests(string $project = ''): string
     {
         $all = MaterialRequest::visibleTo($this->user)->whereIn('project_id', $this->among($project)->pluck('id'));
-        $found = $all->clone()->with(['project', 'user', ...self::within('lines', MaterialRequestLine::ITEM)])->orderByRaw("case when status in ('sent', 'partial') then 0 when status = 'draft' then 1 else 2 end")->orderByDesc('id')->limit(self::LINES)->get();
+        $found = $all->clone()->with(['project', 'user', ...self::within('lines', ['forSite', ...MaterialRequestLine::ITEM])])->orderByRaw("case when status in ('sent', 'partial') then 0 when status = 'draft' then 1 else 2 end")->orderByDesc('id')->limit(self::LINES)->get();
 
         $ids = $found->flatMap(fn (MaterialRequest $request) => $request->lines->modelKeys())->all();
-        [$ordered, $arrived] = [Supply::ordered($ids, withDrafts: false, withSurplus: false), app(Purchasing::class)->provided($ids)];
-        $given = fn (MaterialRequestLine $line) => $line->stock_quantity === null || $line->status === 'cancelled' ? '' : ' (anbardan '.qty($line->stock_quantity).', təchizatçıya sifariş '.qty($ordered[$line->id] ?? 0).', gəlib '.qty($arrived[$line->id] ?? 0).')';
+        [$ordered, $arrived, $kept] = [Supply::ordered($ids, withDrafts: false, withSurplus: false), app(Purchasing::class)->provided($ids), Kept::ofLines($ids)];
+        $given = fn (MaterialRequestLine $line) => $line->stock_quantity === null || $line->status === 'cancelled' ? '' : ' (anbardan '.qty($line->stock_quantity).', təchizatçıya sifariş '.qty($ordered[$line->id] ?? 0).', gəlib '.qty($arrived[$line->id] ?? 0).(isset($kept[$line->id]) ? ', anbarda bu sifariş üçün ayrılıb '.qty($kept[$line->id]) : '').')';
 
         return self::answer($project === '' ? route('home') : route('requests', $this->one($project)->id), self::part('Material sifarişləri', $found, fn (MaterialRequest $request) => self::row("{$request->title()}, {$request->project->title()}", [
             MaterialRequest::STATUSES[$request->status], $request->user->full_name, self::day($request->sent_at ?? $request->created_at),
-            Text::some($request->lines->map(fn (MaterialRequestLine $line) => self::asked($line, $line->quantity).', '.self::day($line->needed_on).' tarixinə'.($request->status === 'draft' ? '' : ', '.Text::lower(MaterialRequestLine::STATUSES[$line->status]).$given($line)))->all(), self::THINGS),
+            Text::some($request->lines->map(fn (MaterialRequestLine $line) => self::asked($line, $line->quantity).($line->forSite ? ", {$line->forSite->purpose()}" : '').', '.self::day($line->needed_on).' tarixinə'.($request->status === 'draft' ? '' : ', '.Text::lower(MaterialRequestLine::STATUSES[$line->status]).$given($line)))->all(), self::THINGS),
         ]), 'Material sifarişi yoxdur.', $all->count()));
     }
 
@@ -266,24 +269,36 @@ class Answers
     public function purchases(string $project = ''): string
     {
         $ids = $this->among($project)->reject(fn (Project $project) => $project->isClosed())->pluck('id');
-        $about = fn (MaterialRequestLine $line, BigDecimal|string $quantity, ?BigDecimal $here = null) => self::row(self::asked($line, $quantity), [
-            self::day($line->needed_on).' tarixinə', $line->needed_on->isBefore(today()) ? 'gecikir' : null, $here?->isPositive() ? 'anbarda '.qty($here)." {$line->item()->unit} var" : null, $line->item()->isApproved() ? null : 'material yoxlama gözləyir',
+        $about = fn (MaterialRequestLine $line, BigDecimal|string $quantity, ?Kept $here = null) => self::row(self::asked($line, $quantity), [
+            $line->forSite?->purpose(), self::day($line->needed_on).' tarixinə', $line->needed_on->isBefore(today()) ? 'gecikir' : null, $here ? self::forRequest($line, $here) : null, $line->item()->isApproved() ? null : 'material yoxlama gözləyir',
             $line->note ? "qeyd: {$line->note}" : null, $line->excess_reason ? "artıq sifarişin səbəbi: {$line->excess_reason}" : null, $line->request->project->title(), "sifariş № {$line->request->number}", $line->request->user->full_name,
         ]);
         $parts = [];
         if ($this->user->editsPurchases()) {
             $purchasing = app(Purchasing::class);
-            $lines = $purchasing->asked($this->user)->whereRelation('request', fn ($query) => $query->whereIn('project_id', $ids))->orderBy('needed_on')->orderBy('id')->get();
+            $lines = $purchasing->asked($this->user)->with('request.project.sites')->whereRelation('request', fn ($query) => $query->whereIn('project_id', $ids))->orderBy('needed_on')->orderBy('id')->get();
             $toBuy = $purchasing->toOrder($lines->filter(fn (MaterialRequestLine $line) => $line->stock_quantity !== null && $line->status !== 'done')->values())->filter(fn (MaterialRequestLine $line) => $line->left->isPositive());
             $waiting = $lines->whereNull('stock_quantity');
-            $stock = $waiting->take(self::LINES)->groupBy('request.project_id')->map(fn (Collection $some, int $id) => Supply::amounts($id, $some->map->ref()->unique()->all()));
+            $kept = $waiting->take(self::LINES)->groupBy('request.project_id')->map(fn (Collection $some, int $id) => Kept::of($id, Supply::amounts($id, $some->map->ref()->unique()->all())));
             $parts = [
-                self::part('Qərar gözləyən materiallar', $waiting, fn (MaterialRequestLine $line) => $about($line, $line->quantity, ($stock[$line->request->project_id][$line->ref()] ?? null)?->at('stock')), 'Qərar gözləyən material yoxdur.'),
+                self::part('Qərar gözləyən materiallar', $waiting, fn (MaterialRequestLine $line) => $about($line, $line->quantity, $kept[$line->request->project_id][$line->ref()] ?? null), 'Qərar gözləyən material yoxdur.'),
                 self::part('Satın alınmalıdır', $toBuy, fn (MaterialRequestLine $line) => $about($line, $line->left), 'Sifariş verilməli material yoxdur.'),
             ];
         }
 
         return self::answer(route('purchases'), ...[...$parts, $this->orders('Təchizatçılardan gözlənilən sifarişlər', $this->awaited($ids), 'Təchizatçılardan gözlənilən sifariş yoxdur.')]);
+    }
+
+    /** What the store has, and how much of it the buyer may take for this request: the rest is kept for others. */
+    private static function forRequest(MaterialRequestLine $line, Kept $here): ?string
+    {
+        [$unit, $most] = [$line->item()->unit, $here->forRequest($line->building())];
+        if (! $here->total()->isPositive()) {
+            return $most->isPositive() ? 'anbarda '.qty($most)." {$unit} var" : null;
+        }
+        $project = $line->request->project;
+
+        return $here->inWords($project->shares($line->item()), $unit, $project).($most->isPositive() ? ', bu sifariş üçün anbardan ən çox '.qty($most)." {$unit} götürmək olar" : '');
     }
 
     /**
@@ -540,11 +555,14 @@ class Answers
         $date = Carbon::parse($last);
         $found = $all->clone()->where('work_date', '>=', $date->format('Y-m-d'))->where('work_date', '<', day_after($last))->with(['project', 'site', 'user', 'corrects', 'works.line.site', ...self::within('materials', ReportMaterial::ITEM)])->orderByDesc('project_id')->orderBy('site_id')->orderBy('id')->get();
 
+        $direct = DirectUse::of($found);
+
         return self::answer($project === '' ? route('home') : route('reports', $this->one($project)->id), self::part('Gündəlik hesabatlar, '.self::day($date), $found, fn (DailyReport $report) => self::row("{$report->site->code} {$report->site->name}, {$report->project->title()}", [
             $report->user->full_name, Text::lower(DailyReport::STATUSES[$report->status]).match ($report->status) {
                 'sent' => ', hələ təsdiqlənməyib', 'returned' => ", səbəb: {$report->return_reason}", default => ''
             }, $report->corrects_id ? 'düzəliş'.($report->status === 'approved' ? '' : ', təsdiqlənsə, əvvəlki hesabatı əvəz edəcək') : null, Text::lower(DailyReport::WEATHER[$report->weather]), "{$report->workers} işçi",
             $report->works->isEmpty() ? null : 'görülən işlər: '.Text::some($this->done($report), self::THINGS),
+            isset($direct[$report->site_id]) ? 'birbaşa istifadə: '.Text::some(array_map(fn (DirectUse $use) => "{$use->item->name} {$use->amount()}", $direct[$report->site_id]), self::THINGS) : null,
             $report->materials->isEmpty() ? null : 'istifadə olunan material: '.Text::some($this->used($report), self::THINGS),
             $report->idle_reason ? "iş dayanıb: {$report->idle_reason}" : null, $report->lost_hours ? 'itirilən saat '.qty($report->lost_hours) : null, $report->plan_tomorrow ? "sabah üçün plan: {$report->plan_tomorrow}" : null,
         ]), self::day($date).' üçün gündəlik hesabat yoxdur.'));
@@ -617,7 +635,7 @@ class Answers
         if ($groups === []) {
             throw new UnclearQuestion("“{$text}” üzrə heç nə tapılmadı. Daha qısa söz yazın.");
         }
-        $row = fn (array $row) => self::row($row['title'], [$row['hint'], ($row['isPlan'] ?? false ? 'smetada ' : '').$row['value'], $row['url']]);
+        $row = fn (array $row) => self::row($row['title'], [$row['hint'], ($row['isPlan'] ?? false ? 'smetada ' : '').$row['value'], $row['kept'] ?? null, $row['url']]);
 
         return self::answer(route('search', ['q' => $text]), ...array_map(fn (string $name, Collection $rows) => self::looked($name, $rows, $row, self::THINGS), array_keys($groups), $groups));
     }

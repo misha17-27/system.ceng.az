@@ -6,6 +6,7 @@ use App\Models\Project;
 use App\Support\Control\Overdue;
 use App\Support\Control\Panel;
 use App\Support\Money\Sums;
+use App\Support\Supply\Supply;
 use Illuminate\Http\Request;
 
 class PanelController extends Controller
@@ -18,11 +19,11 @@ class PanelController extends Controller
         $closed = $this->word($request, 'hal') === 'bagli';
         $projects = $request->user()->visibleProjects();
         $page = $projects->clone()->where('status', $closed ? '=' : '!=', 'closed')->orderByDesc('id')->simplePaginate(self::PROJECTS, pageName: 'sehife')->withQueryString();
-        [$overdue, $sums] = [new Overdue($ids = $page->pluck('id')->all()), new Sums($ids)];
+        [$overdue, $sums, $sources] = [new Overdue($ids = $page->pluck('id')->all()), new Sums($ids), Supply::sourcesOf($ids)];
 
         return view('panel.index', [
             'closed' => $closed, 'closedCount' => $projects->where('status', 'closed')->count(),
-            'panels' => $page->through(fn (Project $project) => new Panel($project, $overdue, $sums)),
+            'panels' => $page->through(fn (Project $project) => new Panel($project, $overdue, $sums, $sources[$project->id])),
         ]);
     }
 
@@ -33,8 +34,10 @@ class PanelController extends Controller
         $unknown = $rows->filter(fn (array $row) => array_key_exists('value', $row) && $row['value'] === null)->count();
 
         return view('panel.show', [
-            'panel' => $panel, 'project' => $panel->project, 'what' => $figure, 'all' => $rows->count(), 'rows' => $this->paged($rows),
+            'panel' => $panel, 'project' => $panel->project, 'what' => $figure, 'all' => $rows->count(), 'rows' => $page = $this->paged($rows),
             'unknown' => $unknown, 'partly' => $figure === 'maya' ? $panel->money()->usedUnknown() - $unknown : 0,
+            // Where there is one building, it would say the same sum once more.
+            'buildings' => $figure === 'maya' && $page->onFirstPage() && $panel->project->onlySite() === null ? $panel->buildings() : collect(),
         ]);
     }
 }

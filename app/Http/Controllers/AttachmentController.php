@@ -19,9 +19,9 @@ use App\Models\Receipt;
 use App\Models\SiteVisit;
 use App\Models\Tender;
 use App\Models\User;
+use App\Support\Files;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
-use RuntimeException;
 
 class AttachmentController extends Controller
 {
@@ -31,10 +31,7 @@ class AttachmentController extends Controller
     {
         $file = Attachment::findOrFail($id);
         $name = $this->nameFor($request->user(), $file) ?? abort(404);
-        if (! Storage::disk('local')->exists($file->path)) {
-            report(new RuntimeException("The file of attachment {$file->id} is not on the disk: {$file->path}"));
-            abort(404);
-        }
+        $path = Files::found($file->path);
         // The browser does not keep it: once the person has signed out, the Back button must not bring it back.
         $headers = [...self::SAFE, 'Content-Type' => $file->mime, 'Cache-Control' => 'private, no-store'];
         if ($file->mime === 'application/pdf') {
@@ -43,8 +40,8 @@ class AttachmentController extends Controller
         }
 
         return $file->isShownInBrowser()
-            ? Storage::disk('local')->response($file->path, $name, $headers)
-            : Storage::disk('local')->download($file->path, $name === $file->original_name ? $file->safeName() : $name, $headers);
+            ? Storage::disk('local')->response($path, $name, $headers)
+            : Storage::disk('local')->download($path, $name === $file->original_name ? $file->safeName() : $name, $headers);
     }
 
     /**

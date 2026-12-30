@@ -33,9 +33,12 @@ class Notices
     /** A payment is reminded of this many days ahead. */
     public const AHEAD = 3;
 
+    /** So many characters of the words are shown. */
+    public const ROOM = 250;
+
     private const PAYMENTS = ['due', 'late'];
 
-    public const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery', 'approval_ask', 'approval_due', 'approval_rule'];
+    public const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery', 'reserve', 'approval_ask', 'approval_due', 'approval_rule'];
 
     /** An offer is reminded of this many days before it has to be handed in. Each of these days makes the reminder new again. */
     private const TENDER_DAYS = [0, 1, 3, 7];
@@ -72,7 +75,7 @@ class Notices
 
     private static function data(string $text, array $more = []): string
     {
-        return json_encode(['text' => Str::limit($text, 250), ...$more], JSON_UNESCAPED_UNICODE);
+        return json_encode(['text' => Str::limit($text, self::ROOM), ...$more], JSON_UNESCAPED_UNICODE);
     }
 
     /** Dealt with, by whoever it was. */
@@ -150,39 +153,51 @@ class Notices
 
     /**
      * What was ordered for the former estimate comes all the same, and only a person can call it off. Whoever can do that hears of it once for every order.
-     * Called again after everything that can put an end to it: what somebody has not read yet is brought up to date, or there is nothing to read any more.
+     * Called again after everything that can put an end to it: what somebody has not read yet is brought up to date, or rests while there is nothing to read.
      *
      * @param  array<int>  $smaller  lines of which a new version of the estimate has less
+     * @param  array<int>  $again  orders that had come by mistake and are on their way again
      */
-    public static function surplus(Project $project, array $smaller = []): void
+    public static function surplus(Project $project, array $smaller = [], array $again = []): void
     {
         $known = Notice::where('type', 'surplus')->where('project_id', $project->id)->get();
-        $told = $known->whereNull('read_at');
+        $about = fn (Notice $notice) => (int) substr($notice->subject, 6);
+        $isPaused = fn (Notice $notice) => $notice->data['paused'] ?? false;
+        $told = $known->filter(fn (Notice $notice) => $notice->read_at === null || $isPaused($notice));
         // A new version makes the notice of an order new again. It names whatever is too much there, also what somebody has read of before.
-        $found = $project->isClosed() ? [] : Surplus::of($project, [...$smaller, ...($smaller ? $known : $told)->flatMap(fn (Notice $notice) => $notice->data['lines'])]);
+        $found = $project->isClosed() ? [] : Surplus::of($project, [...$smaller, ...$known->flatMap(fn (Notice $notice) => array_keys($notice->data['lines']))]);
         $people = $found ? collect([...$project->inCharge(Role::Buyer), ...$project->inCharge(Role::Manager)])->unique('id') : [];
         [$rows, $changed, $subjects] = [[], [], []];
         foreach (PurchaseOrder::with('supplier')->findMany(array_keys($found)) as $order) {
-            [$subjects[], $lines] = [$subject = "order:{$order->id}", array_keys($found[$order->id])];
-            $text = "Sifariş № {$order->number}, {$order->supplier->name}. ".implode('; ', $found[$order->id]);
-            $words = self::data($text, ['lines' => $lines]);
+            $subjects[] = $subject = "order:{$order->id}";
+            $text = "Sifariş № {$order->number}, {$order->supplier->name}. ".implode('; ', array_column($found[$order->id], 'said'));
+            $lines = array_map(fn (array $one) => $one['more'], $found[$order->id]);
+            $more = ['lines' => $lines, 'open' => array_keys(array_filter($found[$order->id], fn (array $one) => $one['isOpen']))];
+            $mine = $known->where('subject', $subject);
+            $before = $mine->first()?->data;
+            $grown = array_filter($lines, fn (string $now, int $id) => BigDecimal::of($now)->isGreaterThan($before['lines'][$id] ?? 0), ARRAY_FILTER_USE_BOTH);
             // What was ordered last has come, and nobody has called it off. Then it is the order before it that brings what is too much. One that was placed later was meant to.
-            $isNext = $told->contains(fn (Notice $notice) => (int) substr($notice->subject, 6) > $order->id && array_intersect($lines, $notice->data['lines']))
-                && ! $known->contains(fn (Notice $notice) => $notice->subject === $subject && $notice->data === json_decode($words, true));
-            $isNew = array_intersect($lines, $smaller) || $isNext;
+            $isNext = $known->contains(fn (Notice $notice) => $about($notice) > $order->id && array_intersect_key($grown, $notice->data['lines']));
+            // It was here when somebody was told of another order. Now it is this one that brings what was too much there.
+            $isBack = in_array($order->id, $again, true) && $known->contains(fn (Notice $notice) => array_filter(array_intersect_key($notice->data['lines'], $grown),
+                fn (string $was, int $id) => BigDecimal::of($was)->isGreaterThan($found[$about($notice)][$id]['more'] ?? 0), ARRAY_FILTER_USE_BOTH));
+            // Until now it was only said that it may be too much.
+            $isSure = array_diff(array_intersect($before['open'] ?? [], array_keys($lines)), $more['open']) !== [];
+            $isNew = array_intersect(array_keys($lines), $smaller) || $isNext || $isBack || $isSure;
             // Whoever has loaded the file knows as little of the orders as everybody else.
             foreach ($isNew ? $people : [] as $user) {
-                $rows[] = self::row('surplus', $subject, $project->id, $user, $text, ['lines' => $lines]);
+                $rows[] = self::row('surplus', $subject, $project->id, $user, $text, $more);
             }
-            foreach ($isNew || $told->contains('subject', $subject) ? $known->where('subject', $subject) : [] as $notice) {
-                $changed[] = ['data' => $words] + $notice->getAttributes();
+            foreach ($isNew || $told->contains('subject', $subject) ? $mine : [] as $notice) {
+                $changed[] = ['data' => self::data($text, $more)] + ($isPaused($notice) ? ['read_at' => null, 'created_at' => now()] : []) + $notice->getAttributes();
             }
+        }
+        // A receipt that was posted by mistake is turned back, and then the goods are on their way again.
+        foreach ($told->whereNull('read_at')->whereNotIn('subject', $subjects) as $notice) {
+            $changed[] = ['data' => json_encode([...$notice->data, 'paused' => true], JSON_UNESCAPED_UNICODE), 'read_at' => now()] + $notice->getAttributes();
         }
         rewrite('notifications', $changed);
         self::renew($rows);
-        if ($told->isNotEmpty()) {
-            Notice::whereKey($told->whereNotIn('subject', $subjects)->modelKeys())->update(['read_at' => now()]);
-        }
     }
 
     /** Kept with a notification that nobody has read before its question went away. */
@@ -309,13 +324,12 @@ class Notices
             }
         }
         foreach ($told as $key => [$user, $type, $subject, $warnings]) {
-            $texts = array_map(fn (Warning $warning) => $warning->text(), $warnings);
             // What is not ready on the site holds back every work that begins there. Said with each of them, it would push the others out of sight.
             $shared = array_keys(array_filter(array_count_values(array_filter(array_column($warnings, 'shared'))), fn (int $times) => $times > 1));
-            foreach ($shared as $one) {
-                $texts = str_replace(["{$one}; ", ". Hazır deyil: {$one}"], '', $texts);
-            }
-            $wanted[$key] = self::row($type, $subject, $project->id, $user, (count($texts) > 1 ? 'Cəmi '.count($texts).'. ' : '').implode('; ', $texts).implode('', array_map(fn (string $one) => '. '.Str::ucfirst($one), $shared)), [
+            $texts = array_map(fn (Warning $warning) => in_array($warning->shared, $shared, true) ? str_replace(["{$warning->shared}; ", ". Hazır deyil: {$warning->shared}"], '', $warning->text()) : $warning->text(), $warnings);
+            // Many works leave room for it.
+            $site = implode('', array_map(fn (string $one) => '. '.Str::ucfirst($one), $shared));
+            $wanted[$key] = self::row($type, $subject, $project->id, $user, Str::limit((count($texts) > 1 ? 'Cəmi '.count($texts).'. ' : '').implode('; ', $texts), max(150, 247 - mb_strlen($site))).$site, [
                 'day' => array_values(array_map(fn (Warning $warning) => "{$warning->key} {$warning->mark}", $warnings)),
             ]);
         }
@@ -353,8 +367,13 @@ class Notices
         foreach ($warnings->deliveries() as $warning) {
             yield ['delivery', "order:{$warning->order->id}", $warning, [...$inCharge(Role::Buyer), ...$inCharge(Role::Storekeeper), ...$warning->isProblem ? $inCharge(Role::Manager) : []]];
         }
-        // Most projects have neither, and one look tells.
-        $has = DB::selectOne('select exists (select 1 from approvals where project_id = ? and status = ?) as questions, exists (select 1 from approval_rules where project_id = ? and section is not null) as sections', [$project->id, 'sent', $project->id]);
+        // Most projects have none of this, and one look tells.
+        $has = DB::selectOne('select exists (select 1 from stock_reserves where project_id = ? and is_claim = ?) as reserves, exists (select 1 from approvals where project_id = ? and status = ?) as questions, exists (select 1 from approval_rules where project_id = ? and section is not null) as sections', [$project->id, false, $project->id, 'sent', $project->id]);
+        // Both the manager and the storekeeper can put it right. The directors only have to where there is neither.
+        $keepers = null;
+        foreach ($has->reserves ? $warnings->reserves() : [] as $ref => $warning) {
+            yield ['reserve', "reserve:{$project->id}/{$ref}", $warning, $keepers ??= $project->inCharge([Role::Manager, Role::Storekeeper])->all()];
+        }
         $representatives = null;
         foreach ($has->questions ? Approval::with(['options', 'viewer'])->where('project_id', $project->id)->where('status', 'sent')->orderBy('decide_by')->orderBy('id')->get() : [] as $approval) {
             yield ['approval_ask', $approval->subject(), Warnings::question($approval), ($representatives ??= $project->representatives())->all()];

@@ -34,8 +34,9 @@
 <section id="materiallar"><div class="head"><h2>İstifadə olunan material</h2>@if ($edits)<a class="btn quiet" href="{{ route('reports.material', $report->id) }}">Material əlavə et</a>@endif</div>
 @include('partials.said', ['at' => 'materiallar'])
 @if ($errors->getBag('materiallar')->any())<div class="note error" role="alert">@foreach ($errors->getBag('materiallar')->all() as $message)<p>{{ $message }}</p>@endforeach<p>Anbardar materialı sahəyə versin, sonra təsdiqləyin. Səhv yazılıbsa, hesabatı geri qaytarın.</p></div>@endif
-@if ($report->materials->isEmpty())<p class="empty">{{ $edits ? 'Material istifadə olunubsa, onu da yazın.' : 'Material yazılmayıb.' }}</p>@else
+@if ($report->materials->isEmpty() && $direct->isEmpty())<p class="empty">{{ $edits ? 'Material istifadə olunubsa, onu da yazın.' : 'Material yazılmayıb.' }}</p>@else
 <table class="grid"><thead><tr><th>Kod</th><th>Material</th><th class="n">İstifadə olunub</th>@if ($onSite !== null)<th class="n">Sahədə var</th>@endif @if ($edits)<th></th>@endif</tr></thead><tbody>
+@foreach ($direct as $use)<tr><td class="code">{{ $use->item->code() }}</td><td class="what" colspan="{{ 2 + ($onSite !== null) + $edits }}"><a href="{{ $use->url() }}">{{ $use->text() }}</a>@if ($edits)<span class="hint">Qəbulda yazılıb, hesabata ikinci dəfə yazmayın.</span>@endif</td></tr>@endforeach
 @foreach ($report->materials as $line)@php($item = $line->item())
 @php($here = $onSite === null ? null : ($onSite["{$line->ref()}.{$line->owner}"] ?? Brick\Math\BigDecimal::zero()))<tr>
 <td class="code">{{ $item->code() }}</td>

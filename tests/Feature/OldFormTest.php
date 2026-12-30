@@ -212,6 +212,25 @@ class OldFormTest extends TestCase
         }
     }
 
+    /** The page is slow, and the button is pressed once more. Nobody else was there. */
+    public function test_a_second_press_blames_no_colleague(): void
+    {
+        $blamed = [];
+        foreach ($this->forms() as $view => $scene) {
+            [$who, $url, $one, , $other] = $scene();
+            [$action, $mine] = $this->form($this->switchTo($who)->get($url)->assertViewIs($view));
+            $form = array_replace_recursive($mine, is_array($one) ? $one : $other);
+            $this->send($url, $action, $form)->assertSessionHasNoErrors()->assertRedirect();
+            $this->assertNotSame($mine['version'], $saved = $this->versionOf($url), "{$view}: the first press has changed nothing");
+            $page = $this->said($this->followingRedirects()->send($url, $action, $form)->assertOk());
+            if (str_contains($page, 'başqa əməkdaş') || str_contains($page, 'Siz yazarkən') || str_contains($page, 'Siz baxarkən') || str_contains($page, 'dəyişib')) {
+                $blamed[$view] = $page;
+            }
+            $this->assertSame($saved, $this->versionOf($url), "{$view}: the second press has changed something");
+        }
+        $this->assertSame([], array_map(fn (string $page) => mb_substr($page, 0, 260), $blamed));
+    }
+
     /** Two people take works from the same ready list, and one of them has forgotten a day. */
     public function test_works_chosen_from_an_old_list(): void
     {

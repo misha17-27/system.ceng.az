@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Controllers\Concerns\PicksItems;
 use App\Http\Controllers\Concerns\PicksWorks;
 use App\Models\EstimateLine;
+use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
@@ -16,6 +17,8 @@ use App\Support\Schedule\Planning;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\Workdays;
 use App\Support\Schedule\WorkMaterial;
+use App\Support\Supply\Kept;
+use App\Support\Supply\Supply;
 use App\Support\Text;
 use Brick\Math\BigDecimal;
 use Closure;
@@ -79,12 +82,14 @@ class ScheduleTaskController extends Controller
         $work = $schedule->works->get($id);
         $open = $request->user()->editsSchedule() && ! $found->project->isClosed() && $task->removed_in === null;
         $materials = $task->materials()->with(ScheduleMaterial::ITEM)->get();
-        $needs = $work?->isOpen() ? $schedule->needsOf($materials->toBase()->map(fn (ScheduleMaterial $row) => $row->item())) : collect();
+        $needs = $work?->isOpen() ? $schedule->needsOf($materials->toBase()->map(fn (ScheduleMaterial $row) => $row->item()))->filter(fn (WorkMaterial $need) => $need->work === $work)->keyBy('row.id') : collect();
+        // What of the general material is kept for others this work does not get, although it lies in the store.
+        $shared = $needs->map(fn (WorkMaterial $need) => $need->item())->filter(fn (EstimateLine|ExtraMaterial $item) => $found->project->shares($item))->map->ref()->values()->all();
 
         return view('schedule.show', [
             'task' => $task, 'work' => $work, 'project' => $found->project, 'schedule' => $schedule, 'edits' => $open, 'mark' => self::version($task->withoutRelations()), 'done' => self::progress($task, $work),
             'before' => $task->previous->map(fn (ScheduleTask $before) => $schedule->tasks->get($before->id))->filter(), 'after' => $schedule->tasks->filter(fn (ScheduleTask $other) => $other->previous->contains($id)),
-            'materials' => $materials, 'needs' => $needs->filter(fn (WorkMaterial $need) => $need->work === $work)->keyBy('row.id'),
+            'materials' => $materials, 'needs' => $needs, 'kept' => $shared ? array_filter(Kept::of($found->project_id, Supply::amounts($found->project_id, $shared)), fn (Kept $kept) => $kept->total()->isPositive()) : [],
             'asks' => $request->user()->editsRequests() && ! $found->project->isClosed(),
             'history' => ScheduleVersion::with('user')->where('project_id', $found->project_id)->orderByDesc('number')->get()->toBase()
                 ->map(fn (ScheduleVersion $version) => ['version' => $version, 'change' => collect($version->changes)->firstWhere('id', $id)])->whereNotNull('change')->values(),
@@ -181,7 +186,7 @@ class ScheduleTaskController extends Controller
     /** @param ?Collection<int, ScheduleTask> $moved works that had to move with it */
     private function said(ScheduleTask $task, string $text, ?Collection $moved = null): RedirectResponse
     {
-        return $this->to($task)->with('success', $text.($moved?->isNotEmpty() ? ' Tarixi dəyişən işlər: '.$moved->take(5)->map(fn (ScheduleTask $other) => "“{$other->title}”")->implode(', ').($moved->count() > 5 ? ' və daha '.($moved->count() - 5).' iş' : '').'.' : ''));
+        return $this->to($task)->with('success', $text.($moved?->isNotEmpty() ? ' Tarixi dəyişən işlər: '.$moved->take(5)->map(fn (ScheduleTask $other) => "“{$other->titleBeside($task->line->site_id)}”")->implode(', ').($moved->count() > 5 ? ' və daha '.($moved->count() - 5).' iş' : '').'.' : ''));
     }
 
     /** Which work has to end before this one. Those that wait for this one are not offered. */
@@ -204,7 +209,7 @@ class ScheduleTaskController extends Controller
         $before = ScheduleTask::where('project_id', $task->project_id)->findOrFail((int) $request->validate(['previous' => 'required|integer|digits_between:1,15'])['previous']);
         $moved = $this->planning->link($task, $before);
 
-        return $this->said($task, "Yazıldı: bu iş “{$before->title}” bitəndən sonra başlayır.", $moved);
+        return $this->said($task, "Yazıldı: bu iş “{$before->titleBeside($task->line->site_id)}” bitəndən sonra başlayır.", $moved);
     }
 
     public function unlink(Request $request, int $id, int $line)

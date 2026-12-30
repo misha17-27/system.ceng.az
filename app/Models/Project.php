@@ -27,6 +27,9 @@ class Project extends Model
 
     public const CLOSED = 'Layihə bağlanıb. Məlumatlara yalnız baxmaq olar.';
 
+    /** Two actions have waited for each other, and the database has broken this one off. */
+    public const BUSY = 'Eyni anda başqa əməkdaş da yazırdı, ona görə heç nə saxlanılmadı. Yenidən basın.';
+
     // The code is given once by the system and is never editable.
     protected $fillable = ['name', 'customer_id', 'address', 'status', 'starts_on', 'ends_on', 'handed_on', 'form_key'];
 
@@ -135,14 +138,35 @@ class Project extends Model
     /**
      * Those who have to act on something in this project. Where nobody in the team has the role, the directors answer for it.
      *
+     * @param  Role|list<Role>  $role  several: whoever has one of them can do it
      * @return Collection<int, User>
      */
-    public function inCharge(Role $role, ?int $exceptUser = null): Collection
+    public function inCharge(Role|array $role, ?int $exceptUser = null): Collection
     {
-        $with = fn (Role $role) => fn (Builder $query) => $query->where('role', $role->value);
-        $people = $this->members()->where('is_active', true)->whereHas('roles', $with($role))->whereKeyNot($exceptUser)->get();
+        $with = fn (array $roles) => fn (Builder $query) => $query->whereIn('role', array_column($roles, 'value'));
+        $people = $this->members()->where('is_active', true)->whereHas('roles', $with(is_array($role) ? $role : [$role]))->whereKeyNot($exceptUser)->get();
 
-        return $people->isNotEmpty() ? $people : User::where('is_active', true)->whereHas('roles', $with(Role::Director))->whereKeyNot($exceptUser)->get();
+        return $people->isNotEmpty() ? $people : User::where('is_active', true)->whereHas('roles', $with([Role::Director]))->whereKeyNot($exceptUser)->get();
+    }
+
+    /** Whether nobody in the team may do what only this role does. The directors are told of it, see inCharge(), but they cannot do it either: somebody has to be added. */
+    public function lacks(Role $role): bool
+    {
+        return $this->members()->where('is_active', true)->whereHas('roles', fn (Builder $query) => $query->where('role', $role->value))->doesntExist();
+    }
+
+    /**
+     * The other way round: the projects where inCharge() names this person.
+     *
+     * @param  ?string  $exceptUser  the column with the one who does not count, in the query around this one
+     */
+    public function scopeWhereInCharge(Builder $query, User $user, Role $role, ?string $exceptUser = null): void
+    {
+        $people = fn (Builder $members) => $members->where('is_active', true)->whereHas('roles', fn (Builder $query) => $query->where('role', $role->value))
+            ->when($exceptUser, fn (Builder $members) => $members->whereColumn('users.id', '!=', $exceptUser));
+
+        $query->where(fn (Builder $query) => $query->whereHas('members', fn (Builder $members) => $people($members)->whereKey($user->id))
+            ->when($user->isDirector(), fn (Builder $query) => $query->orWhereDoesntHave('members', $people)));
     }
 
     public function isClosed(): bool

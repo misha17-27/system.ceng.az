@@ -33,10 +33,13 @@ class Warnings
     /** @param ?Schedule $schedule null for a project whose works do not matter any more: only what was ordered may still come */
     private function __construct(private readonly Project $project, private readonly ?Schedule $schedule) {}
 
-    /** @param ?Schedule $schedule if somebody has counted it already */
-    public static function of(Project $project, ?Schedule $schedule = null): self
+    /**
+     * @param  ?Schedule  $schedule  if somebody has counted it already
+     * @param  ?Collection<int, ScheduleTask>  $tasks  if somebody has read its works, see Schedule
+     */
+    public static function of(Project $project, ?Schedule $schedule = null, ?Collection $tasks = null): self
     {
-        return new self($project, $project->isGoingOn() ? $schedule ?? new Schedule($project) : null);
+        return new self($project, $project->isGoingOn() ? $schedule ?? new Schedule($project, tasks: $tasks) : null);
     }
 
     /**
@@ -178,6 +181,22 @@ class Warnings
     private static function about(WorkMaterial $need, string $key, string $risk, CarbonInterface $day, string $mark, bool $isProblem): Warning
     {
         return new Warning("{$key}{$need->row->id}", "{$need->item()->name} ({$need->item()->code()})", "{$risk}. İş: {$need->work->task->titleBeside($need->item()->site_id)}, {$need->work->task->starts_on->format('d.m.Y')}", $day, $mark, $isProblem, $need->work, $need);
+    }
+
+    /** @return Collection<string, Warning> what is put aside for the wrong building, by position, see PutAside */
+    public function reserves(): Collection
+    {
+        return $this->schedule ? PutAside::wrongly($this->project, $this->schedule->materials()) : collect();
+    }
+
+    /**
+     * What reserves() says about one position.
+     *
+     * @param  Collection<int, WorkMaterial>  $needs  what the works need of it, see Reserves::queue()
+     */
+    public static function ofReserve(Project $project, string $ref, Collection $needs): ?Warning
+    {
+        return $project->isGoingOn() ? PutAside::wrongly($project, $needs, $ref)->get($ref) : null;
     }
 
     /** @return Collection<int, Warning> orders that will come soon or should have come, the first day first */

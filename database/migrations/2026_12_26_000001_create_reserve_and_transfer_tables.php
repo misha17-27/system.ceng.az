@@ -13,7 +13,7 @@ return new class extends Migration
 
     /** An index of only the rows that have something, see 2026_12_24_000004. */
     private const INDEXES = [
-        // What was handed out for the buildings and used up in them is counted from this index alone, see Kept::of().
+        // What was handed out for the buildings and used up in them is counted from this index alone, see Handed::of().
         'stock_movements_for_site_index' => 'stock_movements (project_id, estimate_line_id, extra_material_id, owner, for_site_id, kind, from_place, to_place, quantity) where for_site_id is not null',
         'stock_movements_transfer_id_index' => 'stock_movements (transfer_id) where transfer_id is not null',
         'material_request_lines_for_site_id_index' => 'material_request_lines (for_site_id) where for_site_id is not null',
@@ -111,6 +111,7 @@ return new class extends Migration
     public function down(): void
     {
         DB::transaction(function () {
+            DB::table('notifications')->whereIn('type', ['handout', 'reserve', 'transfer_ask', 'transfer_answer'])->delete();
             foreach (array_keys(self::INDEXES) as $name) {
                 DB::statement("drop index {$name}");
             }

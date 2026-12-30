@@ -35,8 +35,11 @@ class ProjectMoney
     /** @var array<string, array{BigDecimal, int}> */
     private array $worth = [];
 
-    /** @param  ?Sums  $sums  if there are other projects on the page, too */
-    public function __construct(private readonly Project $project, ?Sums $sums = null)
+    /**
+     * @param  ?Sums  $sums  if there are other projects on the page, too
+     * @param  ?array  $sources  where the material has come from, the same, see Supply::sourcesOf()
+     */
+    public function __construct(private readonly Project $project, ?Sums $sums = null, private readonly ?array $sources = null)
     {
         ['debts' => $this->debts, 'expenses' => $this->expenses, 'paid' => $paid] = ($sums ?? new Sums([$project->id]))->of($project->id);
         $debts = collect($this->debts);
@@ -50,7 +53,7 @@ class ProjectMoney
     /** @return array<string, ItemStock> by position. It takes longer than all the sums above, and not everyone may see what the material costs */
     public function materials(): array
     {
-        return $this->materials ??= Supply::stock($this->project->id);
+        return $this->materials ??= Supply::stock($this->project->id, sources: $this->sources);
     }
 
     /**

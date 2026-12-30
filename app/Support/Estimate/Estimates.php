@@ -9,7 +9,6 @@ use App\Models\EstimateVersion;
 use App\Models\ImportDraft;
 use App\Models\PriceChange;
 use App\Models\Project;
-use App\Models\Transfer;
 use App\Models\User;
 use App\Support\Drawing\Drawings;
 use App\Support\Files;
@@ -28,7 +27,7 @@ class Estimates
     /** Where a line of the estimate can be met, and how that is called. */
     private const OPERATIONS = [
         'material_request_lines' => 'sifariş', 'receipt_lines' => 'qəbul', 'invoice_lines' => 'invoys', 'report_materials' => 'istifadə', 'report_works' => 'görülən iş', 'expenses' => 'xərc',
-        'schedule_tasks' => 'qrafik', 'schedule_materials' => 'qrafik', 'approval_items' => 'təsdiq sorğusu', 'transfers' => 'köçürmə',
+        'schedule_tasks' => 'qrafik', 'schedule_materials' => 'qrafik', 'approval_items' => 'təsdiq sorğusu', 'transfers' => 'material köçürməsi',
         'deals' => 'razılaşma', 'accrual_shares' => 'hesablama', 'invoice_line_labours' => 'montaj',
     ];
 
@@ -36,7 +35,7 @@ class Estimates
     public const SUPPLIED = ['sifariş', 'qəbul', 'invoys', 'istifadə'];
 
     /** What a line without material cannot have. */
-    public const WITH_MATERIAL = [...self::SUPPLIED, 'təsdiq sorğusu', 'köçürmə'];
+    public const WITH_MATERIAL = [...self::SUPPLIED, 'təsdiq sorğusu', 'material köçürməsi'];
 
     /** An estimate without a file: a private customer often has none. Pressing the button twice makes one. */
     public function blank(Project $project, User $user, array $info): Estimate
@@ -127,8 +126,9 @@ class Estimates
     {
         $estimate = $line->estimate;
         self::byHand($estimate, function () use ($estimate, $line, $data, $user, $unchanged) {
-            $line->refresh();
-            $unchanged();
+            if ($this->fill(clone $line->refresh(), $data)->isDirty()) {
+                $unchanged();
+            }
             if ((int) $data['site_id'] !== $line->site_id) {
                 // In another building the number may be taken already.
                 $line->seq = $this->nextNumber($estimate, (int) $data['site_id']);
@@ -308,8 +308,8 @@ class Estimates
                 'invoice_lines' => $papers->where('is_labour', false),
                 'invoice_line_labours' => $papers->union(DB::table('invoice_lines')->whereIntegerInRaw('estimate_line_id', $lineIds)->where('is_labour', true)->select('estimate_line_id')),
                 'accrual_shares' => $papers->whereNull('replaced_at')->whereExists(fn (Builder $accrual) => $accrual->from('accruals')->whereColumn('accruals.id', 'accrual_id')->whereIn('status', Accrual::LIVE)),
-                // The place where the material arrives counts as well as the one that it leaves.
-                'transfers' => $papers->whereIn('status', Transfer::ALIVE)->union(DB::table('transfers')->whereIntegerInRaw('to_line_id', $lineIds)->whereIn('status', Transfer::ALIVE)->select('to_line_id')),
+                // The place where the material arrives counts as well as the one that it leaves. What was cancelled has lain there: only what nobody has allowed has moved nothing.
+                'transfers' => $papers->whereNotIn('status', $idle = ['refused', 'withdrawn'])->union(DB::table('transfers')->whereIntegerInRaw('to_line_id', $lineIds)->whereNotIn('status', $idle)->select('to_line_id')),
                 default => null,
             };
             foreach ($papers->distinct()->pluck('estimate_line_id') as $id) {

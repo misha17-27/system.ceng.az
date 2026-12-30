@@ -8,6 +8,7 @@ use App\Models\MaterialRequestLine;
 use App\Models\Project;
 use App\Models\Receipt;
 use App\Models\StockMovement;
+use App\Models\Transfer;
 use App\Rules\Amount;
 use App\Support\Approval\Clearance;
 use App\Support\Notices;
@@ -16,6 +17,7 @@ use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
 use App\Support\Supply\Kept;
 use App\Support\Supply\Supply;
+use App\Support\Supply\Transfers;
 use App\Support\Supply\Warehouse;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\Request;
@@ -78,7 +80,9 @@ class StockController extends Controller
             'project' => $project, 'item' => $found, 'clearance' => $clearance = Clearance::in($project, [$found]), 'use' => $clearance->left($project), 'stock' => $stock, 'need' => Supply::needs($project, [$found])[$found->ref()],
             'kept' => $kept, 'isShared' => $project->shares($found), 'handed' => $project->shares($found) ? Handed::of($id, [$found->ref() => $stock])[$found->ref()] : null,
             'claims' => $kept->claims(), 'asked' => MaterialRequestLine::with('request')->findMany(array_keys($kept->claims()))->keyBy('id'),
-            'movements' => StockMovement::with(['user', 'reversal', 'receiptLine', 'reportMaterial', 'forSite'])->where('project_id', $id)->where($column, $found->id)->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->fragment('hereketler'),
+            'movements' => StockMovement::with(['user', 'reversal', 'receiptLine' => fn ($line) => $line->withExists('usesOfReceipt'), 'reportMaterial', 'forSite', 'transfer.site', 'transfer.toSite'])->where('project_id', $id)->where($column, $found->id)->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->fragment('hereketler'),
+            'moved' => Transfers::sums($found), 'offered' => Transfer::about($found)->where('status', 'waiting')->with(Transfer::PLACES)->orderBy('number')->get(),
+            'gives' => $request->user()->reservesStock() && ! $project->isClosed() && $found->isApproved() && $stock->at('stock')->isPositive(),
             'actions' => $request->user()->keepsStock() && ! $project->isClosed() ? array_filter(self::ACTIONS, fn (string $slug) => $this->owners($found, $stock, $slug) !== [], ARRAY_FILTER_USE_KEY) : [],
         ]);
     }
@@ -110,24 +114,29 @@ class StockController extends Controller
             'project' => $project, 'item' => $found, 'stock' => $stock, 'kind' => $kind, 'title' => $title, 'places' => $places,
             'owners' => array_intersect_key(StockMovement::OWNERS, array_flip($owners)),
             'sources' => $kind === 'supplier_return' ? $this->warehouse->returnable($found, $id) : collect(),
-            'preset' => $kind === 'issue' ? self::wanted($kept, $this->word($request, 'sifaris')) : [],
-            'kept' => $kept, 'isShared' => $project->shares($found), 'parts' => $project->shares($found) ? self::parts($project, $found, $kept, $kind, $owners) : [],
+            'borrowed' => $kind === 'supplier_return' ? Transfers::borrowed($project, $found) : collect(),
+            'preset' => $kind === 'issue' ? self::wanted($kept, $this->word($request, 'sifaris'), $owners) : [],
+            'kept' => $kept, 'isShared' => $project->shares($found), 'parts' => $project->shares($found) && $kind !== 'supplier_return' ? self::parts($project, $found, $kept, $kind, $owners) : [],
             'people' => $project->members()->where('is_active', true)->orderBy('full_name')->pluck('full_name'),
         ]);
     }
 
-    /** What stands in the boxes already if somebody comes from the list of what has to be handed out for requests. */
-    private static function wanted(Kept $kept, string $line): array
+    /** What stands in the boxes already if somebody comes from the list of what has to be handed out for requests. If some of it is the customer's, that is handed out after the company's own. */
+    private static function wanted(Kept $kept, string $line, array $owners): array
     {
-        $left = ctype_digit($line) ? $kept->claims()[(int) $line] ?? null : null;
+        foreach (ctype_digit($line) ? $owners : [] as $owner) {
+            if ($left = $kept->claims('any', $owner)[(int) $line] ?? null) {
+                return ['owner' => $owner, 'quantity' => box($left), 'for_site_id' => $kept->siteOf((int) $line) ?? 'none', 'reason' => MaterialRequestLine::with('request')->find((int) $line)->request->title()];
+            }
+        }
 
-        return $left ? ['quantity' => box($left), 'for_site_id' => $kept->siteOf((int) $line) ?? 'none', 'reason' => MaterialRequestLine::with('request')->find((int) $line)->request->title()] : [];
+        return [];
     }
 
     /**
      * If a project has several buildings, it has to be said which one general material is for, or whose part of it goes away.
      *
-     * @return array<string, string> the answers, with how much there is, see part()
+     * @return array<string, string> the answers, with how much there is, see part(). If there are several, none of them is chosen yet
      */
     private static function parts(Project $project, EstimateLine|ExtraMaterial $item, Kept $kept, string $kind, array $owners): array
     {
@@ -152,7 +161,7 @@ class StockController extends Controller
         if ($kind === 'write_off') {
             $parts['stock:free'] = ['Anbardan, sərbəst', $say($kept->free(...))];
             foreach ($kepts as $site => $some) {
-                $parts["stock:{$site}"] = ["Anbardan, {$names[$site]} üçün ayrılmış", $some];
+                $parts["stock:{$site}"] = ["Anbardan, {$project->sites->firstWhere('id', $site)->purpose()} ayrılmış", $some];
             }
             $parts['stock:none'] = ['Anbardan, binası bilinməyən sifarişlər üçün ayrılmış', $say(fn (string $owner) => $kept->forSite(null, $owner))];
         }
@@ -161,7 +170,9 @@ class StockController extends Controller
             $parts["{$where[0]}{$site}"] = [$where[1].($where[1] || $site !== 'none' ? $name : 'Binası bilinməyən'), $say(fn (string $owner) => $handed->held($site === 'none' ? null : $site, $owner))];
         }
 
-        return array_map(fn (array $part) => "{$part[0]}: {$part[1]}", array_filter($parts, fn (array $part) => $part[1] !== ''));
+        $parts = array_map(fn (array $part) => "{$part[0]}: {$part[1]}", array_filter($parts, fn (array $part) => $part[1] !== ''));
+
+        return count($parts) > 1 ? ['' => $kind === 'write_off' ? 'Haradan silindiyini seçin' : 'Binanı seçin'] + $parts : $parts;
     }
 
     /**
@@ -198,7 +209,7 @@ class StockController extends Controller
             'reason' => ($needsReason ? 'required' : 'nullable').'|string|max:300',
             'sure' => $kind === 'write_off' ? 'accepted' : 'exclude',
             'form_key' => 'required|uuid',
-        ], ['reason.required' => 'Səbəbi yazın.', 'taken_by.required' => 'Kim aldığını yazın.', 'given_by.required' => 'Kim verdiyini yazın.', 'sure.accepted' => 'Silinməni təsdiq edin.', 'for_site_id.required' => 'Binanı seçin.']);
+        ], ['reason.required' => 'Səbəbi yazın.', 'taken_by.required' => 'Kim aldığını yazın.', 'given_by.required' => 'Kim verdiyini yazın.', 'sure.accepted' => 'Silinməni təsdiq edin.', 'for_site_id.required' => 'Binanı seçin.', 'place.required' => 'Haradan silindiyini seçin.']);
         unset($data['sure']);
         $data['quantity'] = (string) Amount::parse($data['quantity']);
         if ($isShared) {

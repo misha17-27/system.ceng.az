@@ -67,6 +67,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('see-stock', fn (User $user) => $user->seesStock());
         Gate::define('keep-stock', fn (User $user) => $user->keepsStock());
         Gate::define('reserve-stock', fn (User $user) => $user->reservesStock());
+        Gate::define('decide-transfers', fn (User $user) => $user->decidesTransfers());
         Gate::define('approve-extras', fn (User $user) => $user->approvesExtras());
         Gate::define('see-reports', fn (User $user) => $user->seesReports());
         Gate::define('write-reports', fn (User $user) => $user->writesReports());

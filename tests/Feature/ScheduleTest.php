@@ -637,14 +637,33 @@ class ScheduleTest extends TestCase
             'Beton (UM-001): 60 m³ alınmalıdır, son alış günü bu gün. İş: Bünövrə (B01-002), 01.03.2027', 'Beton (UM-001): 40 m³ alınmalıdır, son alış günü bu gün. İş: Bünövrə (B02-002), 01.03.2027',
         ], Warnings::of($this->project)->purchases()->map(fn (Warning $warning) => str_replace("\u{00A0}", ' ', "{$warning->title}: {$warning->risk}"))->all());
         $this->switchTo('foreman')->get(route('requests.create', [$this->project->id, 'qrafik' => ScheduleMaterial::where('task_id', $base['B02']->id)->max('id'), 'movqe' => $concrete->ref()]))->assertOk()->assertSee('İş qrafiki: Bünövrə (B02-002), 01.03.2027');
-        $asked = $this->ask($concrete, '100', ['needed_on' => '2027-03-01']);
-        $this->assertSays(['Bünövrə (B01-002), işin başlaması: 01.03.2027'], $this->page('purchases', [], 'buyer'));
+        // The buyer sees the work of the building that has asked.
+        $asked = $this->ask($concrete, '100', ['needed_on' => '2027-03-01', 'for_site_id' => $base['B02']->line()->sole()->site_id]);
+        $this->assertSays(['Bünövrə (B02-002), işin başlaması: 01.03.2027'], $this->page('purchases', [], 'buyer'));
         $this->decide($asked, '0')->assertSessionHasNoErrors();
-        $this->assertSays(['Bünövrə (B01-002), son alış günü: 25.02.2027'], $this->page('purchases', [], 'buyer'));
+        $this->assertSays(['Bünövrə (B02-002), son alış günü: 25.02.2027'], $this->page('purchases', [], 'buyer'));
 
         $this->travelTo('2027-03-08 09:00');
         $told = implode("\n", $this->told('foreman'));
         $this->assertSays(['Divar (B01-003): bu gün başlamalıdır. Hazır deyil: “Bünövrə” bitməyib; “Bünövrə (B02-002)” bitməyib', 'Divar (B02-003): bu gün başlamalıdır. Hazır deyil: “Bünövrə” bitməyib'], $told);
+    }
+
+    /** The same work stands in every building, and one waits for the other. */
+    public function test_messages_about_linked_works_tell_the_buildings_apart(): void
+    {
+        $dig = fn (string $site, string $from, string $to): ScheduleTask => $this->planned($this->work('1', '10', $site, ['name' => 'Torpaq işləri']), '10', $from, $to);
+        [$first, $second, $third] = [$dig('B01', '2027-03-01', '2027-03-05'), $dig('B02', '2027-03-08', '2027-03-12'), $dig('B03', '2027-03-15', '2027-03-19')];
+        $this->after($second, $first)->assertSessionHas('success', 'Yazıldı: bu iş “Torpaq işləri (B01-001)” bitəndən sonra başlayır.');
+        $this->after($third, $second)->assertSessionHas('success', 'Yazıldı: bu iş “Torpaq işləri (B02-001)” bitəndən sonra başlayır.');
+        $this->assertStringContainsString('Torpaq işləri (B01-001)', $this->page('schedule.show', $second->id));
+        $this->after($first, $third)->assertSessionHasErrors(['project' => '“Torpaq işləri (B03-001)” özü bu işdən asılıdır. Əks asılılıq yazmaq olmaz.']);
+        $this->change($second, ['starts_on' => '2027-03-03'])->assertSessionHasErrors(['starts_on' => 'Əvvəlki iş 05.03.2027 tarixində bitir: “Torpaq işləri (B01-001)”. Bu iş 06.03.2027 və ya daha sonra başlaya bilər.']);
+        $this->change($first, ['ends_on' => '2027-03-13'])->assertSessionHas('success', 'Saxlanıldı. Tarixi dəyişən işlər: “Torpaq işləri (B02-001)”, “Torpaq işləri (B03-001)”.');
+        $this->delete(route('schedule.unlink', [$second->id, $first->id]))->assertSessionHasNoErrors();
+        $this->assertSame([
+            'Qrafikdə asılılıq silindi: “Torpaq işləri” artıq “Torpaq işləri (B01-001)” işini gözləmir', 'Qrafikdə asılılıq yazıldı: “Torpaq işləri” yalnız “Torpaq işləri (B02-001)” bitəndən sonra başlayır',
+            'Qrafikdə asılılıq yazıldı: “Torpaq işləri” yalnız “Torpaq işləri (B01-001)” bitəndən sonra başlayır',
+        ], LogEntry::where('text', 'like', '%asılılıq%')->latest('id')->pluck('text')->all());
     }
 
     /** What is about one building is not looked for among all of them. */

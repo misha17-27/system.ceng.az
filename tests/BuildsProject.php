@@ -36,6 +36,7 @@ use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\Task;
 use App\Models\Tender;
+use App\Models\Transfer;
 use App\Models\User;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Drawing\Gap;
@@ -316,6 +317,20 @@ trait BuildsProject
         return $this->switchTo('storekeeper')->post(route('stock.move', [$this->project->id, $item->ref(), $action]), [
             'owner' => 'company', 'quantity' => $quantity, 'happened_on' => today()->format('Y-m-d'), 'given_by' => 'Anbardar', 'taken_by' => 'Usta Əli', 'form_key' => $this->key(), ...$more,
         ]);
+    }
+
+    protected function transferForm(EstimateLine|ExtraMaterial $to, string $quantity, array $more = []): array
+    {
+        return ['hara' => $to->site->code, 'movqe' => $to->ref(), 'owner' => 'company', 'quantity' => $quantity, 'reason' => 'Orada iş gözləyir', 'happened_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
+    }
+
+    /** From one position to another, at once if this person may decide about it. */
+    protected function give(EstimateLine|ExtraMaterial $from, EstimateLine|ExtraMaterial $to, string $quantity, array $more = [], string $who = 'manager'): Transfer
+    {
+        $form = $this->transferForm($to, $quantity, $more);
+        $this->switchTo($who)->post(route('transfers.create', [$this->project->id, $from->ref()]), $form)->assertSessionHasNoErrors();
+
+        return Transfer::with(['project', ...Transfer::PLACES])->where('form_key', $form['form_key'])->sole();
     }
 
     /** An empty report that has only been started. */

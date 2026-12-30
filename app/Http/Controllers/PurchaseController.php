@@ -17,7 +17,6 @@ use App\Support\Supply\Supply;
 use App\Support\Supply\Surplus;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
-use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 class PurchaseController extends Controller
@@ -31,15 +30,15 @@ class PurchaseController extends Controller
     {
         $decides = $request->user()->editsPurchases();
         $isNew = fn (MaterialRequestLine $line) => $line->stock_quantity === null;
-        [$new, $decided] = $decides ? $this->purchasing->asked($request->user())->with(['extraMaterial.parent.site', 'extraMaterial.user'])->where(fn (Builder $query) => $query->whereNull('stock_quantity')->orWhere('status', '!=', 'done'))->get()->partition($isNew) : [collect(), collect()];
+        [$new, $decided] = $decides ? $this->purchasing->asked($request->user())->with(['extraMaterial.parent.site', 'extraMaterial.user', 'request.project.sites'])->where(fn (Builder $query) => $query->whereNull('stock_quantity')->orWhere('status', '!=', 'done'))->get()->partition($isNew) : [collect(), collect()];
         // The schedule of a project says what is first, so it is counted once for both lists.
         [$undecided, $toBuy] = $this->purchasing->inOrder($new->concat($this->purchasing->toOrder($decided)->filter(fn ($line) => $line->left->isPositive())))->partition($isNew);
         $waiting = $undecided->take(self::UNDECIDED);
-        $kept = $waiting->groupBy('request.project_id')->map(fn (Collection $lines, int $id) => Kept::of($id, Supply::amounts($id, $lines->map->ref()->unique()->all())));
+        $kept = Kept::of($projects = $waiting->pluck('request.project_id')->unique()->all(), Supply::amounts($projects, $waiting->map->ref()->unique()->all()));
 
         return view('purchases.index', [
             'clearance' => Clearance::ofRequests($toBuy), 'waiting' => $waiting->each(function (MaterialRequestLine $line) use ($kept) {
-                $line->part = $kept[$line->request->project_id][$line->ref()] ?? new Kept(new ItemStock);
+                $line->part = $kept[$line->ref()] ?? new Kept(new ItemStock);
                 $line->here = $line->part->forRequest($line->building());
             }),
             'undecided' => $undecided->count(),
@@ -85,7 +84,7 @@ class PurchaseController extends Controller
         }
         $order->load(['lines.approval.options', 'lines.requestLine.request', ...array_map(fn ($name) => "lines.requestLine.{$name}", MaterialRequestLine::ITEM)]);
         Notices::seen($request->user(), "order:{$id}");
-        [$warning, $surplus] = $order->isOpen() && ! $order->project->isClosed() ? [Warnings::ofOrder($order), Surplus::in($order)] : [null, []];
+        [$warning, $surplus] = $order->isOpen() && ! $order->project->isClosed() ? [Warnings::ofOrder($order), Surplus::in($order)] : [null, null];
 
         return view('purchases.show', ['order' => $order, 'surplus' => $surplus, 'receipts' => $order->receipts()->get(), 'clearance' => $order->isOpen() ? Clearance::ofRequests($order->lines->pluck('requestLine')->toBase()) : null, 'received' => Supply::received($order->lines->pluck('id')->all()), 'warning' => $warning?->isProblem ? $warning : null, 'version' => self::version($order->withoutRelations())]);
     }

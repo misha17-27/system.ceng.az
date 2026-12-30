@@ -122,7 +122,8 @@ class PreparationController extends Controller
     {
         $work = $this->find($request, $id);
         $this->mustBeOpen($work->project);
-        $this->preparations->change($work, $this->validated($request, $work->project), fn () => $this->guardVersion($request, $work->withoutRelations()));
+        $data = $this->validated($request, $work->project);
+        $this->preparations->change($work, $data, fn () => $this->guardVersion($request, $work->withoutRelations(), $data));
 
         return redirect()->route('preparations.show', $id)->with('success', 'Saxlanıldı.');
     }

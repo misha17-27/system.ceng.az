@@ -3,9 +3,11 @@
 namespace App\Support;
 
 use App\Models\DailyReport;
+use App\Models\Notice;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Site;
+use App\Models\Transfer;
 use App\Models\User;
 use App\Support\Control\Duties;
 use App\Support\Estimate\Estimates;
@@ -13,11 +15,13 @@ use App\Support\Labour\Deals;
 use App\Support\Money\Coverage;
 use App\Support\Money\ProjectMoney;
 use App\Support\Supply\ItemStock;
+use App\Support\Supply\Kept;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /** The card of a project: from the day it is opened until it is closed, and opened again. */
@@ -50,6 +54,9 @@ class Projects
             $unchanged();
             $was = self::stage($project);
             $project->update($data);
+            if (! $project->wasChanged()) {
+                return;
+            }
             if ($project->wasChanged('status')) {
                 Duties::sync();
                 Project::mustWarn();
@@ -63,6 +70,20 @@ class Projects
     private static function stage(Project $project): string
     {
         return Project::STATUSES[$project->status].($project->handed_on ? ", {$project->handed_on->format('d.m.Y')}" : '');
+    }
+
+    /** @param array{code: string, name: string} $data */
+    public function addSite(Project $project, array $data): Site
+    {
+        return Estimates::open($project, function () use ($project, $data) {
+            if ($known = $project->sites()->firstWhere('code', $data['code'])) {
+                // The second press finds it there.
+                return $known->name === $data['name'] ? $known : throw ValidationException::withMessages(['code' => 'Bu kod başqa binanındır: '.$known->name.'. Başqa kod yazın.']);
+            }
+            journal("Bina əlavə edildi: {$data['code']}", $project);
+
+            return $project->sites()->create($data);
+        }, warns: false);
     }
 
     /**
@@ -79,6 +100,10 @@ class Projects
             }
             $unchanged();
             $site->update(['name' => $name]);
+            // This is the only reminder that calls a building by its name.
+            if (Notice::where('project_id', $project->id)->where('type', 'reserve')->exists()) {
+                Project::mustWarn();
+            }
             journal("Binanın adı dəyişdirildi: {$site->code} {$former} → {$name}", $project);
         }, warns: false);
     }
@@ -91,12 +116,16 @@ class Projects
     public function unfinished(Project $project, User $user): array
     {
         $unbilled = array_filter(Coverage::load([$project->id]), fn (Coverage $goods) => collect($goods->open)->contains(fn (BigDecimal $rest) => $rest->isPositive()));
+        $stock = Supply::amounts($project->id);
         $counts = array_filter([
             // Two suppliers may have brought the same material.
             'Gəlib, amma invoysu yoxdur: %d material' => collect($unbilled)->keys()->unique(fn (string $key) => Str::afterLast($key, '.'))->count(),
             'Təsdiq gözləyir: %d hesabat' => DailyReport::where('project_id', $project->id)->where('status', 'sent')->count(),
+            'Təsdiq gözləyir: %d material köçürməsi' => Transfer::where('project_id', $project->id)->where('status', 'waiting')->count(),
             'Təchizatçıdan hələ tam gəlməyib: %d sifariş' => PurchaseOrder::where('project_id', $project->id)->whereIn('status', PurchaseOrder::OPEN)->count(),
-            'Anbarda və sahədə qalıb: %d material' => count(array_filter(Supply::amounts($project->id), fn (ItemStock $item) => $item->onHand()->isPositive())),
+            // Whoever has asked for it still waits. What is only put aside for a building waits for nobody.
+            'Sifarişlər üçün ayrılıb, hələ sahəyə verilməyib: %d material' => count(array_filter(Kept::of($project->id, $stock, isWhole: true), fn (Kept $item) => $item->claims() !== [])),
+            'Anbarda və sahədə qalıb: %d material' => count(array_filter($stock, fn (ItemStock $item) => $item->onHand()->isPositive())),
         ]);
         $debt = (new ProjectMoney($project))->debt;
 

@@ -13,6 +13,7 @@ use App\Rules\Amount;
 use App\Support\Notices;
 use App\Support\Report\Progress;
 use App\Support\Report\Reporting;
+use App\Support\Supply\DirectUse;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
@@ -93,6 +94,7 @@ class ReportController extends Controller
             // An approved report is history: it does not compare itself with what came later.
             'before' => $report->status === 'approved' ? null : Progress::volumes($report->project_id, $lines, except: $report->corrects_id),
             'onSite' => $report->status === 'approved' ? null : Reporting::onSite($report, $report->materials->map->ref()->all()),
+            'direct' => DirectUse::in($report),
         ]);
     }
 
@@ -241,6 +243,7 @@ class ReportController extends Controller
         $ref = $this->word($request, 'movqe');
         $onSite = Reporting::onSite($report, $ref ? [$ref] : null);
         $page = $this->picking($request, $report);
+        $direct = DirectUse::in($report)->groupBy(fn (DirectUse $use) => $use->item->ref());
         $at = fn (EstimateLine|ExtraMaterial $item, string $owner) => $onSite["{$item->ref()}.{$owner}"] ?? BigDecimal::zero();
         if ($ref) {
             $item = $this->material($request, $report, $ref);
@@ -253,6 +256,7 @@ class ReportController extends Controller
                 'item' => $item, 'title' => 'İstifadə olunan material', 'other' => 'Başqa material seç', 'label' => 'İstifadə olunan miqdar',
                 'quantity' => $known[$owner] ?? null, 'owner' => $owner, 'owners' => $both ? ['company' => 'Şirkətin', 'customer' => 'Sifarişçinin'] : [],
                 'figures' => $both ? ['Sahədə, şirkətin' => $at($item, 'company'), 'Sahədə, sifarişçinin' => $at($item, 'customer')] : ['Sahədə' => $at($item, 'company')],
+                'direct' => $direct->get($ref, collect()),
             ]);
         }
         $text = $this->word($request, 'q');
@@ -268,6 +272,7 @@ class ReportController extends Controller
             'title' => 'İstifadə olunan material', 'intro' => 'Materialı tapın və üzərinə basın. Sahədə olanlar yuxarıdadır.', 'empty' => 'Bu binanın smetasında hələ material yoxdur. Smetanı smeta mühəndisi yükləyir.',
             'items' => $found->take(self::SHOWN), 'total' => $found->count(), 'query' => $text,
             'beside' => $found->take(self::SHOWN)->mapWithKeys(fn ($item) => [$item->ref() => $total($item)->isPositive() ? 'Sahədə: '.qty($total($item)).' '.$item->unit : 'Sahədə yoxdur']),
+            'notes' => $direct->map(fn ($uses) => $uses->map->text()),
         ]);
     }
 

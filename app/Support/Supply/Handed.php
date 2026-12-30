@@ -6,6 +6,7 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\StockMovement;
 use App\Support\Exact;
+use App\Support\Money\Billing;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Facades\DB;
 
@@ -22,9 +23,10 @@ class Handed
 
     /**
      * @param  array<string, ItemStock>  $stock  by position, see Supply::amounts()
+     * @param  bool  $isWhole  read all the general material of the project at once, whatever of it is asked for
      * @return array<string, self> by position
      */
-    public static function of(int $projectId, array $stock): array
+    public static function of(int $projectId, array $stock, bool $isWhole = false): array
     {
         $found = array_map(fn (ItemStock $item) => new self($item), $stock);
         if ($stock === []) {
@@ -33,11 +35,11 @@ class Handed
         $held = "case when to_place = 'site' then quantity when from_place = 'site' then -quantity else 0 end";
         // A reverse movement goes the other way round, so it takes its own quantity back.
         $used = "case when kind <> 'use' then 0 when from_place is null then -quantity else quantity end";
-        $rows = Supply::only(DB::table('stock_movements')->join('sites', 'sites.id', '=', 'for_site_id')->where(aside('stock_movements.project_id'), $projectId), 'stock_movements', array_map(strval(...), array_keys($stock)))
+        $rows = Supply::only(DB::table('stock_movements')->join('sites', 'sites.id', '=', 'for_site_id')->where(aside('stock_movements.project_id', ! $isWhole), $projectId), 'stock_movements', $isWhole ? null : array_map(strval(...), array_keys($stock)))
             ->groupBy('estimate_line_id', 'extra_material_id', 'owner', 'for_site_id', 'sites.code')->orderBy('sites.code')
             ->get(['estimate_line_id', 'extra_material_id', 'owner', 'for_site_id', Exact::sum($held, 'held'), Exact::sum($used, 'used')]);
         foreach ($rows as $row) {
-            $found[Supply::ref($row)]->count($row);
+            ($found[Supply::ref($row)] ?? null)?->count($row);
         }
 
         return $found;
@@ -83,5 +85,24 @@ class Handed
         }
 
         return array_filter($sums, fn (BigDecimal $quantity) => $quantity->isPositive());
+    }
+
+    /** What was used up although nobody has said in which building. */
+    public function unnamed(?string $owner = null): BigDecimal
+    {
+        return BigDecimal::max($this->stock->used($owner)->minus(self::sum($this->used($owner))), 0);
+    }
+
+    /**
+     * What the company's material has cost the buildings that used it up. All together it is ItemStock::usedValue(), to the last qəpik.
+     *
+     * @return array<int, ?BigDecimal> by building, 0 for unnamed(). Null: not one price is known, and that is not zero
+     */
+    public function costs(): array
+    {
+        $used = array_filter($this->used('company') + [$this->unnamed('company')], fn (BigDecimal $quantity) => $quantity->isPositive());
+        $value = $this->stock->usedValue();
+
+        return $value === null || $used === [] ? array_map(fn () => null, $used) : Billing::split($value, $used);
     }
 }

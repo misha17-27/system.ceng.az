@@ -6,11 +6,12 @@
 <p class="crumb"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p>
 <div class="head"><h1>Anbar</h1>@if ($open && auth()->user()->keepsStock())<a class="btn" href="{{ route('receipts.create', $project->id) }}">Material qəbul et</a>@endif</div>
 @if ($waiting->isNotEmpty())<section style="margin-top:0"><h2>Yoxlama gözləyən materiallar</h2>
+@include('items.nobody')
 @foreach ($waiting as $extra)<div class="task"><div><h3><span class="code">{{ $extra->code() }}</span> {{ $extra->name }}, {{ $extra->unit }}</h3>@include('items.extra')</div>
 @if ($open && auth()->user()->approvesExtras())<form method="post" action="{{ route('extras.approve', $extra->id) }}">@csrf<button class="btn wide">Təsdiqlə</button></form>@else<p class="hint">Smeta mühəndisi təsdiq edənə qədər sahəyə verilmir.</p>@endif</div>@endforeach</section>@endif
 @if ($toHandOut->isNotEmpty())<section id="verilecek"><h2>Sahəyə verilməlidir</h2>
 <p class="hint">Bu materiallar sifarişlər üçün anbarda ayrılıb.@if (count($claims) > $toHandOut->count()) Cəmi {{ count($claims) }} sətir, burada ilk {{ $toHandOut->count() }}.@endif</p>
-@foreach ($toHandOut as $line)@php($item = $line->item())<a class="row" href="{{ $open && $item->isApproved() && auth()->user()->keepsStock() ? route('stock.move', [$project->id, $item->ref(), 'ver', 'sifaris' => $line->id]) : route('stock.item', [$project->id, $item->ref()]).'#rezerv' }}"><strong><span class="code">{{ $item->code() }}</span> {{ $item->name }}</strong><span class="hint">{{ $line->request->title() }}, {{ $line->needed_on->format('d.m.Y') }} tarixinə @if ($line->forSite), {{ $line->forSite->name }} üçün @endif</span><b>{{ qty($claims[$line->id]) }} {{ $item->unit }}</b></a>@endforeach</section>@endif
+@foreach ($toHandOut as $line)@php($item = $line->item())<a class="row" href="{{ $open && $item->isApproved() && auth()->user()->keepsStock() ? route('stock.move', [$project->id, $item->ref(), 'ver', 'sifaris' => $line->id]) : route('stock.item', [$project->id, $item->ref()]).'#rezerv' }}"><strong><span class="code">{{ $item->code() }}</span> {{ $item->name }}</strong><span class="hint">{{ $line->request->title() }}, {{ $line->needed_on->format('d.m.Y') }} tarixinə{{ $line->forSite ? ", {$line->forSite->purpose()}" : '' }}</span><b>{{ qty($claims[$line->id]) }} {{ $item->unit }}</b></a>@endforeach</section>@endif
 @if (! $stock)<p class="empty">Anbar boşdur. @unless ($project->isClosed())@can('keep-stock')Material gələndə “Material qəbul et” düyməsini basın.@else Material qəbul ediləndə burada görünəcək.@endcan @endunless</p>@else
 <form class="filter" method="get" role="search">
   <input name="q" value="{{ $query }}" placeholder="Ad, kod və ya marka" aria-label="Axtarış">
@@ -25,7 +26,7 @@
 @foreach ($items as $item)@php($here = $stock[$item->ref()])<tr>
 <td class="code"><a class="code" href="{{ route('stock.item', [$project->id, $item->ref()]) }}">{{ $item->code() }}</a></td>
 <td class="what">@include('partials.item')@if ($here->onHand('customer')->isPositive())<span class="hint">O cümlədən sifarişçinin materialı: {{ qty($here->onHand('customer')) }} {{ $item->unit }}</span>@endif</td>
-<td class="n" data-l="Anbarda">{{ qty($here->at('stock')) }} {{ $item->unit }}@if ($kept[$item->ref()]->total()->isPositive())<span class="hint">ayrılıb {{ qty($kept[$item->ref()]->total()) }}, sərbəst {{ qty($kept[$item->ref()]->free()) }}</span>@endif</td><td class="n" data-l="Sahədə">{{ qty($here->at('site')) }} {{ $item->unit }}</td><td class="n" data-l="Qalıq"><strong>{{ qty($here->onHand()) }} {{ $item->unit }}</strong></td>
+<td class="n" data-l="Anbarda"><span>{{ qty($here->at('stock')) }} {{ $item->unit }}@foreach (array_slice($kept[$item->ref()]->figures($project->shares($item)), 1) as $name => $quantity)<br><span class="hint">{{ $name }}: {{ qty($quantity) }}</span>@endforeach</span></td><td class="n" data-l="Sahədə">{{ qty($here->at('site')) }} {{ $item->unit }}</td><td class="n" data-l="Qalıq"><strong>{{ qty($here->onHand()) }} {{ $item->unit }}</strong></td>
 @if ($costs)@php($value = $here->value())<td class="n" data-l="Dəyəri, AZN">@if ($value === null)<span class="unknown">məlum deyil</span>@else{{ azn($value) }}@endif</td>@endif
 </tr>@endforeach</tbody></table>
 @include('partials.pages', ['list' => $items, 'back' => 'Əvvəlki səhifə', 'next' => 'Növbəti səhifə'])@endif @endif

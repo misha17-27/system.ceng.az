@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 class PurchaseOrder extends Model
 {
@@ -45,6 +46,13 @@ class PurchaseOrder extends Model
     public function lines(): HasMany
     {
         return $this->hasMany(PurchaseOrderLine::class, 'order_id')->orderBy('id');
+    }
+
+    /** Adds "materials": how many of them are ordered. One may stand in several lines, for several requests. */
+    public function scopeWithMaterials(Builder $query): void
+    {
+        $query->withCount(['lines as materials' => fn (Builder $lines) => $lines->join('material_request_lines', 'material_request_lines.id', '=', 'request_line_id')
+            ->select(DB::raw('count(distinct coalesce(-estimate_line_id, extra_material_id))'))]);
     }
 
     /** One waybill may be about several orders, so what has come is found by its lines. */

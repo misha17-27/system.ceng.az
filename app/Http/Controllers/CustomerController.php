@@ -72,13 +72,15 @@ class CustomerController extends Controller
         if ($customer->exists) {
             all_or_nothing(function () use ($request, $customer, $data) {
                 $this->hold($customer);
-                $this->guardVersion($request, $this->card($customer));
-                $customer->update($data);
+                $this->guardVersion($request, $this->card($customer), $data);
+                $customer->refresh()->update($data);
             });
         } elseif (! ($customer = Customer::createOrFirst(['form_key' => $data['form_key'] ?? null], $data))->wasRecentlyCreated) {
             return redirect()->route('customers.edit', $customer)->with('warning', 'Bu sifarişçi artıq saxlanılıb, təkrar yazılmadı. Məlumatları bu səhifədə dəyişmək olar.');
         }
-        journal("Sifarişçi saxlanıldı: {$customer->name}");
+        if ($customer->wasRecentlyCreated || $customer->wasChanged()) {
+            journal("Sifarişçi saxlanıldı: {$customer->name}");
+        }
         $answer = redirect()->route('customers')->with('success', 'Sifarişçi saxlanıldı.');
         $twin = $this->twin($customer);
 

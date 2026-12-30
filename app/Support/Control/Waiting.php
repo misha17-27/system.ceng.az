@@ -1,0 +1,113 @@
+<?php
+
+namespace App\Support\Control;
+
+use App\Models\Approval;
+use App\Models\DailyReport;
+use App\Models\ExtraMaterial;
+use App\Models\Offer;
+use App\Models\Project;
+use App\Models\Transfer;
+use App\Models\User;
+use App\Support\Role;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
+
+/**
+ * What waits for the decision of this very person. It names the same people as the notifications do, see Project::inCharge():
+ * what belongs to a manager waits for the director only where the project has no manager.
+ */
+class Waiting
+{
+    /** So many of one kind are shown, the most urgent first. The others come up as these are decided. */
+    public const ROWS = 20;
+
+    private function __construct(private readonly User $user, private readonly ?Project $project) {}
+
+    /**
+     * A new kind is one more line here and a method below, which asks the database once.
+     *
+     * @param  ?Project  $project  only what waits there
+     * @return Collection<string, object{total: int, rows: Collection<int, object{title: string, hint: string, url: string}>}> by the name of the kind, only what there is
+     */
+    public static function of(User $user, ?Project $project = null): Collection
+    {
+        $waiting = new self($user, $project);
+
+        return collect([
+            'Gündəlik hesabatlar' => $user->approvesReports() ? $waiting->reports() : null,
+            'Sifarişçiyə göndəriləcək sorğular' => $user->sendsApprovals() ? $waiting->questions() : null,
+            'Binalar arası köçürmələr' => $user->decidesTransfers() ? $waiting->transfers() : null,
+            'Qiymət təklifləri' => $user->isDirector() ? $waiting->offers() : null,
+            'Smetadan kənar materiallar' => $user->approvesExtras() ? $waiting->extras() : null,
+        ])->filter(fn (?object $kind) => $kind?->total > 0);
+    }
+
+    /** Nobody approves a report of their own, so that of the only manager waits for the director, see DailyReport::canBeApprovedBy(). */
+    private function reports(): object
+    {
+        $reports = $this->inCharge(DailyReport::where('status', 'sent'), Role::Manager, 'daily_reports.user_id')->with(['site', 'user'])->orderBy('sent_at');
+
+        return $this->listed($reports, fn (DailyReport $report) => [$report->title(), "{$report->user->full_name}, göndərib: {$report->sent_at->format('d.m.Y H:i')}", route('reports.show', $report->id)]);
+    }
+
+    /** The customer gets them only after somebody inside has looked at them. */
+    private function questions(): object
+    {
+        $questions = $this->inCharge(Approval::where('status', 'check'), Role::Manager)->with(['options', 'user'])->orderBy('decide_by');
+
+        return $this->listed($questions, fn (Approval $question) => [$question->name(), "{$question->title()}, {$question->user->full_name}, qərar üçün son tarix: {$question->decide_by->format('d.m.Y')}", route('approvals.show', $question->id)]);
+    }
+
+    private function transfers(): object
+    {
+        $transfers = $this->inCharge(Transfer::where('status', 'waiting'), Role::Manager)->with([...Transfer::PLACES, 'user']);
+
+        return $this->listed($transfers, fn (Transfer $transfer) => ["{$transfer->item()->name}, {$transfer->amount()}, {$transfer->way()}", "{$transfer->title()}, {$transfer->user->full_name}, yazıb: {$transfer->created_at->format('d.m.Y H:i')}", route('transfers.show', $transfer->id)]);
+    }
+
+    /** Every director may approve one, as long as the customer has not decided about the tender. */
+    private function offers(): object
+    {
+        $tenders = $this->user->visibleProjects(tenders: true)->where('projects.status', 'tender')->whereHas('tender', fn (Builder $query) => $query->whereNull('outcome'));
+        $offers = Offer::where('status', 'sent')->whereIn('project_id', $tenders->select('projects.id'))->with('user')->orderBy('sent_at');
+
+        return $this->listed($offers, fn (Offer $offer) => [$offer->title(), "{$offer->user->full_name}, göndərib: {$offer->sent_at->format('d.m.Y H:i')}", route('offers.show', $offer->id)]);
+    }
+
+    private function extras(): object
+    {
+        $extras = $this->inCharge(ExtraMaterial::waiting(), Role::Estimator)->with(['site', 'user']);
+
+        return $this->listed($extras, fn (ExtraMaterial $extra) => ["{$extra->code()} {$extra->name}", "{$extra->user->full_name}, yazıb: {$extra->created_at->format('d.m.Y H:i')}", route('stock.item', [$extra->project_id, $extra->ref()])]);
+    }
+
+    /**
+     * In the projects where the work of this role is up to this person. In a closed one nothing is decided any more.
+     *
+     * @param  ?string  $exceptUser  the column with whoever may not decide although the role is theirs
+     */
+    private function inCharge(Builder $query, Role $role, ?string $exceptUser = null): Builder
+    {
+        return $query->whereIn('project_id', $this->user->visibleProjects()->where('projects.status', '!=', 'closed')->select('projects.id'))
+            ->whereHas('project', fn (Builder $projects) => $projects->whereInCharge($this->user, $role, $exceptUser));
+    }
+
+    /**
+     * The first rows and, with the same question, how many there are in all.
+     *
+     * @param  callable(Model): array{string, string, string}  $row  what it is, whose it is, and the page where it is decided
+     */
+    private function listed(Builder $query, callable $row): object
+    {
+        $found = $query->when($this->project, fn (Builder $query) => $query->where('project_id', $this->project->id))->with('project')
+            ->select($query->qualifyColumn('*'))->selectRaw('count(*) over () as in_all')->orderBy('id')->limit(self::ROWS)->get()->toBase();
+
+        return (object) ['total' => (int) $found->first()?->in_all, 'rows' => $found->map(function (Model $one) use ($row) {
+            [$title, $hint, $url] = $row($one);
+
+            return (object) ['title' => $title, 'hint' => "{$hint}, {$one->project->title()}", 'url' => $url];
+        })];
+    }
+}
