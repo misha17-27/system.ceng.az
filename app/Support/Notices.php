@@ -3,6 +3,7 @@
 namespace App\Support;
 
 use App\Models\Approval;
+use App\Models\Change;
 use App\Models\ExtraMaterial;
 use App\Models\Notice;
 use App\Models\Preparation;
@@ -34,7 +35,7 @@ class Notices
 
     private const PAYMENTS = ['due', 'late'];
 
-    public const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery', 'approval_ask', 'approval_due', 'approval_rule'];
+    public const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery', 'approval_ask', 'approval_due', 'approval_rule', 'change_ask', 'change_due'];
 
     /** An offer is reminded of this many days before it has to be handed in. Each of these days makes the reminder new again. */
     private const TENDER_DAYS = [0, 1, 3, 7];
@@ -51,6 +52,18 @@ class Notices
         self::reword($type, $subject, $text, $more);
         $rows = collect($people)->unique('id')->where('id', '!=', auth()->id())->map(fn (User $user) => self::row($type, $subject, $project->id, $user, $text, $more))->values()->all();
         self::renew($rows);
+    }
+
+    /**
+     * Several things that have never been told before, all of them to the same people.
+     *
+     * @param  array<string, string>  $texts  by subject
+     * @param  iterable<User>  $people  the one who has just done it is left out
+     */
+    public static function tellOf(string $type, array $texts, Project $project, iterable $people): void
+    {
+        $people = collect($people)->unique('id')->where('id', '!=', auth()->id());
+        self::renew(collect($texts)->flatMap(fn (string $text, string $subject) => $people->map(fn (User $user) => self::row($type, $subject, $project->id, $user, $text)))->values()->all());
     }
 
     /** What was there before becomes new again. */
@@ -347,7 +360,7 @@ class Notices
             yield ['delivery', "order:{$warning->order->id}", $warning, [...$inCharge(Role::Buyer), ...$inCharge(Role::Storekeeper), ...$warning->isProblem ? $inCharge(Role::Manager) : []]];
         }
         // Most projects have neither, and one look tells.
-        $has = DB::selectOne('select exists (select 1 from approvals where project_id = ? and status = ?) as questions, exists (select 1 from approval_rules where project_id = ? and section is not null) as sections', [$project->id, 'sent', $project->id]);
+        $has = DB::selectOne('select exists (select 1 from approvals where project_id = ? and status = ?) as questions, exists (select 1 from approval_rules where project_id = ? and section is not null) as sections, exists (select 1 from changes where project_id = ? and status = ?) as changes', [$project->id, 'sent', $project->id, $project->id, 'asked']);
         $representatives = null;
         foreach ($has->questions ? Approval::with(['options', 'viewer'])->where('project_id', $project->id)->where('status', 'sent')->orderBy('decide_by')->orderBy('id')->get() : [] as $approval) {
             yield ['approval_ask', $approval->subject(), Warnings::question($approval), ($representatives ??= $project->representatives())->all()];
@@ -357,6 +370,14 @@ class Notices
         }
         foreach ($has->sections ? ApprovalRules::lost($project) : [] as $section) {
             yield ['approval_rule', "approval_rules:{$project->id}", Warnings::idleRule($section), $inCharge(Role::Manager)];
+        }
+        $agree = null;
+        foreach ($has->changes ? Change::with('answers.viewer')->where('project_id', $project->id)->where('status', 'asked')->orderBy('id')->get() : [] as $change) {
+            $sheet = $change->setRelation('project', $project)->lastSheet()->setRelation('change', $change);
+            yield ['change_ask', $sheet->subject(), Warnings::agreement($sheet), ($agree ??= $project->representatives('may_agree'))->all()];
+            if ($warning = Warnings::unagreed($sheet, $agree)) {
+                yield ['change_due', $change->subject(), $warning, [...$inCharge(Role::Manager), ...$inCharge(Role::Director)]];
+            }
         }
     }
 
@@ -380,7 +401,8 @@ class Notices
         return ScheduleTask::present()->where('project_id', $project->id)->where('responsible_id', $user->id)->exists()
             || collect([Role::Manager, Role::Buyer, Role::Storekeeper])->contains(fn (Role $role) => $user->hasRole($role, Role::Director) && $project->inCharge($role)->contains($user))
             || Notice::where('project_id', $project->id)->where('notifiable_id', $user->id)->whereIn('type', self::WARNINGS)->exists()
-            || $user->mayApprove($project) && Approval::where('project_id', $project->id)->where('status', 'sent')->exists();
+            || $user->mayApprove($project) && Approval::where('project_id', $project->id)->where('status', 'sent')->exists()
+            || ($user->isDirector() || $user->mayAgree($project)) && Change::where('project_id', $project->id)->where('status', 'asked')->exists();
     }
 
     /**

@@ -16,13 +16,14 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Testing\TestResponse;
 use Symfony\Component\Finder\SplFileInfo;
 use Tests\BuildsProject;
+use Tests\ChecksChanges;
 use Tests\MakesWorkbook;
 use Tests\TestCase;
 
 /** A form that was opened some time ago: a colleague has saved the same thing meanwhile, and in one field there is a slip of the pen. */
 class OldFormTest extends TestCase
 {
-    use BuildsProject, MakesWorkbook, RefreshDatabase;
+    use BuildsProject, ChecksChanges, MakesWorkbook, RefreshDatabase;
 
     /** Forms with a mark in which nobody can make such a mistake, or which say it in another way. */
     private const ELSEWHERE = [
@@ -49,7 +50,8 @@ class OldFormTest extends TestCase
         $this->assertNotNull($form, 'The page has no form with a mark.');
         $sent = [];
         foreach ($path->query('.//input[@name][not(@disabled)] | .//select[@name] | .//textarea[@name]', $form) as $field) {
-            if (in_array($field->getAttribute('type'), ['checkbox', 'radio'], true) && ! $field->hasAttribute('checked')) {
+            // Of a file that nobody has chosen nothing arrives either.
+            if (in_array($type = $field->getAttribute('type'), ['checkbox', 'radio'], true) && ! $field->hasAttribute('checked') || $type === 'file') {
                 continue;
             }
             $value = match ($field->nodeName) {
@@ -165,6 +167,11 @@ class OldFormTest extends TestCase
                 $approval = $this->askCustomer($this->line('62', '100'));
 
                 return ['buyer', route('approvals.option.edit', [$approval->id, $approval->options()->sole()->id]), ['brand' => 'Kale'], ['product' => str_repeat('a', 400)], ['product' => 'Kafel']];
+            },
+            'changes.form' => function () {
+                $this->signed();
+
+                return ['foreman', route('changes.edit', $this->changeAsked()->id), ['what' => 'Daha 60 m² lazımdır'], ['what' => ''], ['what' => 'Daha 50 m² lazımdır']];
             },
         ];
     }

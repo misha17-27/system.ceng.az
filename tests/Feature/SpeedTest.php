@@ -14,6 +14,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 use Tests\BuildsProject;
+use Tests\ChecksChanges;
 use Tests\FillsTables;
 use Tests\MakesWorkbook;
 use Tests\TestCase;
@@ -21,7 +22,7 @@ use Tests\TestCase;
 /** What asks the database once more for every row asks thousands of times after some years. So a page and an action must ask the same number of times, however much there is already. */
 class SpeedTest extends TestCase
 {
-    use BuildsProject, FillsTables, MakesWorkbook, RefreshDatabase;
+    use BuildsProject, ChecksChanges, FillsTables, MakesWorkbook, RefreshDatabase;
 
     /** These count project by project, the panel ten projects at a time. So many times each further project may ask. */
     private const PER_PROJECT = ['panel' => 55, 'control' => 9, 'purchases' => 27];
@@ -121,6 +122,10 @@ class SpeedTest extends TestCase
         $this->accept($won, $offer);
         $this->offer($signed);
         $this->contract($signed, ['number' => "M-{$project->id}-{$number}"]);
+        $change = $this->changeAsked(['files' => [$this->picture(), $this->upload('mektub.pdf', self::PDF)]], 'manager', $signed);
+        // With one alone nobody notices what is read for each.
+        $this->changeAsked(who: 'manager', project: $signed);
+        $sheet = $change->answers()->forceCreate(['what' => $change->what, 'lines' => [], 'amount' => '0', 'days' => 3, 'sent_by' => $this->people['director']->id, 'sent_at' => now(), 'answer_by' => $day(7), 'form_key' => $this->key()]);
 
         $estimate = $this->loadedEstimate("Y-{$number}");
         $draftEstimate = $this->uploadEstimate(route('estimates.upload', $project->id), "Z-{$number}", '10');
@@ -134,6 +139,7 @@ class SpeedTest extends TestCase
         $this->places = [
             '' => [], 'layihe/{id}' => [$project->id], 'panel/{project}' => [$project->id, 'maya'], 'kabinet/{id}' => [$project->id],
             'layihe/{id}/anbar/{item}' => [$project->id, $line->ref(), 'ver'], 'layihe/{id}/bina/{line}' => [$project->id, $line->site_id], 'layihe/{id}/ferq' => [$project->id, $gap->ref], 'layihe/{id}/ferq/{ref}/movqe' => [$project->id, "c{$outside->root()}"], 'layihe/{id}/muqavile' => [$signed->id], 'layihe/{id}/muqavile/yeni' => [$won->id],
+            'layihe/{id}/deyisiklik' => [$signed->id], 'deyisiklik/{id}' => [$change->id], 'kabinet/{id}/deyisiklik/{line}' => [$signed->id, $sheet->id],
             'sifaris/{id}' => [$waiting->request_id], 'sifaris/{id}/material' => [$draft->request_id], 'satinalma/{id}' => [$order->id], 'qebul/{id}' => [$receipt->id], 'qebul/{id}/material' => [$draftReceipt->id],
             'hesabat/{id}' => [$report->id], 'hesabat/{id}/duzelis' => [$draftReport->id], 'hesabat/{id}/is' => [$draftReport->id], 'hesabat/{id}/material' => [$draftReport->id],
             'invoys/{id}' => [$invoice->id], 'invoys/{id}/duzelis' => [$draftInvoice->id], 'invoys/{id}/material' => [$draftInvoice->id, $project->id], 'odenis/{id}' => [$payment->id], 'xerc/{id}' => [$expense->id], 'kassa/{form}' => ['kocurme'],

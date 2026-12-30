@@ -174,19 +174,7 @@ class Approvals
      */
     public function attach(Approval $approval, User $user, ApprovalOption $option, array $photos, array $papers): int
     {
-        return $this->editing($approval, $user, function () use ($approval, $user, $option, $photos, $papers) {
-            $known = $option->setRelation('approval', $approval)->attachments()->get();
-            // What is here already takes no second place: the button was pressed twice.
-            $isNew = fn (string $name, int $size) => ! $known->contains(fn (Attachment $file) => $file->original_name === $name && (int) $file->size === $size);
-            $photos = collect($photos)->unique('content')->filter(fn (array $photo) => $isNew($photo['name'], strlen($photo['content'])));
-            $papers = collect($papers)->filter(fn (UploadedFile $paper) => $isNew(mb_substr($paper->getClientOriginalName(), 0, 200), $paper->getSize()));
-            if ($known->count() + $photos->count() + $papers->count() > ApprovalOption::FILES) {
-                throw ValidationException::withMessages(['files' => 'Bir məhsulda ən çox '.ApprovalOption::FILES." fayl ola bilər. İndi {$known->count()} fayl var."]);
-            }
-            $photos->each(fn (array $photo) => Attachment::keepPhoto($photo['content'], $photo['name'], $option, $user));
-
-            return $photos->count() + $papers->filter(fn (UploadedFile $paper) => Attachment::keep($paper, $option, $user))->count();
-        });
+        return $this->editing($approval, $user, fn () => Attachment::keepAll($photos, $papers, $option->setRelation('approval', $approval), $user, ApprovalOption::FILES, 'Bir məhsulda'));
     }
 
     public function detach(Approval $approval, User $user, Attachment $file): void

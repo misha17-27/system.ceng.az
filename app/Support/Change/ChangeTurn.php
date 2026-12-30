@@ -1,0 +1,127 @@
+<?php
+
+namespace App\Support\Change;
+
+use App\Models\Change;
+use App\Models\ChangeAnswer;
+use App\Models\User;
+use App\Support\Role;
+
+/**
+ * Whose turn it is with a request, and the one thing that this person has to do now: that is the orange button of its page. Whoever has none reads who is waited for.
+ * What else may be done stands beside it, see may(). Every action asks the same once more inside its lock, see Changes.
+ */
+class ChangeTurn
+{
+    public readonly ?Role $role;
+
+    public function __construct(public readonly Change $change, private User $user, public readonly ChangeSums $sums)
+    {
+        $this->role = $change->turn();
+    }
+
+    /** @return ?string "line", "ready", "forward", "send", "approve" or "back". Null: this person has nothing to do with it now */
+    public function button(): ?string
+    {
+        $isDirector = $this->user->isDirector();
+
+        return match (true) {
+            $this->change->status === 'deciding' => $isDirector ? $this->decision() : null,
+            ! $this->change->isCounting() => null,
+            $this->sums->isEmpty() => $this->user->countsChanges() ? 'line' : null,
+            // The director need not wait for the others.
+            $isDirector => $this->decision(),
+            $this->role === Role::Estimator => $this->user->hasRole(Role::Estimator) ? 'ready' : null,
+            default => $this->user->editsProjects() ? 'forward' : null,
+        };
+    }
+
+    /** First the customer, then the director: the consent alone changes nothing. */
+    private function decision(): string
+    {
+        return match (true) {
+            $this->sums->isAgreed() => 'approve',
+            $this->sums->isRefused() && ! $this->change->isCounting() => 'back',
+            default => 'send',
+        };
+    }
+
+    /** Whether this can be done now by this person, as the orange button or beside it. */
+    public function may(string $what): bool
+    {
+        [$change, $user] = [$this->change, $this->user];
+        $isCounted = ! $this->sums->isEmpty() && $change->isCounted();
+
+        return match ($what) {
+            'edit' => $change->canBeDescribedBy($user),
+            'files' => $change->takesFilesFrom($user),
+            'withdraw' => $change->canBeWithdrawnBy($user),
+            'line', 'amount' => $change->isCounting() && $user->countsChanges(),
+            // The works and what becomes of the material can be put right until the decision, the days of the contract only while it is counted.
+            'days' => $change->isOpen() && $user->editsSchedule(),
+            'surplus' => $change->isOpen() && $user->countsChanges(),
+            // The manager can say it too, when the estimator is away.
+            'ready' => $change->isCounting() && ! $change->isCounted() && ! $this->sums->isEmpty() && $user->countsChanges() && ! $user->isDirector(),
+            'forward' => $change->isCounting() && $isCounted && $user->editsProjects() && ! $user->isDirector(),
+            'back' => $user->editsProjects() && ($change->isCounting() ? $change->counted_at !== null : $change->isOpen()),
+            'send' => $this->isDecided() && ! $this->sums->isAgreed(),
+            'approve' => $this->isDecided() && $this->sums->isAgreed(),
+            'refuse' => $user->isDirector() && in_array($change->status, ['counting', 'deciding'], true),
+            // On paper the customer may agree before anything was sent, and the signed sheet may come after everything is in force.
+            'paper' => $user->editsProjects() && $this->sums->needsConsent() && ($change->isOpen() ? $isCounted : $change->status === 'approved'),
+            'print' => $user->seesSale() && ! $this->sums->isEmpty(),
+            default => false,
+        };
+    }
+
+    /** The director has something to decide on. */
+    private function isDecided(): bool
+    {
+        return $this->user->isDirector() && in_array($this->change->status, ['counting', 'deciding'], true) && ! $this->sums->isEmpty();
+    }
+
+    /** What is waited for, in one sentence: to whoever has to do it, and to everybody else. */
+    public function text(): string
+    {
+        return match (true) {
+            ! $this->change->isOpen() => $this->ending(),
+            $this->change->status === 'asked' => $this->asked($this->change->lastSheet()),
+            $this->button() === null => $this->others(),
+            default => match ($this->button()) {
+                'line' => 'Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın.',
+                'ready' => 'Növbə sizdədir: hesabı yoxlayın, sonra “Hesab hazırdır” düyməsini basın.',
+                'forward' => 'Növbə sizdədir: hesabı yoxlayın və şirkət rəhbərinə göndərin.',
+                'send' => 'Qərar sizindir. Müqavilənin məbləği və ya müddəti dəyişir, ona görə əvvəlcə sifarişçi razı olmalıdır.',
+                'back' => 'Sifarişçi razı deyil. Yenidən hesablayın və ya rədd edin.',
+                'approve' => ($this->sums->needsConsent() ? "Sifarişçi razıdır: {$this->sums->answer()->answeredText()}." : 'Müqavilənin məbləği və müddəti dəyişmir, ona görə sifarişçidən soruşulmur.').' Qərar sizindir.',
+            },
+        };
+    }
+
+    private function others(): string
+    {
+        if ($this->role === Role::Director) {
+            return 'Şirkət rəhbərinin qərarı gözlənilir.';
+        }
+        $names = $this->change->project->loadMissing('members.roles')->members->filter(fn (User $person) => $person->is_active && $person->hasRole($this->role))->pluck('full_name')->implode(', ');
+
+        return $this->role === Role::Estimator ? "Smeta mühəndisi hesablayır: {$names}." : "Layihə rəhbəri yoxlayır: {$names}.";
+    }
+
+    private function asked(ChangeAnswer $sheet): string
+    {
+        return $sheet->isOverdue() ? "Sifarişçi vaxtında cavab verməyib. Cavab {$sheet->answer_by->format('d.m.Y')} tarixinə qədər gözlənilirdi." : "Sifarişçinin cavabı {$sheet->answer_by->format('d.m.Y')} tarixinə qədər gözlənilir.";
+    }
+
+    private function ending(): string
+    {
+        $who = "{$this->change->decider->full_name}, {$this->change->decided_at->format('d.m.Y H:i')}";
+        $why = $this->change->decide_reason ? " Səbəb: {$this->change->decide_reason}" : '';
+
+        return match ($this->change->status) {
+            'approved' => "Təsdiqləyib: {$who}. Dəyişiklik qüvvədədir.",
+            'refused' => "Rədd edib: {$who}.{$why}",
+            'withdrawn' => "Geri götürüb: {$who}.{$why}",
+        };
+    }
+}

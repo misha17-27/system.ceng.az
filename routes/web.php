@@ -7,8 +7,13 @@ use App\Http\Controllers\AssistantController;
 use App\Http\Controllers\AttachmentController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CabinetApprovalController;
+use App\Http\Controllers\CabinetChangeController;
 use App\Http\Controllers\CabinetController;
 use App\Http\Controllers\CashController;
+use App\Http\Controllers\ChangeAnswerController;
+use App\Http\Controllers\ChangeController;
+use App\Http\Controllers\ChangeDaysController;
+use App\Http\Controllers\ChangeLineController;
 use App\Http\Controllers\CheckController;
 use App\Http\Controllers\ContractController;
 use App\Http\Controllers\ControlController;
@@ -125,6 +130,9 @@ Route::middleware('auth')->group(function () {
         Route::get('kabinet/{id}/tesdiq/{line}', [CabinetApprovalController::class, 'show'])->name('cabinet.approval');
         // Whether this person of the customer may answer is checked there.
         Route::post('kabinet/{id}/tesdiq/{line}', [CabinetApprovalController::class, 'answer']);
+        // The number is that of the sheet: one change may be sent several times.
+        Route::get('kabinet/{id}/deyisiklik/{line}', [CabinetChangeController::class, 'show'])->name('cabinet.change');
+        Route::post('kabinet/{id}/deyisiklik/{line}', [CabinetChangeController::class, 'answer']);
     });
     Route::get('kabinet/{id}/fayllar', [CabinetController::class, 'files'])->middleware('can:edit-projects')->name('cabinet.files');
     Route::middleware('can:edit-cabinet')->group(function () {
@@ -202,6 +210,46 @@ Route::middleware('auth')->group(function () {
         Route::post('teklif/{id}/geri', [OfferController::class, 'sendBack'])->name('offers.back');
     });
     Route::get('layihe/{id}/muqavile', [ContractController::class, 'show'])->middleware('can:see-contracts')->name('contracts.show');
+
+    // Changes of a contract
+    Route::middleware('can:see-changes')->group(function () {
+        Route::get('layihe/{id}/deyisiklikler', [ChangeController::class, 'index'])->name('changes');
+        Route::get('deyisiklik/{id}', [ChangeController::class, 'show'])->name('changes.show');
+        Route::get('deyisiklik/{id}/cap', [ChangeController::class, 'print'])->middleware('can:see-sale')->name('changes.print');
+    });
+    // Whose request it is, and in which state, is checked there.
+    Route::middleware('can:ask-changes')->group(function () {
+        Route::get('layihe/{id}/deyisiklik/yeni', [ChangeController::class, 'create'])->name('changes.create');
+        Route::post('layihe/{id}/deyisiklik/yeni', [ChangeController::class, 'store']);
+        Route::get('deyisiklik/{id}/duzelis', [ChangeController::class, 'edit'])->name('changes.edit');
+        Route::put('deyisiklik/{id}/duzelis', [ChangeController::class, 'update']);
+        Route::post('deyisiklik/{id}/fayl', [ChangeController::class, 'attach'])->name('changes.files');
+        Route::delete('deyisiklik/{id}/fayl/{line}', [ChangeController::class, 'detach'])->name('changes.file.drop');
+        Route::post('deyisiklik/{id}/geri-gotur', [ChangeController::class, 'withdraw'])->name('changes.withdraw');
+    });
+    Route::middleware('can:count-changes')->group(function () {
+        Route::get('deyisiklik/{id}/setir', [ChangeLineController::class, 'create'])->name('changes.line');
+        Route::post('deyisiklik/{id}/setir', [ChangeLineController::class, 'store']);
+        Route::delete('deyisiklik/{id}/setir/{line}', [ChangeLineController::class, 'destroy'])->name('changes.line.drop');
+        Route::post('deyisiklik/{id}/mebleg', [ChangeLineController::class, 'amount'])->name('changes.amount');
+        Route::post('deyisiklik/{id}/artiq', [ChangeLineController::class, 'surplus'])->name('changes.surplus');
+        Route::post('deyisiklik/{id}/hazir', [ChangeLineController::class, 'ready'])->name('changes.ready');
+    });
+    Route::middleware('can:edit-schedule')->group(function () {
+        Route::get('deyisiklik/{id}/muddet', [ChangeDaysController::class, 'edit'])->name('changes.days');
+        Route::post('deyisiklik/{id}/muddet', [ChangeDaysController::class, 'update']);
+    });
+    Route::middleware('can:edit-projects')->group(function () {
+        Route::post('deyisiklik/{id}/rehbere', [ChangeAnswerController::class, 'forward'])->name('changes.forward');
+        Route::post('deyisiklik/{id}/geri', [ChangeAnswerController::class, 'giveBack'])->name('changes.back');
+        Route::post('deyisiklik/{id}/kagiz', [ChangeAnswerController::class, 'paper'])->name('changes.paper');
+    });
+    Route::middleware('can:direct')->group(function () {
+        Route::get('deyisiklik/{id}/gonder', [ChangeAnswerController::class, 'create'])->name('changes.send');
+        Route::post('deyisiklik/{id}/gonder', [ChangeAnswerController::class, 'send']);
+        Route::post('deyisiklik/{id}/tesdiq', [ChangeAnswerController::class, 'approve'])->name('changes.approve');
+        Route::post('deyisiklik/{id}/redd', [ChangeAnswerController::class, 'refuse'])->name('changes.refuse');
+    });
 
     // Drawings and how they differ from the estimate
     Route::middleware('can:check-drawings')->group(function () {

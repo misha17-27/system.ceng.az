@@ -7,6 +7,7 @@ use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Site;
 use App\Models\User;
+use App\Support\Change\Changes;
 use App\Support\Control\Duties;
 use App\Support\Estimate\Estimates;
 use App\Support\Money\Coverage;
@@ -132,6 +133,7 @@ class Projects
             Duties::sync();
             Notices::close($project);
             journal("Layihə bağlandı. Əvvəl: {$was}", $project);
+            Changes::close($project);
         });
     }
 

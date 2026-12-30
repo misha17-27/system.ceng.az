@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Approval;
 use App\Models\ApprovalOption;
 use App\Models\Attachment;
+use App\Models\Change;
+use App\Models\ChangeAnswer;
 use App\Models\Contract;
 use App\Models\DailyReport;
 use App\Models\Drawing;
@@ -78,6 +80,9 @@ class AttachmentController extends Controller
             $owner instanceof ApprovalOption => Approval::visibleTo($user)->whereKey($owner->approval_id)->exists(),
             $owner instanceof Approval => Approval::visibleTo($user)->whereKey($owner->id)->exists(),
             $owner instanceof Contract => $user->seesContracts() && $user->visibleProjects()->whereKey($owner->project_id)->exists(),
+            // Of a request the customer gets what was sent with it, and of a paper that somebody there has signed all of it: sums stand on it.
+            $owner instanceof Change => Change::visibleTo($user)->whereKey($owner->id)->exists() && ($user->seesChanges() || $user->isOutsider() && $file->visible_to_customer),
+            $owner instanceof ChangeAnswer => Change::visibleTo($user)->whereKey($owner->change_id)->exists() && ($user->seesChanges() && $user->seesSale() || $user->isOutsider()),
             // The paper shows every project and every price of the invoice.
             $owner instanceof Invoice => $user->seesMoney() && $user->seesOrderPrices() && Invoice::visibleTo($user)->whereKey($owner->id)->exists() && $owner->isWholeFor($user),
             $owner instanceof Expense => $user->seesMoney() && $user->seesOrderPrices() && Expense::visibleTo($user)->whereKey($owner->id)->exists(),
@@ -85,7 +90,9 @@ class AttachmentController extends Controller
         };
         // The names were given by the staff and may say something that is not for the customer: a supplier, a price.
         if ($visible) {
-            return $user->isOutsider() && ($owner instanceof Approval || $owner instanceof ApprovalOption) ? $file->plainName() : $file->original_name;
+            $isPlain = $owner instanceof Approval || $owner instanceof ApprovalOption || $owner instanceof Change || $owner instanceof ChangeAnswer;
+
+            return $user->isOutsider() && $isPlain ? $file->plainName() : $file->original_name;
         }
 
         return $owner instanceof DailyReport && $this->isOpenPhoto($user, $file, $owner) ? $file->plainName() : null;

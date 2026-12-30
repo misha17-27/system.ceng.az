@@ -3,6 +3,7 @@
 namespace App\Support\Schedule;
 
 use App\Models\Approval;
+use App\Models\ChangeAnswer;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Preparation;
@@ -255,6 +256,30 @@ class Warnings
         $name = Str::limit($approval->name(), max(30, 205 - mb_strlen($risk)));
 
         return new Warning("due{$approval->id}", "{$approval->title()}, {$name}", $risk, $day, $mark, $isLate);
+    }
+
+    /** For those of the customer who may agree to another sum or another last day of the contract, from the moment the sheet is sent. */
+    public static function agreement(ChangeAnswer $sheet): Warning
+    {
+        $isLate = ($day = $sheet->answer_by)->isBefore(today());
+
+        return new Warning("agree{$sheet->id}", "{$sheet->change->title()}, ".Str::limit($sheet->what, 130), $isLate ? "cavabınız {$day->format('d.m.Y')} tarixinə qədər lazım idi" : 'cavabınız '.self::until($day).' lazımdır', $day, self::mark($day) ?? 'sent', $isLate);
+    }
+
+    /**
+     * For the manager and the director, who can ask the customer by phone. Null as long as the last day has not passed.
+     *
+     * @param  Collection<int, User>  $representatives
+     */
+    public static function unagreed(ChangeAnswer $sheet, Collection $representatives): ?Warning
+    {
+        if (! ($day = $sheet->answer_by)->isBefore(today())) {
+            return null;
+        }
+        $phones = $representatives->map(fn (User $person) => trim("{$person->full_name} {$person->phone}"))->implode(', ');
+        $risk = "sifarişçi cavab verməyib, son tarix {$day->format('d.m.Y')} keçib, ".($sheet->seen_at ? "baxıb: {$sheet->viewer->full_name}" : 'hələ baxmayıb').'. '.($phones === '' ? 'Cavab verəcək nümayəndə seçilməyib' : "Nümayəndə: {$phones}");
+
+        return new Warning("agreedue{$sheet->id}", $sheet->change->title(), $risk, $day, self::mark($day), true);
     }
 
     /** A rule of the customer's that may have stopped working, and nothing else would show it. */

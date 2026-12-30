@@ -9,6 +9,7 @@ use App\Models\Estimate;
 use App\Models\Project;
 use App\Models\User;
 use App\Rules\Amount;
+use App\Support\Change\Changes;
 use App\Support\Control\Panel;
 use App\Support\Estimate\Totals;
 use App\Support\Money\Debts;
@@ -41,6 +42,7 @@ class ContractController extends Controller
 
         return view('contracts.show', [
             'contract' => $contract, 'project' => $contract->project, 'came' => $came, 'rest' => $came ? $contract->sum()->minus($came) : null, 'total' => Totals::of($contract->project),
+            'waiting' => Changes::waiting([$id])[$id] ?? null,
         ]);
     }
 

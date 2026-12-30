@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Relations\MorphTo;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use ZipArchive;
 
 /** A file on the private disk. It is only ever served by a controller that has checked the rights. */
@@ -61,7 +62,7 @@ class Attachment extends Model
     }
 
     /** A photo that has already been made small, see App\Support\Photo. */
-    public static function keepPhoto(string $content, string $name, DailyReport|SiteVisit|ApprovalOption $owner, User $user): void
+    public static function keepPhoto(string $content, string $name, DailyReport|SiteVisit|ApprovalOption|Change $owner, User $user): void
     {
         $owner->attachments()->create(['path' => Files::keep($content, self::folder($owner), 'jpg'), 'original_name' => $name, 'mime' => 'image/jpeg', 'size' => strlen($content), 'user_id' => $user->id]);
     }
@@ -76,6 +77,7 @@ class Attachment extends Model
             $owner instanceof Project => $owner,
             $owner instanceof MaterialRequestLine => $owner->request->project,
             $owner instanceof ApprovalOption => $owner->approval->project,
+            $owner instanceof ChangeAnswer => $owner->change->project,
             $owner instanceof Invoice => null,
             default => $owner->project,
         };
@@ -187,7 +189,7 @@ class Attachment extends Model
     }
 
     /** @return bool false if there is nothing to keep, or the same file is here already: the button was pressed twice */
-    public static function keep(?UploadedFile $file, Receipt|MaterialRequestLine|Invoice|Expense|Project|Tender|Contract|Drawing|Preparation|Approval|ApprovalOption $owner, User $user): bool
+    public static function keep(?UploadedFile $file, Receipt|MaterialRequestLine|Invoice|Expense|Project|Tender|Contract|Drawing|Preparation|Approval|ApprovalOption|Change|ChangeAnswer $owner, User $user): bool
     {
         if ($file === null) {
             return false;
@@ -204,5 +206,28 @@ class Attachment extends Model
         ]);
 
         return true;
+    }
+
+    /**
+     * Photos and papers of one thing, several at once. What is here already takes no second place: the button was pressed twice.
+     *
+     * @param  list<array{name: string, content: string}>  $photos  made small already, see App\Support\Photo
+     * @param  list<UploadedFile>  $papers
+     * @param  int  $most  so many files there may be altogether
+     * @param  string  $where  "in one product", for the refusal
+     * @return int how many were new
+     */
+    public static function keepAll(array $photos, array $papers, ApprovalOption|Change $owner, User $user, int $most, string $where): int
+    {
+        $known = $owner->attachments()->get();
+        $isNew = fn (string $name, int $size) => ! $known->contains(fn (Attachment $file) => $file->original_name === $name && (int) $file->size === $size);
+        $photos = collect($photos)->unique('content')->filter(fn (array $photo) => $isNew($photo['name'], strlen($photo['content'])));
+        $papers = collect($papers)->filter(fn (UploadedFile $paper) => $isNew(mb_substr($paper->getClientOriginalName(), 0, 200), $paper->getSize()));
+        if ($known->count() + $photos->count() + $papers->count() > $most) {
+            throw ValidationException::withMessages(['files' => "{$where} ən çox {$most} fayl ola bilər. İndi {$known->count()} fayl var."]);
+        }
+        $photos->each(fn (array $photo) => self::keepPhoto($photo['content'], $photo['name'], $owner, $user));
+
+        return $photos->count() + $papers->filter(fn (UploadedFile $paper) => self::keep($paper, $owner, $user))->count();
     }
 }

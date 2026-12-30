@@ -17,13 +17,14 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Exceptions;
 use RuntimeException;
 use Tests\BuildsProject;
+use Tests\ChecksChanges;
 use Tests\MakesWorkbook;
 use Tests\TestCase;
 
 /** The bell: who is told about what, and when it falls silent. */
 class NoticesTest extends TestCase
 {
-    use BuildsProject, MakesWorkbook, RefreshDatabase;
+    use BuildsProject, ChecksChanges, MakesWorkbook, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -275,6 +276,9 @@ class NoticesTest extends TestCase
         $tender = $this->tender();
         $offer = $this->offer($tender)->id;
         $this->contract($tender);
+        $change = $this->changeAsked(who: 'manager', project: $tender);
+        $sheet = $change->answers()->forceCreate(['what' => $change->what, 'lines' => [], 'amount' => '0', 'days' => 3, 'sent_by' => $this->people['director']->id, 'sent_at' => now(), 'answer_by' => today()->addDays(7), 'form_key' => $this->key()])->id;
+        $change->forceFill(['status' => 'asked'])->save();
         $this->volume($this->drawing(), $line, '120');
         [$order, $works, $materials] = [$this->ordered($line, '10', more: ['excess_reason' => 'Ehtiyat'])->id, "schedule:{$this->project->id}", "materials:{$this->project->id}"];
         [$approval, $draft, $receipt] = [$this->sendToCustomer($this->askCustomer($line))->id, $this->askCustomer($this->line('2', '100'))->id, $this->bring($line, '1', '10')->id];
@@ -282,22 +286,23 @@ class NoticesTest extends TestCase
         $subjects = ['request' => "request:{$request}", 'report' => "report:{$report}", 'returned' => "report:{$report}", 'due' => "invoice:{$invoice}", 'late' => "invoice:{$invoice}", 'extra' => "extras:{$this->project->id}", 'task' => "task:{$task}",
             'tender' => "tender:{$tender->id}", 'offer' => "offer:{$offer}", 'offer_back' => "offer:{$offer}", 'offer_ok' => "offer:{$offer}", 'contract' => "contract:{$tender->id}", 'difference' => "difference:{$this->project->id}/s{$line->id}", 'preparation' => "preparations:{$this->project->id}/{$this->people['estimator']->id}",
             'work_start' => $works, 'work_late' => $works, 'work_material' => $materials, 'purchase' => $materials, 'delivery' => "order:{$order}", 'surplus' => "order:{$order}",
-            'approval_ask' => "decision:{$this->project->id}/{$approval}", 'approval_due' => "approval:{$approval}", 'approval_check' => "approval:{$draft}", 'approval_back' => "approval:{$draft}", 'approval_answer' => "approval:{$approval}", 'approval_rule' => "approval_rules:{$this->project->id}", 'misfit' => "receipt:{$receipt}"];
+            'approval_ask' => "decision:{$this->project->id}/{$approval}", 'approval_due' => "approval:{$approval}", 'approval_check' => "approval:{$draft}", 'approval_back' => "approval:{$draft}", 'approval_answer' => "approval:{$approval}", 'approval_rule' => "approval_rules:{$this->project->id}", 'misfit' => "receipt:{$receipt}",
+            'change' => "change:{$change->id}", 'change_ask' => "agreement:{$tender->id}/{$sheet}", 'change_due' => "change:{$change->id}", 'change_result' => "change:{$change->id}", 'change_work' => $works, 'change_stock' => "stock:{$this->project->id}/{$line->ref()}"];
         $this->assertSame(array_keys(Notice::TYPES), array_keys($subjects));
         Notice::query()->delete();
         $person = $this->people['estimator'];
         foreach ($subjects as $type => $subject) {
-            Notices::tell($type, $subject, $this->project, [$person], "Söz: {$type}.", $type === 'surplus' ? ['lines' => [$line->id => '10']] : []);
+            Notices::tell($type, $subject, str_starts_with($type, 'change') ? $tender : $this->project, [$person], "Söz: {$type}.", $type === 'surplus' ? ['lines' => [$line->id => '10']] : []);
         }
-        $this->assertSame(27, Notice::where('notifiable_id', $person->id)->count());
-        [$offers, $early, $plan] = [['tender', 'offer', 'offer_back', 'offer_ok', 'contract', 'difference'], ['request', 'report', 'returned', 'extra', 'task', 'preparation'], ['work_start', 'work_late', 'work_material', 'purchase']];
-        // The question itself goes to the customer alone.
-        [$staff, $answers] = [array_values(array_diff(array_keys($subjects), ['approval_ask'])), ['approval_due', 'approval_answer', 'misfit']];
+        $this->assertSame(33, Notice::where('notifiable_id', $person->id)->count());
+        [$offers, $early, $plan] = [['tender', 'offer', 'offer_back', 'offer_ok', 'contract', 'difference'], ['request', 'report', 'returned', 'extra', 'task', 'preparation'], ['work_start', 'work_late', 'work_material', 'purchase', 'change_work']];
+        // The questions themselves go to the customer alone.
+        [$staff, $answers, $changes] = [array_values(array_diff(array_keys($subjects), ['approval_ask', 'change_ask'])), ['approval_due', 'approval_answer', 'misfit', 'change_stock'], ['change', 'change_due', 'change_result']];
         foreach ([
             [Role::Director, $staff], [Role::Manager, $staff],
-            [Role::Estimator, [...$early, ...$offers, ...$plan, ...$answers]], [Role::Foreman, [...$early, ...$plan, ...$answers]],
-            [Role::Buyer, ['request', 'due', 'late', 'extra', 'task', 'preparation', 'delivery', 'surplus', 'approval_check', 'approval_back', ...$plan, ...$answers]], [Role::Storekeeper, ['request', 'extra', 'task', 'preparation', 'delivery', 'surplus', ...$plan, ...$answers]], [Role::Finance, ['due', 'late', 'extra', 'task', 'contract', 'preparation', 'delivery', 'surplus', 'misfit', ...$plan]],
-            [Role::Customer, ['approval_ask']],
+            [Role::Estimator, [...$early, ...$offers, ...$plan, ...$answers, ...$changes]], [Role::Foreman, [...$early, ...$plan, ...$answers, ...$changes]],
+            [Role::Buyer, ['request', 'due', 'late', 'extra', 'task', 'preparation', 'delivery', 'surplus', 'approval_check', 'approval_back', ...$plan, ...$answers]], [Role::Storekeeper, ['request', 'extra', 'task', 'preparation', 'delivery', 'surplus', ...$plan, ...$answers]], [Role::Finance, ['due', 'late', 'extra', 'task', 'contract', 'preparation', 'delivery', 'surplus', 'misfit', 'change_stock', ...$plan, ...$changes]],
+            [Role::Customer, ['approval_ask', 'change_ask']],
         ] as [$role, $types]) {
             $person->setRoles([$role->value]);
             Notice::where('notifiable_id', $person->id)->update(['read_at' => null]);

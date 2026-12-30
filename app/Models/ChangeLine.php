@@ -61,10 +61,22 @@ class ChangeLine extends Model
         return $this->belongsTo(Site::class);
     }
 
-    /** It gives the estimate a line, a new one or one that was taken out before. */
+    /** It gives the estimate a line: a new one, or one that was taken out before. */
     public function isNew(): bool
     {
         return $this->what === 'add';
+    }
+
+    /** What names it: the line of the estimate, and as long as there is none this row itself. */
+    public function about(): EstimateLine|self
+    {
+        return $this->estimateLine ?? $this;
+    }
+
+    /** "B01-012", or the word for a line that has no number yet */
+    public function code(): string
+    {
+        return $this->estimateLine?->code() ?? "{$this->site->code}, yeni";
     }
 
     /** The contract changes by so much because of it. Null while its price is unknown. */
@@ -79,11 +91,28 @@ class ChangeLine extends Model
         if ($this->what === 'price') {
             return BigDecimal::zero()->toScale(2);
         }
-        // What the estimate has already is counted at its prices of today, until the approval writes them down here.
-        $line = $this->was_quantity === null && $this->estimate_line_id !== null && ! $this->isNew() ? $this->estimateLine : $this;
-        $purchase = $line->purchase_price ?? (($line->kind ?? $this->estimateLine?->kind) === 'work' ? '0' : null);
+        $cost = $this->priced()->unitCost();
 
-        return $purchase === null || $line->labor_price === null ? null : $this->total((string) BigDecimal::of($purchase)->plus($line->labor_price), '0');
+        return $cost === null ? null : $this->total((string) $cost, '0');
+    }
+
+    /** Until it comes into force it costs what the estimate says today, of its own line or of the one that it goes on with. Then that is written down here, see Changes::approve(). */
+    public function priced(): EstimateLine|self
+    {
+        return $this->isInForce() ? $this : $this->estimateLine ?? $this->fromLine ?? $this;
+    }
+
+    public function isInForce(): bool
+    {
+        return $this->was_quantity !== null;
+    }
+
+    /** Purchase + labour, or null while a price that applies is unknown. The same as EstimateLine::unitCost(). */
+    public function unitCost(): ?BigDecimal
+    {
+        $purchase = $this->purchase_price ?? ($this->kind === 'work' ? '0' : null);
+
+        return $purchase === null || $this->labor_price === null ? null : BigDecimal::of($purchase)->plus($this->labor_price);
     }
 
     /** Each row is rounded to the qəpik on its own, as the lines of the estimate are. */

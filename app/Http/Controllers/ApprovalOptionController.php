@@ -7,11 +7,8 @@ use App\Models\Approval;
 use App\Models\ApprovalOption;
 use App\Models\Attachment;
 use App\Support\Approval\Approvals;
-use App\Support\Photo;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
-use Illuminate\Http\UploadedFile;
-use Illuminate\Validation\ValidationException;
 
 /** The products of one question: what the customer may choose instead of the first one, and the photos and papers of each. */
 class ApprovalOptionController extends Controller
@@ -85,34 +82,17 @@ class ApprovalOptionController extends Controller
         return redirect()->route('approvals.show', $id)->with('success', 'Variant silindi.');
     }
 
-    /** Photos and papers in one box: people do not tell them apart. Photos are made small, and lose what the phone has hidden in them. */
+    /** The customer reads the name of the product under a photo and not that of the file. */
     public function attach(Request $request, int $id, int $line)
     {
         $approval = $this->find($request, $id);
         $option = $approval->options->find($line) ?? abort(404);
-        $added = $this->inBag($bag = "variant{$line}", function () use ($request, $approval, $option) {
-            [$photos, $papers] = collect($request->validate(...$this->fileRules($request, ApprovalOption::FILES, 10))['files'])
-                ->partition(fn (UploadedFile $file) => in_array(Attachment::kind($file->getRealPath()), ['jpg', 'png'], true));
-
-            return $this->approvals->attach($approval, $request->user(), $option, $photos->map(fn (UploadedFile $file) => self::photo($file, $option))->values()->all(), $papers->values()->all());
-        });
+        $added = $this->inBag($bag = "variant{$line}", fn () => $this->approvals->attach($approval, $request->user(), $option,
+            ...$this->photosAndPapers($request->validate(...$this->fileRules($request, ApprovalOption::FILES, 10))['files'], $option->label())));
 
         return $this->toPart(route('approvals.show', $id), $bag)->with(...$added ? ['success', $added === 1 ? 'Fayl əlavə edildi.' : "{$added} fayl əlavə edildi."] : ['warning', 'Bu fayl artıq əlavə edilib.']);
     }
 
-    /**
-     * The customer reads the name of the product and not that of the file. A name with a slash in it could not be saved by the browser.
-     *
-     * @return array{name: string, content: string}
-     */
-    private static function photo(UploadedFile $file, ApprovalOption $option): array
-    {
-        // Large photos take a second or two each; this happens before the project is locked.
-        set_time_limit(60);
-        $content = Photo::shrink($file->getRealPath()) ?? throw ValidationException::withMessages(['files' => "«{$file->getClientOriginalName()}» açılmır. Başqa foto seçin."]);
-
-        return ['name' => mb_substr(strtr($option->label(), '/\\', '--'), 0, 190).'.jpg', 'content' => $content];
-    }
 
     public function detach(Request $request, int $id, int $line)
     {

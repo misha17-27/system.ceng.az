@@ -17,6 +17,8 @@ class Notice extends Model
         'work_start' => 'İşin başlanması yaxınlaşır', 'work_late' => 'İş plandan geri qalır', 'work_material' => 'İşin materialı gecikir', 'purchase' => 'Materialın son alış günü', 'delivery' => 'Materialın çatdırılması', 'surplus' => 'Artıq sifariş',
         'approval_ask' => 'Materialı təsdiqləyin', 'approval_due' => 'Sifarişçinin təsdiqi gözlənilir', 'approval_check' => 'Təsdiq sorğusunu yoxlayın', 'approval_back' => 'Təsdiq sorğusu geri qaytarılıb', 'approval_answer' => 'Təsdiq sorğusunun nəticəsi',
         'approval_rule' => 'Təsdiq qaydasını yoxlayın', 'misfit' => 'Gələn material təsdiqlənmiş deyil',
+        'change' => 'Dəyişiklik sizi gözləyir', 'change_ask' => 'Dəyişikliyə cavab verin', 'change_due' => 'Dəyişikliyə cavab gözlənilir', 'change_result' => 'Dəyişikliyin nəticəsi',
+        'change_work' => 'İş qrafiki dəyişib', 'change_stock' => 'Materialın həcmi dəyişib',
     ];
 
     /** The right that opens the page it leads to, see User. */
@@ -27,6 +29,8 @@ class Notice extends Model
         'difference' => 'checksDrawings', 'preparation' => 'seesPreparations',
         'work_start' => 'seesSchedule', 'work_late' => 'seesSchedule', 'work_material' => 'seesSchedule', 'purchase' => 'seesSchedule', 'delivery' => 'seesPurchases', 'surplus' => 'seesPurchases',
         'approval_ask' => 'isOutsider', 'approval_due' => 'seesApprovals', 'approval_check' => 'editsApprovals', 'approval_back' => 'editsApprovals', 'approval_answer' => 'seesApprovals', 'approval_rule' => 'sendsApprovals', 'misfit' => 'seesStock',
+        // Whoever is told that a work or a material has changed need not see what the contract is about.
+        'change' => 'seesChanges', 'change_ask' => 'isOutsider', 'change_due' => 'seesChanges', 'change_result' => 'seesChanges', 'change_work' => 'seesSchedule', 'change_stock' => 'seesStock',
     ];
 
     protected $table = 'notifications';
@@ -76,6 +80,10 @@ class Notice extends Model
             'approval_rules' => route('approvals.rules', $id),
             'decision' => route('cabinet.approval', explode('/', $id)),
             'receipt' => route('receipts.show', $id),
+            'change' => route('changes.show', $id),
+            'agreement' => route('cabinet.change', explode('/', $id)),
+            // One material, or the whole list if there are several of them.
+            'stock' => str_contains($id, '/') ? route('stock.item', explode('/', $id)) : route('stock', $id),
         };
     }
 }

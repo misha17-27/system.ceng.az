@@ -106,6 +106,18 @@ class Change extends Model
         return "Dəyişiklik № {$this->number}";
     }
 
+    /** "+3 iş günü" */
+    public static function inDays(int $days): string
+    {
+        return ($days > 0 ? '+' : '')."{$days} iş günü";
+    }
+
+    /** "B01 Məktəb binası", or the whole project */
+    public function place(): string
+    {
+        return $this->site ? "{$this->site->code} {$this->site->name}" : 'Bütün layihə';
+    }
+
     public function subject(): string
     {
         return "change:{$this->id}";
@@ -122,13 +134,19 @@ class Change extends Model
         return $this->status === 'counting';
     }
 
+    /** Whoever counts it has finished. In a team without an estimator nobody has to say so. */
+    public function isCounted(): bool
+    {
+        return ! $this->isCounting() || $this->counted_at !== null || ! $this->project->hasPerson(Role::Estimator);
+    }
+
     /** Whose turn it is. Null if it is the customer's, or nobody's any more. A team without an estimator has one step less, and where nobody manages the project the director does. */
     public function turn(): ?Role
     {
         return match (true) {
             $this->status === 'deciding' => Role::Director,
             ! $this->isCounting() => null,
-            $this->counted_at === null && $this->project->hasPerson(Role::Estimator) => Role::Estimator,
+            ! $this->isCounted() => Role::Estimator,
             $this->project->hasPerson(Role::Manager) => Role::Manager,
             default => Role::Director,
         };
@@ -138,10 +156,21 @@ class Change extends Model
     public function canBeDescribedBy(User $user): bool
     {
         return match ($this->status) {
-            'counting' => $user->countsChanges() || $user->asksChanges() && $this->user_id === $user->id,
+            'counting' => $this->isFor($user),
             'deciding' => $user->editsProjects() && $this->answers->isEmpty(),
             default => false,
         };
+    }
+
+    /** More photos and papers may come until it is decided. */
+    public function takesFilesFrom(User $user): bool
+    {
+        return $this->isOpen() && $this->isFor($user);
+    }
+
+    private function isFor(User $user): bool
+    {
+        return $user->countsChanges() || $user->asksChanges() && $this->user_id === $user->id;
     }
 
     public function canBeWithdrawnBy(User $user): bool

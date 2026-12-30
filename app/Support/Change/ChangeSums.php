@@ -1,0 +1,180 @@
+<?php
+
+namespace App\Support\Change;
+
+use App\Models\Change;
+use App\Models\ChangeAnswer;
+use App\Models\ChangeLine;
+use App\Models\EstimateLine;
+use App\Support\Exact;
+use Brick\Math\BigDecimal;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+
+/** What a request makes of the sum of the contract and of the planned cost, and whether the customer has agreed to exactly that. */
+class ChangeSums
+{
+    /** @var Collection<int, ChangeLine> its rows in the order in which they were written, each with its line, its building and its estimate */
+    public readonly Collection $rows;
+
+    private ?array $asked = null;
+
+    public function __construct(public readonly Change $change)
+    {
+        $project = $change->project;
+        $this->rows = $change->lines()->get()->toBase();
+        if ($this->rows->isNotEmpty()) {
+            $lines = EstimateLine::ofProject($project, [...$this->rows->pluck('estimate_line_id'), ...$this->rows->pluck('from_line_id')]);
+            relate($this->rows, 'estimateLine', 'estimate_line_id', $lines);
+            relate($this->rows, 'fromLine', 'from_line_id', $lines);
+            relate($this->rows, 'site', 'site_id', $project->sites()->get());
+            relate($this->rows, 'estimate', 'estimate_id', $project->estimates()->get());
+        }
+    }
+
+    /** Neither a row nor a day nor a sum: nobody has counted anything yet. */
+    public function isEmpty(): bool
+    {
+        return $this->rows->isEmpty() && $this->change->days === 0 && ($this->change->amount === null || BigDecimal::of($this->change->amount)->isZero());
+    }
+
+    /**
+     * Rows without a sale price are not in it.
+     *
+     * @param  iterable<ChangeLine>  $rows
+     */
+    public static function rows(iterable $rows): BigDecimal
+    {
+        $sum = BigDecimal::zero()->toScale(2);
+        foreach ($rows as $row) {
+            $sum = $sum->plus($row->saleTotal() ?? 0);
+        }
+
+        return $sum;
+    }
+
+    /** So many rows have no sale price: without a typed sum the difference of the contract is not known. */
+    public function unpriced(): int
+    {
+        return $this->rows->filter(fn (ChangeLine $row) => $row->saleTotal() === null)->count();
+    }
+
+    /** The contract changes by so much: what was written by hand, and otherwise what the rows add up to. */
+    public function amount(): BigDecimal
+    {
+        return $this->change->amount === null ? self::rows($this->rows) : BigDecimal::of($this->change->amount);
+    }
+
+    /**
+     * The planned cost changes by so much.
+     *
+     * @return array{BigDecimal, int} and so many rows have no known cost: that is not zero, the sum is incomplete then
+     */
+    public function costs(): array
+    {
+        [$sum, $unknown] = [BigDecimal::zero()->toScale(2), 0];
+        foreach ($this->rows as $row) {
+            $cost = $row->costTotal();
+            $cost === null ? $unknown++ : $sum = $sum->plus($cost);
+        }
+
+        return [$sum, $unknown];
+    }
+
+    /**
+     * What the rows of many requests add up to, with one question to the database.
+     *
+     * @param  list<int>  $changeIds
+     * @return array<int, BigDecimal> by request, those without rows are missing
+     */
+    public static function lines(array $changeIds): array
+    {
+        if ($changeIds === []) {
+            return [];
+        }
+        // Exact::money() takes nothing below zero, so what comes and what goes are added up apart.
+        $sums = DB::table('change_lines')->whereIntegerInRaw('change_id', $changeIds)->groupBy('change_id')->get(['change_id',
+            Exact::money('case when quantity > 0 then quantity else 0 end', 'sale_price', 'more'),
+            Exact::money('case when quantity < 0 then -quantity else 0 end', 'sale_price', 'less'),
+            Exact::money("case when what = 'price' then quantity else 0 end", 'was_price', 'before'),
+        ]);
+
+        return $sums->mapWithKeys(fn (object $row) => [$row->change_id => decimal($row->more)->minus(decimal($row->less))->minus(decimal($row->before))->toScale(2)])->all();
+    }
+
+    /**
+     * The same as amount(), for a list of requests.
+     *
+     * @param  iterable<Change|object{id: int, amount: ?string}>  $changes
+     * @return array<int, BigDecimal> by request
+     */
+    public static function amounts(iterable $changes): array
+    {
+        $changes = collect($changes);
+        $lines = self::lines($changes->whereNull('amount')->pluck('id')->all());
+
+        return $changes->mapWithKeys(fn (object $change) => [$change->id => $change->amount === null ? $lines[$change->id] ?? BigDecimal::zero()->toScale(2) : decimal($change->amount)->toScale(2)])->all();
+    }
+
+    /**
+     * The rows as the customer reads them, for change_answers. Whatever becomes of the estimate later on, this is what was sent: there is no cost in it, and nothing of what is done already.
+     *
+     * @return list<array{what: string, line: ?int, from: ?int, estimate: int, site: ?int, code: string, section: ?string, name: string, spec: ?string, unit: string, quantity: string, price: ?string, was: ?string, sum: ?string}>
+     */
+    public function sheet(): array
+    {
+        return $this->rows->map(function (ChangeLine $row) {
+            [$about, $exact] = [$row->about(), fn (?string $number) => $number === null ? null : (string) decimal($number)];
+
+            return [
+                'what' => $row->what, 'line' => $row->estimate_line_id, 'from' => $row->from_line_id, 'estimate' => $row->estimate_id, 'site' => $about->site_id, 'code' => $row->code(),
+                'section' => $about->section, 'name' => $about->name, 'spec' => $about->spec, 'unit' => $row->unit,
+                'quantity' => $exact($row->quantity), 'price' => $exact($row->sale_price), 'was' => $exact($row->was_price), 'sum' => $row->saleTotal()?->__toString(),
+            ];
+        })->values()->all();
+    }
+
+    /** The answer is about these very rows, this sum and these days, in whatever order they stand. */
+    public function isSame(ChangeAnswer $sheet): bool
+    {
+        return $sheet->days === $this->change->days && $this->amount()->isEqualTo($sheet->amount) && self::agreed($sheet->lines) === ($this->asked ??= self::agreed($this->sheet()));
+    }
+
+    /**
+     * What the customer agrees to in a row. A line that the estimate has already is known by itself: when a colleague corrects its name, nobody has to be asked again.
+     *
+     * @return list<string>
+     */
+    private static function agreed(array $rows): array
+    {
+        $rows = array_map(fn (array $row) => json_encode(Arr::only($row, ['what', 'line', 'quantity', 'price', 'was', ...$row['line'] === null ? ['from', 'estimate', 'site', 'section', 'name', 'spec', 'unit'] : []])), $rows);
+        sort($rows);
+
+        return $rows;
+    }
+
+    /** Another sum or another last day of the contract is not for the company alone to decide. */
+    public function needsConsent(): bool
+    {
+        return $this->change->days !== 0 || ! $this->amount()->isZero();
+    }
+
+    /** What the customer has said about exactly this, last of all. An answer to other rows, another sum or other days is none. */
+    public function answer(): ?ChangeAnswer
+    {
+        return $this->change->answers->last(fn (ChangeAnswer $sheet) => $sheet->answer !== null && $this->isSame($sheet));
+    }
+
+    /** Nothing but the decision of the director is missing. */
+    public function isAgreed(): bool
+    {
+        return ! $this->needsConsent() || $this->answer()?->answer === 'yes';
+    }
+
+    /** The customer does not want it like this. */
+    public function isRefused(): bool
+    {
+        return $this->needsConsent() && $this->answer()?->answer === 'no';
+    }
+}

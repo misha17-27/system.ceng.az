@@ -1,0 +1,3 @@
+{{-- Whose turn it is, or how it has ended. --}}
+@if ($change->isCounting() && $change->return_reason)<p class="note warning">Yenidən hesablanır.{{-- It may name a price. --}} @if (auth()->user()->seesSale())Səbəb: {{ $change->return_reason }}@endif</p>@endif
+<p class="note">{{ $turn->text() }}</p>

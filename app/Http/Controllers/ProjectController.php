@@ -13,6 +13,7 @@ use App\Models\Site;
 use App\Models\SiteVisit;
 use App\Models\Task;
 use App\Support\Approval\Clearance;
+use App\Support\Change\Changes;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Estimate\Totals;
 use App\Support\Money\ProjectMoney;
@@ -65,6 +66,7 @@ class ProjectController extends Controller
             // Whoever sees the profit is told what it does not have.
             'check' => $request->user()->checksDrawings() || $request->user()->seesCosts() ? DrawingCheck::of($project) : null,
             'waiting' => $request->user()->approvesReports() ? DailyReport::where('project_id', $id)->where('status', 'sent')->count() : 0,
+            'changes' => $project->contract && $request->user()->seesChanges() ? Changes::waiting([$id])[$id] ?? null : null,
             'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => Totals::sum($parts->where('estimate_id', $estimate->id))]),
             'sites' => $project->sites->map(fn ($site) => ['site' => $site, 'total' => Totals::sum($parts->where('site_id', $site->id))]),
             'unfinished' => $this->word($request, 'bagla') !== '' && $request->user()->editsProjects() && ! $project->isClosed() ? $this->projects->unfinished($project, $request->user()) : null,
