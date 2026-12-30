@@ -10,12 +10,15 @@
  *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
  *        ... open <form key> (a new project), tender <form key>
  *        ... order <quantity>:<request line>, answer <question to the customer>:<answer, or "cancelled">
+ *        ... terms <project>:<phone of somebody new>[:<form key>], accrue <quantity>:<terms>, stage <stage>, salary <any day of the month>, wage <amount>:<account>:<terms>[:<form key>]
  */
 
 use App\Http\Controllers\UserController;
 use App\Models\Approval;
 use App\Models\AssistantKey;
 use App\Models\DailyReport;
+use App\Models\Deal;
+use App\Models\DealStage;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Expense;
@@ -31,6 +34,9 @@ use App\Models\User;
 use App\Support\Approval\Approvals;
 use App\Support\Estimate\EstimateChanges;
 use App\Support\Estimate\Estimates;
+use App\Support\Labour\Accruing;
+use App\Support\Labour\Deals;
+use App\Support\Labour\Salary;
 use App\Support\Money\Billing;
 use App\Support\Money\Money;
 use App\Support\Projects;
@@ -46,6 +52,7 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -195,12 +202,41 @@ $prepare = [
 
         return fn () => $answer === 'cancelled' ? app(Approvals::class)->cancel($approval, 'x', 'sent') : app(Approvals::class)->answer($approval, $user, $answer, $approval->options->first()->id, 'x', $paper);
     },
+    'terms' => function (string $what) use ($user): Closure {
+        [$id, $phone, $key] = [...explode(':', $what), (string) Str::uuid()];
+        $where = Project::findOrFail($id);
+
+        return fn () => app(Deals::class)->create($where, $user, ['whom' => ['name' => "x{$id} {$phone}", 'phone' => $phone], 'kind' => 'day', 'starts_on' => today()->format('Y-m-d'), 'responsible_id' => $user->id, 'form_key' => $key]);
+    },
+    'accrue' => function (string $what) use ($user): Closure {
+        [$quantity, $id] = explode(':', $what);
+        $deal = Deal::with('project')->findOrFail($id);
+
+        return fn () => app(Accruing::class)->byHand($deal, $user, ['quantity' => $quantity, 'day' => today()->format('Y-m-d'), 'form_key' => (string) Str::uuid()]);
+    },
+    'stage' => function (string $what) use ($user): Closure {
+        $stage = DealStage::with('deal.project')->findOrFail($what);
+
+        return fn () => app(Accruing::class)->finishStage($stage, $user, (string) Str::uuid());
+    },
+    'salary' => function (string $what) use ($project, $user): Closure {
+        $month = Carbon::parse($what);
+        $version = Salary::version(Salary::of($project->id, $month));
+
+        return fn () => app(Salary::class)->confirm($project, $user, $month, [], true, $version);
+    },
+    'wage' => function (string $what) use ($user): Closure {
+        [$amount, $account, $id, $key] = [...explode(':', $what), (string) Str::uuid()];
+        $deal = Deal::with(['performer', 'project'])->findOrFail($id);
+
+        return fn () => app(Money::class)->payPerformer($deal->performer, $deal->project, $user, ['from_account_id' => (int) $account, 'amount' => $amount, 'happened_on' => date('Y-m-d'), 'document' => null, 'form_key' => $key], false);
+    },
 ][$action];
 // Every second round has a pause between reading the balance and writing the movement:
 // without a lock both people then read the same 40, or the same last code of a project. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|user_roles|approvals|approval_items)"|"code" from "projects"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|user_roles|approvals|approval_items|performers|deals|accruals)"|"code" from "projects"/', $query->sql)) {
         usleep($pause);
     }
 });
