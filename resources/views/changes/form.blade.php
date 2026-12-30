@@ -5,6 +5,7 @@
 @php($wrong = collect([...$errors->get('files'), ...collect($errors->get('files.*'))->flatten()])->unique())
 <div class="narrow"><p class="crumb"><a href="{{ $new ? route('changes', $project->id) : route('changes.show', $change->id) }}">{{ $new ? $project->title() : $change->title() }}</a></p><h1>{{ $new ? 'Yeni dəyişiklik' : 'Dəyişikliyi düzəlt' }}</h1>
 @if ($new)<p>Müqavilədə olmayan işi və ya başqa həcmi, qiyməti, müddəti burada yazın. Məbləği və günləri yazmaq lazım deyil: onlar sonra hesablanacaq.</p>@endif
+@if ($said)<p class="note">Sorğuya bu özü yazılacaq: {{ implode('; ', $said) }}.</p>@endif
 <form method="post" action="{{ $new ? route('changes.create', $project->id) : route('changes.edit', $change->id) }}" enctype="multipart/form-data">@csrf
 @if ($new)@include('partials.once')<input type="hidden" name="source" value="{{ old('source', $change->source) }}">@else @method('put')@include('partials.mark')@endif
 @include('partials.input', ['name' => 'what', 'label' => 'Nə dəyişir və niyə?', 'textRows' => 4, 'value' => $change->what, 'extra' => ['maxlength' => 1000, 'placeholder' => 'Məsələn: sifarişçi ikinci mərtəbədə daha 40 m² kafel istəyir'], 'hint' => 'Bunu sifarişçi də oxuyacaq: alış qiyməti yazmayın.'])

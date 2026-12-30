@@ -25,7 +25,11 @@
 @php($left = $before === null ? null : $line->plan()->minus($before[$line->id] ?? 0)->minus($work->whole()))
 @php($over = $work->over($before === null ? null : $before[$line->id] ?? 0))<tr>
 <td class="code">{{ $line->code() }}</td>
-<td class="what"><strong>{{ $line->name }}</strong><span class="hint">{{ $line->hint() }}</span>@if ($over->isPositive())<span class="tag preparing">Smetadan artıq: {{ qty($over) }} {{ $line->unit }}</span><span class="hint">Artıq hissə ayrıca saxlanır, icra faizinə daxil olmur.</span>@endif</td>
+<td class="what"><strong>{{ $line->name }}</strong><span class="hint">{{ $line->hint() }}</span>@if ($over->isPositive())<span class="tag preparing">Smetadan artıq: {{ qty($over) }} {{ $line->unit }}</span>@php([$loose, $next] = [$beyond[$line->id] ?? null, $following[$line->id] ?? null])
+<span class="hint">{{ $beyond === null || $loose || $report->isReplaced() ? 'Artıq hissə ayrıca saxlanır, icra faizinə daxil olmur.' : 'Bu hissə indi smetanın həcminə sığır və icra faizinə daxildir.' }}</span>
+@if ($next && $loose)<span>Hesabatı düzəldin: artıq hissəni <span class="code">{{ $next->code() }}</span> mövqeyinə yazın.</span>
+@elseif ($next)<span>Bu mövqenin həcmi bitib, davamı @if ($edits)<a class="code" href="{{ route('reports.work', [$report->id, 'movqe' => $next->ref()]) }}">{{ $next->code() }}</a>@else<span class="code">{{ $next->code() }}</span>@endif. Artıq hissəni oraya yazın.</span>
+@elseif ($loose)@include('changes.from', ['source' => $loose->source, 'change' => $loose->change, 'mayAsk' => $asks])@endif @endif</td>
 <td class="n" data-l="Görülüb"><strong>{{ qty($work->whole()) }} {{ $line->unit }}</strong></td>
 @if ($before !== null)<td class="n" data-l="Smetada">{{ qty($line->plan()) }} {{ $line->unit }}</td><td class="n" data-l="Əvvəl görülüb">{{ qty($before[$line->id] ?? 0) }} {{ $line->unit }}</td><td class="n" data-l="Qalır">{{ qty(Brick\Math\BigDecimal::max($left, 0)) }} {{ $line->unit }}</td>@endif
 @if ($edits)<td><div class="actions"><a class="btn quiet" href="{{ route('reports.work', [$report->id, 'movqe' => $line->ref()]) }}">Dəyiş</a><form method="post" action="{{ route('reports.remove', [$report->id, 'is', $work->id]) }}">@csrf @method('delete')<button class="btn quiet">Sil</button></form></div></td>@endif

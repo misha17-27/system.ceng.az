@@ -204,6 +204,12 @@ class Project extends Model
         return $this->isTender() ? $this->isUndecided() : ! $this->isClosed();
     }
 
+    /** There is a contract that may still change. Until it is signed the estimate itself is put right, and nobody has to agree to that. */
+    public function takesChanges(): bool
+    {
+        return ! $this->isClosed() && $this->contract !== null;
+    }
+
     /** The page of the card at its present stage. */
     public function url(): string
     {

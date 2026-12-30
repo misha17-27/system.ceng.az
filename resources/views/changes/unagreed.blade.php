@@ -1,7 +1,7 @@
 {{-- What is done or bought and stands in no contract. "unagreed" is all of it, "loose" the rows of this page, see App\Support\Change\Unagreed. --}}
 @php([$sees, $pays, $reads] = [$user->seesSale(), $user->seesCosts(), $user->seesReports()])
 <section id="razilasdirilmamis" style="margin-top:0"><h2>Razılaşdırılmamış iş</h2>
-<p>Bunlar görülüb və ya alınıb, amma müqavilədə yoxdur: sifarişçi hələ razılıq verməyib.@if ($asks) Hər biri üçün dəyişiklik sorğusu açın.@endif</p>
+<p>Bunlar görülüb və ya alınıb, amma müqavilədə yoxdur: sifarişçi hələ razılıq verməyib.@if ($asks) Nə etmək lazım olduğu hər sətirdə yazılıb.@endif</p>
 <table class="grid"><thead><tr><th>İş və ya material</th><th class="n">Artıq</th><th class="n">Nə vaxtdan</th>@if ($sees)<th class="n">Satış qiyməti ilə</th>@endif @if ($pays)<th class="n">Maya dəyəri</th>@endif<th>Dəyişiklik</th></tr></thead><tbody>
 @foreach ($loose as $row)<tr><td class="what"><strong>{{ Str::limit($row->title, 140) }}</strong>@if ($row->hint)<span class="hint">{{ $row->hint }}</span>@endif @if ($row->about)<span class="hint">{{ $row->about }}</span>@endif</td>
 <td class="n" data-l="Artıq"><strong>{{ qty($row->quantity) }} {{ $row->unit }}</strong></td>

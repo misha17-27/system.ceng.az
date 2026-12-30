@@ -139,21 +139,24 @@ class ChangesTest extends TestCase
 
     public function test_the_same_thing_is_not_asked_for_twice(): void
     {
+        [$line, $other] = [$this->line('12', '10'), $this->line('13', '10')];
         $this->signed();
-        $url = route('changes.create', [$this->project->id, 'menbe' => 'line:12']);
-        $this->switchTo('foreman')->get($url)->assertOk()->assertSee('value="line:12"', false);
-        $first = $this->changeAsked(['source' => 'line:12']);
+        $this->approve($this->reported([[$line, '12'], [$other, '12']]))->assertSessionHasNoErrors();
+        [$source, $second] = ["line:{$line->id}", "line:{$other->id}"];
+        $url = route('changes.create', [$this->project->id, 'menbe' => $source]);
+        $this->switchTo('foreman')->get($url)->assertOk()->assertSee("value=\"{$source}\"", false);
+        $first = $this->changeAsked(['source' => $source]);
         // Whoever comes the same way finds the request that is there.
         $this->switchTo('manager')->get($url)->assertRedirect(route('changes.show', $first->id))->assertSessionHas('warning', 'Bu barədə dəyişiklik sorğusu artıq açılıb.');
         // Somebody has opened the form before the other one was sent.
-        $this->post(route('changes.create', $this->project->id), $this->changeForm(['source' => 'line:12']))->assertRedirect(route('changes.show', $first->id));
+        $this->post(route('changes.create', $this->project->id), $this->changeForm(['source' => $source]))->assertRedirect(route('changes.show', $first->id));
         $this->assertStringContainsString('başqa əməkdaş artıq açıb', session('warning'));
         $this->assertSame(1, Change::count());
-        $this->changeAsked(['source' => 'line:13']);
-        $this->assertSame(['line:12'], Changes::known($this->project, ['line:12', 'line:14', null])->keys()->all());
+        $this->changeAsked(['source' => $second]);
+        $this->assertSame([$source], Changes::known($this->project, [$source, 'line:999999', null])->keys()->all());
         // Once it is over, one can ask again.
         $this->switchTo('manager')->post(route('changes.withdraw', $first->id), ['reason' => 'Lazım deyil'])->assertSessionHas('success');
-        $this->assertSame(3, $this->changeAsked(['source' => 'line:12'])->number);
+        $this->assertSame(3, $this->changeAsked(['source' => $source])->number);
     }
 
     // ---- whose turn it is

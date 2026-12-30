@@ -20,6 +20,9 @@ class Opened
     /** @var ?Collection<int, object{change_id: int, estimate_line_id: ?int, from_line_id: ?int, extra_material_id: ?int, quantity: mixed}> see rows() */
     private ?Collection $rows = null;
 
+    /** @var ?Collection<int, Change> see answered() */
+    private ?Collection $answered = null;
+
     public function __construct(private readonly Project $project)
     {
         $this->changes = Change::open()->where('project_id', $project->id)->orderByDesc('number')->get()->toBase();
@@ -55,24 +58,35 @@ class Opened
 
     /**
      * The one about a difference with the drawings. It may have had another name when it was asked about: a sheet more, or somebody has found the line of the estimate that it is.
+     * One that is in force has answered it as well, until somebody decides about the difference anew: what was found on the site is still not called like the line that was made of it.
      *
      * @param  iterable<ExtraMaterial>  $materials  what was ordered because of it, see DrawingCheck::materials()
      */
     public function ofGap(Gap $gap, iterable $materials): ?Change
     {
-        if ($this->changes->isEmpty()) {
+        $names = ["gap:{$gap->ref}", ...array_map(fn (int $root) => "gap:c{$root}", $gap->roots())];
+
+        return $this->from(...$names) ?? $this->ofMaterial(...$materials) ?? $this->growing($gap)
+            ?? $this->answered()->first(fn (Change $change) => in_array($change->source, $names, true) && ! $gap->last()?->decided_at->isAfter($change->decided_at));
+    }
+
+    /** Opened from somewhere else, and gives the line all that the drawings have more. For them a line and what goes on with it at another price are one. */
+    private function growing(Gap $gap): ?Change
+    {
+        if ($gap->kind !== 'quantity' || ! $gap->more()->isPositive() || $this->changes->isEmpty()) {
             return null;
         }
-        $known = $this->from("gap:{$gap->ref}", ...array_map(fn (int $root) => "gap:c{$root}", $gap->roots())) ?? $this->ofMaterial(...$materials);
-        if ($known || $gap->kind !== 'quantity') {
-            return $known;
-        }
-        // For the drawings a line and what goes on with it at another price are one.
         [$kin, $mains] = DrawingCheck::kin($this->project);
         $main = $mains[$gap->line->id] ?? $gap->line->id;
         [$more, $last] = $this->more($main, ...array_keys($kin[$main] ?? []));
 
-        return $gap->more()->isPositive() && $more->isGreaterThanOrEqualTo($gap->more()) ? $last : null;
+        return $more->isGreaterThanOrEqualTo($gap->more()) ? $last : null;
+    }
+
+    /** @return Collection<int, Change> in force and opened because of the drawings or a visit, the last one first */
+    private function answered(): Collection
+    {
+        return $this->answered ??= Change::where('project_id', $this->project->id)->where('status', 'approved')->where('source', 'like', 'gap:%')->orderByDesc('number')->get()->toBase();
     }
 
     /** A new price says for how much it holds, and that is no difference of the volume. */

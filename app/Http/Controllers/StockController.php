@@ -11,6 +11,7 @@ use App\Models\StockMovement;
 use App\Models\Transfer;
 use App\Rules\Amount;
 use App\Support\Approval\Clearance;
+use App\Support\Change\Source;
 use App\Support\Notices;
 use App\Support\Supply\Handed;
 use App\Support\Supply\Items;
@@ -82,6 +83,7 @@ class StockController extends Controller
 
         return view('stock.item', [
             'project' => $project, 'item' => $found, 'clearance' => $clearance = Clearance::in($project, [$found]), 'use' => $clearance->left($project), 'stock' => $stock, 'need' => Supply::needs($project, [$found])[$found->ref()],
+            'way' => $found instanceof ExtraMaterial ? Source::on($project, $request->user(), fn () => Source::material($project, $found)) : null,
             'kept' => $kept, 'isShared' => $project->shares($found), 'handed' => $project->shares($found) ? Handed::of($id, [$found->ref() => $stock])[$found->ref()] : null,
             'claims' => $kept->claims(), 'asked' => MaterialRequestLine::with('request')->findMany(array_keys($kept->claims()))->keyBy('id'),
             'movements' => StockMovement::with(['user', 'reversal', 'receiptLine' => fn ($line) => $line->withExists('usesOfReceipt'), 'reportMaterial', 'forSite', 'transfer.site', 'transfer.toSite'])->where('project_id', $id)->where($column, $found->id)->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->fragment('hereketler'),

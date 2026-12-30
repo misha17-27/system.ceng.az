@@ -169,6 +169,12 @@ class Schedule
         return $last ? Workdays::day($last) : null;
     }
 
+    /** The last day as it will be once everything that waits is approved. */
+    public function wantedEnd(): ?Carbon
+    {
+        return $this->tasks->reject(fn (ScheduleTask $task) => $task->is_leaving || $task->line->isRemoved())->map(fn (ScheduleTask $task) => $task->wanted('ends_on'))->sort()->last();
+    }
+
     /** When it will really end. Before the last day of the plan nobody is surprised. */
     public function expectedOn(): ?Carbon
     {

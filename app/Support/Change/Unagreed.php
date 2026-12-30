@@ -3,10 +3,12 @@
 namespace App\Support\Change;
 
 use App\Models\Change;
+use App\Models\DailyReport;
 use App\Models\Difference;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
+use App\Models\ReportWork;
 use App\Models\StockMovement;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Drawing\Gap;
@@ -77,27 +79,31 @@ class Unagreed
         $extras = $extras->intersectByKeys($bought);
         $check = DrawingCheck::needed($this->project, $extras->values());
         $purposes = $check?->wanting($extras->values()) ?? [];
-        $extras = $extras->reject(fn (ExtraMaterial $extra, string $ref) => ($gaps = $purposes[$ref]['gaps'] ?? []) && array_filter($gaps, self::isAgreed(...)) === $gaps);
         $stock = $extras->isEmpty() ? [] : Supply::stock($this->project->id, $extras->keys()->all());
-
-        return $extras->map(function (ExtraMaterial $extra, string $ref) use ($bought, $check, $purposes, $stock) {
-            $gap = Arr::first($purposes[$ref]['gaps'] ?? [], fn (Gap $gap) => ! self::isAgreed($gap));
-
-            return (object) [
+        $rows = [];
+        foreach ($extras as $ref => $extra) {
+            $gap = Arr::first($gaps = $purposes[$ref]['gaps'] ?? [], fn (Gap $gap) => ! self::isAgreed($gap));
+            $change = $gap ? $this->opened->ofGap($gap, $check->materials($gap)) : $this->opened->ofMaterial($extra);
+            if ($gaps && ! $gap || $change?->status === 'approved') {
+                continue;
+            }
+            $used = $stock[$ref]->used('company');
+            $rows[] = (object) [
                 // Where the drawings ask for it, somebody decides first who pays for it. Only then there is something to ask the customer.
                 'source' => match (true) {
                     $gap === null => "extra:{$extra->id}", $gap->state() === 'extra' => "gap:{$gap->ref}", default => null
                 },
                 'gap' => $gap, 'extra' => $extra, 'title' => "{$extra->code()} {$extra->name}", 'hint' => $extra->hint(),
-                'about' => 'alınıb '.qty($bought[$ref])." {$extra->unit}".(($used = $stock[$ref]->used('company'))->isPositive() ? ', işlədilib '.qty($used)." {$extra->unit}" : ''),
-                'quantity' => $bought[$ref], 'unit' => $extra->unit, 'sale' => null, 'cost' => self::paid($stock[$ref], $bought[$ref]), 'isPartial' => $stock[$ref]->hasUnpriced(),
-                'change' => $gap ? $this->opened->ofGap($gap, $check->materials($gap)) : $this->opened->ofMaterial($extra),
+                'about' => 'alınıb '.qty($bought[$ref])." {$extra->unit}".($used->isPositive() ? ', işlədilib '.qty($used)." {$extra->unit}" : ''),
+                'quantity' => $bought[$ref], 'unit' => $extra->unit, 'sale' => null, 'cost' => self::paid($stock[$ref], $bought[$ref]), 'isPartial' => $stock[$ref]->hasUnpriced(), 'change' => $change,
             ];
-        })->values()->all();
+        }
+
+        return $rows;
     }
 
     /** The estimate has it now, or somebody has decided that the customer pays nothing for it. If the numbers have changed since, that is asked on the page of the difference. */
-    private static function isAgreed(Gap $gap): bool
+    public static function isAgreed(Gap $gap): bool
     {
         return match ($gap->kind) {
             'part' => true,
@@ -188,9 +194,10 @@ class Unagreed
      * What is left of a line may go on at another price, and then it is a line of its own. As long as that one has something left, more work belongs there and not into a new request.
      *
      * @param  array<int>  $lineIds
+     * @param  ?DailyReport  $report  one that is not approved yet: what it has counts as done, and what it corrects does not
      * @return array<int, EstimateLine> by line, only of those that have such a one
      */
-    public static function following(Project $project, array $lineIds): array
+    public static function following(Project $project, array $lineIds, ?DailyReport $report = null): array
     {
         [$kin, $mains] = $lineIds ? DrawingCheck::kin($project) : [[], []];
         $families = [];
@@ -205,8 +212,8 @@ class Unagreed
             return [];
         }
         $lines = EstimateLine::ofProject($project, collect($families)->flatten());
-        $done = ChangeCheck::done($project, array_keys($lines));
-        $hasMore = fn (int $id) => $lines[$id]->plan()->isGreaterThan($done[$id] ?? 0);
+        $done = [Progress::volumes($project->id, array_keys($lines), except: $report?->corrects_id), Progress::waiting($project->id, array_keys($lines), except: $report?->id), $report?->works->mapWithKeys(fn (ReportWork $work) => [$work->estimate_line_id => $work->whole()]) ?? []];
+        $hasMore = fn (int $id) => $lines[$id]->plan()->isGreaterThan(array_reduce($done, fn (BigDecimal $sum, $volumes) => $sum->plus($volumes[$id] ?? 0), BigDecimal::zero()));
         $next = array_map(fn (Collection $family, int $id) => $family->first(fn (int $one) => $one > $id && $hasMore($one)) ?? $family->first(fn (int $one) => $one !== $id && $hasMore($one)), $families, array_keys($families));
 
         return array_map(fn (int $id) => $lines[$id], array_filter(array_combine(array_keys($families), $next)));

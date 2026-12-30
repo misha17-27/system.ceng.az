@@ -6,6 +6,7 @@ use App\Http\Controllers\Concerns\PicksWorks;
 use App\Models\Difference;
 use App\Models\Project;
 use App\Rules\Amount;
+use App\Support\Change\Source;
 use App\Support\Control\Tasks;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Drawing\Drawings;
@@ -49,6 +50,7 @@ class GapController extends Controller
 
         return view('check.gap', [
             'project' => $project, 'gap' => $gap, 'edits' => $edits = $project->isInWork(), 'people' => Tasks::people($project, 'checksDrawings'),
+            'way' => Source::on($project, $user, fn () => Source::gap($check, $gap)),
             'namesakes' => $edits && $gap->kind === 'missing' ? Drawings::namesakes($project, $gap) : collect(),
             // What the drawings need more than the estimate has can be asked for from here, but not again and again.
             ...$gap->isShortage() && $user->editsRequests() && ! $project->isTender() && ! $project->isClosed() ? ['asks' => true, ...Supply::shortages(collect([$ref => $gap]), $check, $user)[$ref]] : ['asks' => false, 'isAsked' => false],
