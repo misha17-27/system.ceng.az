@@ -263,6 +263,26 @@ class AccrualsTest extends TestCase
         $this->assertRefused('project', 'Bu razılaşma hesabatlarla tutuşdurulmur.', fn () => $this->accruing->settle($gate, decimal('1'), fn () => null));
     }
 
+    /** 50 were agreed with him, and of 130 that were accepted our own people did 80. That is no mistake in his terms, so whoever writes his last day is not asked about it. */
+    public function test_our_own_people_did_more_than_was_agreed_with_him(): void
+    {
+        $deal = $this->deal('Elşən', 'volume', '8', $this->plaster, ['quantity' => '50']);
+        $this->accepted($this->plaster, '130');
+        $this->switchTo('manager');
+        $this->accruing->settle($deal, decimal('80'), fn () => null);
+        $page = fn () => $this->switchTo('foreman')->get(route('deals.show', $deal->id))->assertOk();
+        // Nothing was accrued yet, so nothing can be more than was agreed.
+        $page()->assertSee('Əvvəl hesablaşılıb')->assertDontSee('razılaşmadan çox');
+        $this->accrue($deal, '50');
+        $page()->assertSee('razılaşmadan çox: 50 m²', false);
+        $change = fn (array $typed) => app(Deals::class)->update($deal, $this->people['manager'], ['responsible_id' => null, 'quantity' => '50', 'settled_quantity' => '80', ...$typed], fn () => null);
+        $change(['ends_on' => '2026-12-20']);
+        $this->assertSame(['2026-12-20', '80.0000'], [$deal->refresh()->ends_on->format('Y-m-d'), $deal->settled_quantity]);
+        foreach ([['quantity' => '60'], ['settled_quantity' => '81']] as $typed) {
+            $this->assertRefused('settled_quantity', 'Əvvəl hesablaşılan həcm razılaşılan həcmdən çoxdur: '.($typed['quantity'] ?? '50').' m².', fn () => $change($typed));
+        }
+    }
+
     /** A whole sum counts once. The manager writes it, the director confirms it. */
     public function test_a_whole_sum(): void
     {

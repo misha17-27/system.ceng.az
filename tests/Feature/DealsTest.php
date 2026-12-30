@@ -59,6 +59,10 @@ class DealsTest extends TestCase
 
     public function test_four_ways_of_paying(): void
     {
+        // Whoever cannot write the terms is told who does.
+        foreach (['finance', 'estimator'] as $role) {
+            $this->switchTo($role)->get(route('deals', $this->project->id))->assertOk()->assertSee('Hələ heç kimlə razılaşma yoxdur')->assertSee('Razılaşmanı layihə rəhbəri yazır.');
+        }
         $this->switchTo('director')->get(route('deals', $this->project->id))->assertOk()->assertSee('Hələ heç kimlə razılaşma yoxdur')->assertSee('Yuxarıdakı düymə ilə başlayın.');
         $page = $this->get(route('deals.create', $this->project->id))->assertOk()->assertSee('Haqqı necə hesablanır?');
         foreach (Deal::KINDS as $name) {

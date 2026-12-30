@@ -212,7 +212,8 @@ class Deals
         if ($isLimit && $deal->quantity === null) {
             $this->refuse('quantity', 'Ölçü vahidi smetadakından fərqlidir. Həcmi yazın: bundan çox hesablanmayacaq.');
         }
-        if ($deal->quantity !== null && BigDecimal::of($deal->settled_quantity)->isGreaterThan($deal->quantity)) {
+        // The company's own people may have done more than was agreed with him, see Accruing::settle(). Only whoever writes one of the two numbers is asked about it.
+        if ($deal->quantity !== null && $deal->isDirty(['quantity', 'settled_quantity']) && BigDecimal::of($deal->settled_quantity)->isGreaterThan($deal->quantity)) {
             $this->refuse('settled_quantity', 'Əvvəl hesablaşılan həcm razılaşılan həcmdən çoxdur: '.qty($deal->quantity)." {$deal->unit}.");
         }
         if ($isLimit && $deal->exists) {
@@ -563,10 +564,10 @@ class Deals
         return (object) ['sum' => $known === [] ? null : Debts::sum($known), 'isUnknown' => count($known) < count($whole)];
     }
 
-    /** @param object $deal one of Wages::$deals. @return ?BigDecimal how much more than agreed was accrued. That is no mistake, but somebody should know */
+    /** @param object $deal one of Wages::$deals. @return ?BigDecimal how much more than agreed was accrued, so never more than was accrued at all. That is no mistake, but somebody should know */
     public static function beyond(object $deal): ?BigDecimal
     {
-        $more = $deal->kind === 'volume' && $deal->quantity !== null ? decimal($deal->settled_quantity)->plus($deal->done)->minus(decimal($deal->quantity)) : null;
+        $more = $deal->kind === 'volume' && $deal->quantity !== null ? BigDecimal::min(decimal($deal->settled_quantity)->plus($deal->done)->minus(decimal($deal->quantity)), $deal->done) : null;
 
         return $more?->isPositive() ? $more : null;
     }

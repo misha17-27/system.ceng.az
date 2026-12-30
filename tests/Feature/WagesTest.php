@@ -8,6 +8,8 @@ use App\Models\Deal;
 use App\Models\Expense;
 use App\Models\InvoiceLine;
 use App\Models\InvoiceLineLabour;
+use App\Models\LogEntry;
+use App\Models\MoneyOperation;
 use App\Models\MontageAnswer;
 use App\Models\Project;
 use App\Support\Labour\Accruing;
@@ -121,6 +123,50 @@ class WagesTest extends TestCase
         $this->assertSame([['300.00', '500.00', '0.00', '200.00'], ['900.00', '0.00', '900.00', '0.00'], ['70.00', '0.00', '70.00', '0.00']], [$this->owed($here), $this->owed($there), $this->owed($other)]);
         // Somebody who has nothing to do with this project owes and is owed nothing.
         $this->assertSame(['0.00', '0.00', '0.00', '0.00'], $this->owed($other->performer, $bridge));
+    }
+
+    /** A payment says itself what it is. More than the debt is an advance, and somebody has to have seen how much of it is one. */
+    public function test_what_a_payment_to_a_master_is(): void
+    {
+        $deal = $this->deal('Rauf', 'fixed', '900');
+        $this->accrue($deal, who: 'director');
+        $first = $this->pay($deal, '400');
+        $this->assertSame(['part', 'Qismən', $deal->performer_id], [$first->purpose, $first->purposeName(), $first->performer_id]);
+        $this->assertRefused('advance', 'Ona borc '.azn('500').' AZN-dir: '.azn('50').' AZN avans olacaq. Avans verirsinizsə, bunu təsdiqləyin.', fn () => $this->payPerformer($deal, $this->bank, '550'));
+        // All of it, but he is still at work.
+        $this->assertSame('part', $this->payPerformer($deal, $this->bank, '500')->purpose);
+        $this->assertRefused('advance', 'Ona borc yoxdur: '.azn('30').' AZN avans olacaq. Avans verirsinizsə, bunu təsdiqləyin.', fn () => $this->payPerformer($deal, $this->bank, '30'));
+        $advance = $this->pay($deal, '30');
+        $this->assertSame(['advance', 'Avans', ['900.00', '930.00', '0.00', '30.00']], [$advance->purpose, $advance->purposeName(), $this->owed($deal)]);
+        // The money comes back as what it was, and to the debt of the same man.
+        $this->reverse($advance)->assertSessionHasNoErrors();
+        $this->reverse($first)->assertSessionHasNoErrors();
+        $this->assertSame([['performer_payment', $deal->performer_id, 'part', '400.00'], ['900.00', '500.00', '400.00', '0.00']], [array_values($first->reversal()->sole()->only(['kind', 'performer_id', 'purpose', 'amount'])), $this->owed($deal)]);
+        // Today is his last day, and nothing is owed to him any more.
+        $this->leave($deal)->assertSessionHasNoErrors();
+        $this->assertSame('part', $this->payPerformer($deal, $this->bank, '399.99')->purpose);
+        $last = $this->payPerformer($deal, $this->bank, '0.01');
+        $this->assertSame(['last', 'Son ödəniş', "{$last->title()} yazıldı: Rauf"], [$last->purpose, $last->purposeName(), LogEntry::latest('id')->value('text')]);
+    }
+
+    public function test_when_a_master_cannot_be_paid(): void
+    {
+        $deal = $this->deal('Rauf', 'fixed', '440');
+        $this->accrue($deal, who: 'director');
+        // Somebody of the list, but not of this project.
+        $this->assertRefused('project', 'Bu layihədə onunla razılaşma yoxdur: Vaqif. Əvvəlcə razılaşma yazılmalıdır.', fn () => $this->payPerformer($this->performer('Vaqif'), $this->bank, '10', isConfirmed: true));
+        $cash = $this->account('Kassa', '100', 'cash');
+        $this->assertRefused('amount', '«Kassa» hesabında cəmi '.azn('100').' AZN var. Bundan çox çıxmaq olmaz.', fn () => $this->payPerformer($deal, $cash, '100.01'));
+        // Pressed twice, it is one payment.
+        $key = ['form_key' => $this->key()];
+        $this->assertTrue($this->payPerformer($deal, $cash, '100', $key)->is($this->payPerformer($deal, $cash, '100', $key)));
+        $this->assertSame([1, '0.00', '340.00'], [MoneyOperation::count(), $this->balance($cash), $this->owed($deal)[2]]);
+        // In a closed project a debt is still paid, and nothing but the debt.
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->assertRefused('amount', 'Layihə bağlanıb: yalnız borcu ödəmək olar, '.azn('340').' AZN.', fn () => $this->payPerformer($deal, $this->bank, '340.01', isConfirmed: true));
+        $this->assertSame('last', $this->payPerformer($deal, $this->bank, '340')->purpose);
+        $this->assertRefused('amount', 'Layihə bağlanıb və ona borc yoxdur.', fn () => $this->payPerformer($deal, $this->bank, '1', isConfirmed: true));
+        $this->assertSame([2, ['440.00', '440.00', '0.00', '0.00']], [MoneyOperation::count(), $this->owed($deal)]);
     }
 
     /** 100 m² bought at 12, 60 used: 720, and nobody was paid for the work. The work at 5 is 300: 1 020. 200 of it are paid. */
