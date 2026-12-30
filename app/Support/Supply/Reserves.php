@@ -419,7 +419,11 @@ class Reserves
      */
     public function arrive(array $goods, array $before): void
     {
-        [$rows, $came] = [[], array_map(fn (object $line) => $line->came, $before)];
+        [$rows, $came, $kept] = [[], [], $this->keptOnArrival(array_keys($before))];
+        foreach ($before as $id => $line) {
+            // What was too much beside another receipt is not kept for the line. Now that this other one is cancelled, it still lacks as much.
+            $came[$id] = BigDecimal::min($line->came, $line->spent->plus($kept[$id] ?? 0));
+        }
         foreach ($goods as [$movement, $line, $site, $used, $elsewhere]) {
             $came[$line->id] = BigDecimal::sum($came[$line->id] ?? 0, $movement->quantity, $elsewhere->negated());
             $lacked = BigDecimal::of($line->quantity)->minus($line->stock_quantity ?? 0)->minus($came[$line->id])->plus($movement->quantity)->minus($used);
@@ -433,6 +437,14 @@ class Reserves
         }
         StockReserve::insert($rows);
         $this->trim(collect(array_column($goods, 1))->keyBy('id'));
+    }
+
+    /** @return array<int, BigDecimal> how much the receipts that still stand have brought to be kept for these lines of requests */
+    private function keptOnArrival(array $lineIds): array
+    {
+        return DB::table('stock_reserves')->join('stock_movements', 'stock_movements.id', '=', 'stock_reserves.movement_id')->whereIntegerInRaw('request_line_id', $lineIds)->where('is_claim', true)->where('stock_movements.kind', 'receipt')->whereNull('reverses_id')
+            ->whereNotExists(fn (Builder $query) => $query->from('stock_movements as back')->whereColumn('back.reverses_id', 'stock_movements.id'))
+            ->groupBy('request_line_id')->get(['request_line_id', Exact::sum('stock_reserves.quantity', 'quantity')])->mapWithKeys(fn (object $row) => [$row->request_line_id => decimal($row->quantity)])->all();
     }
 
     /**

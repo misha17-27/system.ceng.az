@@ -53,7 +53,7 @@ class Poured
         $poured = new self($rows->filter(fn (object $row) => isset($heaps[Supply::ref($row)])), $heaps);
         self::reports($project, $heaps, $since)->each(fn (object $report) => $poured->count($report));
 
-        return $poured->left();
+        return $poured->left(fn () => self::waiting($project, $since));
     }
 
     /**
@@ -133,15 +133,34 @@ class Poured
         }
     }
 
-    /** @return array<string, array<int, BigDecimal>> what no report has counted, by heap and building */
-    private function left(): array
+    /** @return array<string, array<int, true>> the days with a report that nobody has approved yet, and the buildings whose concrete it may still count */
+    private static function waiting(Project $project, string $since): array
     {
-        $found = [];
+        [$sites, $general, $found] = [$project->sites->modelKeys(), $project->sites->first(fn ($site) => $site->isGeneral())?->id, []];
+        foreach (DB::table('daily_reports')->where('project_id', $project->id)->where('status', '!=', 'approved')->where('work_date', '>=', $since)->get(['site_id', 'work_date']) as $report) {
+            foreach ($report->site_id === $general ? $sites : [$report->site_id, (int) $general] as $site) {
+                $found[substr($report->work_date, 0, 10)][$site] = true;
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * @param  callable(): array  $waiting  see waiting(). Only asked if it matters
+     * @return array<string, array<int, BigDecimal>> what no report has counted, by heap and building
+     */
+    private function left(callable $waiting): array
+    {
+        [$found, $days] = [[], null];
         foreach ($this->days as $heap => $sites) {
-            foreach ($sites as $site => $days) {
-                foreach ($days as $poured) {
-                    // More is poured than the plan says. Once the reports have counted most of it, nobody will count the last fifth.
-                    if ($poured->isOpen && $poured->left->multipliedBy(5)->isGreaterThan($poured->all)) {
+            foreach ($sites as $site => $all) {
+                foreach ($all as $day => $poured) {
+                    if (! $poured->isOpen || ! $poured->left->isPositive()) {
+                        continue;
+                    }
+                    // More is poured than the plan says. Once all the reports of the day have counted most of it, nobody will count the last fifth.
+                    if ($poured->left->multipliedBy(5)->isGreaterThan($poured->all) || isset(($days ??= $waiting())[$day][$site])) {
                         $found[$heap][$site] = $poured->left->plus($found[$heap][$site] ?? 0);
                     }
                 }

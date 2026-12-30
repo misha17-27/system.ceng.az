@@ -9,6 +9,7 @@ use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\ScheduleTask;
+use App\Models\Site;
 use App\Models\StockReserve;
 use App\Models\Tender;
 use App\Models\User;
@@ -369,7 +370,7 @@ class Notices
             yield ['delivery', "order:{$warning->order->id}", $warning, [...$inCharge(Role::Buyer), ...$inCharge(Role::Storekeeper), ...$warning->isProblem ? $inCharge(Role::Manager) : []]];
         }
         // Most projects have none of this, and one look tells.
-        $has = DB::selectOne('select exists (select 1 from stock_reserves where project_id = ? and is_claim = ?) as reserves, exists (select 1 from approvals where project_id = ? and status = ?) as questions, exists (select 1 from approval_rules where project_id = ? and section is not null) as sections', [$project->id, false, $project->id, 'sent', $project->id]);
+        $has = DB::selectOne('select exists (select 1 from stock_reserves where project_id = ? and for_site_id is not null and site_id in (select id from sites where project_id = ? and code = ?)) as reserves, exists (select 1 from approvals where project_id = ? and status = ?) as questions, exists (select 1 from approval_rules where project_id = ? and section is not null) as sections', [$project->id, $project->id, Site::GENERAL, $project->id, 'sent', $project->id]);
         // Both the manager and the storekeeper can put it right. The directors only have to where there is neither.
         $keepers = null;
         foreach ($has->reserves ? $warnings->reserves() : [] as $ref => $warning) {
