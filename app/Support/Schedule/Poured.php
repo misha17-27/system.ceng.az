@@ -4,7 +4,10 @@ namespace App\Support\Schedule;
 
 use App\Models\Project;
 use App\Models\ScheduleMaterial;
+use App\Models\ScheduleTask;
+use App\Models\Site;
 use App\Support\Exact;
+use App\Support\Report\Progress;
 use App\Support\Supply\DirectUse;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
@@ -76,23 +79,18 @@ class Poured
         if ($rows->isEmpty()) {
             return $rows;
         }
-        [$sites, $general, $tasks, $taken] = [$project->sites->modelKeys(), $project->sites->first(fn ($site) => $site->isGeneral())?->id, [], self::taken($project, $heaps, $since)];
+        [$tasks, $taken] = [[], self::taken($project, $heaps, $since)];
 
-        return $rows->map(function (ScheduleMaterial $row) use ($heaps, $sites, $general, &$tasks) {
+        return $rows->map(function (ScheduleMaterial $row) use ($heaps, $project, &$tasks) {
             $heap = $heaps[$row->ref()];
             // A line may be divided among several works, and its reports do not say which of them it was. All of them need the same for a cubic metre, so one speaks for the others.
             if (($tasks["{$heap} {$row->work_line}"] ??= $row->task_id) !== $row->task_id) {
                 return null;
             }
 
-            // A work of the general area is done in all the buildings, and the receipt names either one of them or the area. Whoever reports for a building counts its own first. Whoever reports for the area counts them all.
             return (object) [
-                'heap' => $heap, 'day' => substr($row->work_date, 0, 10), 'site' => $row->report_site, 'quantity' => $row->neededFor(decimal($row->volume)), 'isGeneral' => $row->work_site === $general,
-                'sites' => match (true) {
-                    $row->work_site !== $general => [$row->work_site],
-                    $row->report_site !== $general => [$row->report_site, $general],
-                    default => [$general, ...array_diff($sites, [$general])],
-                },
+                'heap' => $heap, 'day' => substr($row->work_date, 0, 10), 'site' => $row->report_site, 'quantity' => $row->neededFor(decimal($row->volume)), 'isGeneral' => $row->work_site === self::general($project),
+                'sites' => self::from($project, $row->work_site, $row->report_site),
             ];
         })->filter()->sortBy(fn (object $report) => [$report->day, $report->isGeneral])->values()->each(function (object $report) use (&$taken) {
             // What the report has taken from the site was not poured.
@@ -101,6 +99,44 @@ class Poured
                 [$report->quantity, $taken[$report->heap][$report->site][$report->day]] = [$report->quantity->minus($some), $taken[$report->heap][$report->site][$report->day]->minus($some)];
             }
         });
+    }
+
+    private static function general(Project $project): ?int
+    {
+        return $project->sites->first(fn (Site $site) => $site->isGeneral())?->id;
+    }
+
+    /**
+     * Where the concrete of a work may have been written down. The receipt names the building or the general area. A work of the general area is done in all the buildings:
+     * whoever reports for a building counts its own first, and whoever reports for the area counts them all.
+     *
+     * @return list<int>
+     */
+    private static function from(Project $project, int $workSite, int $reportSite): array
+    {
+        $general = self::general($project);
+
+        return match (true) {
+            $workSite !== $general => [$workSite, $general],
+            $reportSite !== $general => [$reportSite, $general],
+            default => [$general, ...array_diff($project->sites->modelKeys(), [$general])],
+        };
+    }
+
+    /**
+     * What the reports say that wait for the manager, as long as what they are about may still be counted here.
+     *
+     * @param  Collection<int, ScheduleTask>  $tasks  each with its line
+     * @return array<int, list<array{BigDecimal, list<int>}>> by line of the estimate: a volume, and where its concrete may have been written down
+     */
+    public static function told(Project $project, Collection $tasks): array
+    {
+        [$sites, $told] = [$tasks->mapWithKeys(fn (ScheduleTask $task) => [$task->estimate_line_id => $task->line->site_id])->all(), []];
+        foreach ($sites === [] ? [] : Progress::sentIn($project->id, array_keys($sites), today()->subDays(self::DAYS)->format('Y-m-d')) as $row) {
+            $told[$row->estimate_line_id][] = [decimal($row->volume), self::from($project, $sites[$row->estimate_line_id], $row->site_id)];
+        }
+
+        return $told;
     }
 
     /** @return array<string, array<int, array<string, BigDecimal>>> what the approved reports have used up of what lay on the site, by heap, building and day */
@@ -136,7 +172,7 @@ class Poured
     /** @return array<string, array<int, true>> the days with a report that nobody has approved yet, and the buildings whose concrete it may still count */
     private static function waiting(Project $project, string $since): array
     {
-        [$sites, $general, $found] = [$project->sites->modelKeys(), $project->sites->first(fn ($site) => $site->isGeneral())?->id, []];
+        [$sites, $general, $found] = [$project->sites->modelKeys(), self::general($project), []];
         foreach (DB::table('daily_reports')->where('project_id', $project->id)->where('status', '!=', 'approved')->where('work_date', '>=', $since)->get(['site_id', 'work_date']) as $report) {
             foreach ($report->site_id === $general ? $sites : [$report->site_id, (int) $general] as $site) {
                 $found[substr($report->work_date, 0, 10)][$site] = true;

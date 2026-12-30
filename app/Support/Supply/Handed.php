@@ -104,6 +104,12 @@ class Handed
             $this->used[$owner][$site] = $units + ($this->used[$owner][$site] ?? 0);
         }
         if ($row->to_place === 'site') {
+            // If nobody has said whom it was for, it was for whoever had used it up already: the paper was written later than the report.
+            foreach ($site === 0 ? array_filter($this->parts[$owner] ?? [], fn (int $has) => $has < 0) : [] as $other => $owed) {
+                $some = min($units, -$owed);
+                $units -= $some;
+                $this->add($owner, $other, $some);
+            }
             $this->add($owner, $site, $units);
         } elseif ($row->from_place === 'site') {
             // A building that has nothing of its own left uses what nobody has named one for, and that is no debt.

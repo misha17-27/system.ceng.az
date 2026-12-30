@@ -80,9 +80,12 @@ class Notices
     }
 
     /** Dealt with, by whoever it was. */
-    public static function settle(string $subject, ?string $type = null): void
+    public static function settle(string|array $subjects, ?string $type = null): void
     {
-        Notice::where('subject', $subject)->when($type, fn ($query) => $query->where('type', $type))->whereNull('read_at')->update(['read_at' => now()]);
+        if ($subjects === []) {
+            return;
+        }
+        Notice::whereIn('subject', (array) $subjects)->when($type, fn ($query) => $query->where('type', $type))->whereNull('read_at')->update(['read_at' => now()]);
     }
 
     /** Nobody can see to anything in a closed project any more. Only its debts can still be paid. */

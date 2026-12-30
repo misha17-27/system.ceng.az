@@ -165,7 +165,7 @@ class DirectUse
             return [];
         }
         $day = $reports->first()->work_date->format('Y-m-d');
-        $uses = self::standing()->with(['line.receipt', ...array_map(fn (string $name) => "line.{$name}", ReceiptLine::ITEM)])->whereIntegerInRaw(aside('receipts.project_id'), $reports->pluck('project_id')->unique())
+        $uses = self::standing()->with(['line.receipt', ...array_map(fn (string $name) => "line.{$name}", ReceiptLine::ITEM)])->whereIntegerInRaw('receipts.project_id', $reports->pluck('project_id')->unique())
             ->where('received_on', '>=', $day)->where('received_on', '<', day_after($day))->orderBy('receipt_uses.id')->get('receipt_uses.*');
         $found = [];
         foreach ($uses as $use) {
@@ -189,7 +189,7 @@ class DirectUse
         // A correction only replaces what is approved already.
         $isOpen = "(not {$has("status = 'approved'")} or {$has("status != 'approved' and corrects_id is null")})";
 
-        return Supply::only(self::standing()->toBase(), 'receipt_lines', $refs)->where(aside('receipts.project_id'), $projectId)->where('received_on', '>=', $since)
+        return Supply::only(self::standing()->toBase(), 'receipt_lines', $refs)->where('receipts.project_id', $projectId)->where('received_on', '>=', $since)
             ->groupBy('receipt_lines.estimate_line_id', 'receipt_lines.extra_material_id', 'receipt_uses.site_id', 'received_on')->orderBy('received_on')
             ->get(['receipt_lines.estimate_line_id', 'receipt_lines.extra_material_id', 'receipt_uses.site_id', 'received_on', DB::raw("case when {$isOpen} then 1 else 0 end as is_open"), Exact::sum('receipt_uses.quantity', 'quantity')])
             ->each(fn (object $row) => $row->day = substr($row->received_on, 0, 10));
@@ -197,6 +197,7 @@ class DirectUse
 
     /**
      * How much of what was bought for these lines of requests another building has used up the moment it came. The one that has asked for it still waits for that.
+     * The general area is no other building: what was asked for the whole project is used up in one of them, and what a building has asked for may be written down as used on the general area.
      *
      * @param  array<int>  $requestLineIds
      * @return array<int, BigDecimal> by line of a request
@@ -211,7 +212,9 @@ class DirectUse
     /** @return Query<ReceiptUse> what others have used up than those that have asked for it. Only within a question about lines of requests */
     public static function ofOthers(): Query
     {
-        return self::standing()->whereColumn('material_request_lines.for_site_id', '!=', 'receipt_uses.site_id');
+        // General material belongs to the general area, so that is where the line of the receipt stands.
+        return self::standing()->whereColumn('material_request_lines.for_site_id', '!=', 'receipt_uses.site_id')
+            ->whereColumn('receipt_lines.site_id', '!=', 'receipt_uses.site_id')->whereColumn('receipt_lines.site_id', '!=', 'material_request_lines.for_site_id');
     }
 
     /**
@@ -225,7 +228,9 @@ class DirectUse
     {
         // Whatever is turned back goes the other way round.
         $signed = 'case when to_place is null then -stock_movements.quantity else stock_movements.quantity end';
-        $isElsewhere = 'stock_movements.for_site_id is not null and material_request_lines.for_site_id is not null and stock_movements.for_site_id != material_request_lines.for_site_id';
+        // As in ofOthers().
+        $isElsewhere = 'stock_movements.for_site_id is not null and material_request_lines.for_site_id is not null and stock_movements.for_site_id != material_request_lines.for_site_id
+            and stock_movements.site_id != stock_movements.for_site_id and stock_movements.site_id != material_request_lines.for_site_id';
 
         return DB::table('purchase_order_lines')->join('receipt_lines', 'receipt_lines.order_line_id', '=', 'purchase_order_lines.id')->join('stock_movements', 'stock_movements.receipt_line_id', '=', 'receipt_lines.id')
             ->join('material_request_lines', 'material_request_lines.id', '=', 'purchase_order_lines.request_line_id')->whereIntegerInRaw('request_line_id', $requestLineIds)->groupBy('request_line_id')

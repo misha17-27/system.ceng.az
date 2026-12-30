@@ -9,11 +9,11 @@ use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
 use App\Support\Approval\Clearance;
 use App\Support\Drawing\DrawingCheck;
-use App\Support\Supply\DirectUse;
 use App\Support\Supply\Handed;
 use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
 use App\Support\Supply\Kept;
+use App\Support\Supply\Reserves;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
@@ -186,7 +186,14 @@ class WorkMaterial
             if ($site === null || ! isset($shared[$ref])) {
                 return 0;
             }
-            $over = isset($open[$heaps[$ref]][$site]) ? null : ($named ??= self::named($project->id, $heaps))[$heaps[$ref]][$site] ?? null;
+            if (isset($open[$heaps[$ref]][$site])) {
+                return $site;
+            }
+            if ($named === null) {
+                $some = array_values(array_unique(array_intersect_key($heaps, $shared)));
+                $named = self::named($project->id, array_intersect($heaps, $some), array_merge(...array_map(fn (string $heap) => array_diff($project->sites->modelKeys(), array_keys($open[$heap] ?? [])), $some)));
+            }
+            $over = $named[$heaps[$ref]][$site] ?? null;
 
             return $over === null || $askedAt >= $over ? $site : 0;
         };
@@ -204,9 +211,9 @@ class WorkMaterial
             $asked[$heap][$site] = $row->left->plus($asked[$heap][$site] ?? 0);
         }
         // Nobody knows when an order without a day will come. It is taken for one that comes in time, or it would be bought twice.
-        $orders = Supply::arriving($project->id, $codes)->filter(fn (object $order) => $order->left->isPositive())->each(fn (object $order) => $order->building = $whose(Supply::ref($order), $order->for_site_id, $order->asked_at));
-        $orders = self::withoutSurplus($orders)
-            ->sortBy(fn (object $order) => [$order->expected_on ?? '', $order->order_id])->groupBy(fn (object $order) => $heaps[Supply::ref($order)])->map(fn (Collection $orders) => $orders->values()->all())->all();
+        $orders = Supply::arriving($project->id, $codes)->filter(fn (object $order) => $order->left->isPositive())->each(fn (object $order) => $order->building = $whose(Supply::ref($order), $order->for_site_id, $order->asked_at))
+            ->sortBy(fn (object $order) => [$order->expected_on ?? '', $order->order_id]);
+        $orders = self::withoutSurplus($orders)->groupBy(fn (object $order) => $heaps[Supply::ref($order)])->map(fn (Collection $orders) => $orders->values()->all())->all();
 
         foreach ($needs as $need) {
             [$heap, $site] = [$heaps[$need->row->ref()], $need->building()];
@@ -240,21 +247,20 @@ class WorkMaterial
     /**
      * A lorry brings more than a building has asked for. The rest will be free when it comes, see Reserves::arrive(), so it is nobody's before that as well.
      *
-     * @param  Collection<int, object>  $orders  see Supply::arriving(), each with the building that it is for
+     * @param  Collection<int, object>  $orders  see Supply::arriving(), each with the building that it is for, the first to come first
      * @return Collection<int, object>
      */
     private static function withoutSurplus(Collection $orders): Collection
     {
-        // Nobody orders too much without a reason.
-        $lines = $orders->filter(fn (object $order) => $order->building !== 0 && $order->excess_reason !== null)->pluck('request_line_id')->unique();
-        $had = $lines->isEmpty() ? [] : DirectUse::ofRequests($lines->all());
-        $lacks = $lines->flip()->map(fn () => null)->all();
+        // Nearly always all that has come and will come is what the request has asked for, and then nobody has to be asked.
+        $lines = $orders->where('building', '!=', 0)->groupBy('request_line_id')->filter(fn (Collection $of) => $of->reduce(fn (BigDecimal $sum, object $order) => $sum->plus($order->left), decimal($of[0]->brought))
+            ->plus(decimal($of[0]->stock_quantity ?? 0))->isGreaterThan(decimal($of[0]->wanted)));
+        $lacks = $lines->isEmpty() ? [] : array_map(fn (object $line) => BigDecimal::max($line->wanted->minus($line->has)->minus($line->free), 0), Reserves::had($lines->keys()->all()));
 
-        return $orders->flatMap(function (object $order) use (&$lacks, $had) {
-            if ($order->building === 0 || ! array_key_exists($line = $order->request_line_id, $lacks)) {
+        return $orders->flatMap(function (object $order) use (&$lacks) {
+            if ($order->building === 0 || ! isset($lacks[$line = $order->request_line_id])) {
                 return [$order];
             }
-            $lacks[$line] ??= BigDecimal::max(decimal($order->wanted)->minus(decimal($order->stock_quantity ?? 0))->minus($had[$line]->came ?? 0), 0);
             [$own, $rest] = [BigDecimal::min($order->left, $lacks[$line]), clone $order];
             [$rest->left, $rest->building, $order->left, $lacks[$line]] = [$order->left->minus($own), 0, $own, $lacks[$line]->minus($own)];
 
@@ -263,22 +269,27 @@ class WorkMaterial
     }
 
     /**
-     * For which buildings the schedule names these materials. A work that has ended or has left the schedule since counts as well. What nobody has approved yet does not.
+     * In which of these buildings the schedule names these materials, and since when nothing is to be done there with them any more. Only for buildings where no work needs them now.
+     * A work that has left the schedule since counts as well. What nobody has approved yet does not.
      *
-     * @param  array<string, string>  $heaps  see heaps()
-     * @return array<string, array<int, string>> by heap and building, with the moment when something was done or decided about these works last
+     * @param  array<string, string>  $heaps  see heaps(), only what matters
+     * @param  array<int>  $sites
+     * @return array<string, array<int, string>> by heap and building: the moment when somebody has decided that such a work is over, or when its last report was approved. A report that is approved later
+     *                                          tells of the end of its day all the same: by then something may have been asked for what comes next
      */
-    public static function named(int $projectId, array $heaps): array
+    public static function named(int $projectId, array $heaps, array $sites): array
     {
-        $refs = array_map(strval(...), array_keys($heaps));
-        $rows = Supply::only(DB::table('schedule_materials')->join('schedule_tasks', 'schedule_tasks.id', '=', 'schedule_materials.task_id')->join('estimate_lines', 'estimate_lines.id', '=', 'schedule_tasks.estimate_line_id'), 'schedule_materials', $refs)
-            ->where(aside('schedule_tasks.project_id'), $projectId)->whereNotNull('schedule_tasks.quantity')->groupBy('schedule_materials.estimate_line_id', 'schedule_materials.extra_material_id', 'estimate_lines.site_id')
+        // A correction is approved much later, but it tells of the same day.
+        $first = fn (string $column) => DB::raw("max(case when corrects_id is null then {$column} end) as {$column}");
+        $rows = Supply::only(DB::table('schedule_materials')->join('schedule_tasks', 'schedule_tasks.id', '=', 'schedule_materials.task_id')->join('estimate_lines', 'estimate_lines.id', '=', 'schedule_tasks.estimate_line_id'), 'schedule_materials', array_map(strval(...), array_keys($heaps)))
+            ->where(aside('schedule_tasks.project_id'), $projectId)->whereNotNull('schedule_tasks.quantity')->whereIntegerInRaw(aside('estimate_lines.site_id'), array_unique($sites))
             ->leftJoin('report_works', 'report_works.estimate_line_id', '=', 'schedule_tasks.estimate_line_id')->leftJoin('daily_reports', fn (JoinClause $join) => $join->on('daily_reports.id', '=', 'report_works.report_id')->where('daily_reports.status', 'approved'))
-            ->get(['schedule_materials.estimate_line_id', 'schedule_materials.extra_material_id', 'estimate_lines.site_id', DB::raw('max(schedule_tasks.updated_at) as planned_at'), DB::raw('max(approved_at) as reported_at')]);
+            ->groupBy('schedule_materials.estimate_line_id', 'schedule_materials.extra_material_id', 'estimate_lines.site_id')
+            ->get(['schedule_materials.estimate_line_id', 'schedule_materials.extra_material_id', 'estimate_lines.site_id', DB::raw('max(over_at) as over_at'), $first('approved_at'), $first('work_date'), DB::raw('max(work_date) as last_day')]);
         $named = [];
         foreach ($rows as $row) {
-            $heap = $heaps[Supply::ref($row)];
-            $named[$heap][$row->site_id] = max($named[$heap][$row->site_id] ?? '', $row->planned_at, (string) $row->reported_at);
+            [$heap, $worked] = [$heaps[Supply::ref($row)], $row->last_day === null ? '' : day_after($row->last_day)];
+            $named[$heap][$row->site_id] = max($named[$heap][$row->site_id] ?? '', $row->over_at ?? '', $row->work_date === $row->last_day ? min($worked, $row->approved_at ?? '') : $worked);
         }
 
         return $named;
@@ -309,7 +320,7 @@ class WorkMaterial
                 }
             }
         }
-        $askedAt = $late ? DB::table('material_request_lines')->whereIntegerInRaw('id', array_merge(...array_map(fn (array $some) => array_keys($some[2]), $late)))->pluck('created_at', 'id') : [];
+        $askedAt = $late ? DB::table('material_request_lines')->join('material_requests', 'material_requests.id', '=', 'request_id')->whereIntegerInRaw('material_request_lines.id', array_merge(...array_map(fn (array $some) => array_keys($some[2]), $late)))->pluck('sent_at', 'material_request_lines.id') : [];
         foreach ($late as [$ref, $site, $claims]) {
             foreach ($claims as $line => $quantity) {
                 $meant[$ref][$site] = $meant[$ref][$site]->plus($whose((string) $ref, $site, $askedAt[$line]) === 0 ? 0 : $quantity);
@@ -352,19 +363,35 @@ class WorkMaterial
         $rows = $over->isEmpty() ? [] : ScheduleMaterial::whereIntegerInRaw('task_id', $over->keys())->tap(fn (Builder $query) => Supply::only($query->getQuery(), 'schedule_materials', array_map(strval(...), array_keys($heaps))))->get();
         $all = $needs->concat(collect($rows)->map(fn (ScheduleMaterial $row) => new self($row->setRelation('task', $over[$row->task_id]->task), $over[$row->task_id])))
             ->sortBy(fn (self $need) => [$need->work->task->line->site->isGeneral(), $need->turn]);
-        foreach ([true, false] as $isReported) {
-            foreach ($all as $need) {
-                [$heap, $site] = [$heaps[$need->row->ref()], $need->work->task->line->site];
-                $rest = $isReported ? BigDecimal::min($need->needed, $need->row->neededFor($need->work->waiting)) : $need->needed;
-                // A work of the general area is done in all the buildings, and any of their reports may count it. So it has had what their own works did not need.
-                foreach ($site->isGeneral() ? array_keys($had[$heap] ?? []) : [$site->id] as $from) {
-                    $part = BigDecimal::min($rest, $had[$heap][$from] ?? 0);
-                    if ($part->isPositive()) {
-                        [$rest, $had[$heap][$from]] = [$rest->minus($part), $had[$heap][$from]->minus($part)];
-                        $need->needed = $need->missing = $need->needed->minus($part);
-                    }
+        $serve = function (self $need, BigDecimal $rest, array $sites) use (&$had, $heaps): void {
+            foreach ($sites as $site) {
+                $part = BigDecimal::min($rest, $need->needed, $had[$heap = $heaps[$need->row->ref()]][$site] ?? 0);
+                if ($part->isPositive()) {
+                    [$rest, $had[$heap][$site]] = [$rest->minus($part), $had[$heap][$site]->minus($part)];
+                    $need->needed = $need->missing = $need->needed->minus($part);
                 }
             }
+        };
+        [$told, $shares] = [Poured::told($schedule->project, $all->filter(fn (self $need) => $need->work->waiting->isPositive())->map(fn (self $need) => $need->work->task)), []];
+        // Works that share a line share what its reports say as well.
+        $share = function (PlannedWork $work) use (&$told): array {
+            [$line, $mine, $parts] = [$work->task->estimate_line_id, $work->waiting, []];
+            foreach ($told[$line] ?? [] as $index => [$volume, $sites]) {
+                $some = BigDecimal::min($mine, $volume);
+                [$mine, $told[$line][$index][0], $parts[]] = [$mine->minus($some), $volume->minus($some), [$some, $sites]];
+            }
+
+            return $parts;
+        };
+        foreach ($all as $need) {
+            foreach ($shares[$need->work->task->id] ??= $share($need->work) as [$volume, $sites]) {
+                $serve($need, $need->row->neededFor($volume), $sites);
+            }
+        }
+        foreach ($all->filter(fn (self $need) => $need->work->isOpen()) as $need) {
+            // The rest was poured for what nobody has reported yet. A work of the general area is done in all the buildings, and any of their reports may count it. So it has had what their own works did not need.
+            [$work, $site] = [$need->work, $need->work->task->line->site];
+            $serve($need, $need->row->neededFor(BigDecimal::max($work->quantity->minus($work->done)->minus($work->waiting), 0)), $site->isGeneral() ? array_keys($had[$heaps[$need->row->ref()]] ?? []) : [$site->id]);
         }
 
         return $needs->filter(fn (self $need) => $need->needed->isPositive())->values();

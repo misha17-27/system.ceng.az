@@ -12,6 +12,7 @@ use App\Models\User;
 use App\Support\Drawing\Drawings;
 use App\Support\Files;
 use App\Support\Notices;
+use App\Support\Schedule\Planning;
 use App\Support\Tender\Tenders;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
@@ -265,7 +266,8 @@ class Estimates
         }
         $sites = $estimate->project->sites()->pluck('id', 'code');
         $lines = DB::table('estimate_lines')->where('estimate_id', $estimate->id);
-        $lines->clone()->whereIntegerInRaw('id', $changes->removed()->modelKeys())->update(['removed_in' => $estimate->version + 1, 'removed_after' => EstimateLine::max('id')]);
+        Planning::leftOut($estimate->project, $gone = $changes->removed()->modelKeys());
+        $lines->clone()->whereIntegerInRaw('id', $gone)->update(['removed_in' => $estimate->version + 1, 'removed_after' => EstimateLine::max('id')]);
         // A number can pass from one line to another, so first all of them give up the old ones.
         $numbered = array_filter($changes->pairs(), fn (int $id, int $index) => $changes->line($index)->seq !== $changes->rows[$index]['seq'], ARRAY_FILTER_USE_BOTH);
         $lines->clone()->whereIntegerInRaw('id', $numbered)->update(['seq' => DB::raw("'~' || id")]);
