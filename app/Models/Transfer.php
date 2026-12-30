@@ -95,6 +95,12 @@ class Transfer extends Model
         return $this->status === 'waiting';
     }
 
+    /** @return array<string, string> what each status is called. In a closed project nobody decides any more */
+    public static function names(Project $project): array
+    {
+        return $project->isClosed() ? ['waiting' => 'Təsdiqlənməyib'] + self::STATUSES : self::STATUSES;
+    }
+
     /** "Köçürmə" alone is what goes from one account of the company to another. */
     public function title(): string
     {

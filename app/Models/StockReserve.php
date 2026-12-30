@@ -14,11 +14,11 @@ class StockReserve extends Model
 
     public const UPDATED_AT = null;
 
-    protected $fillable = ['project_id', 'for_site_id', 'owner', 'quantity', 'request_line_id', 'is_claim', 'movement_id', 'is_cut', 'reason', 'user_id', 'form_key'];
+    protected $fillable = ['project_id', 'for_site_id', 'owner', 'quantity', 'request_line_id', 'is_claim', 'movement_id', 'cause', 'reason', 'user_id', 'form_key'];
 
     protected function casts(): array
     {
-        return ['quantity' => 'decimal:4', 'is_claim' => 'boolean', 'is_cut' => 'boolean'];
+        return ['quantity' => 'decimal:4', 'is_claim' => 'boolean'];
     }
 
     protected static function booted(): void

@@ -112,6 +112,6 @@ class ReserveController extends Controller
         }
 
         // What was put aside for the building before goes back there, and so not all of it is free now.
-        return redirect()->route('stock.item', [$project->id, $found->ref()])->with('success', "{$found->request->title()} üçün ayrılmış material sərbəst buraxıldı. {$kept->told($project)}");
+        return redirect()->route('stock.item', [$project->id, $found->ref()])->with('success', "{$found->request->title()} üçün ayrılmış material sərbəst buraxıldı. {$kept->told($project, isShared: $project->shares($found->item()))}");
     }
 }

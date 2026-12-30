@@ -13,22 +13,25 @@ use Illuminate\Support\Facades\DB;
 use LogicException;
 
 /**
- * Which building general material was handed out for and used up in. It follows from the movements, and from their order as well: what a building used up before anything was handed out for it
- * was not taken from what it gets later. There are thousands of them, so they are counted in ten-thousandths, which is as exact, see Exact::whole().
+ * Which building general material was handed out for and used up in. It follows from the movements by the day on which they happened: a storekeeper may write a handout after the report about it was
+ * approved, and what was turned back has never been. There are thousands of them, so they are counted in ten-thousandths, which is as exact, see Exact::whole().
  */
 class Handed
 {
-    /** @var ?array<string, array<int, int>> what lies on the site, by owner and building. Under 0 stands what nobody has named one for */
-    private ?array $lies = null;
+    /**
+     * @var ?array<string, array<int, int>> by owner and building: what was handed out for it and has not left the site since. Less than nothing: it has used up so much more than that, out of what lay there for the others.
+     *                                      Under 0 stands what nobody has named a building for
+     */
+    private ?array $parts = null;
+
+    /** @var array<string, array<int, int>> what lies there for whom, see lying() */
+    private array $lying = [];
 
     /** @var array<string, array<int, int>> used up, by owner and building */
     private array $used = [];
 
-    /** @var array<int, array<int, int>> by movement: of which buildings it was that it has taken from the site */
-    private array $taken = [];
-
-    /** @var array<string, array<int, array<int, int>>> the same of a report that was taken back, by owner and building, until this building reports again */
-    private array $again = [];
+    /** @var array<string, int> by owner: the last movement that has taken something from the site */
+    private array $last = [];
 
     /** @var array<int, string> the codes of the buildings */
     private array $codes = [];
@@ -45,13 +48,17 @@ class Handed
         if ($stock === []) {
             return [];
         }
-        $rows = self::movements($projectId, $stock)->leftJoin('sites', 'sites.id', '=', 'for_site_id')->where(fn (Builder $query) => $query->where('kind', 'use')->orWhere('from_place', 'site')->orWhere('to_place', 'site'))->orderBy('stock_movements.id')
+        $rows = self::movements($projectId, $stock)->leftJoin('sites', 'sites.id', '=', 'for_site_id')->where(fn (Builder $query) => $query->where('kind', 'use')->orWhere('from_place', 'site')->orWhere('to_place', 'site'))
+            ->orderBy('happened_on')->orderBy('stock_movements.id')
             ->get(['stock_movements.id', 'estimate_line_id', 'extra_material_id', 'owner', 'kind', 'from_place', 'to_place', 'for_site_id', 'reverses_id', 'sites.code', DB::raw(Exact::whole('quantity').' as units')]);
         foreach ($found as $item) {
-            $item->lies = [];
+            $item->parts = [];
         }
+        $turnedBack = $rows->pluck('reverses_id')->filter()->flip();
         foreach ($rows as $row) {
-            ($found[Supply::ref($row)] ?? null)?->follow($row);
+            if ($row->reverses_id === null && ! isset($turnedBack[$row->id])) {
+                ($found[Supply::ref($row)] ?? null)?->follow($row);
+            }
         }
 
         return $found;
@@ -94,49 +101,63 @@ class Handed
         [$owner, $site, $units] = [$row->owner, (int) $row->for_site_id, (int) $row->units];
         $this->codes[$site] = (string) $row->code;
         if ($row->kind === 'use' && $site !== 0) {
-            $this->used[$owner][$site] = ($this->used[$owner][$site] ?? 0) + ($row->from_place === null ? -$units : $units);
+            $this->used[$owner][$site] = $units + ($this->used[$owner][$site] ?? 0);
         }
-        if ($row->from_place === 'site') {
-            $this->taken[$row->id] = $this->take($owner, $site, $units, $row->kind === 'use' ? $this->again[$owner][$site] ?? [] : []);
-        } elseif ($row->to_place === 'site') {
-            // What is turned back lies where it was taken from.
-            $parts = $this->taken[$row->reverses_id ?? 0] ?? null;
-            foreach ($parts ?? [$site => $units] as $of => $some) {
-                $this->lies[$owner][$of] = ($this->lies[$owner][$of] ?? 0) + $some;
-            }
-        }
-        if ($row->kind === 'use') {
-            $this->again[$owner][$site] = $parts ?? [];
+        if ($row->to_place === 'site') {
+            $this->add($owner, $site, $units);
+        } elseif ($row->from_place === 'site') {
+            // A building that has nothing of its own left uses what nobody has named one for, and that is no debt.
+            $nobodys = $row->kind === 'use' && $site !== 0 ? max(min($units - max($this->parts[$owner][$site] ?? 0, 0), $this->parts[$owner][0] ?? 0), 0) : 0;
+            $this->add($owner, 0, -$nobodys);
+            $this->add($owner, $site, $nobodys - $units);
+            $this->last[$owner] = max($this->last[$owner] ?? 0, $row->id);
         }
     }
 
-    /**
-     * A building uses up its own first, then what nobody has named one for, and then what lies there for the others.
-     *
-     * @param  array<int, int>  $first  what its report had taken before it was corrected. The new one means the same goods, and not what has been handed out since
-     * @return array<int, int> how much of it was whose
-     */
-    private function take(string $owner, int $site, int $units, array $first): array
+    private function add(string $owner, int $site, int $units): void
     {
-        $others = array_diff(array_keys($this->lies[$owner] ?? []), [$site, 0]);
-        usort($others, fn (int $a, int $b) => $this->codes[$b] <=> $this->codes[$a]);
-        $parts = [];
-        foreach ([...array_map(null, array_keys($first), $first), ...array_map(fn (int $of) => [$of, $units], [$site, 0, ...$others])] as [$of, $most]) {
-            $some = min($units, $most, $this->lies[$owner][$of] ?? 0);
-            if ($some > 0) {
-                [$units, $this->lies[$owner][$of], $parts[$of]] = [$units - $some, $this->lies[$owner][$of] - $some, ($parts[$of] ?? 0) + $some];
-            }
-        }
-
-        return $parts;
+        $this->parts[$owner][$site] = $units + ($this->parts[$owner][$site] ?? 0);
     }
 
     /** What lies on the site for this building. Null: what nobody has named a building for. */
     public function held(?int $site, ?string $owner = null): BigDecimal
     {
-        $lies = $this->lies ?? throw new LogicException('Only what was used up has been read, see usedIn().');
+        return BigDecimal::ofUnscaledValue(array_sum(array_map(fn (string $one) => $this->lying($one)[$site ?? 0] ?? 0, $owner === null ? array_keys(StockMovement::OWNERS) : [$owner])), 4);
+    }
 
-        return BigDecimal::ofUnscaledValue(array_sum(array_map(fn (string $one) => $lies[$one][$site ?? 0] ?? 0, $owner === null ? array_keys(StockMovement::OWNERS) : [$owner])), 4);
+    /**
+     * Whoever has used up more than was handed out for him has taken it from the others. It comes off what belongs to nobody first, and then off the last building.
+     *
+     * @return array<int, int> by building. All of it together is what lies there
+     */
+    private function lying(string $owner): array
+    {
+        if (! isset($this->lying[$owner])) {
+            $parts = $this->parts[$owner] ?? ($this->parts === null ? throw new LogicException('Only what was used up has been read, see usedIn().') : []);
+            [$lies, $owed] = [array_map(fn (int $units) => max($units, 0), $parts), -array_sum(array_filter($parts, fn (int $units) => $units < 0))];
+            $sites = array_diff(array_keys($lies), [0]);
+            usort($sites, fn (int $a, int $b) => $this->codes[$b] <=> $this->codes[$a]);
+            foreach ([0, ...$sites] as $site) {
+                $some = min($owed, $lies[$site] ?? 0);
+                [$owed, $lies[$site]] = [$owed - $some, ($lies[$site] ?? 0) - $some];
+            }
+            $this->lying[$owner] = $lies;
+        }
+
+        return $this->lying[$owner];
+    }
+
+    /**
+     * How much there is on the site to take a handout back from. As long as nothing has left the site since, all of it, whatever was written before.
+     * Later it is what its building has, and what nobody has named a building for: these may be the very same goods.
+     */
+    public function left(StockMovement $handout): BigDecimal
+    {
+        if ($handout->id > ($this->last[$handout->owner] ?? 0)) {
+            return $this->stock->at('site', $handout->owner);
+        }
+
+        return $this->held(null, $handout->owner)->plus($handout->for_site_id ? $this->held($handout->for_site_id, $handout->owner) : 0);
     }
 
     /** @return array<int, BigDecimal> what every building has used up, the general works too */

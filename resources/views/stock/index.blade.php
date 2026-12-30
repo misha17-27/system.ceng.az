@@ -6,10 +6,11 @@
 <p class="crumb"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p>
 <div class="head"><h1>Anbar</h1>@if ($open && auth()->user()->keepsStock())<a class="btn" href="{{ route('receipts.create', $project->id) }}">Material qəbul et</a>@endif</div>
 @if ($waiting->isNotEmpty())<section style="margin-top:0"><h2>Yoxlama gözləyən materiallar</h2>
-@include('items.nobody')
+@include('items.nobody', ['role' => 'estimator'])
 @foreach ($waiting as $extra)<div class="task"><div><h3><span class="code">{{ $extra->code() }}</span> {{ $extra->name }}, {{ $extra->unit }}</h3>@include('items.extra')</div>
 @if ($open && auth()->user()->approvesExtras())<form method="post" action="{{ route('extras.approve', $extra->id) }}">@csrf<button class="btn wide">Təsdiqlə</button></form>@else<p class="hint">Smeta mühəndisi təsdiq edənə qədər sahəyə verilmir.</p>@endif</div>@endforeach</section>@endif
 @if ($toHandOut->isNotEmpty())<section id="verilecek"><h2>Sahəyə verilməlidir</h2>
+@include('items.nobody', ['role' => 'storekeeper'])
 <p class="hint">Bu materiallar sifarişlər üçün anbarda ayrılıb.@if (count($claims) > $toHandOut->count()) Cəmi {{ count($claims) }} sətir, burada ilk {{ $toHandOut->count() }}.@endif</p>
 @foreach ($toHandOut as $line)@php($item = $line->item())<a class="row" href="{{ $open && $item->isApproved() && auth()->user()->keepsStock() ? route('stock.move', [$project->id, $item->ref(), 'ver', 'sifaris' => $line->id]) : route('stock.item', [$project->id, $item->ref()]).'#rezerv' }}"><strong><span class="code">{{ $item->code() }}</span> {{ $item->name }}</strong><span class="hint">{{ $line->request->title() }}, {{ $line->needed_on->format('d.m.Y') }} tarixinə{{ $line->forSite ? ", {$line->forSite->purpose()}" : '' }}</span><b>{{ qty($claims[$line->id]) }} {{ $item->unit }}</b></a>@endforeach</section>@endif
 @if (! $stock)<p class="empty">Anbar boşdur. @unless ($project->isClosed())@can('keep-stock')Material gələndə “Material qəbul et” düyməsini basın.@else Material qəbul ediləndə burada görünəcək.@endcan @endunless</p>@else

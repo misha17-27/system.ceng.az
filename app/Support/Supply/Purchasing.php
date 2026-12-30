@@ -325,12 +325,42 @@ class Purchasing
         }
     }
 
-    /** @param list<int> $requestIds the loss was a mistake, and what it had cut off these is kept for them again. Nothing has to be bought instead, and nobody is told so any more */
-    public function mend(array $requestIds): void
+    /**
+     * A loss was a mistake. What it had cut off a decision is kept for the request again, and nobody has to buy anything instead, unless something else of the request was lost as well.
+     *
+     * @param  list<int>  $requestIds  requests that have it again
+     * @param  list<int>  $late  those for which the buyer has ordered something instead already, or has begun to. He may still give that up
+     */
+    public function mend(array $requestIds, array $late): void
     {
-        if ($requestIds !== []) {
-            $this->refresh($requestIds);
+        if (! $all = array_values(array_unique([...$requestIds, ...$late]))) {
+            return;
         }
+        foreach (MaterialRequest::with('user')->findMany(array_diff($all, $this->stillCut($all))) as $request) {
+            // If another line of it still waits, that is what the notification was about at first.
+            Notices::reword('request', "request:{$request->id}", "{$request->title()}, {$request->user->full_name}");
+        }
+        $this->refresh($all);
+        foreach (MaterialRequest::with('project')->findMany($late) as $request) {
+            Notices::tell('request', "request:{$request->id}", $request->project, $request->project->inCharge(Role::Buyer), "{$request->title()}: silinmə geri alınıb, material yenə anbardadır. Onun əvəzinə verdiyiniz sifarişi yoxlayın");
+        }
+    }
+
+    /**
+     * @param  array<int>  $requestIds
+     * @return list<int> requests of which something in the store was lost, see Reserves::cut(), and nobody has ordered it yet. The buyer still has to read that
+     */
+    private function stillCut(array $requestIds): array
+    {
+        $lost = DB::table('material_request_lines')->join('stock_reserves', 'stock_reserves.request_line_id', '=', 'material_request_lines.id')->whereIntegerInRaw('request_id', $requestIds)->where('cause', 'cut')
+            ->groupBy('material_request_lines.id')->havingRaw('sum(stock_reserves.quantity) < -0.00001')->pluck('material_request_lines.id');
+        if ($lost->isEmpty()) {
+            return [];
+        }
+        $lines = MaterialRequestLine::whereNotNull('stock_quantity')->where('status', '!=', 'cancelled')->findMany($lost);
+        $ordered = Supply::ordered($lines->modelKeys(), withDrafts: true);
+
+        return $lines->filter(fn (MaterialRequestLine $line) => $line->toBuy()->isGreaterThan($ordered[$line->id] ?? 0))->pluck('request_id')->unique()->values()->all();
     }
 
     /**
@@ -550,12 +580,12 @@ class Purchasing
     private function refresh(array $requestIds): void
     {
         $requests = MaterialRequest::with('lines')->whereKey($requestIds)->where('status', '!=', 'draft')->get();
-        $provided = $this->provided($requests->pluck('lines')->flatten()->pluck('id')->all());
+        $ids = $requests->pluck('lines')->flatten()->pluck('id')->all();
+        [$provided, $elsewhere, $cut] = [$this->provided($ids), DirectUse::elsewhere($ids), $this->stillCut($requests->modelKeys())];
         foreach ($requests as $request) {
             $active = $request->lines->where('status', '!=', 'cancelled');
             foreach ($active as $line) {
-                $have = $provided[$line->id] ?? BigDecimal::zero();
-                $have = $have->plus($line->stock_quantity ?? 0);
+                $have = BigDecimal::of($line->stock_quantity ?? 0)->plus($provided[$line->id] ?? 0)->minus($elsewhere[$line->id] ?? 0);
                 $line->status = match (true) {
                     $line->stock_quantity === null => 'waiting',
                     $have->isGreaterThanOrEqualTo($line->quantity) => 'done',
@@ -571,7 +601,7 @@ class Purchasing
                 default => 'sent',
             };
             $request->save();
-            if ($active->doesntContain('status', 'waiting')) {
+            if ($active->doesntContain('status', 'waiting') && ! in_array($request->id, $cut, true)) {
                 Notices::settle("request:{$request->id}");
             }
         }

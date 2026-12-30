@@ -10,6 +10,7 @@ use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Concrete is used up the moment it comes, and the report that counts the work follows later: in the evening, on the next day, or from another foreman. The work has had it all the same,
@@ -17,6 +18,9 @@ use Illuminate\Support\Collection;
  */
 class Poured
 {
+    /** So many days a report may still come. If nobody has written down by then what was done with it, the work needs it again: it does not say either that it is done. */
+    private const DAYS = 7;
+
     /** @var array<string, array<int, array<string, object{all: BigDecimal, left: BigDecimal, isOpen: bool}>>> by heap, building and day: what was poured, and what of it no report has counted */
     private array $days = [];
 
@@ -41,18 +45,13 @@ class Poured
      */
     public static function uncounted(Project $project, array $heaps, bool $isWhole): array
     {
-        $rows = DirectUse::byDay($project->id, $isWhole ? null : array_map(strval(...), array_keys($heaps)))->filter(fn (object $row) => isset($heaps[Supply::ref($row)]));
-        if ($rows->isEmpty()) {
+        $rows = DirectUse::byDay($project->id, $isWhole ? null : array_map(strval(...), array_keys($heaps)), $since = today()->subDays(self::DAYS)->format('Y-m-d'))->filter(fn (object $row) => isset($heaps[Supply::ref($row)]));
+        if (! $rows->contains('is_open', 1)) {
             return [];
         }
-        $heaps = array_intersect($heaps, $rows->map(fn (object $row) => $heaps[Supply::ref($row)])->unique()->all());
-        $reports = self::reports($project, $heaps, $since = $rows->first()->day);
-        if ($reports->isNotEmpty() && $reports->last()->day > $since) {
-            // The report of a later day is first of all about what was poured on that day, and that day may be settled already.
-            $rows = DirectUse::byDay($project->id, array_map(strval(...), array_keys($heaps)), $since);
-        }
-        $poured = new self($rows, $heaps);
-        $reports->each(fn (object $report) => $poured->count($report));
+        $heaps = array_intersect($heaps, $rows->where('is_open', 1)->map(fn (object $row) => $heaps[Supply::ref($row)])->unique()->all());
+        $poured = new self($rows->filter(fn (object $row) => isset($heaps[Supply::ref($row)])), $heaps);
+        self::reports($project, $heaps, $since)->each(fn (object $report) => $poured->count($report));
 
         return $poured->left();
     }
@@ -61,11 +60,12 @@ class Poured
      * What the approved reports say of the works that need these materials, whether something of them is still to be done or not.
      *
      * @param  array<string, string>  $heaps  by position
-     * @return Collection<int, object{heap: string, day: string, sites: list<int>, quantity: BigDecimal}> how much of a material the work of a day needs, and in which buildings it may have been poured. The first day first
+     * @return Collection<int, object{heap: string, day: string, sites: list<int>, quantity: BigDecimal}> how much of a material the work of a day needs, and where it may have been poured. The first day first
      */
     private static function reports(Project $project, array $heaps, string $since): Collection
     {
-        $rows = ScheduleMaterial::query()->tap(fn ($query) => Supply::only($query->getQuery(), 'schedule_materials', array_map(strval(...), array_keys($heaps))))->join('schedule_tasks', 'schedule_tasks.id', '=', 'schedule_materials.task_id')
+        $refs = array_map(strval(...), array_keys($heaps));
+        $rows = ScheduleMaterial::query()->tap(fn ($query) => Supply::only($query->getQuery(), 'schedule_materials', $refs))->join('schedule_tasks', 'schedule_tasks.id', '=', 'schedule_materials.task_id')
             ->join('estimate_lines', 'estimate_lines.id', '=', 'schedule_tasks.estimate_line_id')->join('report_works', 'report_works.estimate_line_id', '=', 'schedule_tasks.estimate_line_id')
             ->join('daily_reports', 'daily_reports.id', '=', 'report_works.report_id')->where(aside('schedule_tasks.project_id'), $project->id)->whereNotNull('schedule_tasks.quantity')
             ->where('daily_reports.status', 'approved')->where('work_date', '>=', $since)
@@ -73,29 +73,56 @@ class Poured
             ->groupBy('schedule_materials.id', 'schedule_tasks.estimate_line_id', 'schedule_tasks.removed_in', 'estimate_lines.site_id', 'daily_reports.site_id', 'work_date')
             ->orderByRaw('case when schedule_tasks.removed_in is null then 0 else 1 end')->orderBy('task_id')->orderBy('schedule_materials.id')
             ->select(['schedule_materials.*', 'schedule_tasks.estimate_line_id as work_line', 'estimate_lines.site_id as work_site', 'daily_reports.site_id as report_site', 'work_date', Exact::sum('report_works.quantity + extra_quantity', 'volume')])->get()->toBase();
-        [$general, $tasks] = [$project->sites->first(fn ($site) => $site->isGeneral())?->id, []];
+        if ($rows->isEmpty()) {
+            return $rows;
+        }
+        [$sites, $general, $tasks, $taken] = [$project->sites->modelKeys(), $project->sites->first(fn ($site) => $site->isGeneral())?->id, [], self::taken($project, $heaps, $since)];
 
-        return $rows->map(function (ScheduleMaterial $row) use ($heaps, $general, &$tasks) {
+        return $rows->map(function (ScheduleMaterial $row) use ($heaps, $sites, $general, &$tasks) {
             $heap = $heaps[$row->ref()];
             // A line may be divided among several works, and its reports do not say which of them it was. All of them need the same for a cubic metre, so one speaks for the others.
             if (($tasks["{$heap} {$row->work_line}"] ??= $row->task_id) !== $row->task_id) {
                 return null;
             }
 
-            // A work of the general area is done in all the buildings, and the receipt names either the area or the building.
+            // A work of the general area is done in all the buildings, and the receipt names either one of them or the area. Whoever reports for a building counts its own first. Whoever reports for the area counts them all.
             return (object) [
-                'heap' => $heap, 'day' => substr($row->work_date, 0, 10), 'quantity' => $row->neededFor(decimal($row->volume)),
-                'sites' => $row->work_site === $general ? array_values(array_unique([$row->work_site, $row->report_site])) : [$row->work_site], 'isLast' => $row->work_site === $general,
+                'heap' => $heap, 'day' => substr($row->work_date, 0, 10), 'site' => $row->report_site, 'quantity' => $row->neededFor(decimal($row->volume)), 'isGeneral' => $row->work_site === $general,
+                'sites' => match (true) {
+                    $row->work_site !== $general => [$row->work_site],
+                    $row->report_site !== $general => [$row->report_site, $general],
+                    default => [$general, ...array_diff($sites, [$general])],
+                },
             ];
-        })->filter()->sortBy(fn (object $report) => [$report->day, $report->isLast])->values();
+        })->filter()->sortBy(fn (object $report) => [$report->day, $report->isGeneral])->values()->each(function (object $report) use (&$taken) {
+            // What the report has taken from the site was not poured.
+            $some = BigDecimal::min($report->quantity, $taken[$report->heap][$report->site][$report->day] ?? 0);
+            if ($some->isPositive()) {
+                [$report->quantity, $taken[$report->heap][$report->site][$report->day]] = [$report->quantity->minus($some), $taken[$report->heap][$report->site][$report->day]->minus($some)];
+            }
+        });
+    }
+
+    /** @return array<string, array<int, array<string, BigDecimal>>> what the approved reports have used up of what lay on the site, by heap, building and day */
+    private static function taken(Project $project, array $heaps, string $since): array
+    {
+        $rows = Supply::only(DB::table('stock_movements')->where(aside('project_id'), $project->id), 'stock_movements', array_map(strval(...), array_keys($heaps)))->where('kind', 'use')->where('from_place', 'site')->where('happened_on', '>=', $since)
+            ->whereNotExists(fn (Builder $query) => $query->from('stock_movements as back')->whereColumn('back.reverses_id', 'stock_movements.id'))->get(['estimate_line_id', 'extra_material_id', 'site_id', 'for_site_id', 'happened_on', 'quantity']);
+        $taken = [];
+        foreach ($rows as $row) {
+            [$heap, $site, $day] = [$heaps[Supply::ref($row)], $row->for_site_id ?? $row->site_id, substr($row->happened_on, 0, 10)];
+            $taken[$heap][$site][$day] = decimal($row->quantity)->plus($taken[$heap][$site][$day] ?? 0);
+        }
+
+        return $taken;
     }
 
     /** One report after the other. What was poured on its own day comes first, and then what is still open from the days before. */
     private function count(object $report): void
     {
         $rest = $report->quantity;
-        foreach ([true, false] as $isSameDay) {
-            foreach ($report->sites as $site) {
+        foreach ($report->sites as $site) {
+            foreach ([true, false] as $isSameDay) {
                 foreach ($this->days[$report->heap][$site] ?? [] as $day => $poured) {
                     if ($isSameDay ? $day === $report->day : $poured->isOpen && $day < $report->day) {
                         $some = BigDecimal::min($rest, $poured->left);
@@ -113,8 +140,8 @@ class Poured
         foreach ($this->days as $heap => $sites) {
             foreach ($sites as $site => $days) {
                 foreach ($days as $poured) {
-                    // A little more is poured than the plan says. Once a report has counted nearly all of it, nobody will count the rest.
-                    if ($poured->isOpen && $poured->left->multipliedBy(10)->isGreaterThan($poured->all)) {
+                    // More is poured than the plan says. Once the reports have counted most of it, nobody will count the last fifth.
+                    if ($poured->isOpen && $poured->left->multipliedBy(5)->isGreaterThan($poured->all)) {
                         $found[$heap][$site] = $poured->left->plus($found[$heap][$site] ?? 0);
                     }
                 }

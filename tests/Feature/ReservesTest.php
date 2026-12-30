@@ -360,9 +360,13 @@ class ReservesTest extends TestCase
         [$old, $new] = [StockMovement::where('kind', 'receipt')->orderBy('id')->value('receipt_line_id'), $receipt->lines()->sole()->id];
         $back = fn (int $line, string $quantity) => $this->move($this->cement, 'techizatciya', $quantity, ['receipt_line_id' => $line, 'reason' => 'Zay']);
         $back($new, '30')->assertSessionHasNoErrors();
-        $this->assertKept(['120', '70', '0', '50']);
-        // When it turns out that it has stayed, it is kept for the request again.
+        // As long as something is free, nobody loses good bags because others were bad.
+        $this->assertKept(['120', '100', '0', '20']);
+        $back($new, '25')->assertSessionHasNoErrors();
+        $this->assertKept(['95', '95', '0', '0']);
         $this->turnBack()->assertSessionHasNoErrors();
+        // When it turns out that they have stayed, all is as it was.
+        $this->turnBack(StockMovement::where('kind', 'supplier_return')->where('quantity', '30')->sole())->assertSessionHasNoErrors();
         $this->assertKept(['150', '100', '0', '50']);
         $back($old, '50')->assertSessionHasNoErrors();
         $this->assertKept(['100', '100', '0', '0']);
@@ -436,12 +440,13 @@ class ReservesTest extends TestCase
             $this->get(route('stock.move', [$this->project->id, $item->ref(), $action]))->assertOk()->assertDontSee('Hansı bina üçün?')->assertDontSee('for_site_id', false)->assertDontSee('stock:', false);
         }
         $this->move($item, 'ver', '100')->assertSessionHasNoErrors();
-        $this->assertDatabaseHas('stock_movements', ['kind' => 'issue', 'for_site_id' => $only->id]);
+        $this->assertDatabaseHas('stock_movements', ['kind' => 'issue', 'for_site_id' => null]);
         $this->assertSame('0', $this->claimOf($line));
-        // The second building asks from now on, and what the first one has got stays with it.
+        // With the second building everybody is asked from now on. Whose the bags are that lie there already nobody has said.
         $second = $this->line('1', '10', 'B02', project: $this->project)->site;
         $this->move($item, 'qaytar', '1', ['for_site_id' => $second->id])->assertSessionHasErrors(['quantity' => 'Bina B02 üçün sahədə cəmi 0 kisə var. Bundan çox yazmaq olmaz.']);
-        $this->move($item, 'qaytar', '100', ['for_site_id' => $only->id])->assertSessionHasNoErrors();
+        $this->move($item, 'qaytar', '1', ['for_site_id' => $only->id])->assertSessionHasErrors('quantity');
+        $this->move($item, 'qaytar', '100', ['for_site_id' => 'none'])->assertSessionHasNoErrors();
     }
 
     /** The page always sends all the buildings, but whoever leaves one out must not get more than there is. */
@@ -682,7 +687,7 @@ class ReservesTest extends TestCase
         $this->move($this->cement, 'ver', '20', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
         $third = StockMovement::where('kind', 'issue')->whereNull('reverses_id')->latest('id')->first();
         $use('15', 1);
-        $this->turnBack($third)->assertSessionHasErrorsIn("back{$third->id}", ['reason' => 'UM-007: Bina B01 üçün sahədə cəmi 5 kisə qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.']);
+        $this->turnBack($third)->assertSessionHasErrorsIn("back{$third->id}", ['reason' => 'UM-007: Bina B01 üçün sahədə cəmi 0 kisə qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.']);
         $this->assertNumbers(['40', '15'], [$this->stock($this->cement)->at('stock'), $this->stock($this->cement)->at('site')]);
     }
 

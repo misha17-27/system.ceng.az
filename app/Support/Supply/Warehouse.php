@@ -458,13 +458,15 @@ class Warehouse
             if ($kind === 'supplier_return' && (! $source || $quantity->isGreaterThan($source->left))) {
                 throw ValidationException::withMessages(['quantity' => 'Bu qəbuldan ən çox '.qty($source?->left ?? 0)." {$item->unit} qaytarmaq olar."]);
             }
-            [$isShared, $only] = [$project->shares($item), $project->onlySite()?->id];
-            $site = $item->site->isGeneral() && in_array($kind, ['issue', 'return', 'write_off'], true) ? $only ?? $data['for_site_id'] ?? null : null;
+            $isShared = $project->shares($item);
+            // With one building nobody is asked, so nobody has said it: the goods may be for the general works.
+            $site = $isShared && in_array($kind, ['issue', 'return', 'write_off'], true) ? $data['for_site_id'] ?? null : null;
             $places = match (true) {
                 $from !== 'stock' => [],
                 $kind === 'issue' => Reserves::forIssue($isShared, $site),
                 $kind === 'write_off' && $isShared && ($data['kept'] ?? false) => Reserves::forLoss($site),
-                default => Reserves::forLeaving($isShared, $source ? $this->reserves->arrived([$source->id])[$source->id] ?? [] : []),
+                $source !== null => Reserves::forSupplier($isShared, $this->reserves->arrived([$source->id])[$source->id] ?? []),
+                default => Reserves::forLeaving($isShared),
             };
             if ($isShared) {
                 $from === 'stock' ? $this->mustBeFree($project, $item, $kept, $places, $data['owner'], $quantity, $kind === 'issue' ? $site : false) : $this->mustHold($project, $item, $site, $data['owner'], $quantity);
@@ -615,7 +617,7 @@ class Warehouse
         $returned = StockMovement::where('kind', 'supplier_return')->whereIn('receipt_line_id', $movements->where('kind', 'receipt')->pluck('receipt_line_id'))
             ->whereNull('reverses_id')->whereDoesntHave('reversal')->pluck('receipt_line_id')->all();
         $stock = Supply::amounts($project->id, $movements->map->ref()->all());
-        [$kept, $rows, $cut, $mended] = [Kept::of($project->id, $stock), $this->reserves->rowsOf($movements), [], []];
+        [$kept, $rows, $cut, $mended, $late] = [Kept::of($project->id, $stock), $this->reserves->rowsOf($movements), [], [], []];
         $arrived = $this->reserves->arrived($movements->where('kind', 'receipt')->pluck('receipt_line_id')->all());
         foreach ($movements as $movement) {
             $item = $movement->item();
@@ -627,8 +629,7 @@ class Warehouse
                 [$here, $for] = [$stock[$item->ref()]->at($movement->to_place, $movement->owner), ''];
                 // What another building has on the site is not taken from it. What nobody has named a building for may be the very same goods.
                 if ($movement->to_place === 'site' && $isShared) {
-                    $handed = Handed::of($project->id, [$item->ref() => $stock[$item->ref()]])[$item->ref()];
-                    $here = $handed->held(null, $movement->owner)->plus($movement->for_site_id ? $handed->held($movement->for_site_id, $movement->owner) : 0);
+                    $here = Handed::of($project->id, [$item->ref() => $stock[$item->ref()]])[$item->ref()]->left($movement);
                     $for = $movement->for_site_id ? $project->sites->firstWhere('id', $movement->for_site_id)->purpose().' ' : '';
                 }
                 if (BigDecimal::of($movement->quantity)->isGreaterThan($here)) {
@@ -645,14 +646,14 @@ class Warehouse
             if ($places) {
                 $cut[] = $this->reserves->take($kept[$item->ref()], $back, $places);
             } else {
-                $mended[] = $this->reserves->giveBack($kept[$item->ref()], $rows[$movement->id] ?? collect(), $back);
+                [$mended[], $late[]] = $this->reserves->giveBack($kept[$item->ref()], $rows[$movement->id] ?? collect(), $back);
             }
             // The next one may be of the same material.
             $stock[$item->ref()]->move($back);
         }
         $asked = MaterialRequestLine::findMany([...$rows->flatten()->pluck('request_line_id'), ...array_merge(...array_map(array_keys(...), array_values($arrived)))]);
         $this->reserves->trim($asked);
-        $this->purchasing->mend(array_merge(...$mended));
+        $this->purchasing->mend(array_merge(...$mended), array_merge(...$late));
         $this->purchasing->cut(array_merge(...$cut));
         Notices::handouts($project);
     }

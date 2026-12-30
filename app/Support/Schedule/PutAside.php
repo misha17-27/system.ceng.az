@@ -12,6 +12,7 @@ use App\Support\Notices;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -67,23 +68,33 @@ class PutAside
                 $wanted[$one][] = $need;
             }
         }
+        // What is kept for requests matters only as long as somebody else could use it.
+        $rows = $rows->map(fn (Collection $sites, string $one) => isset($wanted[$one]) ? $sites : $sites->whereNull('line'))->reject(fn (Collection $sites) => $sites->isEmpty());
         $named = self::named($project, $rows, $wanted);
         foreach ($rows as $one => $sites) {
-            $all = [];
+            [$all, $idle] = [[], []];
             foreach ($sites as $row) {
                 $own = array_values(array_filter($wanted[$one] ?? [], fn (WorkMaterial $need) => $need->building() === $row->for_site_id));
                 // If the schedule has never named it for this building, nobody knows how much of it is too much.
-                if ($own || isset($named[$one][$row->for_site_id])) {
+                $over = $named[$one][$row->for_site_id] ?? null;
+                if ($row->line === null && ($own || $over)) {
                     $all[] = new self($row->for_site_id, decimal($row->quantity), decimal($row->decided), $own);
+                } elseif ($row->line !== null && ! $own && $over && $row->asked_at < $over) {
+                    $idle[$row->for_site_id][$row->line] = decimal($row->quantity);
                 }
             }
             if ($wrong = self::find($all, $wanted[$one] ?? [])) {
                 $found[$one] = $wrong;
+            } elseif ($idle) {
+                $found[$one] = [array_key_first($idle), reset($idle)];
             }
         }
 
         return $found === [] ? collect() : Items::many($project, array_keys($found))->mapWithKeys(function (EstimateLine|ExtraMaterial $item) use ($found, $rows, $project) {
             [$from, $lacking] = $found[$ref = $item->ref()];
+            if (! $from instanceof self) {
+                return [$ref => self::unused($item, $project->sites->firstWhere('id', $from), $lacking)];
+            }
             $has = $lacking ? $rows[$ref]->firstWhere('for_site_id', $lacking[0]->building())?->quantity : null;
 
             return [$ref => $from->warning($item, $project->sites->keyBy('id'), $lacking, decimal($has ?? 0))];
@@ -95,7 +106,7 @@ class PutAside
      *
      * @param  Collection<string, Collection<int, object>>  $rows  see read()
      * @param  array<string, list<WorkMaterial>>  $wanted  by position
-     * @return array<string, array<int, true>> by position and building
+     * @return array<string, array<int, string>> by position and building, see WorkMaterial::named()
      */
     private static function named(Project $project, Collection $rows, array $wanted): array
     {
@@ -104,20 +115,48 @@ class PutAside
         if ($refs->isEmpty()) {
             return [];
         }
-        $items = Items::many($project, $refs->all())->toBase();
-        $heaps = WorkMaterial::heaps($items, DrawingCheck::shared($project, $items));
+        $heaps = [];
+        foreach ($refs as $ref) {
+            foreach ($wanted[$ref][0]->refs ?? [] as $code) {
+                $heaps[$code] = $wanted[$ref][0]->refs[0];
+            }
+        }
+        if ($unknown = $refs->reject(fn (string $ref) => isset($heaps[$ref]))->all()) {
+            $items = Items::many($project, $unknown)->toBase();
+            $heaps += WorkMaterial::heaps($items, DrawingCheck::shared($project, $items));
+        }
         $named = WorkMaterial::named($project->id, $heaps);
 
         return $refs->mapWithKeys(fn (string $ref) => [$ref => $named[$heaps[$ref]] ?? []])->all();
     }
 
-    /** @return Collection<string, Collection<int, object>> by position, one row for every building */
+    /** @return Collection<string, Collection<int, object>> by position, one row for every building, and one for each line of a request ("line") that something is kept for */
     private static function read(Project $project, ?string $ref): Collection
     {
-        return Supply::only(DB::table('stock_reserves')->where(aside('stock_reserves.project_id', $ref !== null), $project->id), 'stock_reserves', $ref === null ? null : [$ref])->where('is_claim', false)
-            ->groupBy('stock_reserves.estimate_line_id', 'stock_reserves.extra_material_id', 'for_site_id')->havingRaw('sum(stock_reserves.quantity) > 0.00001')->orderBy('for_site_id')
-            ->get(['stock_reserves.estimate_line_id', 'stock_reserves.extra_material_id', 'for_site_id', Exact::sum('stock_reserves.quantity', 'quantity'), Exact::sum('case when movement_id is null and request_line_id is null then stock_reserves.quantity else 0 end', 'decided')])
+        $line = 'case when is_claim then stock_reserves.request_line_id end';
+
+        return Supply::only(DB::table('stock_reserves')->where(aside('stock_reserves.project_id', $ref !== null), $project->id), 'stock_reserves', $ref === null ? null : [$ref])
+            // Only what several buildings share.
+            ->where('stock_reserves.site_id', $project->sites->first(fn (Site $site) => $site->isGeneral())?->id)->whereNotNull('stock_reserves.for_site_id')
+            ->leftJoin('material_request_lines', fn (JoinClause $join) => $join->on('material_request_lines.id', '=', 'stock_reserves.request_line_id')->where('is_claim', true))
+            ->groupByRaw("stock_reserves.estimate_line_id, stock_reserves.extra_material_id, stock_reserves.for_site_id, {$line}, material_request_lines.created_at")->havingRaw('sum(stock_reserves.quantity) > 0.00001')->orderBy('stock_reserves.for_site_id')->orderByRaw($line)
+            ->get(['stock_reserves.estimate_line_id', 'stock_reserves.extra_material_id', 'stock_reserves.for_site_id', DB::raw("{$line} as line"), 'material_request_lines.created_at as asked_at',
+                Exact::sum('stock_reserves.quantity', 'quantity'), Exact::sum('case when movement_id is null and request_line_id is null then stock_reserves.quantity else 0 end', 'decided')])
             ->groupBy(fn (object $row) => Supply::ref($row));
+    }
+
+    /**
+     * Something still lies there for requests of a building whose works are over. The schedule gives it to the others, and the store does not as long as nobody lets it go.
+     *
+     * @param  array<int, BigDecimal>  $claims  by line of a request
+     */
+    private static function unused(EstimateLine|ExtraMaterial $item, Site $site, array $claims): Warning
+    {
+        $title = Str::limit($item->name, 40)." ({$item->code()})";
+        $words = fn (string $for) => "{$for} sifarişlər üzrə ".qty(array_reduce($claims, fn (BigDecimal $sum, BigDecimal $quantity) => $sum->plus($quantity), BigDecimal::zero()))." {$item->unit} ayrılıb, qrafikə görə artıq lazım deyil. Materialın səhifəsində onu sərbəst buraxın";
+        $text = $words($site->purpose());
+
+        return new Warning("reserve{$item->ref()}", $title, $text, today(), "asked {$site->id} ".implode(' ', array_keys($claims)), false, short: mb_strlen("{$title}: {$text}") > Notices::ROOM ? $words("{$site->code} üçün") : null);
     }
 
     /**

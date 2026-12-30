@@ -7,7 +7,7 @@
 <h1>{{ $item->name }}</h1><p class="hint"><span class="code">{{ $item->code() }}</span> {{ $item->hint() }}</p>
 @if ($item instanceof App\Models\ExtraMaterial)@include('items.extra', ['extra' => $item])@endif
 @unless ($item->isApproved())<p class="note warning">Bu material smetada yoxdur. Smeta mühəndisi təsdiq edənə qədər sahəyə verilmir.</p>
-@include('items.nobody')
+@include('items.nobody', ['role' => 'estimator'])
 @if (! $project->isClosed() && auth()->user()->approvesExtras())<form method="post" action="{{ route('extras.approve', $item->id) }}">@csrf<button class="btn">Təsdiqlə</button></form>@endif @endunless
 <dl class="sums"><div><dt>Anbarda</dt><dd>{{ qty($stock->at('stock')) }} {{ $item->unit }}</dd></div>@if ($isShared || $claims)<div><dt>{{ $isShared ? 'Binalara ayrılıb' : 'Sifarişlər üçün ayrılıb' }}</dt><dd>{{ qty($kept->total()) }} {{ $item->unit }}</dd></div><div><dt>Sərbəst</dt><dd>{{ qty($kept->free()) }} {{ $item->unit }}</dd></div>@endif<div><dt>Sahədə</dt><dd>{{ qty($stock->at('site')) }} {{ $item->unit }}</dd></div>
 @foreach (['Köçürmə ilə gəlib' => $moved[0], 'Köçürmə ilə verilib' => $moved[1]] as $name => $some)@if ($some->isPositive())<div><dt>{{ $name }}</dt><dd>{{ qty($some) }} {{ $item->unit }}</dd></div>@endif @endforeach
@@ -32,7 +32,7 @@
 @if ($movement->transfer)<a href="{{ route('transfers.show', $movement->transfer_id) }}">{{ $movement->transfer->site_id === $movement->transfer->to_site_id ? 'Köçürməyə bax' : "{$movement->transfer->site->name} → {$movement->transfer->toSite->name}" }}</a>@endif</td>
 <td class="n" data-l="Miqdar">{{ $movement->from_place === null ? '+' : ($movement->to_place === null ? '−' : '') }}{{ qty($movement->quantity) }} {{ $item->unit }}</td>
 <td class="what">@if ($movement->given_by)<span class="hint">Verdi: {{ $movement->given_by }}</span>@endif @if ($movement->taken_by)<span class="hint">Aldı: {{ $movement->taken_by }}</span>@endif<span class="hint">Yazdı: {{ $movement->user->full_name }}</span></td>
-@if ($keeps)<td>@if ($movement->reversal)<span class="tag loss">Geri alınıb</span>@elseif (! $movement->reverses_id && ! in_array($movement->kind, ['use', 'transfer'], true) && ! ($movement->kind === 'receipt' && $movement->receiptLine->uses_of_receipt_exists))@include('partials.danger', ['bag' => "back{$movement->id}", 'action' => route('stock.reverse', $movement->id), 'text' => 'Geri al', 'question' => 'Səhvdirsə, əks əməliyyat yaradılacaq. Köhnə qeyd qalır.', 'yes' => 'Bəli, geri al'])@endif</td>@endif
+@if ($keeps)<td>@if ($movement->reversal)<span class="tag loss">Geri alınıb</span>@elseif (! $movement->reverses_id && ! in_array($movement->kind, ['use', 'transfer'], true) && ! ($movement->kind === 'receipt' && $movement->receiptLine?->uses_of_receipt_exists))@include('partials.danger', ['bag' => "back{$movement->id}", 'action' => route('stock.reverse', $movement->id), 'text' => 'Geri al', 'question' => 'Səhvdirsə, əks əməliyyat yaradılacaq. Köhnə qeyd qalır.', 'yes' => 'Bəli, geri al'])@endif</td>@endif
 </tr>@endforeach</tbody></table>@endif
 @include('partials.pages', ['list' => $movements])</section>
 @endsection

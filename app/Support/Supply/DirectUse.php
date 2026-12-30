@@ -181,20 +181,37 @@ class DirectUse
      * What was used up in every building day by day. A day is open there as long as a report may still say what was done: none is approved yet, or beside the approved one another foreman has begun his.
      *
      * @param  ?array<string>  $refs  null for the whole project
-     * @param  ?string  $since  all the days from this one on. Null for the open ones alone
      * @return Rows<int, object{estimate_line_id: ?int, extra_material_id: ?int, site_id: int, day: string, is_open: int, quantity: string}> the first day first
      */
-    public static function byDay(int $projectId, ?array $refs, ?string $since = null): Rows
+    public static function byDay(int $projectId, ?array $refs, string $since): Rows
     {
         $has = fn (string $report) => "exists (select 1 from daily_reports where daily_reports.site_id = receipt_uses.site_id and work_date = received_on and {$report})";
         // A correction only replaces what is approved already.
         $isOpen = "(not {$has("status = 'approved'")} or {$has("status != 'approved' and corrects_id is null")})";
 
-        return Supply::only(self::standing()->toBase(), 'receipt_lines', $refs)->where(aside('receipts.project_id'), $projectId)
-            ->when($since === null, fn (Builder $query) => $query->whereRaw($isOpen), fn (Builder $query) => $query->where('received_on', '>=', $since))
+        return Supply::only(self::standing()->toBase(), 'receipt_lines', $refs)->where(aside('receipts.project_id'), $projectId)->where('received_on', '>=', $since)
             ->groupBy('receipt_lines.estimate_line_id', 'receipt_lines.extra_material_id', 'receipt_uses.site_id', 'received_on')->orderBy('received_on')
             ->get(['receipt_lines.estimate_line_id', 'receipt_lines.extra_material_id', 'receipt_uses.site_id', 'received_on', DB::raw("case when {$isOpen} then 1 else 0 end as is_open"), Exact::sum('receipt_uses.quantity', 'quantity')])
             ->each(fn (object $row) => $row->day = substr($row->received_on, 0, 10));
+    }
+
+    /**
+     * How much of what was bought for these lines of requests another building has used up the moment it came. The one that has asked for it still waits for that.
+     *
+     * @param  array<int>  $requestLineIds
+     * @return array<int, BigDecimal> by line of a request
+     */
+    public static function elsewhere(array $requestLineIds): array
+    {
+        return self::ofOthers()->join('purchase_order_lines', 'purchase_order_lines.id', '=', 'receipt_lines.order_line_id')->join('material_request_lines', 'material_request_lines.id', '=', 'purchase_order_lines.request_line_id')
+            ->whereIntegerInRaw('request_line_id', $requestLineIds)->groupBy('request_line_id')->toBase()
+            ->get(['request_line_id', Exact::sum('receipt_uses.quantity', 'quantity')])->mapWithKeys(fn (object $row) => [$row->request_line_id => decimal($row->quantity)])->all();
+    }
+
+    /** @return Query<ReceiptUse> what others have used up than those that have asked for it. Only within a question about lines of requests */
+    public static function ofOthers(): Query
+    {
+        return self::standing()->whereColumn('material_request_lines.for_site_id', '!=', 'receipt_uses.site_id');
     }
 
     /**
@@ -202,7 +219,7 @@ class DirectUse
      * What the building that has asked for it used up at once counts, but it is neither in the store nor on the site for it, so nothing is kept in its place.
      *
      * @param  array<int>  $requestLineIds
-     * @return array<int, object{came: BigDecimal, spent: BigDecimal}> by line of a request
+     * @return array<int, object{came: BigDecimal, spent: BigDecimal, back: BigDecimal}> by line of a request. "back" is what went back to the supplier
      */
     public static function ofRequests(array $requestLineIds): array
     {
@@ -212,8 +229,8 @@ class DirectUse
 
         return DB::table('purchase_order_lines')->join('receipt_lines', 'receipt_lines.order_line_id', '=', 'purchase_order_lines.id')->join('stock_movements', 'stock_movements.receipt_line_id', '=', 'receipt_lines.id')
             ->join('material_request_lines', 'material_request_lines.id', '=', 'purchase_order_lines.request_line_id')->whereIntegerInRaw('request_line_id', $requestLineIds)->groupBy('request_line_id')
-            ->get(['request_line_id', Exact::sum("case when stock_movements.kind != 'use' or ({$isElsewhere}) then ({$signed}) else 0 end", 'came'), Exact::sum("case when stock_movements.kind = 'use' and not ({$isElsewhere}) then -({$signed}) else 0 end", 'spent')])
-            ->mapWithKeys(fn (object $row) => [$row->request_line_id => (object) ['came' => decimal($row->came), 'spent' => decimal($row->spent)]])->all();
+            ->get(['request_line_id', Exact::sum("case when stock_movements.kind != 'use' or ({$isElsewhere}) then ({$signed}) else 0 end", 'came'), Exact::sum("case when stock_movements.kind = 'use' and not ({$isElsewhere}) then -({$signed}) else 0 end", 'spent'), Exact::sum("case when stock_movements.kind = 'supplier_return' then -({$signed}) else 0 end", 'back')])
+            ->mapWithKeys(fn (object $row) => [$row->request_line_id => (object) ['came' => decimal($row->came), 'spent' => decimal($row->spent), 'back' => decimal($row->back)]])->all();
     }
 
     /**
