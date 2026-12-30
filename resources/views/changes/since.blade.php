@@ -1,0 +1,2 @@
+{{-- Why the percent is another one than the day before, and maybe a smaller one. "changed" is Contract::lastInEstimate(); "mayOpen" whether this page leads there, the customer's does not. --}}
+@if ($changed)<p class="hint">Smeta dəyişib: @if ($mayOpen)<a href="{{ route('changes.show', $changed->id) }}">{{ Str::lcfirst($changed->title()) }}</a>@else{{ Str::lcfirst($changed->title()) }}@endif, {{ $changed->decided_at->format('d.m.Y') }}</p>@endif

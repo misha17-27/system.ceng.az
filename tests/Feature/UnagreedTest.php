@@ -249,6 +249,83 @@ class UnagreedTest extends TestCase
         $this->assertSame([null, null], (new Unagreed($this->project))->rows->pluck('change')->all());
     }
 
+    // ---- the page of the project
+
+    /** What stands there under this heading, or nothing. */
+    private function part(string $heading, User|string $who = 'manager'): string
+    {
+        $page = $this->switchTo($who)->get(route('projects.show', $this->project->id))->assertOk()->getContent();
+
+        return $this->said(collect(explode('<section', $page))->first(fn (string $part) => str_contains($part, "<h2>{$heading}</h2>"), ''));
+    }
+
+    /** It stands beside what waits, and neither is in the contract or in the percent. Until somebody has signed there is nothing to agree to. */
+    public function test_the_page_of_the_project_says_how_much_nobody_has_agreed_to(): void
+    {
+        [$line, $free] = [$this->line('1', '100', more: ['sale_price' => '25']), $this->line('2', '10', more: ['sale_price' => null])];
+        $this->done($line, '80', '25');
+        $this->assertStringNotContainsString('Razılaşdırılmamış', $this->part('Müqavilə').$this->part('Gündəlik hesabat', 'foreman'));
+        $this->signed(['amount' => '2500']);
+        foreach (['director', 'manager', 'estimator', 'finance'] as $who) {
+            $this->assertStringContainsString('ya müddət Razılaşdırılmamış iş: 1 mövqe, 125,00 AZN', $this->part('Müqavilə', $who), $who);
+        }
+        $this->approve($this->reported([[$free, '12']]))->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Razılaşdırılmamış iş: 2 mövqe, 125,00 AZN, 1 mövqenin qiyməti məlum deyil', $this->part('Müqavilə'));
+        $foreman = $this->part('Gündəlik hesabat', 'foreman');
+        $this->assertStringContainsString('Razılaşdırılmamış iş: 2 mövqe', $foreman);
+        $this->assertDoesNotMatchRegularExpression('/125|qiyməti məlum/u', $foreman);
+        foreach (['buyer', 'storekeeper'] as $who) {
+            $this->assertStringNotContainsString('Razılaşdırılmamış', $this->said($this->switchTo($who)->get(route('projects.show', $this->project->id))));
+        }
+        $this->assertStringContainsString('Görülən iş: 2 500,00 AZN, smetalar üzrə: 2 500,00 AZN', $this->part('İcra faizi'));
+
+        $this->changeInForce($line, '5');
+        $page = $this->part('Müqavilə');
+        $this->assertStringContainsString('2 625,00 AZN', $page);
+        // What has no price is not worth 0,00.
+        $this->assertStringContainsString('Razılaşdırılmamış iş: 1 mövqe, 1 mövqenin qiyməti məlum deyil', $page);
+        $free->forceFill(['quantity' => '12'])->save();
+        $this->assertStringNotContainsString('Razılaşdırılmamış', $this->part('Müqavilə'));
+    }
+
+    /** 60 of 100 are done, and then the customer has 40 more: on the same day it is not 60% any more but 42,9%. Whoever reads it is told why, and so is the customer. */
+    public function test_a_percent_that_has_become_less_says_why(): void
+    {
+        $line = $this->line('1', '100', more: ['sale_price' => '25']);
+        $this->signed(['amount' => '2500']);
+        $this->represent('customer');
+        $percent = fn (string $who) => preg_match('~<h2>İcra faizi</h2>.*?</section>~s', $this->switchTo($who)->get(route($who === 'customer' ? 'cabinet' : 'projects.show', $who === 'customer' ? [] : $this->project->id))->assertOk()->getContent(), $found) ? $found[0] : '';
+        $this->done($line, '60');
+        // Other days change nothing of the estimate.
+        $this->changeApproved($this->changeDays($this->changeAsked(), 5));
+        foreach (['manager', 'customer'] as $who) {
+            $this->assertStringContainsString('60%', $this->said($percent($who)));
+            $this->assertStringNotContainsString('Smeta dəyişib', $percent($who));
+        }
+
+        $this->travelTo('2026-12-28 10:00');
+        $change = $this->changeInForce($line, '40');
+        $this->travelTo('2026-12-30 10:00');
+        foreach (['director', 'manager', 'estimator', 'finance', 'foreman'] as $who) {
+            $this->assertStringContainsString('42,9%', $page = $this->said($percent($who)));
+            $this->assertStringContainsString('Smeta dəyişib: dəyişiklik № 2 , 28.12.2026', $page);
+            $this->assertStringContainsString(route('changes.show', $change->id), $percent($who), $who);
+        }
+        // They have no page of it to open.
+        foreach (['buyer', 'storekeeper', 'customer'] as $who) {
+            $this->assertStringContainsString('Smeta dəyişib: dəyişiklik № 2, 28.12.2026', $this->said($percent($who)), $who);
+            $this->assertStringNotContainsString('<a ', $percent($who), $who);
+        }
+        $this->assertStringNotContainsString('<a ', preg_replace('~^.*<h2>İcra faizi</h2>(.*?)</section>.*$~s', '$1', $this->switchTo('manager')->get(route('cabinet.show', $this->project->id))->assertOk()->getContent()));
+
+        // The last one that was approved counts, whatever its number is.
+        [$third, $fourth] = [$this->changeRow($this->changeAsked(), $line, '10'), $this->changeRow($this->changeAsked(), $line, '20')];
+        $this->changeApproved($fourth);
+        $this->travel(1)->days();
+        $this->changeApproved($third);
+        $this->assertStringContainsString('dəyişiklik № 3, 31.12.2026', $this->said($percent('customer')));
+    }
+
     // ---- when there is none
 
     public function test_without_a_contract_there_is_nothing_to_agree_to_and_a_closed_project_only_shows_it(): void

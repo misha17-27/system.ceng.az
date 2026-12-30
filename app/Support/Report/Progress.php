@@ -21,7 +21,10 @@ class Progress
     /** What is done beyond the estimate as it is now: nobody has agreed to pay for it. */
     public BigDecimal $beyond;
 
-    /** So many lines are done beyond the estimate and have no sale price: they are not in that sum. */
+    /** So many lines are done beyond the estimate. */
+    public int $exceeded;
+
+    /** So many of them have no sale price: they are not in that sum. */
     public int $unpriced;
 
     /** @var array<int, BigDecimal> what is done by building: the project is their sum */
@@ -33,15 +36,16 @@ class Progress
         $this->plan = ($estimates ?? Totals::of($project))->sale;
         $volumes = self::approved($project->id, null)->groupBy('estimate_line_id')->select('estimate_line_id')->selectRaw('sum(quantity + extra_quantity) as volume');
         // What went over the estimate does not count in the percent. Work on a line that is not in the estimate any more is all of it beyond.
+        // SQLite adds up floats: what is less than half of the last decimal is only that.
+        $isOver = 'volume - (case when removed_in is null then quantity else 0 end) > 0.00005';
         $sites = DB::query()->fromSub($volumes, 'works')->join('estimate_lines', 'estimate_lines.id', '=', 'works.estimate_line_id')->groupBy('site_id')->get(['site_id',
             Exact::money('case when removed_in is not null then 0 when volume < quantity then volume else quantity end', 'sale_price', 'done'),
             Exact::money('case when removed_in is not null then volume when volume > quantity then volume - quantity else 0 end', 'sale_price', 'beyond'),
-            // SQLite adds up floats: what is less than half of the last decimal is only that.
-            DB::raw('count(case when sale_price is null and volume - (case when removed_in is null then quantity else 0 end) > 0.00005 then 1 end) as unpriced'),
+            DB::raw("count(case when {$isOver} then 1 end) as exceeded, count(case when sale_price is null and {$isOver} then 1 end) as unpriced"),
         ]);
         $this->doneIn = $sites->mapWithKeys(fn (object $site) => [$site->site_id => decimal($site->done)])->all();
         [$this->done, $this->beyond] = array_map(fn (string $sum) => $sites->reduce(fn (BigDecimal $all, object $site) => $all->plus(decimal($site->{$sum})), BigDecimal::zero())->toScale(2), ['done', 'beyond']);
-        $this->unpriced = (int) $sites->sum('unpriced');
+        [$this->exceeded, $this->unpriced] = [(int) $sites->sum('exceeded'), (int) $sites->sum('unpriced')];
     }
 
     /** Null when there is nothing to divide by: then the page says why, and does not show 0%. */

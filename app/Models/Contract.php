@@ -82,6 +82,12 @@ class Contract extends Model
         return $days === 0 ? $signed : Workdays::day(Workdays::number($signed) + $days);
     }
 
+    /** The last approved change that has touched the estimate: since that day the percent is counted from another one, and may be less than the day before. */
+    public function lastInEstimate(): ?Change
+    {
+        return $this->approvedChanges->isEmpty() ? null : $this->approvedChanges()->has('lines')->reorder()->orderByDesc('decided_at')->orderByDesc('id')->first();
+    }
+
     /** What was signed less what the accepted offer came to, or the estimates where there was no tender. Null if there was nothing to compare with. */
     public function difference(): ?BigDecimal
     {

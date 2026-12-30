@@ -40,7 +40,7 @@ class CabinetController extends Controller
             'project' => $project,
             'asked' => $project->isClosed() ? collect() : CabinetApprovalController::questions($project)->where('status', 'sent')->get(), 'answers' => $user->mayApprove($project),
             'hasApprovals' => Approval::where('project_id', $project->id)->whereNotNull('sent_at')->exists(),
-            'percent' => (new Progress($project))->percent(),
+            'percent' => (new Progress($project))->percent(), 'changed' => $project->contract?->lastInEstimate(),
             'documents' => $files('project')->orderBy('original_name')->orderBy('id')->get(),
             'photos' => $this->photos($files('report')),
         ]);

@@ -69,7 +69,7 @@ td .fits{margin:12px 0 0}.fits .misfit{margin:0 0 4px 36px}@supports selector(:h
 .album{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:12px;margin:0 0 16px;padding:0;list-style:none}.album img{display:block;width:100%;aspect-ratio:4/3;object-fit:cover;border-radius:4px;background:var(--line)}.album .btn{width:100%;margin-top:6px}.album .hint{margin:6px 0 0}
 .progress{background:var(--card);border:1px solid var(--line);border-radius:4px 4px 18px 18px;padding:14px 18px}.progress b{display:block;font-size:1.6rem;color:var(--navy);font-variant-numeric:tabular-nums}.progress progress{display:block;width:100%;height:14px;margin:4px 0 8px;border:0;border-radius:7px;overflow:hidden;background:var(--line);-webkit-appearance:none;appearance:none}.progress ::-webkit-progress-bar{background:var(--line)}.progress ::-webkit-progress-value{background:var(--orange)}.progress ::-moz-progress-bar{background:var(--orange)}.progress p{margin:0}
 
-.panel td,.panel th{padding:11px 8px}.panel .n a{display:inline-block;min-width:44px;padding:4px 0}.panel .n .partial{display:block}
+.panel td,.panel th{padding:11px 8px}.panel th.n{white-space:normal}.panel .n a{display:inline-block;min-width:44px;padding:4px 0}.panel .n a span{display:block}
 
 .filter .check{grid-column:1/-1}
 /* What the customer gets: on paper and in a PDF there is nothing but the offer. */
