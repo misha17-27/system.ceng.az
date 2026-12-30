@@ -320,6 +320,33 @@ class ControlTest extends TestCase
         $this->assertSame([], $this->abandoned());
     }
 
+    /** Two tasks and a preparation are left behind, all of them late. What was late before is not the fault of the one who takes it over. */
+    public function test_late_work_of_somebody_who_has_left_is_passed_on_with_a_new_day(): void
+    {
+        $this->travelTo('2026-12-14 09:00');
+        [$task, $second] = [$this->task(more: ['due_on' => '2026-12-21']), $this->task(more: ['title' => 'Hasarı boya', 'due_on' => '2026-12-22'])];
+        $work = $this->preparation(more: ['planned_on' => '2026-12-21']);
+        foreach (range(1, 5) as $number) {
+            $this->switchTo('buyer')->post(route('tasks.move', $this->task('buyer', ['due_on' => '2026-12-14'])->id), ['action' => 'done'])->assertSessionHasNoErrors();
+        }
+        $this->travelTo('2026-12-23 10:00');
+        $this->people['foreman']->forceFill(['is_active' => false])->save();
+        $this->assertSame([$first = route('tasks.edit', $task->id), $third = route('preparations.edit', $work->id), $other = route('tasks.edit', $second->id)], array_keys($this->abandoned('manager')));
+
+        $forms = [$first => ['due_on', $this->taskForm('buyer', ['due_on' => '2026-12-21'])], $other => ['due_on', $this->taskForm('buyer', ['due_on' => '2026-12-22'])], $third => ['planned_on', $this->preparationForm('buyer', ['planned_on' => '2026-12-21'])]];
+        foreach ($forms as $url => [$day, $form]) {
+            $form['version'] = $this->switchTo('manager')->versionOf($url);
+            $this->put($url, $form)->assertSessionHasErrors([$day => 'Son tarix keçib. Yeni əməkdaş üçün yeni tarix yazın.']);
+            $this->put($url, [...$form, $day => '2026-12-24'])->assertSessionHasNoErrors()->assertRedirect();
+            $this->assertArrayNotHasKey($url, $this->abandoned('manager'));
+            $this->assertSame(['100', 'gözlənilmir', '5', '0', '0'], $this->numbers('Buyer'));
+        }
+        $this->assertSame([], $this->abandoned('manager'));
+        // From the new day on it is the buyer who is late: five of eight.
+        $this->travelTo('2026-12-25 10:00');
+        $this->assertSame([['63', 'gözlənilmir', '5', '3', '0'], ['məlumat azdır', 'gözlənilmir', '0', '0', '0']], [$this->numbers('Buyer'), $this->numbers('Storekeeper')]);
+    }
+
     /** A foreman may answer for a hundred works, and below them stands what is late. */
     public function test_more_than_ten_works_of_somebody_who_has_left_are_folded(): void
     {
