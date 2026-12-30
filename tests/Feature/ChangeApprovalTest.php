@@ -24,6 +24,8 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
 use Tests\BuildsProject;
 use Tests\ChecksChanges;
 use Tests\TestCase;
@@ -522,60 +524,71 @@ class ChangeApprovalTest extends TestCase
 
     /**
      * Whatever is asked for, in whatever order it comes into force, and whatever is done on the site meanwhile: the contract is worth what the estimates are worth, the planned cost follows, every number stands there once,
-     * and each version is what the estimate was before.
+     * each version is what the estimate was before, and a request that is in force goes on saying what it said on the day of its approval.
      */
     public function test_after_many_requests_the_contract_and_the_estimates_still_agree(): void
     {
-        foreach ([1, 2, 3] as $seq) {
-            $this->line((string) $seq, '200', $seq === 3 ? 'B02' : 'B01', ['name' => "İş {$seq}"]);
+        // For the second nobody buys anything, and what the third costs is not known.
+        foreach ([1 => [], 2 => ['kind' => 'work', 'purchase_price' => null], 3 => ['labor_price' => null]] as $seq => $more) {
+            $this->line((string) $seq, '200', $seq === 3 ? 'B02' : 'B01', ['name' => "İş {$seq}", ...$more]);
         }
         $this->signed(['amount' => '13200']);
         $this->mayAgree('customer');
         $estimate = $this->project->estimates()->sole();
-        mt_srand(2121);
-        $number = fn (int $most) => (string) mt_rand(1, $most);
-        [$waiting, $approved, $kinds, $before] = [[], 0, [], null];
+        // A generator of its own: others draw from the common one as well, and a run that has failed could not be repeated.
+        $any = (new Randomizer(new Mt19937(18)))->getInt(...);
+        $number = fn (int $most) => (string) $any(1, $most);
+        $says = function (int $id): array {
+            $sums = new ChangeSums(Change::findOrFail($id));
+            [$cost, $unknown] = $sums->costs();
+
+            return [(string) $sums->amount(), (string) ChangeSums::rows($sums->rows), (string) $cost, $unknown, $sums->rows->map(fn (ChangeLine $row) => "{$row->what} {$row->about()->name} {$row->quantity} {$row->sale_price} {$row->was_price}")->all()];
+        };
+        [$waiting, $said, $kinds] = [[], [], []];
         foreach (range(1, 60) as $step) {
             $lines = EstimateLine::where('estimate_id', $estimate->id)->with(['site', 'estimate'])->orderBy('id')->get();
-            $line = $lines[mt_rand(0, $lines->count() - 1)];
-            if (mt_rand(0, 3) === 0 && ! $line->isRemoved()) {
+            $line = $lines[$any(0, $lines->count() - 1)];
+            if ($any(0, 3) === 0 && ! $line->isRemoved()) {
                 $this->reportedAtOnce($line, $number(60), $step);
             }
-            $change = $waiting && mt_rand(0, 2) ? $waiting[array_rand($waiting)] : $this->changeAsked();
+            $change = $waiting && $any(0, 2) ? array_values($waiting)[$any(0, count($waiting) - 1)] : $this->changeAsked();
             try {
                 match (true) {
-                    mt_rand(0, 4) === 0 => $this->changeNew($change, "Yeni {$step}", $number(50), $number(30).'.5', ['purchase_price' => $number(20), 'labor_price' => '4.25']),
+                    $any(0, 4) === 0 => $this->changeNew($change, "Yeni {$step}", $number(50), $number(30).'.5', [...$step % 3 ? ['purchase_price' => $number(20)] : ['kind' => 'work'], 'labor_price' => '4.25']),
                     $line->isRemoved() => $this->changeRow($change, $line, $number(80), $number(30)),
-                    default => $this->changeRow($change, $line, mt_rand(0, 2) ? (string) mt_rand(-90, 90) : null, mt_rand(0, 1) ? $number(40) : null, mt_rand(0, 7) === 0),
+                    default => $this->changeRow($change, $line, $any(0, 2) ? (string) $any(-90, 90) : null, $any(0, 1) ? $number(40) : null, $any(0, 7) === 0),
                 };
             } catch (ValidationException) {
                 // Less than what is done, nothing left, or nothing said at all.
             }
             $waiting[$change->id] = $change;
-            foreach (mt_rand(0, 1) ? array_filter($waiting, fn () => (bool) mt_rand(0, 1)) : [] as $id => $ready) {
+            foreach ($any(0, 1) ? array_filter($waiting, fn () => (bool) $any(0, 1)) : [] as $id => $ready) {
                 $check = new ChangeCheck($ready->fresh());
                 if ($check->problems() || $check->touched()) {
                     continue;
                 }
                 [$sale, $cost, $sums] = [Totals::of($this->project)->sale, Totals::of($this->project)->cost, $check->sums];
                 $kinds = [...$kinds, ...$sums->rows->map(fn (ChangeLine $row) => $row->what.($row->from_line_id ? ' of a part' : ($row->isNew() && $row->estimate_line_id ? ' back' : '')))->all()];
-                [$amount, $costs] = [$sums->amount(), $sums->costs()[0]];
+                [$amount, $costs, $before] = [$sums->amount(), $sums->costs()[0], array_slice($says($id), 0, 4)];
                 $this->changeAnswered($this->changeSent($ready));
                 app(Changes::class)->approve($ready->refresh(), $this->people['director'], fn () => null);
                 $now = Totals::of($this->project);
                 $this->assertSame([(string) $sale->plus($amount), (string) $cost->plus($costs)], [(string) $now->sale, (string) $now->cost], "№ {$ready->number}");
+                $this->assertSame($before, array_slice($said[$id] = $says($id), 0, 4), "№ {$ready->number}");
                 $this->assertSame((string) $now->sale, (string) $this->project->refresh()->contract->sum());
                 $version = $estimate->refresh()->versions()->first();
                 $this->assertSame([(string) $sale, $version->version + 1], [(string) (new Totals(Estimates::linesOf($version)))->sale->toScale(2), $estimate->version]);
                 $this->assertSame([], EstimateLine::where('estimate_id', $estimate->id)->get()->countBy(fn (EstimateLine $line) => "{$line->site_id} {$line->seq}")->filter(fn (int $times) => $times > 1)->all());
-                $approved++;
                 unset($waiting[$id]);
             }
         }
         $kinds = array_unique($kinds);
         sort($kinds);
         $this->assertSame(['add', 'add back', 'add of a part', 'price', 'remove', 'volume'], $kinds);
-        $this->assertGreaterThan(15, $approved);
+        $this->assertGreaterThan(15, count($said));
+        $this->assertGreaterThan(0, array_sum(array_column($said, 3)));
+        // Others have come into force since then, and have changed or taken out the same lines.
+        $this->assertSame($said, array_combine(array_keys($said), array_map($says, array_keys($said))));
     }
 
     /** What the approved report of a foreman says, without its pages. */
