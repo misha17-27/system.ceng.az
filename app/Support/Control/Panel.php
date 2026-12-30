@@ -216,7 +216,7 @@ class Panel
             return $invoices->values();
         }
         $ends = $this->project->ends_on;
-        $warnings = Warnings::of($this->project);
+        $warnings = Warnings::of($this->project, tasks: $this->overdue->works($this->project));
 
         return collect($ends?->isBefore(today()) && $this->project->status !== 'handed' ? [$row('Layihənin bitmə tarixi keçib', 'Bitməli idi', $ends, route('projects.show', $this->project->id))] : [])
             ->concat($this->overdue->tasks($this->project)->map(fn (Task $task) => $row("Tapşırıq: {$task->title}, {$task->assignee->full_name}", 'Son tarix', $task->due_on, route('tasks.show', $task->id))))

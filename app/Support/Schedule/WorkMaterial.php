@@ -85,7 +85,7 @@ class WorkMaterial
      * For everything that is not finished, the first to be bought first.
      *
      * @param  ?array<string>  $refs  only these positions, with all that is counted together with them. Null for all
-     * @param  ?DrawingCheck  $check  if the drawings have been compared with the estimate already
+     * @param  ?DrawingCheck  $check  what the drawings say about these positions, see Schedule::together(). Null if they say nothing
      * @param  bool  $isShared  false: as if nobody else needed anything of what the customer has agreed to
      * @return Collection<int, self>
      */
@@ -106,7 +106,7 @@ class WorkMaterial
             return $all;
         }
         $items = $all->map(fn (self $need) => $need->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref());
-        $check ??= DrawingCheck::shared($schedule->project, $items);
+        $check = $refs === null ? DrawingCheck::shared($schedule->project, $items) : $check;
         $heaps = self::heaps($check?->codes($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => [$item->ref()]])->all());
         self::giveOut($schedule->project, $all->sortBy(fn (self $need) => $need->turn), $heaps, $check?->wanting($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => ['item' => $item]])->all());
         $codes = array_map(strval(...), array_keys($heaps));

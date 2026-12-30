@@ -42,7 +42,7 @@ class Kept
             return $kept;
         }
         $line = 'case when is_claim then request_line_id end';
-        $rows = Supply::only(DB::table('stock_reserves')->whereIn(aside('stock_reserves.project_id'), (array) $projectIds), 'stock_reserves', $isWhole ? null : $refs)
+        $rows = Supply::only(DB::table('stock_reserves')->whereIn(aside('stock_reserves.project_id', ! $isWhole), (array) $projectIds), 'stock_reserves', $isWhole ? null : $refs)
             ->groupByRaw("estimate_line_id, extra_material_id, owner, for_site_id, {$line}")->havingRaw('abs(sum(quantity)) > 0.00001')
             ->get(['estimate_line_id', 'extra_material_id', 'owner', 'for_site_id', DB::raw("{$line} as line"), Exact::sum('quantity', 'quantity')]);
         foreach ($rows as $row) {

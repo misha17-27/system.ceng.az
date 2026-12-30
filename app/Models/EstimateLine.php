@@ -36,9 +36,10 @@ class EstimateLine extends Model
      * Many lines of one project in the order of its estimates, each with its building and its estimate.
      *
      * @param  iterable<?int>  $ids
+     * @param  bool  $isLoaded  whether the project has its buildings and estimates with it. They are not read again then
      * @return array<int, self> by id
      */
-    public static function ofProject(Project $project, iterable $ids): array
+    public static function ofProject(Project $project, iterable $ids, bool $isLoaded = false): array
     {
         $lines = [];
         if ($ids = array_unique(array_filter([...$ids]))) {
@@ -49,8 +50,8 @@ class EstimateLine extends Model
         if (! $lines) {
             return [];
         }
-        relate($lines, 'site', 'site_id', $project->sites()->get());
-        relate($lines, 'estimate', 'estimate_id', $project->estimates()->get());
+        relate($lines, 'site', 'site_id', $isLoaded ? $project->sites : $project->sites()->get());
+        relate($lines, 'estimate', 'estimate_id', $isLoaded ? $project->estimates : $project->estimates()->get());
 
         return $lines;
     }

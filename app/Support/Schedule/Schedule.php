@@ -43,12 +43,15 @@ class Schedule
     /** @var ?Collection<int, WorkMaterial> */
     private ?Collection $materials = null;
 
-    /** @param ?array<int> $lines only the works on these lines of the estimate, see needsIn(). Nothing can be said then about the days on which they will really go */
-    public function __construct(public readonly Project $project, ?array $lines = null)
+    /**
+     * @param  ?array<int>  $lines  only the works on these lines of the estimate, see needsIn(). Nothing can be said then about the days on which they will really go
+     * @param  ?Collection<int, ScheduleTask>  $tasks  all its works, if a page has read them for several projects together, see Overdue::works()
+     */
+    public function __construct(public readonly Project $project, ?array $lines = null, ?Collection $tasks = null)
     {
         $this->isWhole = $lines === null;
         $this->now = Workdays::from(today());
-        $this->tasks = self::read($project, $lines);
+        $this->tasks = self::read($project, $lines, $tasks);
         $this->works = $this->tasks->filter(fn (ScheduleTask $task) => $task->isInForce())->map(fn (ScheduleTask $task) => new PlannedWork($task, $this->now))
             // They come in the order of their ids. Neither day has more than five digits.
             ->sortBy(fn (PlannedWork $work) => $work->start * 100000 + $work->end);
@@ -70,14 +73,18 @@ class Schedule
     }
 
     /** @return Collection<int, ScheduleTask> by id, each with its line, the person who answers for it and what has to end before it */
-    private static function read(Project $project, ?array $lines): Collection
+    private static function read(Project $project, ?array $lines, ?Collection $tasks): Collection
     {
-        $tasks = ScheduleTask::present()->where('project_id', $project->id)->when($lines !== null, fn (Builder $query) => $query->whereIntegerInRaw('estimate_line_id', $lines))->orderBy('id')->get()->toBase()->keyBy('id');
+        $tasks ??= ScheduleTask::present()->where('project_id', $project->id)->when($lines !== null, fn (Builder $query) => $query->whereIntegerInRaw('estimate_line_id', $lines))->orderBy('id')->get()->toBase();
         if ($tasks->isEmpty()) {
             return $tasks;
         }
-        relate($tasks, 'line', 'estimate_line_id', EstimateLine::ofProject($project, $tasks->map(fn (ScheduleTask $task) => $task->getAttributes()['estimate_line_id'])));
-        relate($tasks, 'responsible', 'responsible_id', User::whereIntegerInRaw('id', $tasks->map(fn (ScheduleTask $task) => $task->getAttributes()['responsible_id'])->filter()->unique())->get());
+        $tasks = $tasks->keyBy('id');
+        // The material of these works is in the same buildings and estimates, see WorkMaterial::of().
+        relate($tasks, 'line', 'estimate_line_id', EstimateLine::ofProject($project->load(['sites', 'estimates']), $tasks->map(fn (ScheduleTask $task) => $task->getAttributes()['estimate_line_id']), isLoaded: true));
+        if (! $tasks->first()->relationLoaded('responsible')) {
+            relate($tasks, 'responsible', 'responsible_id', User::whereIntegerInRaw('id', $tasks->map(fn (ScheduleTask $task) => $task->getAttributes()['responsible_id'])->filter()->unique())->get());
+        }
         $previous = [];
         foreach (DB::table('schedule_links')->whereIn('task_id', ScheduleTask::present()->where('project_id', $project->id)->select('id'))->orderBy('previous_id')->get() as $link) {
             if ($before = $tasks->get($link->previous_id)) {
