@@ -108,12 +108,10 @@ class Accruing
     /**
      * What nobody has written in a report, or what the reports know nothing of: volume in another unit, a whole sum. Accepted volume counts at once if the manager writes it, the rest waits for the director.
      *
-     * @param  array{quantity?: ?string, day: string, note?: ?string, form_key: string}  $data
+     * @param  array{quantity?: ?string, day: string, note?: ?string, form_key: string}  $data  with a key that was used already the accrual of that key comes back, whatever else has been changed: whoever corrects a number does not want both
      */
     public function byHand(Deal $deal, User $user, array $data): Accrual
     {
-        $data['form_key'] = Labour::key($data);
-
         return Labour::change($deal->project, function () use ($deal, $user, $data) {
             if ($known = Accrual::firstWhere('form_key', $data['form_key'])) {
                 return $known;
@@ -123,14 +121,14 @@ class Accruing
             match (true) {
                 $deal->isUnknown() => $this->refuse('project', 'Əvvəlcə haqqın necə hesablandığını yazın.'),
                 in_array($deal->kind, Deal::TIME, true) => $this->refuse('project', 'Aylıq maaş və günlük haqq “Maaşlar” səhifəsində təsdiqlənir.'),
+                $day->isAfter(today()) => $this->refuse('day', 'Bu gün hələ gəlməyib. İşin görüldüyü günü yazın.'),
                 ! $deal->isInForce($day) => $this->refuse('day', "Razılaşma bu gün qüvvədə deyil: {$deal->days()}."),
                 default => null,
             };
             $quantity = null;
-            if ($deal->kind === 'volume') {
-                $quantity = BigDecimal::of($data['quantity']);
-                $room = self::room($deal);
-                if ($quantity->isGreaterThan($room->free)) {
+            if (in_array($deal->kind, Deal::COUNTED, true)) {
+                [$quantity, $room] = [BigDecimal::of($data['quantity']), self::room($deal)];
+                if ($room !== null && $quantity->isGreaterThan($room->free)) {
                     $this->refuse('quantity', $room->text.($room->over->isPositive() ? ' Əvvəlcə artıq hesablamanı ləğv edin və ya “Əvvəl hesablaşılıb” həcmini azaldın.' : ' Bundan çox hesablamaq olmaz.'));
                 }
             } elseif ($deal->stages()->exists()) {
@@ -149,10 +147,11 @@ class Accruing
         $deal = $stage->deal;
 
         return Labour::change($deal->project, function () use ($deal, $stage, $user, $key) {
-            $known = Accrual::firstWhere('form_key', $key) ?? Accrual::live()->firstWhere('stage_id', $stage->refresh()->id);
+            $known = Accrual::firstWhere('form_key', $key) ?? Accrual::live()->firstWhere('stage_id', $stage->id);
             if ($known !== null) {
                 return $known;
             }
+            $stage = $stage->fresh() ?? $this->refuse('project', "Razılaşma dəyişdirilib, bu mərhələ artıq yoxdur: {$stage->name}. Səhifəni yeniləyin.");
             if ($deal->refresh()->starts_on->isFuture()) {
                 $this->refuse('project', "Bu razılaşma hələ başlamayıb: {$deal->days()}.");
             }
@@ -181,10 +180,17 @@ class Accruing
         return $accrual;
     }
 
-    /** Whether this person may decide it at all, see Accrual::canBeDecidedBy(), is asked before. */
-    public function decide(Accrual $accrual, User $user, bool $isConfirmed, ?string $reason = null): void
+    /**
+     * Whether this person may decide it at all, see Accrual::canBeDecidedBy(), is asked before.
+     *
+     * @param  ?string  $version  see version(): somebody may have written another price since the page was opened
+     */
+    public function decide(Accrual $accrual, User $user, bool $isConfirmed, ?string $reason = null, ?string $version = null): void
     {
-        $this->waiting($accrual, function () use ($accrual, $user, $isConfirmed, $reason) {
+        $this->waiting($accrual, function () use ($accrual, $user, $isConfirmed, $reason, $version) {
+            if ($version !== null && self::version($accrual) !== $version) {
+                $this->refuse('project', 'Siz baxarkən bu hesablama dəyişib. Yoxlayın və yenidən basın.');
+            }
             if (! $isConfirmed && blank($reason)) {
                 $this->refuse('reason', 'Səbəbi yazın.');
             }
@@ -250,8 +256,8 @@ class Accruing
         });
     }
 
-    /** A mark of how an accrual is divided now. Whoever divides it anew has seen this. */
-    public static function divided(Accrual $accrual): string
+    /** A mark of what an accrual is worth and how it is divided. Whoever confirms it or divides it anew has seen this. */
+    public static function version(Accrual $accrual): string
     {
         return seen([$accrual->status, $accrual->amount, $accrual->shares()->get(['estimate_line_id', 'site_id', 'amount'])->toArray()]);
     }
@@ -268,7 +274,7 @@ class Accruing
      * Which works and buildings a pay belongs to. Nobody has to say it, and what is left stands as not divided. The same again writes nothing.
      *
      * @param  array<int|string, array{estimate_line_id?: ?int, site_id?: ?int, amount: string}>  $rows  by the row of the form; without a line it is the building
-     * @param  string  $version  see divided()
+     * @param  string  $version  see version()
      */
     public function divide(Accrual $accrual, User $user, array $rows, string $version): void
     {
@@ -278,7 +284,7 @@ class Accruing
             if (array_map($say, array_values($rows)) === $accrual->shares()->get()->map($say)->all()) {
                 return;
             }
-            if (self::divided($accrual) !== $version) {
+            if (self::version($accrual) !== $version) {
                 $this->refuse('project', 'Siz yazarkən başqa əməkdaş bu hesablamanı dəyişib. Aşağıda yoxlayın və yenidən saxlayın.');
             }
             match (true) {
@@ -321,19 +327,16 @@ class Accruing
     }
 
     /**
-     * What a new price means for what was accrued from that day on: some waits for it, some was counted with another one.
+     * What a new price means for what was accrued from that day on. What waits for a price or for a decision is still open. What was confirmed with another price is wrong now.
      *
      * @param  Collection<int, \App\Models\DealRate>  $rates  the prices as they will be, the first day first
-     * @return array{Collection<int, Accrual>, Collection<int, Accrual>}
+     * @return array{Collection<int, Accrual>, Collection<int, Accrual>} the open ones, and the wrong ones
      */
     public static function touched(Deal $deal, Carbon $from, Collection $rates): array
     {
-        $live = $deal->accruals()->live()->where('to_on', '>=', $from->format('Y-m-d'))->whereNull('stage_id')->reorder('id')->get();
-
-        return [
-            $live->filter(fn (Accrual $accrual) => $accrual->amount === null),
-            $live->filter(fn (Accrual $accrual) => $accrual->amount !== null && ($accrual->price === null || ! BigDecimal::of($accrual->price)->isEqualTo(self::priceOf($rates, $accrual->to_on) ?? -1))),
-        ];
+        return $deal->accruals()->live()->where('to_on', '>=', $from->format('Y-m-d'))->whereNull('stage_id')->reorder('id')->get()
+            ->filter(fn (Accrual $accrual) => $accrual->price === null || ! BigDecimal::of($accrual->price)->isEqualTo(self::priceOf($rates, $accrual->to_on) ?? -1))
+            ->partition(fn (Accrual $accrual) => $accrual->amount === null || $accrual->status === 'waiting')->map->values()->all();
     }
 
     private static function priceOf(Collection $rates, Carbon $day): ?string
@@ -342,20 +345,20 @@ class Accruing
     }
 
     /**
-     * What waited for a price gets it. What was counted with another one is cancelled and written anew, all in one operation.
+     * What is open gets the price. What was confirmed with another one is cancelled and written anew, all in one operation.
      *
-     * @param  Collection<int, Accrual>  $waiting  see touched()
+     * @param  Collection<int, Accrual>  $open  see touched()
      * @param  Collection<int, Accrual>  $wrong
      */
-    public static function reprice(Collection $waiting, Collection $wrong, Collection $rates, User $user): void
+    public static function reprice(Collection $open, Collection $wrong, Collection $rates, User $user): void
     {
         // Of a whole sum there is no quantity: it is worth its price.
         $worth = fn (Accrual $accrual) => self::sum(BigDecimal::of($accrual->quantity ?? 1), ($price = self::priceOf($rates, $accrual->to_on)) === null ? null : BigDecimal::of($price));
-        rewrite('accruals', $waiting->map(fn (Accrual $accrual) => [...$accrual->getAttributes(), ...$worth($accrual), 'updated_at' => now()->format('Y-m-d H:i:s')])->values()->all());
+        rewrite('accruals', $open->map(fn (Accrual $accrual) => [...$accrual->getAttributes(), ...$worth($accrual), 'updated_at' => now()->format('Y-m-d H:i:s')])->values()->all());
         self::end(DB::table('accruals')->whereIntegerInRaw('id', $wrong->modelKeys()), self::REPRICED, $user);
         self::write($wrong->map(fn (Accrual $accrual) => [
             ...array_diff_key($accrual->getAttributes(), ['id' => 1, 'form_key' => 1, 'created_at' => 1, 'updated_at' => 1]), ...$worth($accrual), 'posted_on' => today()->format('Y-m-d 00:00:00'),
-            'user_id' => $user->id, ...$accrual->status === 'waiting' ? [] : ['decided_by' => $user->id, 'decided_at' => now()],
+            'user_id' => $user->id, 'decided_by' => $user->id, 'decided_at' => now(),
         ])->values()->all());
     }
 

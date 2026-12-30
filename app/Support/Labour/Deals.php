@@ -148,7 +148,7 @@ class Deals
         if ($kind === 'month' && ! $performer->isPerson()) {
             $this->refuse('performer_id', "Aylıq maaş yalnız usta üçündür: {$performer->name} siyahıda “".Performer::KINDS[$performer->kind].'” kimi yazılıb.');
         }
-        $line = in_array($kind, ['volume', 'fixed'], true) && isset($data['estimate_line_id']) ? $this->line($deal, (int) $data['estimate_line_id']) : null;
+        $line = in_array($kind, Deal::WORK, true) && isset($data['estimate_line_id']) ? $this->line($deal, (int) $data['estimate_line_id']) : null;
         if ($isVolume && $line === null) {
             $this->refuse('project', 'Əvvəlcə smetanın mövqeyini seçin.');
         }
@@ -336,8 +336,8 @@ class Deals
     }
 
     /**
-     * A price from a day on. The first one is that of the first day, a whole sum has only one, and a new salary begins with a month. What waited for a price gets it.
-     * What was counted with another one is cancelled and written anew, if somebody who may do that says why.
+     * A price from a day on. The first one is that of the first day, a whole sum has only one, and a new salary begins with a month. What waits for a price or for a decision gets it.
+     * What was confirmed with another one is cancelled and written anew, if somebody who may do that says why.
      *
      * @param  ?Carbon  $from  not asked for the first price and for a whole sum
      * @param  array<int, string>  $stages  what each stage of a whole sum costs, by stage
@@ -364,12 +364,12 @@ class Deals
                 return 0;
             }
             $next = $rates->reject(fn (DealRate $rate) => $rate->starts_on->equalTo($from))->push(new DealRate(['starts_on' => $from, 'price' => (string) $price]))->sortBy(fn (DealRate $rate) => $rate->starts_on->format('Y-m-d'))->values()->toBase();
-            [$waiting, $wrong] = Accruing::touched($deal, $from, $next);
+            [$open, $wrong] = Accruing::touched($deal, $from, $next);
             if ($wrong->isNotEmpty()) {
                 $this->mustSayWhy($deal, $user, $wrong, $reason);
             }
             $this->enter($deal, $user, $from, $price, $reason);
-            Accruing::reprice($waiting, $wrong, $next, $user);
+            Accruing::reprice($open, $wrong, $next, $user);
             $deal->unsetRelation('rates');
             journal("Qiymət yazıldı: {$deal->loadMissing(Deal::NAMED)->said()}, {$from->format('d.m.Y')} tarixindən".($wrong->isEmpty() ? '' : ". Yenidən yazılan hesablamalar: {$wrong->count()}"), $deal->project);
 
@@ -387,11 +387,11 @@ class Deals
         };
     }
 
-    /** What an hour or a month was paid cannot be written anew without its days, so somebody cancels it first and sees them. Volume can. */
+    /** What was paid for days cannot be written anew without them, and a whole sum is one number: somebody cancels it first and sees it. What was counted can. */
     private function mustSayWhy(Deal $deal, User $user, Collection $wrong, ?string $reason): void
     {
         $many = $wrong->count();
-        if ($deal->kind !== 'volume') {
+        if (! in_array($deal->kind, Deal::COUNTED, true)) {
             $this->refuse('price', ($wrong[0]->isMonth() ? 'Əvvəl '.Text::lower($wrong[0]->about()).' hesablamasını ləğv edin' : 'Əvvəlcə bu hesablamanı ləğv edin')
                 .': '.Text::some($wrong->map(fn (Accrual $accrual) => "{$accrual->title()}, {$accrual->about()}")->all(), 3).'. Sonra yeni qiyməti yazın və onu yenidən hesablayın.');
         }
@@ -510,6 +510,12 @@ class Deals
     public static function closeAll(Project $project): void
     {
         Deal::where('project_id', $project->id)->where(fn (Builder $last) => $last->whereNull('ends_on')->orWhere('ends_on', '>=', day_after(today()->format('Y-m-d'))))->update(['ends_on' => today()]);
+    }
+
+    /** What the estimate says about the price of such work, in words, for whoever may see it. Null where it says nothing. */
+    public static function planned(?string $kind, ?EstimateLine $line, User $user): ?string
+    {
+        return $kind === 'volume' && $user->seesCosts() && $line?->labor_price !== null ? 'Smetada bu işin qiyməti: '.price($line->labor_price)." AZN, 1 {$line->unit} üçün." : null;
     }
 
     /** @param object $deal one of Wages::$deals. @return ?BigDecimal how much of the volume is still ahead; null if nobody has said how much there is */

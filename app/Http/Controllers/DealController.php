@@ -156,7 +156,7 @@ class DealController extends Controller
     /** The line that the terms are about. Null if there is none: only a whole sum can do without. */
     private function lineOf(Request $request, mixed $ref, Deal $deal, Project $project, string $kind): ?EstimateLine
     {
-        if (! in_array($kind, ['volume', 'fixed'], true) || $ref === 'yox') {
+        if (! in_array($kind, Deal::WORK, true) || $ref === 'yox') {
             return null;
         }
         $line = $ref === null || $deal->line?->ref() === $ref ? $deal->line : (is_string($ref) && preg_match('/^[0-9]{1,15}$/', $ref) ? Items::works($project, $project->sites->modelKeys())->find((int) $ref) : null);

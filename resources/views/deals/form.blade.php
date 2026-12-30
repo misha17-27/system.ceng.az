@@ -7,12 +7,12 @@
 <div class="narrow"><p class="crumb">@if ($isNew)<a href="{{ route('deals', $project->id) }}">Ustalar və texnika</a>@else<a href="{{ route('deals.show', $deal->id) }}">{{ $deal->performer->name }}</a>@endif</p>
 <h1>{{ $isNew || $isKnown ? 'Razılaşma yaz' : 'Razılaşmanı düzəlt' }}</h1>
 <dl class="facts"><div><dt>Haqqı necə hesablanır?</dt><dd>{{ $deal::KINDS[$kind] }}. <a href="{{ $isNew ? route('deals.create', $project->id) : route('deals.edit', [$deal->id, 'nov' => 'sec']) }}">Dəyiş</a></dd></div>
-@if (in_array($kind, ['volume', 'fixed'], true))@php($pick = route('deals.line', [$project->id, 'nov' => $word, ...$isNew ? [] : ['razilasma' => $deal->id]]))<div><dt>Smetanın hansı işi?</dt><dd>@if ($line)<span class="code">{{ $line->code() }}</span> {{ $line->name }}@if ($line->isRemoved()) <span class="partial">smetadan çıxarılıb</span>@endif
+@if (in_array($kind, App\Models\Deal::WORK, true))@php($pick = route('deals.line', [$project->id, 'nov' => $word, ...$isNew ? [] : ['razilasma' => $deal->id]]))<div><dt>Smetanın hansı işi?</dt><dd>@if ($line)<span class="code">{{ $line->code() }}</span> {{ $line->name }}@if ($line->isRemoved()) <span class="partial">smetadan çıxarılıb</span>@endif
 <br><a href="{{ $pick }}">Başqa iş seç</a>@if ($kind === 'fixed') <span class="hint">və ya</span> <a href="{{ $again(['nov' => $word, 'movqe' => 'yox']) }}">iş smetada yoxdur</a>@endif @else Smetada yoxdur. <a href="{{ $pick }}">Smetadan seç</a>@endif</dd></div>@endif
 @if ($place)<div><dt>Bina</dt><dd>{{ $place->code }} {{ $place->name }}</dd></div>@endif
 @if ($isKnown)<div><dt>Kiminlə?</dt><dd>{{ $deal->performer->said() }}</dd></div>@endif</dl>
 <form method="post" action="{{ $again() }}">@csrf @if ($isNew)@include('partials.once')@else @method('put')@include('partials.mark')@endif
-<input type="hidden" name="nov" value="{{ $word }}">@if (in_array($kind, ['volume', 'fixed'], true))<input type="hidden" name="movqe" value="{{ $line?->ref() ?? 'yox' }}">@endif
+<input type="hidden" name="nov" value="{{ $word }}">@if (in_array($kind, App\Models\Deal::WORK, true))<input type="hidden" name="movqe" value="{{ $line?->ref() ?? 'yox' }}">@endif
 
 @unless ($isKnown)@include('deals.whom', ['chosen' => $deal->performer_id])@endunless
 @include('partials.input', ['name' => 'title', 'label' => 'Nə iş görür?', 'value' => $deal->title, 'optional' => $kind !== 'fixed', 'extra' => ['maxlength' => 300, 'placeholder' => $kind === 'fixed' ? 'Məsələn: darvazanın quraşdırılması' : ''], ...$line && $kind === 'volume' ? ['hint' => 'Boş qalsa, smetadakı ad yazılacaq.'] : []])
@@ -32,7 +32,7 @@
 @include('partials.input', ['name' => 'settled_quantity', 'label' => 'Əvvəl hesablaşılan həcm', 'optional' => true, 'value' => $settled->isPositive() ? box($settled) : '', 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off'], 'hint' => 'Bu həcm üçün haqq bir daha hesablanmayacaq: əvvəl ödənilib və ya öz işçilərimiz görüb. Məsələn, 75 m² üçün pul əvvəl verilibsə, 75 yazın.'])</details>@endif
 
 @if ($writesPrice)@include('partials.input', ['name' => 'price', 'label' => $deal::PRICES[$kind].', AZN', 'optional' => true, 'value' => $rate ? box($rate->price) : '', 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off'], 'hint' => implode(' ', array_filter([
-    $kind === 'volume' && auth()->user()->seesCosts() && $line->labor_price !== null ? 'Smetada bu işin qiyməti: '.price($line->labor_price)." AZN, 1 {$line->unit} üçün." : null, $kind === 'day' ? 'Briqadada bir nəfər üçün.' : null, 'Hələ bilmirsinizsə, boş saxlayın: məbləğ “məlum deyil” qalacaq.']))])
+    App\Support\Labour\Deals::planned($kind, $line, auth()->user()), $kind === 'day' ? 'Briqadada bir nəfər üçün.' : null, 'Hələ bilmirsinizsə, boş saxlayın: məbləğ “məlum deyil” qalacaq.']))])
 @else<p class="note">Qiyməti maliyyəçi və ya şirkət rəhbəri yazacaq.</p>@endif
 @if ($kind === 'fixed')@php($typed = old('lines', []))@php($rows = max(count(is_array($typed) ? $typed : []), min(20, $deal->stages->count() + 4)))
 <details class="more" style="margin:0 0 18px" @if ($deal->stages->isNotEmpty() || $errors->hasAny(['stages', 'lines.*'])) open @endif><summary class="btn quiet">Mərhələlərlə ödənilir?</summary><p class="hint">Hər mərhələ bitəndə öz məbləği hesablanır. Mərhələlərin cəmi bütün işin məbləğinə bərabər olmalıdır. Artıq sətirləri boş saxlayın.</p>

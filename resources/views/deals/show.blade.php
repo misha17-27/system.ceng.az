@@ -19,6 +19,7 @@
 @if ($ahead = App\Support\Labour\Deals::remaining($row))<div><dt>İşin qalan hissəsi</dt><dd>{{ $amount($ahead) }}</dd></div>@endif @endif
 @if ($partners->isNotEmpty())<div><dt>Eyni işi bölüşür</dt><dd>@foreach ($partners as $partner)<a href="{{ route('deals.show', $partner->id) }}">{{ $partner->performer->name }}</a>@if (! $loop->last), @endif @endforeach</dd></div>@endif</dl>
 @if ($room)<p class="hint">@unless ($deal->isCompared())Ölçü vahidi fərqlidir, hesabatla tutuşdurulmur. @endunless{{ $room->text }}</p>@endif
+@include('deals.earn')
 @if ($edits)<div class="actions">@if ($deal->isUnknown())<a class="btn" href="{{ route('deals.edit', $deal->id) }}">Şərtləri yaz</a>@else<a class="btn quiet" href="{{ route('deals.edit', $deal->id) }}">Düzəliş et</a><a class="btn quiet" href="{{ route('deals.create', [$project->id, 'kimi' => $deal->id]) }}">Eyni şərtlərlə daha biri</a>@endif</div>@endif
 
 @if ($sees && ! $deal->isUnknown())@php([$agreed, $sum] = [App\Support\Labour\Deals::agreed($row), $wages->debt($performer->id, $project->id)])

@@ -177,7 +177,7 @@ class Salary
      */
     public function confirm(Project $project, User $user, Carbon $month, array $ticked, bool $unmarkedWorked, string $version): object
     {
-        return $project->exclusively(function () use ($project, $user, $month, $ticked, $unmarkedWorked, $version) {
+        return Labour::change($project, function () use ($project, $user, $month, $ticked, $unmarkedWorked, $version) {
             // He may be marked or confirmed in another project at this moment, and that one waits here.
             self::hold(DB::table('deals')->where('project_id', $project->id)->whereIn('kind', Deal::TIME)->whereNotNull('performer_id')->distinct()->pluck('performer_id')->all());
             $rows = self::of($project->id, $month);
@@ -205,7 +205,7 @@ class Salary
             }
 
             return (object) ['done' => count($ready), 'left' => $left];
-        }, warns: false);
+        });
     }
 
     /** What has to be done before this row can be confirmed. Null if nothing, or if its time has not come. */

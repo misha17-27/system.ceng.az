@@ -488,6 +488,13 @@ class DealsTest extends TestCase
         $line = $this->line('9', '100', more: ['name' => 'Köhnə iş', 'kind' => 'work']);
         $this->deal('Elşən', 'volume', '8', $line);
         $this->assertSame(['razılaşma'], Estimates::operations([$line->id])[$line->id] ?? []);
+        // Only the work of it is in the invoice of a supplier, so no material has come and the line may be called a work.
+        $facade = $this->line('10', '100', more: ['name' => 'Fasad']);
+        $row = $this->invoice([[$facade, '10', '3']])->lines()->sole();
+        $this->assertSame(['invoys'], Estimates::operations([$facade->id])[$facade->id]);
+        $row->forceFill(['is_labour' => true])->save();
+        $this->assertSame(['montaj'], Estimates::operations([$facade->id])[$facade->id]);
+        $this->assertSame([], array_intersect(['montaj', 'razılaşma', 'hesablama'], Estimates::WITH_MATERIAL));
     }
 
     /** Two of everything: no relation is asked for one by one. */
@@ -510,6 +517,20 @@ class DealsTest extends TestCase
             $this->deal("Usta {$at}", 'day', '35');
         }
         $this->assertSame($few, $count());
+    }
+
+    /** Whoever sees purchase prices finds what the estimate says about the work beside every box of its price. Nobody else does. */
+    public function test_the_price_of_the_estimate_stands_beside_the_box(): void
+    {
+        $this->plaster->forceFill(['labor_price' => '7.5'])->save();
+        $deal = $this->deal('Elşən', 'volume', line: $this->plaster);
+        $text = 'Smetada bu işin qiyməti: 7,50 AZN, 1 m² üçün.';
+        $pages = [route('deals.create', [$this->project->id, 'nov' => 'hecm', 'movqe' => $this->plaster->ref()]), route('deals.show', $deal->id)];
+        foreach (['director' => true, 'finance' => false] as $who => $sees) {
+            foreach ($who === 'finance' ? [$pages[1]] : $pages as $page) {
+                $this->assertSame($sees, str_contains($this->said($this->switchTo($who)->get($page)->assertOk()), $text), "{$who}: {$page}");
+            }
+        }
     }
 
     /** What nobody has the right to write does not come in by a request of one's own. */

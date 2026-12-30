@@ -23,6 +23,15 @@ class Deal extends Model
     /** Paid for the time he was there. On one day nobody has two of these in a project. */
     public const TIME = ['month', 'day'];
 
+    /** Paid for a work, and that may be a line of the estimate. */
+    public const WORK = ['volume', 'fixed'];
+
+    /** Paid for as much as there is of something: a quantity is written by hand, and the pay is that many times the price. */
+    public const COUNTED = ['volume'];
+
+    /** What the quantity of an accrual is. A whole sum has none. */
+    public const QUANTITIES = ['month' => 'Gün', 'day' => 'Gün', 'volume' => 'Həcm'];
+
     public const MONTH_RULES = ['workdays' => 'İş günləri üzrə', 'calendar' => 'Təqvim üzrə'];
 
     /** A building may be missing: he works in the whole project. */

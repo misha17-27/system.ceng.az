@@ -10,7 +10,7 @@
 <h1>Ustalar və texnika</h1>
 @if ($buttons->isNotEmpty())<div class="actions" style="margin-bottom:20px">@foreach ($buttons as $name => [$text])<a class="btn {{ $name === $main ? '' : 'quiet' }}" href="{{ route($name, $project->id) }}">{{ $text }}</a>@endforeach</div>@endif
 @include('deals.undone')
-@if ($performers->isEmpty())<div class="empty"><h2>Hələ heç kimlə razılaşma yoxdur</h2>{{ match (true) { ! $open => 'Layihə bağlıdır.', $user->editsTerms() => 'Yuxarıdakı düymə ilə başlayın.', default => 'Razılaşmanı layihə rəhbəri yazır.' } }}</div>
+@if ($performers->isEmpty())<div class="empty"><h2>Hələ heç kimlə razılaşma yoxdur</h2>{{ match (true) { ! $open => 'Layihə bağlıdır.', $user->marksWorkers() && $buttons->has($main) => 'Yuxarıdakı düymə ilə başlayın.', default => 'Razılaşmanı layihə rəhbəri yazır.' } }}</div>
 @else
 @if ($user->seesWages())@php($sum = $wages->of($project->id))<dl class="sums"><div><dt>Hesablanıb</dt><dd>{{ azn($sum->accrued) }} AZN @if ($sum->isPart)<span class="partial">natamam</span>@endif</dd></div><div><dt>Ödənilib</dt><dd>{{ azn($sum->paid) }} AZN</dd></div><div><dt>Borc</dt><dd>{{ azn($sum->debt) }} AZN</dd></div><div><dt>Artıq avans</dt><dd>{{ azn($sum->advance) }} AZN</dd></div></dl>@endif
 <section id="isleyenler" style="margin-top:20px"><h2>İşləyənlər</h2>

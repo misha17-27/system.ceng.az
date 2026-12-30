@@ -476,6 +476,10 @@ Route::middleware('auth')->group(function () {
     });
     Route::post('razilasma/{id}/qiymet', [DealController::class, 'price'])->middleware('can:edit-wages')->name('deals.price');
 
+    // Who came, days off, salaries
+
+    // What is accrued: by hand, by a stage, who decides, how it is divided
+
     // Invoices, payments, expenses, cash
     Route::middleware('can:see-money')->group(function () {
         Route::get('invoyslar', [InvoiceController::class, 'index'])->name('invoices');

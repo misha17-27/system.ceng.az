@@ -267,6 +267,28 @@ class AccrualsTest extends TestCase
         $this->assertStringNotContainsString('900', LogEntry::pluck('text')->implode(' '));
     }
 
+    /** Nobody has decided about it yet, so a new price only says what it is worth now: nothing is cancelled, nobody has to say why, and it stays with whoever wrote it. */
+    public function test_what_waits_takes_the_new_price(): void
+    {
+        $wiring = $this->line('2', '1', more: ['name' => 'Elektrik işləri', 'unit' => 'dəst', 'kind' => 'work']);
+        $points = $this->deal('Elşən', 'volume', '5', $wiring, ['unit' => 'nöqtə', 'quantity' => '120']);
+        $gate = $this->deal('Beton Servis', 'fixed', '900', more: ['performer_kind' => 'company']);
+        [$volume, $whole] = [$this->accrue($points, '100'), $this->accrue($gate)];
+        $this->assertSame(['waiting 100 500.00 20.12', 'waiting 900.00 20.12'], $this->written());
+        $old = Accruing::version($volume);
+        $this->price($points, '6', who: 'finance')->assertSessionHasNoErrors()->assertSessionHas('success', 'Qiymət yazıldı.');
+        $this->price($gate, '1000', who: 'finance')->assertSessionHasNoErrors()->assertSessionHas('success', 'Qiymət yazıldı.');
+        $this->assertSame(['waiting 100 600.00 20.12', 'waiting 1000.00 20.12'], $this->written());
+        $this->assertSame([$this->people['manager']->id, $this->people['manager']->id], [$volume->refresh()->user_id, $whole->refresh()->user_id]);
+        // Whoever decides has seen this very sum.
+        $this->switchTo('director');
+        $this->assertRefused('project', 'Siz baxarkən bu hesablama dəyişib. Yoxlayın və yenidən basın.', fn () => $this->accruing->decide($volume, $this->people['director'], true, version: $old));
+        $this->accruing->decide($volume, $this->people['director'], true, version: Accruing::version($volume));
+        $this->assertSame(['600.00', '0.00', '600.00', '0.00'], $this->owed($points));
+        // From now on it is work that was counted with another price.
+        $this->price($points, '7', who: 'finance')->assertSessionHasErrors(['price' => 'Bu gündən sonra artıq 1 hesablama başqa qiymətlə yazılıb. Belə qiyməti rəhbər və ya layihə rəhbəri dəyişir.']);
+    }
+
     /** Each stage counts once. The foreman says that it is finished, the manager confirms it. */
     public function test_the_stages_of_a_whole_sum(): void
     {
@@ -286,7 +308,11 @@ class AccrualsTest extends TestCase
         // What was accrued does not change with the stages.
         $this->price($deal, '1000', more: ['lines' => [$posts->id => ['amount' => '450'], $gate->id => ['amount' => '550']], 'reason' => 'Səhv'])->assertSessionHasErrors('stages');
         $later = $this->deal('Rauf', 'fixed', '100', more: ['starts_on' => '2026-12-25', 'lines' => [['name' => 'Rəng', 'amount' => '100']]]);
-        $this->assertRefused('project', 'Bu razılaşma hələ başlamayıb: 25.12.2026 tarixindən.', fn () => $this->accruing->finishStage($later->stages()->sole(), $this->people['foreman'], $this->key()));
+        $paint = $later->stages()->sole();
+        $this->assertRefused('project', 'Bu razılaşma hələ başlamayıb: 25.12.2026 tarixindən.', fn () => $this->accruing->finishStage($paint, $this->people['foreman'], $this->key()));
+        // Somebody has written other stages while the page was open.
+        app(Deals::class)->update($later, $this->people['director'], ['kind' => 'fixed', 'title' => 'Rəng', 'starts_on' => '2026-12-20', 'responsible_id' => null, 'price' => '100', 'stages' => [['name' => 'Astar', 'amount' => '100']]], fn () => null);
+        $this->assertRefused('project', 'Razılaşma dəyişdirilib, bu mərhələ artıq yoxdur: Rəng. Səhifəni yeniləyin.', fn () => $this->accruing->finishStage($paint, $this->people['foreman'], $this->key()));
     }
 
     /** A stage without a sum waits for it, and the sum comes with the price. */
@@ -321,13 +347,16 @@ class AccrualsTest extends TestCase
         $deal = $this->deal('Elşən', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-10']);
         $this->accepted($this->plaster, '180');
         $this->assertRefused('day', 'Razılaşma bu gün qüvvədə deyil: 10.12.2026 tarixindən.', fn () => $this->accrue($deal, '10', ['day' => '2026-12-09']));
+        $this->assertRefused('day', 'Bu gün hələ gəlməyib. İşin görüldüyü günü yazın.', fn () => $this->accrue($deal, '10', ['day' => '2026-12-21']));
         foreach ([$this->deal('Vaqif', 'month', '1500'), $this->deal('Rauf', 'day', '35')] as $time) {
             $this->assertRefused('project', 'Aylıq maaş və günlük haqq “Maaşlar” səhifəsində təsdiqlənir.', fn () => $this->accrue($time));
         }
         $this->assertRefused('project', 'Əvvəlcə haqqın necə hesablandığını yazın.', fn () => $this->accrue($this->arrived('Tural')));
         $key = ['form_key' => $this->key()];
         $this->assertTrue($this->accrue($deal, '10', $key)->is($this->accrue($deal, '10', $key)));
-        $this->assertSame(1, Accrual::count());
+        // Whoever goes back and writes another volume has the first one already, and does not pay for both.
+        $this->accrue($deal, '20', $key);
+        $this->assertSame(['confirmed 10 80.00 20.12'], $this->written());
         $this->closeProject()->assertSessionHasNoErrors();
         $this->assertRefused('project', Project::CLOSED, fn () => $this->accrue($deal, '10'));
         $this->assertRefused('project', Project::CLOSED, fn () => $this->accruing->cancel(Accrual::sole(), $this->people['director'], 'Səhv'));
@@ -342,11 +371,11 @@ class AccrualsTest extends TestCase
         $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
         $accrual = Accrual::sole();
         [$finance, $line, $site] = [$this->people['finance'], fn (EstimateLine $line, string $amount) => ['estimate_line_id' => $line->id, 'amount' => $amount], fn (int $site, string $amount) => ['site_id' => $site, 'amount' => $amount]];
-        $divide = fn (array $rows, ?string $version = null) => $this->accruing->divide($accrual, $finance, $rows, $version ?? Accruing::divided($accrual));
+        $divide = fn (array $rows, ?string $version = null) => $this->accruing->divide($accrual, $finance, $rows, $version ?? Accruing::version($accrual));
         $shares = fn () => $accrual->shares()->get()->map(fn (AccrualShare $share) => [$share->estimate_line_id, $share->site_id, $share->amount])->all();
         $this->switchTo('finance');
         $this->assertRefused('rows', 'Cəmi '.azn('1501').' AZN bölünüb, hesablama isə '.azn('1500').' AZN-dir. 1,00 AZN azaldın.', fn () => $divide([$line($this->plaster, '900'), $line($paint, '601')]));
-        $old = Accruing::divided($accrual);
+        $old = Accruing::version($accrual);
         $divide([$line($this->plaster, '900'), $line($paint, '400')]);
         $this->assertSame([[$this->plaster->id, null, '900.00'], [$paint->id, null, '400.00']], $shares());
         // The same again writes nothing. Whoever has not seen it is told.
@@ -368,7 +397,7 @@ class AccrualsTest extends TestCase
         $volume = $this->deal('Elşən', 'volume', '8', $this->plaster, ['starts_on' => '2027-01-01']);
         $this->accepted($this->plaster, '10');
         $whole = $this->accrue($volume, '10');
-        $this->assertRefused('project', 'Bu hesablama bütövlükdə bir işə aiddir: Suvaq (B01-001).', fn () => $this->accruing->divide($whole, $finance, [$line($paint, '1')], Accruing::divided($whole)));
+        $this->assertRefused('project', 'Bu hesablama bütövlükdə bir işə aiddir: Suvaq (B01-001).', fn () => $this->accruing->divide($whole, $finance, [$line($paint, '1')], Accruing::version($whole)));
     }
 
     /** Somebody was written at the gate and marked. Nobody knew what he gets, and on the next day it was 35. */
