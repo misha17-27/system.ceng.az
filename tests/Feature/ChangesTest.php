@@ -493,7 +493,7 @@ class ChangesTest extends TestCase
         $make('refused', '9000', 40);
         $list = $this->listOf('manager');
         // First, now and what waits. What is still counted is only a number: nobody stands behind its sum yet.
-        $this->assertStringContainsString('Məbləğ ƏDV-siz 200 000,00 AZN 201 000,00 AZN +449,50 AZN Son gün 30.06.2027 03.07.2027 +2 iş günü Daha 1 sorğu hesablanır. Onun məbləği və müddəti hələ məlum deyil', $list);
+        $this->assertStringContainsString('Məbləğ ƏDV-siz 200 000,00 AZN 201 000,00 AZN +449,50 AZN Son gün 30.06.2027 03.07.2027 +2 iş günü Daha 1 sorğu hesablanır. Onun məbləği və müddəti hələ dəqiq deyil', $list);
         $order = array_map(fn (int $number) => strpos($list, "№ {$number}. "), [4, 3, 2, 5, 1]);
         $this->assertSame($order, collect($order)->sort()->values()->all());
         $this->assertStringContainsString('+500,00 AZN, +2 iş günü Şirkət rəhbərinin qərarı', $list);
@@ -501,7 +501,7 @@ class ChangesTest extends TestCase
 
         // The foreman reads of the days, and of no sums at all.
         $page = $this->switchTo('foreman')->get(route('changes', $this->project->id))->assertOk()->assertSee('Yeni dəyişiklik');
-        $this->assertStringContainsString('Son gün 30.06.2027 03.07.2027 +2 iş günü Daha 1 sorğu hesablanır. Onun müddəti hələ məlum deyil', $this->said($page));
+        $this->assertStringContainsString('Son gün 30.06.2027 03.07.2027 +2 iş günü Daha 1 sorğu hesablanır. Onun müddəti hələ dəqiq deyil', $this->said($page));
         $this->assertDoesNotMatchRegularExpression('/AZN|201.000|449|1.000,00/u', $this->said($page));
         $this->assertSame(['sum' => '449.50', 'days' => 2, 'decided' => 1, 'asked' => 1, 'counting' => 1], array_map(fn (mixed $one) => is_object($one) ? (string) $one : $one, (array) Changes::waiting([$this->project->id, 999])[$this->project->id]));
         $this->assertSame([], Changes::waiting([]));
