@@ -6,10 +6,11 @@
 @php($work = $types && ! $version)
 <p class="crumb"><a href="{{ $version ? route('estimates.show', $estimate->id) : $project->url() }}">{{ $version ? "Smeta {$estimate->number}" : $project->title() }}</a></p>
 @php($shown = $version ?? $estimate)
-<div class="head"><div><h1>Smeta {{ $estimate->number }}</h1><p class="hint">{{ collect([$shown->dated_on?->format('d.m.Y'), $estimate->vat])->filter()->implode(', ') }}. {{ $shown->origin === 'contract' ? 'Müqaviləni yazdı' : ($shown->file === '' ? 'Yazdı' : 'Yüklədi') }}: {{ $estimate->authorOf($shown->version)->full_name }}</p></div>
+<div class="head"><div><h1>Smeta {{ $estimate->number }}</h1><p class="hint">{{ collect([$shown->dated_on?->format('d.m.Y'), $estimate->vat])->filter()->implode(', ') }}. {{ ['contract' => 'Müqaviləni yazdı', 'change' => 'Dəyişikliyi təsdiqlədi'][$shown->origin] ?? ($shown->file === '' ? 'Yazdı' : 'Yüklədi') }}: {{ $estimate->authorOf($shown->version)->full_name }}</p></div>
 <div class="actions">@if ($work)<a class="btn" href="{{ route('estimates.line', $estimate->id) }}">Mövqe əlavə et</a>@endif @if ($renews)<a class="btn quiet" href="{{ route('estimates.renew', $estimate->id) }}">Yeni versiya</a>@endif
 @unless ($version) @can('import-estimates')<a class="btn quiet" href="{{ route('estimates.prices', $estimate->id) }}">Alış və işçilik</a>@endcan @endunless
-@if ($costs && $shown->file !== '')<a class="btn quiet" href="{{ route('estimates.file', $version ? [$estimate->id, $version->version] : $estimate->id) }}">Excel faylı</a>@endif
+{{-- A change of the contract has no file of its own: the last one has other volumes. --}}
+@if ($costs && $shown->file !== '' && $shown->origin !== 'change')<a class="btn quiet" href="{{ route('estimates.file', $version ? [$estimate->id, $version->version] : $estimate->id) }}">Excel faylı</a>@endif
 @if ($work)<a class="btn quiet" href="{{ route('estimates.edit', $estimate->id) }}">Düzəliş et</a>@endif</div></div>
 @if ($version)<p class="note warning">Bu, əvvəlki smetadır: {{ $version->name() }}. {{ $version->created_at->format('d.m.Y') }} tarixində onu yeni versiya əvəz edib.</p>
 @elseif ($estimate->versions->isNotEmpty())<p class="hint">{{ $estimate->versionName() }}, {{ $estimate->versions->first()->created_at->format('d.m.Y') }}. Əvvəlkilər: @foreach ($estimate->versions as $old)<a href="{{ route('estimates.version', [$estimate->id, $old->version]) }}">{{ $old->name() }}</a>{{ $loop->last ? '' : ', ' }}@endforeach</p>@endif

@@ -1,0 +1,4 @@
+{{-- Why it goes no further yet, for those who can do something about it. A request in which nothing is counted yet needs no list. --}}
+@php([$touched, $problems, $most] = [$check->touched(), $sums->isEmpty() ? [] : $check->problems(), 20])
+@if ($touched)<div class="note error" role="alert"><strong>Sorğu hesablanandan sonra bunlar dəyişib:</strong><ul>@foreach (array_slice($touched, 0, $most) as $one)<li>{{ $one->text }}</li>@endforeach</ul>@if (count($touched) > $most)<p>və daha {{ count($touched) - $most }}</p>@endif</div>@endif
+@if ($problems)<div class="note error" role="alert"><strong>Sorğu hələ irəli gedə bilməz:</strong><ul>@foreach (array_slice($problems, 0, $most) as $one)<li>{{ $one->text }}</li>@endforeach</ul>@if (count($problems) > $most)<p>və daha {{ count($problems) - $most }}</p>@endif</div>@endif

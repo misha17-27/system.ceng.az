@@ -13,7 +13,7 @@ class ExtraMaterial extends Model
 {
     use QuickRows;
 
-    protected $fillable = ['project_id', 'site_id', 'name', 'unit', 'parent_line_id', 'drawing_lines', 'reason', 'user_id'];
+    protected $fillable = ['project_id', 'site_id', 'name', 'unit', 'parent_line_id', 'drawing_lines', 'reason', 'user_id', 'line_id'];
 
     protected function casts(): array
     {
@@ -28,6 +28,12 @@ class ExtraMaterial extends Model
     public function parent(): BelongsTo
     {
         return $this->belongsTo(EstimateLine::class, 'parent_line_id');
+    }
+
+    /** What it has become in the estimate with a change of the contract. What was bought for it still lies under its own code, see DrawingCheck. */
+    public function line(): BelongsTo
+    {
+        return $this->belongsTo(EstimateLine::class);
     }
 
     public function user(): BelongsTo
@@ -69,6 +75,7 @@ class ExtraMaterial extends Model
             ->orWhereExists(self::rows(InvoiceLine::class)->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', '!=', 'draft')))
             ->orWhereExists(self::rows(StockMovement::class))
             ->orWhereExists(self::rows(ScheduleMaterial::class))
+            ->orWhereExists(self::rows(ChangeLine::class))
             ->orWhereExists(self::rows(ApprovalItem::class)->when(! $user->editsApprovals(), fn (Builder $query) => $query->whereHas('approval', fn (Builder $approval) => $approval->whereNotNull('sent_at')))));
     }
 
@@ -107,7 +114,7 @@ class ExtraMaterial extends Model
     /** Called when a draft line goes away: the material it introduced must not stay behind. */
     public function dropIfUnused(): void
     {
-        foreach ([MaterialRequestLine::class, ReceiptLine::class, StockMovement::class, ReportMaterial::class, InvoiceLine::class, ScheduleMaterial::class, ApprovalItem::class] as $model) {
+        foreach ([MaterialRequestLine::class, ReceiptLine::class, StockMovement::class, ReportMaterial::class, InvoiceLine::class, ScheduleMaterial::class, ApprovalItem::class, ChangeLine::class] as $model) {
             if ($model::where('extra_material_id', $this->id)->exists()) {
                 return;
             }

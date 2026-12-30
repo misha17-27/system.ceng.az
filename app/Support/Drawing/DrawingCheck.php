@@ -16,6 +16,7 @@ use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as Records;
 use Illuminate\Database\Query\Builder as QueryBuilder;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -52,9 +53,16 @@ class DrawingCheck
     /** @var array<string, array<string, EstimateLine|ExtraMaterial>> the same the other way round, the last material first */
     private array $goods = [];
 
+    /** @var array<int, array<int, BigDecimal>> see kin() */
+    private readonly array $kin;
+
+    /** @var array<int, int> */
+    private readonly array $mains;
+
     /** @param  bool  $isWhole  false for questions() */
     public function __construct(public readonly Project $project, bool $isWhole = true)
     {
+        [$this->kin, $this->mains] = self::kin($project);
         $this->drawings = Drawing::present($project);
         // What was found on the site is asked about in the same way.
         $papers = $this->drawings->concat(Drawing::with('visit')->where('project_id', $project->id)->where('kind', Drawing::VISIT)->get());
@@ -63,7 +71,8 @@ class DrawingCheck
         $this->agreed = $isWhole ? [] : $this->agreed($lines->clone()->toBase(), $decisions);
         $lines = $lines->where(fn (Builder $query) => $query->whereNull('estimate_line_id')->orWhere('is_part', true)->orWhereIntegerNotInRaw('estimate_line_id', $this->agreed))
             ->orderBy('drawing_id')->orderBy('position')->orderBy('id')->get()->toBase();
-        $plans = EstimateLine::ofProject($project, $lines->map(fn (DrawingLine $line) => $line->getAttributes()['estimate_line_id']));
+        $named = $lines->map(fn (DrawingLine $line) => $line->getAttributes()['estimate_line_id'])->filter();
+        $plans = EstimateLine::ofProject($project, $named->concat($named->map(fn (int $id) => $this->mains[$id] ?? null)));
         relate($lines, 'drawing', 'drawing_id', $papers);
         relate($lines, 'site', 'site_id', $project->sites()->get());
         relate($lines, 'estimateLine', 'estimate_line_id', $plans);
@@ -72,7 +81,7 @@ class DrawingCheck
         foreach ($lines as $line) {
             $plan = $line->planned();
             if ($plan !== null && ! $line->is_part) {
-                $known[$plan->id][] = $line;
+                $known[$this->mains[$plan->id] ?? $plan->id][] = $line;
             } else {
                 // The same material stands on several sheets, and that is still one question. What was found on the site comes on top of that.
                 $outside[$line->drawing->isVisit() ? "found\n{$line->id}" : $line->material()."\n".$plan?->id][] = $line;
@@ -113,10 +122,37 @@ class DrawingCheck
             ->concat(ExtraMaterial::where('project_id', $this->project->id)->whereNotNull('drawing_lines')->pluck('drawing_lines'))->flatten();
         $heirs = $lines->clone()->whereIntegerInRaw(DB::raw('coalesce(first_id, id)'), $volumes)->whereNotNull('estimate_line_id')->pluck('estimate_line_id');
 
-        return $lines->join('estimate_lines', 'estimate_lines.id', '=', 'estimate_line_id')->where('is_part', false)->whereNull('removed_in')->whereIntegerNotInRaw('estimate_line_id', $decided->concat($heirs))
+        return $lines->join('estimate_lines', 'estimate_lines.id', '=', 'estimate_line_id')->where('is_part', false)->whereNull('removed_in')->whereIntegerNotInRaw('estimate_line_id', [...$decided, ...$heirs, ...array_keys($this->kin), ...array_keys($this->mains)])
             ->groupBy('estimate_lines.id', 'estimate_lines.quantity')->havingRaw('count(*) = count(case when drawing_lines.unit = estimate_lines.unit then drawing_lines.quantity end)')
             ->get(['estimate_lines.id', 'estimate_lines.quantity', Exact::sum('drawing_lines.quantity', 'drawn')])
             ->filter(fn (object $line) => decimal($line->drawn)->isEqualTo(decimal($line->quantity)))->pluck('id')->all();
+    }
+
+    /**
+     * A line and those that go on with it at another price are one thing for the drawings, the stock and the orders, see App\Support\Change\ChangeRows. One of them stands for all: the first that the estimate still has.
+     *
+     * @return array{array<int, array<int, BigDecimal>>, array<int, int>} by that one all the others, each with its volume, and by each of the others that one
+     */
+    public static function kin(Project $project): array
+    {
+        $links = DB::table('change_lines')->whereIn('change_id', DB::table('changes')->where('project_id', $project->id)->select('id'))->whereNotNull('from_line_id')->whereNotNull('estimate_line_id')
+            ->orderBy('id')->pluck('from_line_id', 'estimate_line_id');
+        $first = $families = $kin = $mains = [];
+        foreach ($links as $id => $from) {
+            $first[$id] = $first[$from] ?? $from;
+            $families[$first[$id]][] = $id;
+        }
+        $lines = $families ? DB::table('estimate_lines')->whereIntegerInRaw('id', [...array_keys($families), ...array_keys($first)])->get(['id', 'quantity', 'removed_in'])->keyBy('id') : [];
+        foreach ($families as $root => $others) {
+            $all = [$root, ...$others];
+            $main = Arr::first($all, fn (int $id) => $lines[$id]->removed_in === null, $root);
+            foreach (array_diff($all, [$main]) as $id) {
+                $kin[$main][$id] = $lines[$id]->removed_in === null ? decimal($lines[$id]->quantity) : BigDecimal::zero();
+                $mains[$id] = $main;
+            }
+        }
+
+        return [$kin, $mains];
     }
 
     /** @return list<Gap> all that may be called so, see Gap::names(). What was found on the site is a question of its own, whatever it is called */
@@ -175,7 +211,7 @@ class DrawingCheck
      */
     public static function needed(Project $project, Collection $items): ?self
     {
-        if ($items->isNotEmpty() && ExtraMaterial::where('project_id', $project->id)->whereNotNull('drawing_lines')->exists()) {
+        if ($items->isNotEmpty() && self::hasOther($project)) {
             return self::questions($project);
         }
         [$lines, $others] = $items->partition(fn (EstimateLine|ExtraMaterial $item) => $item instanceof EstimateLine && ! $item->isRemoved());
@@ -196,7 +232,14 @@ class DrawingCheck
     {
         $isOther = fn (EstimateLine|ExtraMaterial $item) => $item instanceof ExtraMaterial || $item->isRemoved();
 
-        return $items->contains($isOther) || ExtraMaterial::where('project_id', $project->id)->whereNotNull('drawing_lines')->exists() ? self::needed($project, $items) : null;
+        return $items->contains($isOther) || self::hasOther($project) ? self::needed($project, $items) : null;
+    }
+
+    /** Something stands under a code of its own that belongs to a line of the estimate: it was ordered because of the drawings, or a change of the contract has made it so. */
+    private static function hasOther(Project $project): bool
+    {
+        return ExtraMaterial::where('project_id', $project->id)->where(fn (Builder $query) => $query->whereNotNull('drawing_lines')->orWhereNotNull('line_id'))->toBase()->select(DB::raw('1 as found'))
+            ->unionAll(DB::table('change_lines')->whereNotNull('from_line_id')->whereNotNull('estimate_line_id')->whereIn('change_id', DB::table('changes')->where('project_id', $project->id)->select('id'))->select(DB::raw('1 as found')))->exists();
     }
 
     /**
@@ -277,8 +320,17 @@ class DrawingCheck
         $this->purposes = [];
         $materials = ExtraMaterial::with('site')->where('project_id', $this->project->id)->orderByDesc('id')->get();
         $lines = $this->linesOf($materials->filter(fn (ExtraMaterial $material) => $material->drawing_lines !== null));
+        // A change of the contract has made a line of the estimate out of it, or out of a part of another line.
+        $own = EstimateLine::with(['site', 'estimate'])->findMany([...$materials->pluck('line_id')->filter(), ...array_keys($this->kin), ...array_keys($this->mains)]);
+        foreach ($this->kin as $main => $its) {
+            $family = $own->only([$main, ...array_keys($its)])->where('kind', '!=', 'work');
+            foreach ($family as $line) {
+                $this->join($line, [$this->plan($line), ...$family->except($line->id)->map($this->plan(...))->values()->all()]);
+            }
+        }
         foreach ($materials as $material) {
-            $this->join($material, $this->purposesOf($material, $lines[$material->material()] ?? []));
+            $line = $own->find($material->line_id);
+            $this->join($material, [...$line && ! $line->isRemoved() ? [$this->plan($line)] : [], ...$this->purposesOf($material, $lines[$material->material()] ?? [])]);
         }
         // The estimate had it once, and the volume still holds on to that line: what was bought for it lies under its code.
         foreach ($this->gaps->concat($this->equal)->filter(fn (Gap $gap) => $gap->isOutside()) as $gap) {
@@ -363,13 +415,15 @@ class DrawingCheck
     private function compare(EstimateLine $line, array $sources): Gap
     {
         $drawn = self::sum($sources, $unit = $line->unit);
+        // The drawings know nothing of prices: a line and what goes on with it are one volume there.
+        $besides = array_reduce($this->kin[$line->id] ?? [], fn (BigDecimal $sum, BigDecimal $volume) => $sum->plus($volume), BigDecimal::zero());
         $kind = match (true) {
             $drawn === null => collect($sources)->contains(fn (DrawingLine $source) => $source->factorTo($unit) === null) ? 'unit' : 'unread',
-            $drawn->isEqualTo($line->plan()) => 'none',
+            $drawn->isEqualTo($line->plan()->plus($besides)) => 'none',
             default => 'quantity',
         };
 
-        return new Gap("s{$line->ref()}", $kind, collect($sources), $line, $drawn);
+        return new Gap("s{$line->ref()}", $kind, collect($sources), $line, $drawn, besides: $besides);
     }
 
     /** @param list<DrawingLine> $sources the same material in the same building */
@@ -583,6 +637,6 @@ class DrawingCheck
         $spoken = $this->gaps->concat($this->equal)->reject(fn (Gap $gap) => $gap->isOutside())->map(fn (Gap $gap) => $gap->line->id);
 
         return EstimateLine::with(['site', 'estimate'])->whereNull('removed_in')->whereIn('estimate_id', $this->project->estimates()->reorder()->select('id'))
-            ->whereIntegerNotInRaw('id', [...$spoken->values(), ...$this->agreed])->orderBy('estimate_id')->orderBy('position');
+            ->whereIntegerNotInRaw('id', [...$spoken->values(), ...$spoken->flatMap(fn (int $id) => array_keys($this->kin[$id] ?? [])), ...$this->agreed])->orderBy('estimate_id')->orderBy('position');
     }
 }

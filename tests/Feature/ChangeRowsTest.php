@@ -1,0 +1,428 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Change;
+use App\Models\ChangeLine;
+use App\Models\EstimateLine;
+use App\Models\ExtraMaterial;
+use App\Models\LogEntry;
+use App\Support\Change\ChangeCheck;
+use App\Support\Change\ChangeRows;
+use App\Support\Change\Changes;
+use App\Support\Change\ChangeSums;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\BuildsProject;
+use Tests\ChecksChanges;
+use Tests\TestCase;
+
+/** Step 21: what a person says about a line of the estimate becomes rows, and the rows add up to the difference of the contract, of the planned cost and of the material. */
+class ChangeRowsTest extends TestCase
+{
+    use BuildsProject, ChecksChanges, RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo('2026-12-23 10:00');
+        $this->buildProject();
+    }
+
+    /** @return list<string> "add 40 at 25" */
+    private function rows(string $now, ?string $price, string $done, string $more, ?string $other): array
+    {
+        $number = fn (?string $value) => $value === null ? null : BigDecimal::of($value);
+
+        return array_map(fn (array $row) => "{$row['what']} ".qty($row['quantity']).' at '.($row['sale_price'] === null ? '?' : qty($row['sale_price'])).($row['was_price'] === null ? '' : ' was '.qty($row['was_price'])),
+            ChangeRows::of($number($now), $number($price), $number($done), $number($more), $number($other)));
+    }
+
+    /** @return list<string> what a request has written, in the same words */
+    private function written(Change $change): array
+    {
+        return $change->lines()->get()->map(fn (ChangeLine $row) => "{$row->what} ".qty($row->quantity).' at '.qty($row->sale_price).($row->was_price === null ? '' : ' was '.qty($row->was_price)))->all();
+    }
+
+    private function sum(Change $change): string
+    {
+        return azn((new ChangeSums($change->fresh()))->amount());
+    }
+
+    // ---- what is said becomes rows
+
+    public function test_what_is_said_about_a_line_becomes_rows(): void
+    {
+        // The price stays, whether it is written once more or not.
+        $this->assertSame(['volume 40 at 25'], $this->rows('500', '25', '0', '40', null));
+        $this->assertSame(['volume -15 at 25'], $this->rows('500', '25', '300', '-15', '25.00'));
+        // More of it at another price is a line of its own.
+        $this->assertSame(['add 40 at 25'], $this->rows('100', '22', '0', '40', '25'));
+        // Nothing is done yet: the line itself gets the other price.
+        $this->assertSame(['price 500 at 27 was 25'], $this->rows('500', '25', '0', '0', '27'));
+        $this->assertSame(['price 480 at 27 was 25', 'volume -20 at 25'], $this->rows('500', '25', '0', '-20', '27'));
+        // What is done keeps its price.
+        $this->assertSame(['volume -200 at 25', 'add 200 at 27'], $this->rows('500', '25', '300', '0', '27'));
+        $this->assertSame(['volume -200 at 25', 'add 150 at 27'], $this->rows('500', '25', '300', '-50', '27'));
+        // Free of charge is a price as well.
+        $this->assertSame(['add 10 at 0'], $this->rows('100', '22', '0', '10', '0'));
+        // Nobody knows the price of the line, and it may still get one.
+        $this->assertSame(['price 100 at 25'], $this->rows('100', null, '0', '0', '25'));
+        $this->assertSame(['volume 5 at ?'], $this->rows('100', null, '0', '5', null));
+
+        $refused = fn (string ...$said) => $this->refusal(fn () => $this->rows(...$said));
+        $this->assertSame(['price' => 'Qalan iş yoxdur, qiymət dəyişmir.'], $refused('500', '25', '500', '0', '27'));
+        $this->assertSame(['price' => 'Qalan iş yoxdur, qiymət dəyişmir.'], $refused('500', '25', '480', '-20', '27'));
+        $this->assertSame(['quantity' => 'Yeni həcm sıfırdan böyük olmalıdır. Mövqe lazım deyilsə, onu smetadan çıxarın.'], $refused('500', '25', '0', '-500', '25'));
+        $this->assertArrayHasKey('quantity', $refused('500', '25', '0', '0', '25'));
+    }
+
+    /** Whatever the numbers are, the rows add up to what the estimate becomes less what it was: the volume that is done keeps its price, and the rest gets the new one. */
+    public function test_the_rows_always_add_up_to_the_difference(): void
+    {
+        mt_srand(21);
+        $any = fn (int $from, int $to) => BigDecimal::ofUnscaledValue(mt_rand($from * 100, $to * 100), 2);
+        $tried = [];
+        foreach (range(1, 3000) as $round) {
+            [$now, $price, $other] = [$any(1, 900), $any(0, 90), mt_rand(0, 4) ? $any(0, 90) : null];
+            $done = mt_rand(0, 2) ? $any(0, 900) : BigDecimal::zero();
+            $more = mt_rand(0, 3) ? $any(0, 900)->minus(mt_rand(0, 1) ? $now : 0) : BigDecimal::zero();
+            $isOther = $other !== null && ! $other->isEqualTo($price);
+            $new = $now->plus($more);
+            if (! $new->isPositive() || ! $isOther && $more->isZero() || $isOther && ! $more->isPositive() && $done->isPositive() && $done->isGreaterThanOrEqualTo($new)) {
+                continue;
+            }
+            $rows = ChangeRows::of($now, $price, $done, $more, $other);
+            // What stays at the old price, and what is there at the new one.
+            $old = match (true) {
+                ! $isOther => $new, $more->isPositive() => $now, default => BigDecimal::min($done, $new)
+            };
+            $money = fn (BigDecimal $volume, BigDecimal $price) => $volume->multipliedBy($price);
+            $expected = $money($old, $price)->plus($money($new->minus($old), $other ?? $price))->minus($money($now, $price));
+            $sum = array_reduce($rows, fn (BigDecimal $sum, array $row) => $sum->plus($money($row['quantity'], $row['sale_price']))->minus($money($row['quantity'], $row['was_price'] ?? BigDecimal::zero())), BigDecimal::zero());
+            $this->assertTrue($sum->isEqualTo($expected), "{$now} at {$price}, done {$done}, {$more} at {$other}");
+            $volume = array_reduce($rows, fn (BigDecimal $sum, array $row) => $row['what'] === 'price' ? $sum : $sum->plus($row['quantity']), $now);
+            $this->assertTrue($volume->isEqualTo($new));
+            $tried[implode(' ', array_column($rows, 'what'))] = true;
+        }
+        ksort($tried);
+        $this->assertSame(['add', 'price', 'price volume', 'volume', 'volume add'], array_keys($tried));
+    }
+
+    // ---- what the page writes
+
+    public function test_the_examples_of_the_task(): void
+    {
+        $this->signed();
+        // 100 m² at 22, and 40 more at 25.
+        $change = $this->changeRow($this->changeAsked(), $this->line('1', '100'), '40', '25');
+        $this->assertSame([['add 40 at 25'], azn('1000')], [$this->written($change), $this->sum($change)]);
+        $row = $change->lines()->sole();
+        $this->assertSame([null, 'Dam örtüyü', 'Dam işləri', 'both', 'm²', 'B01, yeni'], [$row->estimate_line_id, $row->name, $row->section, $row->kind, $row->unit, $row->code()]);
+        // 500 m² at 25, 300 of them are done, and the rest is to cost 27.
+        $line = $this->line('2', '500', more: ['sale_price' => '25']);
+        $this->approve($this->reported([[$line, '300']]))->assertSessionHasNoErrors();
+        $change = $this->changeRow($this->changeAsked(), $line, null, '27');
+        $this->assertSame([['volume -200 at 25', 'add 200 at 27'], azn('400')], [$this->written($change), $this->sum($change)]);
+        // Nothing of the estimate has changed by it.
+        $this->assertSame(['500.0000', '25.0000', 2], [$line->refresh()->quantity, $line->sale_price, EstimateLine::count()]);
+    }
+
+    public function test_what_is_written_again_replaces_what_was_there(): void
+    {
+        $this->signed();
+        [$line, $other] = [$this->line('1', '500', more: ['sale_price' => '25']), $this->line('2', '10')];
+        $change = $this->changeRow($this->changeAsked(), $line, '-20', '27');
+        $this->changeRow($change, $other, '5');
+        $this->assertSame(['price 480 at 27 was 25', 'volume -20 at 25', 'volume 5 at 22'], $this->written($change));
+        $this->changeRow($change, $line, '40', '27');
+        $this->assertSame(['volume 5 at 22', 'add 40 at 27'], $this->written($change));
+        $this->changeRow($change, $line, isOut: true);
+        $this->assertSame(['volume 5 at 22', 'remove -500 at 25'], $this->written($change));
+        $this->assertStringContainsString('B01-001 Dam örtüyü, smetadan çıxır', LogEntry::latest('id')->first()->text);
+
+        // Pressed once more nothing happens, and a colleague is not to blame.
+        [$ids, $entries] = [$change->lines()->pluck('id')->all(), LogEntry::count()];
+        $this->assertFalse(app(Changes::class)->put($change, $this->people['estimator'], $line, ['quantity' => null, 'price' => null, 'isOut' => true], fn () => $this->fail('Nobody has changed anything.')));
+        $this->assertSame([$ids, $entries], [$change->lines()->pluck('id')->all(), LogEntry::count()]);
+
+        // Taken away with everything that was said about the line.
+        $this->changeRow($change, $line, '-20', '27');
+        $this->assertCount(3, $change->lines()->get());
+        app(Changes::class)->drop($change, $this->people['estimator'], $change->lines()->firstWhere('what', 'price'));
+        $this->assertSame(['volume 5 at 22'], $this->written($change));
+        app(Changes::class)->drop($change, $this->people['estimator'], (new ChangeLine)->forceFill(['id' => 999]));
+        $this->assertSame(['volume 5 at 22'], $this->written($change));
+    }
+
+    public function test_a_new_line_and_one_that_comes_back(): void
+    {
+        $this->signed();
+        $change = $this->changeAsked();
+        $row = $this->changeNew($change, 'Qapı', '2', '150', ['unit' => 'ədəd', 'purchase_price' => '90', 'labor_price' => '10']);
+        $this->assertSame([['add 2 at 150'], azn('300'), 'B01, yeni: Qapı'], [$this->written($change), $this->sum($change), $row->load('site')->title()]);
+        $this->assertSame(['200.00', 0], array_map(fn ($one) => $one instanceof BigDecimal ? (string) $one : $one, (new ChangeSums($change))->costs()));
+
+        // The same form twice is one line. Put right, it stays the same row, and what the person may not see stays as it was.
+        $form = ['estimate_id' => $row->estimate_id, 'site_id' => $row->site_id, 'section' => 'Fasad', 'name' => 'Pəncərə', 'unit' => 'ədəd', 'kind' => 'both', 'quantity' => '3', 'sale_price' => '80', 'form_key' => $this->key()];
+        $put = fn (?ChangeLine $about, array $said) => app(Changes::class)->put($change, $this->people['manager'], $about, $said, fn () => null);
+        $this->switchTo('manager');
+        $this->assertSame([true, false], [$put(null, $form), $put(null, $form)]);
+        $this->assertSame([true, false], [$put($row, ['quantity' => '4'] + $row->only(['name', 'unit', 'sale_price'])), $put($row, ['quantity' => '4'])]);
+        $this->assertSame([['add 4 at 150', 'add 3 at 80'], '90.0000'], [$this->written($change), $row->refresh()->purchase_price]);
+        $this->assertSame(['price' => 'Satış qiymətini yazın.'], $this->refusal(fn () => $put($row, ['sale_price' => null])));
+        $this->assertSame(['quantity' => ChangeCheck::NOTHING], $this->refusal(fn () => $put($row, ['quantity' => '0'])));
+        $this->assertSame(['section' => 'Bölməni yazın.'], $this->refusal(fn () => $put($row, ['section' => null])));
+
+        // What was taken out before the contract comes back with its volume and its price.
+        $gone = $this->line('7', '60', more: ['removed_in' => 2, 'removed_after' => 0]);
+        $this->changeRow($change, $gone, '50', '20');
+        $this->assertSame(['add 4 at 150', 'add 3 at 80', 'add 50 at 20'], $this->written($change));
+        $this->assertSame([$gone->id, 'B01-007 Dam örtüyü'], [($back = $change->lines()->reorder()->latest('id')->first())->estimate_line_id, $back->load('estimateLine.site')->title()]);
+    }
+
+    /** Where a request is opened from a report or from a material outside the estimate, its rows are known already: whoever presses the button, the system writes them. */
+    public function test_what_is_known_already_is_written_with_the_request(): void
+    {
+        $this->signed();
+        $line = $this->line('1', '100', more: ['sale_price' => '25']);
+        $this->approve($this->reported([[$line, '105']]))->assertSessionHasNoErrors();
+        $new = ['estimate_id' => $line->estimate_id, 'site_id' => $line->site_id, 'name' => 'Ankraj', 'unit' => 'ədəd', 'kind' => 'material', 'quantity' => '40', 'sale_price' => null];
+        $this->switchTo('foreman');
+        $form = [...$this->changeForm(['source' => 'line:'.$line->id]), 'site_id' => $line->site_id];
+        $open = fn (array $more = []) => app(Changes::class)->open($this->project, $this->people['foreman'], [...$form, ...$more], rows: [[$line, ['quantity' => '5']], [null, $new]]);
+        $change = $open();
+        $this->assertSame([['volume 5 at 25', 'add 40 at '], azn('125')], [$this->written($change), $this->sum($change)]);
+        // What nobody could know yet is asked for before it goes any further.
+        $this->assertSame(['B01, yeni: Ankraj. Satış qiymətini yazın.', 'B01, yeni: Ankraj. Bölməni yazın.'], $this->problemsOf($change));
+        // Sent twice, or opened by a colleague from the same place, it is one request with the same rows.
+        $this->assertSame([$change->id, $change->id, 2], [$open()->id, $open(['form_key' => $this->key()])->id, $change->lines()->count()]);
+    }
+
+    // ---- what is not possible
+
+    public function test_less_than_what_is_done_cannot_be_left(): void
+    {
+        $this->signed();
+        $line = $this->line('1', '500', more: ['sale_price' => '25']);
+        $this->approve($this->reported([[$line, '180']], daysAgo: 1))->assertSessionHasNoErrors();
+        $this->reported([[$line, '30']]);
+        $change = $this->changeAsked();
+        $this->assertSame(['quantity' => 'Artıq 210 m² görülüb, bundan az ola bilməz.'], $this->refusal(fn () => $this->changeRow($change, $line, '-310')));
+        $this->assertSame(['out' => 'Bu mövqe üzrə iş görülüb. Onu çıxarmayın, həcmini azaldın.'], $this->refusal(fn () => $this->changeRow($change, $line, isOut: true)));
+        $this->assertSame([], $this->written($change));
+        $this->changeRow($change, $line, '-290');
+        $this->assertSame(['volume -290 at 25'], $this->written($change));
+        $this->assertSame([], $this->problemsOf($change));
+
+        // Another report may come while it waits.
+        $this->switchTo('foreman');
+        $this->reported([[$line, '5']], who: 'director');
+        $this->assertSame(['B01-001 Dam örtüyü. Artıq 215 m² görülüb, bundan az ola bilməz.'], $this->problemsOf($change));
+        $this->assertTrue((new ChangeCheck($change->fresh()))->mustRecount());
+    }
+
+    public function test_a_line_whose_material_is_used_cannot_be_taken_out(): void
+    {
+        $this->signed();
+        $line = $this->line('1', '100');
+        $this->bring($line, '40');
+        $this->move($line, 'ver', '10')->assertSessionHasNoErrors();
+        $change = $this->changeAsked();
+        // What only lies here can go back to the supplier.
+        $this->changeRow($change, $line, isOut: true);
+        $this->useOnSite($line, '10');
+        $this->assertSame(['B01-001 Dam örtüyü. Bu mövqe üzrə iş görülüb. Onu çıxarmayın, həcmini azaldın.'], array_slice($this->problemsOf($change), 0, 1));
+        $this->assertSame(['out' => ChangeCheck::WORKED], $this->refusal(fn () => $this->changeRow($this->changeAsked(), $line, isOut: true)));
+    }
+
+    public function test_only_while_it_is_counted_and_only_by_those_who_count(): void
+    {
+        $this->signed();
+        $line = $this->line('1', '100');
+        $change = $this->changeRow($this->changeAsked(), $line, '40');
+        $this->assertArrayHasKey('project', $this->refusal(fn () => $this->changeRow($change, $line, '50', who: 'foreman')));
+        $change->forceFill(['status' => 'deciding'])->save();
+        foreach (['changeRow' => [$change, $line, '50'], 'changeNew' => [$change, 'Qapı', '1', '5'], 'changeDays' => [$change, 3]] as $action => $said) {
+            $this->assertSame(['project' => 'Dəyişiklik № 1, vəziyyəti: “Şirkət rəhbərinin qərarı”. Bunu indi etmək olmaz.'], $this->refusal(fn () => $this->{$action}(...$said)), $action);
+        }
+        $this->assertSame(['volume 40 at 22'], $this->written($change));
+        $this->assertArrayHasKey('project', $this->refusal(fn () => app(Changes::class)->setAmount($change, $this->people['manager'], '5', 'x', fn () => null)));
+        $this->assertArrayHasKey('project', $this->refusal(fn () => app(Changes::class)->drop($change, $this->people['manager'], $change->lines()->sole())));
+    }
+
+    // ---- sums
+
+    public function test_another_sum_than_that_of_the_rows_needs_a_reason_and_goes_with_other_rows(): void
+    {
+        $this->signed(['amount' => '190000']);
+        $line = $this->line('1', '8000', more: ['sale_price' => '25']);
+        $change = $this->changeRow($this->changeAsked(), $line, '40');
+        $this->assertSame(azn('1000'), $this->sum($change));
+        $set = fn (?string $amount, ?string $reason = null) => app(Changes::class)->setAmount($change->refresh(), $this->people['manager'], $amount, $reason, fn () => null);
+        $this->switchTo('manager');
+        $this->assertSame(['amount_reason' => 'Məbləğ niyə mövqelərin cəmindən fərqlidir? Səbəbini yazın.'], $this->refusal(fn () => $set('950')));
+        $this->assertSame([true, false], [$set('950', 'Müqavilədə 5% endirim var'), $set('950.00', 'Müqavilədə 5% endirim var')]);
+        $this->assertSame([azn('950'), azn('1000')], [$this->sum($change), azn(ChangeSums::rows($change->lines))]);
+        // Just what the rows say is no other sum.
+        $this->assertTrue($set('1000', 'x'));
+        $this->assertSame([null, null], [$change->refresh()->amount, $change->amount_reason]);
+        // Nothing for the customer to pay is a sum too.
+        $set('0', 'Səhv bizdədir');
+        $this->assertSame([false, true], [(new ChangeSums($change->refresh()))->isEmpty(), (new ChangeSums($change))->isAgreed()]);
+        // It was about other rows.
+        $this->changeRow($change, $line, '60');
+        $this->assertSame([azn('1500'), null], [$this->sum($change), $change->amount_reason]);
+        $set('1400', 'Endirim');
+        app(Changes::class)->drop($change, $this->people['manager'], $change->lines()->sole());
+        $this->assertSame([azn('0'), null], [$this->sum($change), $change->refresh()->amount]);
+    }
+
+    public function test_a_line_without_a_sale_price_asks_for_the_sum(): void
+    {
+        $this->signed();
+        $change = $this->changeRow($this->changeAsked(), $this->line('1', '100', more: ['sale_price' => null]), '40');
+        $this->assertSame([1, ['B01-001 Dam örtüyü. Bu mövqenin satış qiyməti məlum deyil. Müqavilənin fərqini yazın.']], [(new ChangeSums($change))->unpriced(), $this->problemsOf($change)]);
+        app(Changes::class)->setAmount($change, $this->people['manager'], '900', 'Sifarişçi ilə razılaşma', fn () => null);
+        $this->assertSame([azn('900'), []], [$this->sum($change), $this->problemsOf($change)]);
+    }
+
+    public function test_the_cost_is_that_of_today_and_what_is_not_known_is_no_zero(): void
+    {
+        $this->signed();
+        $costs = function (Change $change): string {
+            [$sum, $unknown] = (new ChangeSums($change->fresh()))->costs();
+
+            return azn($sum)." {$unknown}";
+        };
+        $line = $this->line('1', '500', more: ['purchase_price' => '12', 'labor_price' => '6']);
+        $change = $this->changeRow($this->changeAsked(), $line, '40', '25');
+        // What goes on at another price costs what its line costs.
+        $this->assertSame(azn('720').' 0', $costs($change));
+        $line->forceFill(['purchase_price' => '14'])->save();
+        $this->assertSame(azn('800').' 0', $costs($change));
+        // Another price alone costs nothing more, and nobody buys anything for a work.
+        $this->assertSame(azn('0').' 0', $costs($this->changeRow($this->changeAsked(), $line, null, '30')));
+        $this->assertSame(azn('100').' 0', $costs($this->changeRow($this->changeAsked(), $this->line('2', '50', more: ['kind' => 'work', 'purchase_price' => null, 'labor_price' => '10']), '10')));
+        // One price of a new line is missing.
+        $this->changeNew($change, 'Qapı', '2', '150', ['purchase_price' => '90']);
+        $this->assertSame(azn('800').' 1', $costs($change));
+    }
+
+    /** 500 m² at 12 + 5. 150 are used, 150 lie here, 100 are on their way, and only 200 are needed from now on. */
+    public function test_what_is_bought_too_much_is_named_and_has_to_be_answered(): void
+    {
+        $this->signed();
+        $line = $this->line('1', '500');
+        $this->bring($line, '300');
+        $this->move($line, 'ver', '150')->assertSessionHasNoErrors();
+        $this->useOnSite($line, '150');
+        $this->ordered($line, '100');
+        $change = $this->changeRow($this->changeAsked(), $line, '-300');
+        [$check, $costs] = [new ChangeCheck($change), (new ChangeSums($change))->costs()];
+        $this->assertSame([azn('-5100'), 0], [azn($costs[0]), $costs[1]]);
+        [$left] = $check->surplus();
+        $this->assertSame([$line->id, '200', azn('2400')], [$left->item->id, qty($left->quantity), azn($left->money)]);
+        $this->assertSame(['Artıq qalan material nə olacaq? Cavabı yazın.'], $this->problemsOf($change));
+        app(Changes::class)->setSurplus($change, $this->people['manager'], 'Təchizatçıya qaytarılacaq');
+        $this->assertSame([], $this->problemsOf($change));
+        // Once the request is in force, it is what is still too much today.
+        $inForce = $this->changeInForce($this->line('3', '100', more: ['name' => 'Kərpic']), '-10');
+        $this->assertSame([], (new ChangeCheck($inForce))->surplus());
+        $this->bring($brick = $inForce->lines()->sole()->estimateLine()->with(['site', 'estimate'])->sole(), '95');
+        $this->assertSame(['5'], array_map(fn (object $one) => qty($one->quantity), (new ChangeCheck($inForce->fresh()))->surplus()));
+        $this->assertNumbers(['-5'], [$this->need($brick)->toBuy()]);
+
+        // The price is not known: how much it is worth is not either.
+        $line->forceFill(['purchase_price' => null])->save();
+        $this->assertNull((new ChangeCheck($change->fresh()))->surplus()[0]->money);
+        // With more of it nothing becomes too much, whatever was too much before.
+        $over = $this->line('2', '100');
+        $this->bring($over, '130');
+        $this->assertSame([], (new ChangeCheck($this->changeRow($this->changeAsked(), $over, '10')))->surplus());
+        // And a part at another price is the same heap.
+        $this->approve($this->reported([[$over, '20']]))->assertSessionHasNoErrors();
+        $this->assertSame([], (new ChangeCheck($this->changeRow($this->changeAsked(), $over, null, '25')))->surplus());
+        $left = (new ChangeCheck($this->changeRow($this->changeAsked(), $over, '-10', '25')))->surplus();
+        $this->assertSame(['40'], array_map(fn (object $one) => qty($one->quantity), $left));
+    }
+
+    public function test_what_was_bought_outside_the_estimate_is_covered_by_the_new_line(): void
+    {
+        $this->signed();
+        $extra = $this->extra('Ankraj', '130');
+        $change = $this->changeAsked();
+        $row = $this->changeNew($change, 'Ankraj', '100', '3', ['unit' => 'ədəd', 'extra_material_id' => $extra->id, 'purchase_price' => '2']);
+        [$left] = (new ChangeCheck($change))->surplus();
+        $this->assertSame([$extra->id, '30', azn('60')], [$left->item->id, qty($left->quantity), azn($left->money)]);
+        app(Changes::class)->put($change, $this->people['estimator'], $row, ['quantity' => '130'], fn () => null);
+        $this->assertSame([], (new ChangeCheck($change->fresh()))->surplus());
+        // In force it is the same question, asked of today.
+        app(Changes::class)->put($change->refresh(), $this->people['estimator'], $row, ['quantity' => '100'], fn () => null);
+        app(Changes::class)->setSurplus($change, $this->people['estimator'], 'Anbarda qalacaq');
+        $this->changeApproved($change);
+        [$left] = (new ChangeCheck($change->fresh()))->surplus();
+        $this->assertSame([$row->refresh()->estimate_line_id, '30', azn('60')], [$left->item->id, qty($left->quantity), azn($left->money)]);
+        // It cannot become two lines.
+        $change = $this->changeAsked();
+        $this->changeNew($change, 'Ankraj 2', '5', '3', ['extra_material_id' => $extra->id]);
+        $this->assertSame(['name' => 'Bu material bu sorğuda artıq var. Həcmini və qiymətini orada düzəldin.'], $this->refusal(fn () => $this->changeNew($change, 'Ankraj', '5', '3', ['extra_material_id' => $extra->id])));
+        $this->assertSame(1, $change->lines()->count());
+        // A material that a request speaks of does not vanish with the draft that has brought it.
+        $extra->dropIfUnused();
+        $this->assertModelExists($extra);
+    }
+
+    /** Bought and here, although the estimate does not have it. */
+    private function extra(string $name, string $quantity): ExtraMaterial
+    {
+        $line = $this->ask($this->line('90', '1'), '1', ['movqe' => null, 'esas' => 'yox', 'name' => $name, 'unit' => 'ədəd', 'site_id' => $this->project->sites()->where('code', 'B01')->value('id'), 'extra_reason' => 'Sifarişçi istəyib', 'quantity' => $quantity]);
+        $extra = ExtraMaterial::where('name', $name)->sole();
+        $this->switchTo('storekeeper')->bring($extra, $quantity);
+
+        return $extra;
+    }
+
+    // ---- many requests at once
+
+    /** One question to the database for a whole list, and to the last qəpik what one request says of itself. */
+    public function test_many_requests_are_added_up_as_each_of_them_alone(): void
+    {
+        $this->signed();
+        mt_srand(22);
+        $any = fn (int $most) => (string) BigDecimal::ofUnscaledValue(mt_rand(1, $most * 10000), 4);
+        $estimate = $this->line('1', '100')->estimate;
+        $changes = [];
+        foreach (range(1, 20) as $number) {
+            $changes[] = $change = $this->changeAsked();
+            foreach (range(1, 25) as $position) {
+                $what = ['volume', 'price', 'add', 'remove'][mt_rand(0, 3)];
+                $quantity = $what === 'remove' || $what === 'volume' && mt_rand(0, 1) ? '-'.$any(5000) : $any(5000);
+                $change->lines()->create(['estimate_id' => $estimate->id, 'what' => $what, 'quantity' => $quantity, 'unit' => 'm²', 'sale_price' => mt_rand(0, 9) ? $any(300) : null, 'was_price' => $what === 'price' ? $any(300) : null, 'site_id' => $change->site_id, 'name' => 'x', 'kind' => 'both']);
+            }
+        }
+        $sums = ChangeSums::lines(array_column($changes, 'id'));
+        foreach ($changes as $change) {
+            $this->assertSame((string) $this->alone($change), (string) $sums[$change->id], "№ {$change->number}");
+        }
+        $changes[0]->forceFill(['amount' => '-12.5'])->save();
+        $changes[1]->lines()->delete();
+        $amounts = ChangeSums::amounts($changes);
+        $this->assertSame(['-12.50', '0.00', (string) $sums[$changes[2]->id]], array_map(fn (int $index) => (string) $amounts[$changes[$index]->id], [0, 1, 2]));
+        $this->assertSame([], ChangeSums::lines([]));
+    }
+
+    /** Counted by hand, row by row. A price that nobody knows counts for nothing here. */
+    private function alone(Change $change): BigDecimal
+    {
+        $money = fn (string $quantity, ?string $price) => $price === null ? null : BigDecimal::of($quantity)->multipliedBy($price)->toScale(2, RoundingMode::HalfUp);
+
+        return $change->lines()->get()->reduce(function (BigDecimal $sum, ChangeLine $row) use ($money) {
+            [$new, $was] = [$money($row->quantity, $row->sale_price), $row->what === 'price' ? $money($row->quantity, $row->was_price) : BigDecimal::zero()];
+
+            // The list has no request in which a price is missing and the sum was not typed: it is of no use there, but it must not fail.
+            return $sum->plus($new ?? 0)->minus($was);
+        }, BigDecimal::zero()->toScale(2));
+    }
+}

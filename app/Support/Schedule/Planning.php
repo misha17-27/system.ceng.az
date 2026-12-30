@@ -16,6 +16,7 @@ use App\Support\Supply\Items;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Collection as Records;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -478,6 +479,85 @@ class Planning
     private static function from(ScheduleTask $task, BigDecimal $done, int $goesOn): array
     {
         return ['from_on' => Workdays::day(max($goesOn, Workdays::from($task->starts_on))), 'from_quantity' => (string) $done];
+    }
+
+    /**
+     * What the plan in force becomes when a change of the contract is approved: its own works, and those that have to wait for them longer now. How long these take does not change. What others have written down
+     * and nobody has approved yet is not part of it.
+     *
+     * @param  array<int, ?array{BigDecimal|string, int, int}>  $changes  by work: how much more or less, and by how many working days its first and its last day move. Null: it leaves the schedule
+     * @return array<int, ?array{string, string, string}> the volume, the first and the last day, only of works that change
+     */
+    public static function foresee(Schedule $schedule, array $changes): array
+    {
+        $new = $follow = [];
+        foreach ($changes as $id => $change) {
+            $task = $schedule->tasks->get($id);
+            if (! $task?->isInForce()) {
+                continue;
+            }
+            $new[$id] = $change ? [(string) $task->volume('quantity')->plus($change[0]), Workdays::day(Workdays::from($task->starts_on) + $change[1])->format('Y-m-d'), Workdays::day(Workdays::number($task->ends_on) + $change[2])->format('Y-m-d')] : null;
+            $follow += $schedule->dependents($task);
+        }
+        $now = fn (ScheduleTask $task) => [(string) $task->quantity, $task->starts_on->format('Y-m-d'), $task->ends_on->format('Y-m-d')];
+        $plan = function (ScheduleTask $task) use (&$new, $now) {
+            return array_key_exists($task->id, $new) ? $new[$task->id] : $now($task);
+        };
+        $tasks = $schedule->tasks->filter(fn (ScheduleTask $task) => $task->isInForce())->all();
+        foreach (Schedule::inOrder($tasks, fn (ScheduleTask $task) => $task->previous->keyBy('id')->all()) as $task) {
+            if (! isset($follow[$task->id]) || ! $plan($task) || self::isFixed($schedule, $task)) {
+                continue;
+            }
+            // A work of the change itself may wait for another one of its works.
+            [$volume, $starts, $ends] = $plan($task);
+            $after = $task->previous->toBase()->filter(fn (ScheduleTask $before) => isset($tasks[$before->id]) && $plan($before) && ($schedule->works->get($before->id)->isOpen() || array_key_exists($before->id, $new)))
+                ->map(fn (ScheduleTask $before) => Workdays::number($plan($before)[2]))->max();
+            if ($after !== null && $after >= Workdays::from($starts)) {
+                $new[$task->id] = [$volume, Workdays::day($after + 1)->format('Y-m-d'), Workdays::day($after + Workdays::between($starts, $ends))->format('Y-m-d')];
+            }
+        }
+
+        return array_filter($new, fn (?array $work, int $id) => $work === null || $work !== $now($tasks[$id]), ARRAY_FILTER_USE_BOTH);
+    }
+
+    /**
+     * Puts it into force. What waits for an approval goes on waiting, only not for the works of the change itself. Null if nothing changes in the plan in force.
+     *
+     * @param  array<int, ?array{BigDecimal|string, int, int}>  $changes  see foresee(). Of a line that is gone also the works that nobody has approved yet
+     */
+    public function enact(Project $project, User $user, string $reason, string $formKey, array $changes): ?ScheduleVersion
+    {
+        return $project->exclusively(function () use ($project, $user, $reason, $formKey, $changes) {
+            if ($known = ScheduleVersion::firstWhere('form_key', $formKey)) {
+                return $known;
+            }
+            $schedule = new Schedule($project);
+            // A work of a line that is gone goes too. What nobody has approved yet is no part of any version.
+            $this->erase($schedule->tasks->only(array_keys(array_filter($changes, is_null(...))))->reject(fn (ScheduleTask $task) => $task->isInForce()));
+            if (! $new = self::foresee($schedule, $changes)) {
+                return null;
+            }
+            $tasks = $schedule->tasks->only(array_keys($new));
+            $settled = $schedule->settle($tasks->pluck('estimate_line_id')->all(), fn (ScheduleTask $task) => array_key_exists($task->id, $new) ? ($new[$task->id] ? [$new[$task->id][0], Carbon::parse($new[$task->id][1]), Carbon::parse($new[$task->id][2])] : null)
+                : ($task->isInForce() ? [$task->quantity, $task->starts_on, $task->ends_on] : null));
+            $number = self::nextNumber($project);
+            $said = $tasks->map(function (ScheduleTask $task) use ($schedule, $new, $settled, $changes, $number) {
+                $wanted = $task->isChanged() && ! array_key_exists($task->id, $changes) ? [$task->is_leaving, ...array_map($task->wanted(...), ScheduleTask::PLAN), $task->length()] : null;
+                $new[$task->id] === null ? $task->forceFill(['is_leaving' => true]) : $task->forceFill(['is_leaving' => false])->want(...$new[$task->id]);
+                $change = $this->enforce($task, $settled[$task->estimate_line_id][$task->id] ?? BigDecimal::zero(), $schedule->line($task->estimate_line_id)->goesOn, $number);
+                if ($wanted) {
+                    [$isLeaving, $quantity, $starts, $ends, $length] = $wanted;
+                    $first = max(Workdays::from($starts), Workdays::from($task->starts_on));
+                    $task->want($quantity, Workdays::day($first), Workdays::day($first + $length - 1))->forceFill(['is_leaving' => $isLeaving]);
+                }
+
+                return $change;
+            })->values()->all();
+            self::saveAll($tasks);
+            LineProgress::keep($schedule, $settled);
+
+            return $this->write($project, $user, $number, $reason, $said, $formKey);
+        }, warns: false);
     }
 
     /** Everything that waits is thrown away, and the plan in force stays as it is. */

@@ -3,8 +3,11 @@
 namespace App\Http\Controllers\Concerns;
 
 use App\Models\Change;
+use App\Support\Change\ChangeCheck;
+use App\Support\Change\Changes;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 /** One request to change a contract, for every page and every button about it. A foreign project does not exist for this person. */
 trait FindsChanges
@@ -26,5 +29,15 @@ trait FindsChanges
     private function back(Change $change): RedirectResponse
     {
         return redirect()->route('changes.show', $change->id);
+    }
+
+    /** Whoever sends it to the customer or puts it into force has to have seen what that is. */
+    private function unchanged(Request $request): callable
+    {
+        return function (ChangeCheck $check) use ($request): void {
+            if ($request->input('version') !== $check->mark()) {
+                throw ValidationException::withMessages(['project' => Changes::MOVED]);
+            }
+        };
     }
 }

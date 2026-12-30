@@ -4,13 +4,24 @@ namespace App\Support\Change;
 
 use App\Models\Attachment;
 use App\Models\Change;
+use App\Models\ChangeAnswer;
+use App\Models\ChangeLine;
+use App\Models\ChangeTask;
+use App\Models\EstimateLine;
 use App\Models\Project;
+use App\Models\ScheduleTask;
 use App\Models\User;
 use App\Support\Notices;
 use App\Support\Role;
+use App\Support\Schedule\Planning;
+use App\Support\Schedule\Workdays;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -22,15 +33,24 @@ class Changes
     /** Where there is no contract, there is nothing to change: until then the estimate itself is edited. */
     public const UNSIGNED = 'Əvvəlcə müqaviləni yazın.';
 
+    /** The customer has got a sheet, or has to get one first. */
+    public const UNANSWERED = 'Sifarişçi hələ razılıq verməyib. Müqavilənin məbləği və ya müddəti yalnız onun razılığı ilə dəyişir.';
+
+    /** Whoever decides has looked at other numbers. */
+    public const MOVED = 'Siz baxarkən rəqəmlər dəyişib. Səhifə yenilənib: yoxlayın və düyməni yenidən basın.';
+
+    public function __construct(private Planning $planning) {}
+
     /**
      * @param  array  $about  what is to be done otherwise, who has asked for it, where, how much of it is done already, and where it was opened from
      * @param  list<array{name: string, content: string}>  $photos  made small already, see App\Support\Photo
      * @param  list<UploadedFile>  $papers
+     * @param  list<array{?EstimateLine, array}>  $rows  what is known already where it was opened, as put() takes it. The system writes that and not the person, so the foreman may open it too, and a price may still be missing
      * @return Change also the one that is known already: the form was sent twice, or a colleague has opened it from the same place
      */
-    public function open(Project $project, User $user, array $about, array $photos = [], array $papers = []): Change
+    public function open(Project $project, User $user, array $about, array $photos = [], array $papers = [], array $rows = []): Change
     {
-        return $project->exclusively(function () use ($project, $user, $about, $photos, $papers) {
+        return $project->exclusively(function () use ($project, $user, $about, $photos, $papers, $rows) {
             if ($known = Change::firstWhere('form_key', $about['form_key']) ?? self::known($project, [$about['source'] ?? null])->first()) {
                 return $known;
             }
@@ -41,6 +61,9 @@ class Changes
             Attachment::keepAll($photos, $papers, $change, $user, Change::FILES, 'Bir sorğuda');
             self::mustShowWork($change);
             journal("{$change->title()} yazıldı: {$change->what}", $project);
+            foreach ($rows as [$line, $said]) {
+                $line ? $this->putKnown($change, $line, $said, fn () => null, isTyped: false) : $this->putNew($change, null, ['form_key' => (string) Str::uuid(), ...$said], fn () => null, isTyped: false);
+            }
             $this->hand($change, self::counting($project), "{$change->title()}: {$change->what}");
 
             return $change;
@@ -149,6 +172,232 @@ class Changes
     }
 
     /**
+     * What a person says about one line of the estimates: all its rows are written anew, see ChangeRows. Pressing the button twice changes nothing.
+     *
+     * @param  EstimateLine|ChangeLine|null  $about  a line that is there, or was there until it was taken out; a new line that stands in this request already; null: one more new line
+     * @param  array  $said  about a line that is there: "quantity" (so much more, with a minus so much less, null: as it was), "price" (null: as it was), "isOut" (it is taken out). About one that is to come back: "quantity" and "price", both whole.
+     *                       About a new one: "estimate_id", whatever ChangeLine::LINE names, "extra_material_id" if it was bought already, "form_key". Costs only from those who see them: what is missing here stays as it was
+     * @param  callable(): void  $unchanged  refuses if a colleague has written something else about it since the form was opened
+     * @return bool false if all this stood there already
+     */
+    public function put(Change $change, User $user, EstimateLine|ChangeLine|null $about, array $said, callable $unchanged): bool
+    {
+        return $this->step($change, function () use ($change, $user, $about, $said, $unchanged) {
+            self::mustBe($change, $change->isCounting() && $user->countsChanges());
+
+            return $about instanceof EstimateLine ? $this->putKnown($change, $about, $said, $unchanged) : $this->putNew($change, $about, $said, $unchanged);
+        });
+    }
+
+    /** @param bool $isTyped false if the system writes it, see open() */
+    private function putNew(Change $change, ?ChangeLine $about, array $said, callable $unchanged, bool $isTyped = true): bool
+    {
+        if ($about === null && $change->lines()->where('form_key', $said['form_key'])->exists()) {
+            return false;
+        }
+        if ($about && ! $about = $change->lines()->find($about->id)) {
+            throw ValidationException::withMessages(['project' => 'Bu mövqe sorğudan artıq silinib.']);
+        }
+        $row = $about ?? new ChangeLine(['form_key' => $said['form_key'], 'what' => 'add']);
+        if ($row->fill(Arr::only($said, ['estimate_id', 'extra_material_id', ...ChangeLine::LINE]))->isClean()) {
+            return false;
+        }
+        if ($row->extra_material_id !== null && $change->lines()->where('extra_material_id', $row->extra_material_id)->whereKeyNot($row->id)->exists()) {
+            throw ValidationException::withMessages(['name' => 'Bu material bu sorğuda artıq var. Həcmini və qiymətini orada düzəldin.']);
+        }
+        if ($about) {
+            $unchanged();
+        }
+        $change->lines()->save($row);
+        $this->recount($change, $isTyped ? fn (object $wrong) => $wrong->row->id === $row->id : null);
+        journal("{$change->title()}: yeni mövqe yazıldı: {$row->name}, ".qty($row->quantity)." {$row->unit}", $change->project);
+
+        return true;
+    }
+
+    /** About a line that the estimate has, or had. @param bool $isTyped false if the system writes it, see open() */
+    private function putKnown(Change $change, EstimateLine $line, array $said, callable $unchanged, bool $isTyped = true): bool
+    {
+        $line->refresh();
+        $known = self::rowsOf($change, $line->id)->get();
+        $rows = ChangeRows::about($line, $said, ChangeCheck::done($change->project, [$line->id])[$line->id] ?? BigDecimal::zero());
+        $same = fn (iterable $rows) => collect($rows)->map(fn (ChangeLine $row) => $row->only(['what', 'estimate_line_id', 'from_line_id', 'quantity', 'sale_price', 'was_price']))->values()->all();
+        if ($same($known) === $same($rows)) {
+            return false;
+        }
+        $unchanged();
+        self::rowsOf($change, $line->id)->delete();
+        $change->lines()->saveMany($rows);
+        $this->recount($change, $isTyped ? fn (object $wrong) => in_array($line->id, $wrong->lines, true) : null, $line->id);
+        $line->loadMissing('site');
+        journal("{$change->title()}: {$line->code()} {$line->name}, ".implode(', ', array_map(fn (ChangeLine $row) => mb_strtolower(ChangeLine::KINDS[$row->what]).($row->what === 'remove' ? '' : ' '.qty($row->quantity)." {$row->unit}"), $rows)), $change->project);
+
+        return true;
+    }
+
+    /** All that a request has about one line of the estimate, with the part that goes on with it at another price. */
+    private static function rowsOf(Change $change, int $lineId): HasMany
+    {
+        return $change->lines()->where(fn (Builder $query) => $query->where('estimate_line_id', $lineId)->orWhere('from_line_id', $lineId));
+    }
+
+    /**
+     * Other rows, another sum: what was typed instead of it was about the former ones, and so was what somebody has written down about the works of this line. And what cannot be done to a line is said at its form.
+     *
+     * @param  ?callable(object): bool  $isAbout  whether that is about what has just been typed, see ChangeCheck::wrong(). Null: nobody has typed anything
+     */
+    private function recount(Change $change, ?callable $isAbout, ?int $lineId = null): void
+    {
+        $change->forceFill(['amount' => null, 'amount_reason' => null])->save();
+        if ($lineId !== null) {
+            $change->tasks()->whereIn('task_id', ScheduleTask::where('estimate_line_id', $lineId)->select('id'))->delete();
+        }
+        foreach ($isAbout ? (new ChangeCheck($change))->wrong() : [] as $wrong) {
+            // Where the price of a line is not known, the sum can still be typed.
+            if ($isAbout($wrong) && ($wrong->field !== 'price' || $wrong->row->isNew())) {
+                throw ValidationException::withMessages([$wrong->field => $wrong->text]);
+            }
+        }
+    }
+
+    /** With everything that the request says about the same line. The button may be pressed twice. */
+    public function drop(Change $change, User $user, ChangeLine $row): void
+    {
+        $this->step($change, function () use ($change, $user, $row) {
+            self::mustBe($change, $change->isCounting() && $user->countsChanges());
+            if (! $row = $change->lines()->with(['estimateLine.site', 'site', 'extraMaterial'])->find($row->id)) {
+                return;
+            }
+            $line = $row->estimate_line_id ?? $row->from_line_id;
+            $line === null ? $row->delete() : self::rowsOf($change, $line)->delete();
+            $row->extraMaterial?->dropIfUnused();
+            $this->recount($change, null, $line);
+            journal("{$change->title()}: {$row->title()} sorğudan çıxarıldı", $change->project);
+        });
+    }
+
+    /**
+     * The contract changes by another sum than its rows add up to: a discount, the VAT, a slip in the estimate. Both stay to be seen.
+     *
+     * @param  ?string  $amount  below zero the contract becomes smaller. Null, or just what the rows say: nothing is written
+     * @return bool false if it stood there already
+     */
+    public function setAmount(Change $change, User $user, ?string $amount, ?string $reason, callable $unchanged): bool
+    {
+        return $this->step($change, function () use ($change, $user, $amount, $reason, $unchanged) {
+            self::mustBe($change, $change->isCounting() && $user->countsChanges());
+            $sums = new ChangeSums($change);
+            $isTyped = $amount !== null && ($sums->unpriced() > 0 || ! ChangeSums::rows($sums->rows)->isEqualTo($amount));
+            $new = $isTyped ? ['amount' => $amount, 'amount_reason' => $reason] : ['amount' => null, 'amount_reason' => null];
+            if (is_written($change, $new)) {
+                return false;
+            }
+            if ($isTyped && blank($reason)) {
+                throw ValidationException::withMessages(['amount_reason' => 'Məbləğ niyə mövqelərin cəmindən fərqlidir? Səbəbini yazın.']);
+            }
+            $unchanged();
+            $change->forceFill($new)->save();
+            journal("{$change->title()}: müqavilənin fərqi ".($isTyped ? azn($amount)." AZN yazıldı. Səbəb: {$reason}" : 'mövqelərin cəminə görə hesablanır'), $change->project);
+
+            return true;
+        });
+    }
+
+    /**
+     * By how many working days the last day of the contract moves, and what becomes of the works. The customer reads the days, so they are only written while the request is counted. The works can be put right until it is decided.
+     *
+     * @param  ?int  $days  null leaves them and their reason as they are
+     * @param  array<int, array{quantity: ?string, starts: int, ends: int}>  $works  by work in force, see ChangeDays::difference(). What follows by itself for a work that is missing here says ChangeDays::works()
+     * @return bool false if all this stood there already
+     */
+    public function setDays(Change $change, User $user, ?int $days, ?string $reason, array $works, callable $unchanged): bool
+    {
+        return $this->step($change, function () use ($change, $user, $days, $reason, $works, $unchanged) {
+            $new = $days === null ? [] : ['days' => $days, 'days_reason' => $days === 0 ? null : $reason];
+            $isWritten = is_written($change, $new);
+            self::mustBe($change, $user->editsSchedule() && ($change->isCounting() || $change->isOpen() && $isWritten));
+            $tasks = ScheduleTask::present()->where('project_id', $change->project_id)->whereNotNull('quantity')->findMany(array_keys($works))->keyBy('id');
+            ksort($works);
+            $rows = [];
+            foreach ($works as $id => $work) {
+                $task = $tasks->get($id) ?? throw ValidationException::withMessages(['project' => 'Bu iş artıq qrafikdə yoxdur. Səhifəyə yenidən baxın.']);
+                if ($work['quantity'] !== null && ! $task->volume('quantity')->plus($work['quantity'])->isPositive()) {
+                    throw ValidationException::withMessages(["works.{$id}" => "“{$task->title}”: həcm sıfırdan böyük olmalıdır. İş qrafikdən çıxırsa, 0 yazın."]);
+                }
+                if ($work['quantity'] !== null && Workdays::from($task->starts_on) + $work['starts'] > Workdays::number($task->ends_on) + $work['ends']) {
+                    throw ValidationException::withMessages(["works.{$id}" => "“{$task->title}”: son gün ilk gündən əvvəl ola bilməz."]);
+                }
+                $rows[] = new ChangeTask(['task_id' => $id, ...Arr::only($work, ['quantity', 'starts', 'ends'])]);
+            }
+            $same = fn (iterable $rows) => collect($rows)->map(fn (ChangeTask $row) => $row->only(['task_id', 'quantity', 'starts', 'ends']))->sortBy('task_id')->values()->all();
+            if ($isWritten && $same($change->tasks()->get()) === $same($rows)) {
+                return false;
+            }
+            if (($new['days'] ?? 0) !== 0 && blank($reason)) {
+                throw ValidationException::withMessages(['days_reason' => 'Müddət niyə dəyişir? Səbəbini yazın.']);
+            }
+            $unchanged();
+            $change->forceFill($new)->save();
+            $change->tasks()->delete();
+            $change->tasks()->saveMany($rows);
+            journal("{$change->title()}: müddət və işlər yazıldı".($change->days === 0 ? '' : ', '.Change::inDays($change->days)), $change->project);
+
+            return true;
+        });
+    }
+
+    /** What becomes of the material that is too much then. It can be put right until the request is decided. */
+    public function setSurplus(Change $change, User $user, string $text): void
+    {
+        $this->step($change, function () use ($change, $user, $text) {
+            self::mustBe($change, $change->isOpen() && $user->countsChanges());
+            if (! is_written($change, ['surplus' => $text])) {
+                $change->forceFill(['surplus' => $text])->save();
+                journal("{$change->title()}: artıq qalan material: {$text}", $change->project);
+            }
+        });
+    }
+
+    /** Whoever counts it has finished. @return bool false if that was said before */
+    public function ready(Change $change, User $user): bool
+    {
+        return $this->step($change, function () use ($change, $user) {
+            if ($change->isCounting() && $change->counted_at !== null) {
+                return false;
+            }
+            self::mustBe($change, $change->isCounting() && $user->countsChanges());
+            (new ChangeCheck($change))->mustHold('countsChanges');
+            $change->forceFill(['counted_at' => now()])->save();
+            journal("{$change->title()}: hesab hazırdır", $change->project);
+            $this->hand($change, $change->project->inCharge(Role::Manager), "{$change->title()}: hesab hazırdır. Yoxlayın və şirkət rəhbərinə göndərin");
+
+            return true;
+        });
+    }
+
+    /**
+     * From the manager to the director.
+     *
+     * @param  ?string  $note  what the manager thinks of it. Neither the customer nor the foreman reads it
+     * @return bool false if it is there already
+     */
+    public function forward(Change $change, User $user, ?string $note): bool
+    {
+        return $this->step($change, function () use ($change, $user, $note) {
+            if ($change->status === 'deciding') {
+                return false;
+            }
+            self::mustBe($change, $change->isCounting() && $change->isCounted() && $user->editsProjects());
+            (new ChangeCheck($change))->mustHold();
+            $change->forceFill(['status' => 'deciding', 'counted_at' => $change->counted_at ?? now(), 'note' => $note, 'return_reason' => null])->save();
+            journal("{$change->title()} şirkət rəhbərinə göndərildi", $change->project);
+            $this->hand($change, $change->project->inCharge(Role::Director), "{$change->title()} qərarınızı gözləyir: {$change->what}");
+
+            return true;
+        });
+    }
+
+    /**
      * Back to those who count. What the customer has agreed to stays there, and holds again if the numbers come out the same.
      *
      * @return bool false if it is with them already: the button was pressed twice
@@ -178,6 +427,173 @@ class Changes
             }
             self::mustBe($change, $change->canBeWithdrawnBy($user));
             $this->end($change, $user, 'withdrawn', $reason);
+
+            return true;
+        });
+    }
+
+    /** The director says no. @return bool false if that was said before */
+    public function refuse(Change $change, User $user, string $reason): bool
+    {
+        return $this->step($change, function () use ($change, $user, $reason) {
+            if ($change->status === 'refused') {
+                return false;
+            }
+            self::mustBe($change, $user->isDirector() && in_array($change->status, ['counting', 'deciding'], true));
+            $this->end($change, $user, 'refused', $reason);
+
+            return true;
+        });
+    }
+
+    /** @return array<string, mixed> what the customer reads, kept as it is now, see ChangeAnswer */
+    private static function sheet(ChangeSums $sums): array
+    {
+        $change = $sums->change;
+
+        return ['what' => $change->what, 'lines' => $sums->sheet(), 'amount' => (string) $sums->amount(), 'amount_reason' => $change->amount_reason, 'days' => $change->days, 'days_reason' => $change->days_reason];
+    }
+
+    /**
+     * The customer gets it: the rows, the sum and the days as they are now. Until the answer is here nothing of it changes, unless somebody takes it back.
+     *
+     * @param  string  $answerBy  the day until which an answer is waited for
+     * @param  array<int>  $files  photos and papers of the request that the customer may open. What was opened before stays open
+     * @param  callable(ChangeCheck): void  $unchanged  refuses if these are not the numbers that the director has seen
+     */
+    public function send(Change $change, User $user, string $answerBy, array $files, string $formKey, callable $unchanged): ChangeAnswer
+    {
+        return $this->step($change, function () use ($change, $user, $answerBy, $files, $formKey, $unchanged) {
+            if ($known = $change->answers()->firstWhere('form_key', $formKey)) {
+                return $known;
+            }
+            self::mustBe($change, $user->isDirector() && in_array($change->status, ['counting', 'deciding'], true));
+            $check = new ChangeCheck($change);
+            $unchanged($check);
+            $check->mustHold();
+            if ($check->sums->isAgreed()) {
+                throw ValidationException::withMessages(['project' => $check->sums->needsConsent() ? 'Sifarişçi buna artıq razılıq verib.' : 'Müqavilənin məbləği və müddəti dəyişmir, ona görə sifarişçidən soruşulmur.']);
+            }
+            $change->attachments()->whereKey($files)->update(['visible_to_customer' => true]);
+            $sheet = $change->answers()->make([...self::sheet($check->sums), 'answer_by' => $answerBy, 'form_key' => $formKey]);
+            $sheet->forceFill(['sent_by' => $user->id, 'sent_at' => now()])->save();
+            $change->forceFill(['status' => 'asked', 'counted_at' => $change->counted_at ?? now(), 'return_reason' => null])->save();
+            Notices::settle($change->subject(), 'change');
+            journal("{$change->title()} sifarişçiyə göndərildi. Cavab {$sheet->answer_by->format('d.m.Y')} tarixinə qədər gözlənilir", $change->project);
+            Project::mustWarn();
+
+            return $sheet;
+        });
+    }
+
+    /** The first time that somebody of the customer opens it. The manager, who may have to ask by phone, is reminded in other words from then on. */
+    public function seen(ChangeAnswer $sheet, User $user): void
+    {
+        if ($user->isOutsider() && $sheet->isWaiting() && $sheet->seen_at === null && ! $sheet->change->project->isClosed()) {
+            $sheet->change->project->exclusively(fn () => ChangeAnswer::whereKey($sheet->id)->whereNull('seen_at')->whereNull('answer')->update(['seen_by' => $user->id, 'seen_at' => now()]));
+        }
+        Notices::seen($user, $sheet->subject());
+    }
+
+    /**
+     * What a representative says in the cabinet, about just this sheet. The first answer counts.
+     *
+     * @param  string  $answer  see ChangeAnswer::ANSWERS
+     * @return bool false if this very person has said the same already
+     */
+    public function answer(ChangeAnswer $sheet, User $user, string $answer, ?string $comment): bool
+    {
+        return $this->step($change = $sheet->change, function () use ($change, $sheet, $user, $answer, $comment) {
+            $sheet = $change->answers()->findOrFail($sheet->id)->setRelation('change', $change);
+            if ($sheet->answer !== null) {
+                if (! $sheet->isOnPaper() && $sheet->only(['user_id', 'answer', 'comment']) === ['user_id' => $user->id, 'answer' => $answer, 'comment' => $comment]) {
+                    return false;
+                }
+                throw ValidationException::withMessages(['project' => "Artıq cavab verilib: {$sheet->answeredText()}. Səhvdirsə, şirkətə xəbər verin."]);
+            }
+            if ($change->status !== 'asked' || $change->lastSheet()->isNot($sheet)) {
+                throw ValidationException::withMessages(['project' => $change->isOpen() ? 'Bu sorğu yenidən hesablanır. Yeni vərəq göndərildikdə cavab verə bilərsiniz.' : 'Bu sorğu bağlanıb, cavab lazım deyil.']);
+            }
+            // The right may have been taken away while the page was open.
+            if (! $user->mayAgree($change->project)) {
+                throw ValidationException::withMessages(['project' => 'Bu layihədə müqavilə dəyişikliklərinə cavab vermək hüququnuz yoxdur.']);
+            }
+            if ($answer === 'no' && blank($comment)) {
+                throw ValidationException::withMessages(['comment' => 'Niyə razı deyilsiniz? Yazın.']);
+            }
+            $this->write($change, $sheet, $user, ['answer' => $answer, 'comment' => $comment]);
+
+            return true;
+        });
+    }
+
+    /**
+     * What the customer has said on paper, in a letter or in a messenger, whether anything was sent here or not. Once the request is in force it is the signed sheet that has come after all.
+     *
+     * @param  array{answer: string, name: string, dated_on: string, comment: ?string, form_key: string}  $said  whose answer it is, and of which day
+     * @param  list<UploadedFile>  $files  the paper itself
+     * @return bool false if it is written down already
+     */
+    public function paper(Change $change, User $user, array $said, array $files): bool
+    {
+        return $this->step($change, function () use ($change, $user, $said, $files) {
+            [$sums, $last, $isInForce] = [new ChangeSums($change), $change->lastAnswer(), $change->status === 'approved'];
+            $keep = fn (ChangeAnswer $sheet) => count(array_filter($files, fn (UploadedFile $file) => Attachment::keep($file, $sheet->setRelation('change', $change), $user)));
+            if ($last?->isOnPaper() && [$last->answer, $last->name, $last->dated_on->format('Y-m-d'), $last->comment] === [$said['answer'], $said['name'], $said['dated_on'], $said['comment']] && ($isInForce || $sums->isSame($last))) {
+                // The same answer once more may bring another page of it.
+                return $keep($last) > 0;
+            }
+            self::mustBe($change, $user->editsProjects() && $sums->needsConsent() && ($isInForce ? $said['answer'] === 'yes' : $change->isOpen() && $change->isCounted()));
+            if (! $files) {
+                throw ValidationException::withMessages(['files' => 'Sifarişçinin cavabı yazılan sənədi əlavə edin: imzalı vərəq, məktub və ya mesajın şəkli.']);
+            }
+            // What was sent is what was signed, and what is in force was agreed to as it stood in the last sheet with a yes.
+            $sheet = $change->status === 'asked' ? $change->lastSheet()
+                : $change->answers()->make([...$isInForce ? $sums->answer()->only(['what', 'lines', 'amount', 'amount_reason', 'days', 'days_reason']) : self::sheet($sums), 'form_key' => $said['form_key']]);
+            $this->write($change, $sheet, $user, Arr::only($said, ['answer', 'comment', 'name', 'dated_on']));
+            $keep($sheet);
+
+            return true;
+        });
+    }
+
+    /** The answer is in the system now. It changes nothing by itself: the director decides, and has it before his eyes. */
+    private function write(Change $change, ChangeAnswer $sheet, User $user, array $said): void
+    {
+        $sheet->forceFill([...$said, 'user_id' => $user->id, 'answered_at' => now()])->save();
+        $sheet->load('user');
+        $text = "{$change->title()}: ".($sheet->answer === 'yes' ? 'sifarişçi razıdır' : 'sifarişçi razı deyil');
+        journal("{$text} ({$sheet->answeredText()})".($sheet->comment ? ". {$sheet->comment}" : ''), $change->project);
+        if ($change->status === 'asked') {
+            $change->forceFill(['status' => 'deciding'])->save();
+            Project::mustWarn();
+        }
+        // As long as it is counted, the paper lies there for the director to come.
+        if ($change->status === 'deciding') {
+            $this->hand($change, [...$change->project->inCharge(Role::Director), ...$change->project->inCharge(Role::Manager)], "{$text}. Qərar şirkət rəhbərindədir");
+        }
+    }
+
+    /**
+     * It comes into force: all of it in one operation, or nothing, see Enactment. It can never be taken back, only changed by another request.
+     *
+     * @param  callable(ChangeCheck): void  $unchanged  refuses if these are not the numbers that the director has seen
+     * @return bool false if it is in force already: the button was pressed twice, or a colleague was quicker
+     */
+    public function approve(Change $change, User $user, callable $unchanged): bool
+    {
+        return $this->step($change, function () use ($change, $user, $unchanged) {
+            if ($change->status === 'approved') {
+                return false;
+            }
+            $check = new ChangeCheck($change);
+            if ($change->status === 'asked' || $change->isOpen() && ! $check->sums->isAgreed()) {
+                throw ValidationException::withMessages(['project' => self::UNANSWERED]);
+            }
+            self::mustBe($change, $user->isDirector() && $change->isOpen());
+            $unchanged($check);
+            $check->mustHold();
+            (new Enactment($check, $user, $this->planning))->run();
 
             return true;
         });
@@ -241,7 +657,7 @@ class Changes
      * @param  iterable<User>  $authors
      * @return list<User>
      */
-    private static function everybody(Project $project, iterable $authors): array
+    public static function everybody(Project $project, iterable $authors): array
     {
         return [...$authors, ...$project->inCharge(Role::Manager), ...$project->loadMissing('members.roles')->members->filter(fn (User $person) => $person->is_active && $person->hasRole(Role::Estimator, Role::Foreman))];
     }

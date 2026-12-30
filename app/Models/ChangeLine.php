@@ -79,6 +79,12 @@ class ChangeLine extends Model
         return $this->estimateLine?->code() ?? "{$this->site->code}, yeni";
     }
 
+    /** "B01-012 Kafel", or "B01, yeni: Kafel" */
+    public function title(): string
+    {
+        return $this->code().($this->estimate_line_id === null ? ': ' : ' ').$this->about()->name;
+    }
+
     /** The contract changes by so much because of it. Null while its price is unknown. */
     public function saleTotal(): ?BigDecimal
     {

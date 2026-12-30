@@ -72,11 +72,12 @@ class Contract extends Model
      * The last day with the working days of all approved changes. Without any it is the day that was signed, be it a Sunday.
      *
      * @param  ?CarbonInterface  $signed  another day than the one that stands in the contract now
+     * @param  int  $more  the days of a change that is not approved yet
      */
-    public function endsOn(?CarbonInterface $signed = null): CarbonInterface
+    public function endsOn(?CarbonInterface $signed = null, int $more = 0): CarbonInterface
     {
         $signed ??= $this->ends_on;
-        $days = (int) $this->approvedChanges->sum('days');
+        $days = (int) $this->approvedChanges->sum('days') + $more;
 
         return $days === 0 ? $signed : Workdays::day(Workdays::number($signed) + $days);
     }

@@ -125,6 +125,10 @@ class SpeedTest extends TestCase
         $change = $this->changeAsked(['files' => [$this->picture(), $this->upload('mektub.pdf', self::PDF)]], 'manager', $signed);
         // With one alone nobody notices what is read for each.
         $this->changeAsked(who: 'manager', project: $signed);
+        $this->changeRow($change, $signed->estimates()->first()->lines()->first(), '5', '30');
+        foreach (range(1, 2 * $number) as $row) {
+            $this->changeNew($change, "Qapı {$row}", '2', '150');
+        }
         $sheet = $change->answers()->forceCreate(['what' => $change->what, 'lines' => [], 'amount' => '0', 'days' => 3, 'sent_by' => $this->people['director']->id, 'sent_at' => now(), 'answer_by' => $day(7), 'form_key' => $this->key()]);
 
         $estimate = $this->loadedEstimate("Y-{$number}");

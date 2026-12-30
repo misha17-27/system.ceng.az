@@ -6,6 +6,7 @@ use App\Models\Change;
 use App\Models\ChangeAnswer;
 use App\Models\ChangeLine;
 use App\Models\EstimateLine;
+use App\Models\ExtraMaterial;
 use App\Support\Exact;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Arr;
@@ -15,7 +16,7 @@ use Illuminate\Support\Facades\DB;
 /** What a request makes of the sum of the contract and of the planned cost, and whether the customer has agreed to exactly that. */
 class ChangeSums
 {
-    /** @var Collection<int, ChangeLine> its rows in the order in which they were written, each with its line, its building and its estimate */
+    /** @var Collection<int, ChangeLine> its rows in the order in which they were written, each with its line, its building, its estimate and its material */
     public readonly Collection $rows;
 
     private ?array $asked = null;
@@ -30,6 +31,8 @@ class ChangeSums
             relate($this->rows, 'fromLine', 'from_line_id', $lines);
             relate($this->rows, 'site', 'site_id', $project->sites()->get());
             relate($this->rows, 'estimate', 'estimate_id', $project->estimates()->get());
+            $extras = $this->rows->pluck('extra_material_id')->filter();
+            relate($this->rows, 'extraMaterial', 'extra_material_id', $extras->isEmpty() ? [] : ExtraMaterial::with('site')->findMany($extras));
         }
     }
 
@@ -52,6 +55,46 @@ class ChangeSums
         }
 
         return $sum;
+    }
+
+    /**
+     * By how much the volume of the lines themselves changes. What goes on at another price is a line of its own, see positions().
+     *
+     * @return array<int, BigDecimal> by line of the estimate, also those of which only the price changes
+     */
+    public function volumes(): array
+    {
+        $volumes = [];
+        foreach ($this->rows as $row) {
+            if ($row->estimate_line_id !== null) {
+                $volumes[$row->estimate_line_id] = ($volumes[$row->estimate_line_id] ?? BigDecimal::zero())->plus($row->what === 'price' ? 0 : $row->quantity);
+            }
+        }
+
+        return $volumes;
+    }
+
+    /**
+     * By how much the need of the material changes. A part of a line that goes on at another price is still the same material, and what was bought outside the estimate is needed once it is a line.
+     *
+     * @return array<string, BigDecimal> by position, see EstimateLine::ref(). Nothing can have been bought yet for a line that is quite new, so it is missing
+     */
+    public function positions(): array
+    {
+        $volumes = [];
+        foreach ($this->rows as $row) {
+            $ref = match (true) {
+                $row->estimate_line_id !== null => (string) $row->estimate_line_id,
+                $row->from_line_id !== null => (string) $row->from_line_id,
+                $row->extra_material_id !== null => "e{$row->extra_material_id}",
+                default => null,
+            };
+            if ($ref !== null && $row->what !== 'price') {
+                $volumes[$ref] = ($volumes[$ref] ?? BigDecimal::zero())->plus($row->quantity);
+            }
+        }
+
+        return $volumes;
     }
 
     /** So many rows have no sale price: without a typed sum the difference of the contract is not known. */
@@ -163,7 +206,10 @@ class ChangeSums
     /** What the customer has said about exactly this, last of all. An answer to other rows, another sum or other days is none. */
     public function answer(): ?ChangeAnswer
     {
-        return $this->change->answers->last(fn (ChangeAnswer $sheet) => $sheet->answer !== null && $this->isSame($sheet));
+        // What is in force stands there as it was agreed to, only its new lines have got their numbers since.
+        $isMeant = $this->change->status === 'approved' ? fn (ChangeAnswer $sheet) => $sheet->answer === 'yes' : fn (ChangeAnswer $sheet) => $sheet->answer !== null && $this->isSame($sheet);
+
+        return $this->change->answers->last($isMeant);
     }
 
     /** Nothing but the decision of the director is missing. */

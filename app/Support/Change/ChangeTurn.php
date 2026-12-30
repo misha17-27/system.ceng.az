@@ -15,9 +15,13 @@ class ChangeTurn
 {
     public readonly ?Role $role;
 
-    public function __construct(public readonly Change $change, private User $user, public readonly ChangeSums $sums)
+    public readonly Change $change;
+
+    public readonly ChangeSums $sums;
+
+    public function __construct(public readonly ChangeCheck $check, private User $user)
     {
-        $this->role = $change->turn();
+        [$this->change, $this->sums, $this->role] = [$check->change, $check->sums, $check->change->turn()];
     }
 
     /** @return ?string "line", "ready", "forward", "send", "approve" or "back". Null: this person has nothing to do with it now */
@@ -36,12 +40,12 @@ class ChangeTurn
         };
     }
 
-    /** First the customer, then the director: the consent alone changes nothing. */
+    /** First the customer, then the director: the consent alone changes nothing. What has changed under the request has to be counted again before either of them. */
     private function decision(): string
     {
         return match (true) {
+            ! $this->change->isCounting() && ($this->sums->isRefused() || $this->check->mustRecount()) => 'back',
             $this->sums->isAgreed() => 'approve',
-            $this->sums->isRefused() && ! $this->change->isCounting() => 'back',
             default => 'send',
         };
     }
@@ -92,7 +96,7 @@ class ChangeTurn
                 'ready' => 'Növbə sizdədir: hesabı yoxlayın, sonra “Hesab hazırdır” düyməsini basın.',
                 'forward' => 'Növbə sizdədir: hesabı yoxlayın və şirkət rəhbərinə göndərin.',
                 'send' => 'Qərar sizindir. Müqavilənin məbləği və ya müddəti dəyişir, ona görə əvvəlcə sifarişçi razı olmalıdır.',
-                'back' => 'Sifarişçi razı deyil. Yenidən hesablayın və ya rədd edin.',
+                'back' => $this->sums->isRefused() ? 'Sifarişçi razı deyil. Yenidən hesablayın və ya rədd edin.' : 'Qərar sizindir, amma sorğu hesablanandan sonra smeta dəyişib. Əvvəlcə onu yenidən hesablayın.',
                 'approve' => ($this->sums->needsConsent() ? "Sifarişçi razıdır: {$this->sums->answer()->answeredText()}." : 'Müqavilənin məbləği və müddəti dəyişmir, ona görə sifarişçidən soruşulmur.').' Qərar sizindir.',
             },
         };

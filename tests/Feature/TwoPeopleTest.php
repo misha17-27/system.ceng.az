@@ -5,6 +5,8 @@ namespace Tests\Feature;
 use App\Models\Approval;
 use App\Models\AssistantKey;
 use App\Models\Attachment;
+use App\Models\Change;
+use App\Models\ChangeAnswer;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\Estimate;
@@ -29,12 +31,13 @@ use PDOException;
 use PHPUnit\Framework\Attributes\TestWith;
 use Symfony\Component\Process\Process;
 use Tests\BuildsProject;
+use Tests\ChecksChanges;
 use Tests\TestCase;
 
 /** Two people at once. Needs a database that other processes see, so nothing is wrapped in a transaction here. */
 class TwoPeopleTest extends TestCase
 {
-    use BuildsProject;
+    use BuildsProject, ChecksChanges;
 
     private const ROUNDS = 6;
 
@@ -498,5 +501,49 @@ class TwoPeopleTest extends TestCase
         }
         // Written, sent and decided.
         $this->assertSame(3 * count($questions), LogEntry::where('text', 'like', 'Təsdiq sorğusu №%')->count());
+    }
+
+    /** Both directors have the page open and press the same button. The estimate, the contract and the schedule change once. */
+    public function test_a_change_of_the_contract_approved_by_two_at_once_comes_into_force_once(): void
+    {
+        $this->travelTo('2026-12-23 10:00');
+        $line = $this->line('1', '100');
+        $this->signed(['amount' => '2200', 'starts_on' => '2026-12-23']);
+        $task = $this->inForce($line, '100', '2027-03-01', '2027-03-11');
+        // An approval asks for much more than any other action, and every other round waits a moment at each question.
+        $changes = array_map(fn () => (string) $this->changeAgreed($this->changeDays($this->changeRow($this->changeAsked(), $line, '10'), 1))->id, range(1, 4));
+        $answers = $this->together('director', 'change', $changes);
+        $this->assertSame([1 => array_fill(0, 4, 'passed'), 2 => array_fill(0, 4, 'passed')], $answers);
+        $this->assertSame([4, 5, 5], [Change::where('status', 'approved')->count(), $line->estimate->refresh()->version, ScheduleVersion::count()]);
+        $contract = $this->project->refresh()->contract;
+        $this->assertSame(['140.0000', '140.0000', '3080.00', '05.07.2027'], [$line->refresh()->quantity, $task->refresh()->quantity, (string) $contract->sum(), $contract->endsOn()->format('d.m.Y')]);
+        $this->assertSame(4, LogEntry::where('text', 'like', 'Dəyişiklik № % təsdiqləndi.%')->count());
+    }
+
+    /** The customer agrees while the manager takes the sheet back, and two people of the customer say yes and no. What was taken back has no answer, and the first of two answers counts. */
+    public function test_a_sheet_answered_and_taken_back_at_once_has_no_answer_that_came_too_late(): void
+    {
+        $line = $this->line('1', '100');
+        $this->signed(['amount' => '2200']);
+        $this->mayAgree('customer');
+        $this->people['second'] = $this->person('second', [Role::Customer]);
+        $this->project->members()->attach($this->people['second'], ['may_agree' => true]);
+        $sent = fn () => array_map(fn () => $this->changeSent($this->changeForwarded($this->changeRow($this->changeAsked(), $line, '10'))), range(1, self::ROUNDS));
+        $say = fn (array $sheets, string $answer) => array_map(fn (ChangeAnswer $sheet) => "{$sheet->id}:{$answer}", $sheets);
+
+        $sheets = $sent();
+        [1 => $first, 2 => $second] = $this->together(['customer', 'manager'], 'sheet', $say($sheets, 'yes'), $say($sheets, 'back'));
+        $this->assertSame(array_fill(0, self::ROUNDS, 'passed'), $second);
+        foreach ($sheets as $round => $sheet) {
+            $this->assertSame([$first[$round] === 'passed' ? 'yes' : null, 'counting'], [$sheet->refresh()->answer, $sheet->change()->sole()->status]);
+        }
+
+        File::delete(File::glob("{$this->folder}/{ready,go}-*", GLOB_BRACE));
+        $sheets = $sent();
+        [1 => $first, 2 => $second] = $this->together(['customer', 'second'], 'sheet', $say($sheets, 'yes'), $say($sheets, 'no'));
+        foreach ($sheets as $round => $sheet) {
+            $this->assertNotSame($first[$round], $second[$round]);
+            $this->assertSame([$first[$round] === 'passed' ? 'yes' : 'no', 'deciding'], [$sheet->refresh()->answer, $sheet->change()->sole()->status]);
+        }
     }
 }

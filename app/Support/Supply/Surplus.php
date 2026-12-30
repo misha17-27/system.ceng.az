@@ -7,7 +7,9 @@ use App\Models\ExtraMaterial;
 use App\Models\Notice;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
+use App\Support\Drawing\DrawingCheck;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Builder;
 
 /** What suppliers still have to bring although the estimate does not need it any more. An order is never cancelled by itself, so people are told: see Notices::surplus(). */
 class Surplus
@@ -18,13 +20,22 @@ class Surplus
      */
     public static function of(Project $project, array $lineIds): array
     {
-        // The estimate may have got a material that was ordered because of the drawings before that: it lies under a code of its own.
-        $extras = $lineIds ? ExtraMaterial::where('project_id', $project->id)->whereNotNull('drawing_lines')->get(['id'])->map(fn (ExtraMaterial $extra) => $extra->ref())->all() : [];
-        $coming = $lineIds ? Supply::arriving($project->id, [...array_map(strval(...), $lineIds), ...$extras])->filter(fn (object $row) => $row->left->isPositive())->groupBy(Supply::ref(...)) : collect();
+        if (! $lineIds) {
+            return [];
+        }
+        // A part of a line may have got another price since and is a line of its own now. It is one heap, and nobody is told of it twice.
+        [$kin, $mains] = DrawingCheck::kin($project);
+        $lineIds = array_values(array_unique(array_map(fn (int $id) => $mains[$id] ?? $id, $lineIds)));
+        // The estimate may have got a material that was ordered before that, because of the drawings or outside of it: it lies under a code of its own.
+        $others = [
+            ...ExtraMaterial::where('project_id', $project->id)->where(fn (Builder $query) => $query->whereNotNull('drawing_lines')->orWhereNotNull('line_id'))->get(['id'])->map(fn (ExtraMaterial $extra) => $extra->ref()),
+            ...array_map(strval(...), array_merge(...array_map(fn (int $id) => array_keys($kin[$id] ?? []), $lineIds))),
+        ];
+        $coming = Supply::arriving($project->id, [...array_map(strval(...), $lineIds), ...$others])->filter(fn (object $row) => $row->left->isPositive())->groupBy(Supply::ref(...));
         if ($coming->isEmpty()) {
             return [];
         }
-        $lines = EstimateLine::ofProject($project, $coming->hasAny($extras) ? $lineIds : $coming->keys());
+        $lines = EstimateLine::ofProject($project, $coming->hasAny($others) ? $lineIds : $coming->keys());
         $needs = Supply::needs($project, $lines);
         $found = [];
         foreach ($lines as $id => $line) {

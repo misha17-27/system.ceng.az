@@ -1,5 +1,15 @@
 {{-- What this person can do now. The orange one is $turn->button(), the others stand beside it. --}}
+@php($button = $turn->button())
+@if ($button === 'forward')<form class="narrow left" style="margin-top:28px" method="post" action="{{ route('changes.forward', $change->id) }}">@csrf
+@include('partials.input', ['name' => 'note', 'label' => 'Rəy', 'optional' => true, 'textRows' => 3, 'value' => $change->note, 'extra' => ['maxlength' => 1000], 'hint' => 'Şirkət rəhbəri üçün. Sifarişçi və iş icraçısı bunu görmür.'])
+<button class="btn">Rəhbərə göndər</button></form>@endif
 <div class="actions" style="margin-top:28px">
+{{-- Engineer A, with the page: @if ($button === 'line')<a class="btn" href="{{ route('changes.line', $change->id) }}">Mövqe əlavə et</a>@endif --}}
+@if ($button === 'ready')<form method="post" action="{{ route('changes.ready', $change->id) }}">@csrf<button class="btn">Hesab hazırdır</button></form>
+@elseif ($turn->may('ready'))<form method="post" action="{{ route('changes.ready', $change->id) }}">@csrf<button class="btn quiet">Hesab hazırdır</button></form>@endif
+@if ($button === 'approve')<form method="post" action="{{ route('changes.approve', $change->id) }}">@csrf<input type="hidden" name="version" value="{{ $check->mark() }}"><button class="btn">Təsdiqlə</button></form>@endif
+{{-- Engineer B, with the page: @if ($button === 'send')<a class="btn" href="{{ route('changes.send', $change->id) }}">Sifarişçiyə göndər</a>@endif --}}
 @if ($turn->may('back'))@include('partials.danger', ['bag' => 'geri', 'action' => route('changes.back', $change->id), 'text' => 'Yenidən hesabla', 'question' => 'Sorğu yenidən hesablanacaq. Nəyi düzəltmək lazımdır?', 'yes' => 'Bəli, qaytar'])@endif
+@if ($turn->may('refuse'))@include('partials.danger', ['bag' => 'redd', 'action' => route('changes.refuse', $change->id), 'text' => 'Rədd et', 'question' => 'Müqavilədə heç nə dəyişməyəcək, sorğu tarixçədə qalacaq. Səbəbi iş icraçısı da oxuyacaq: qiymət yazmayın.', 'yes' => 'Bəli, rədd et'])@endif
 @if ($turn->may('withdraw'))@include('partials.danger', ['bag' => 'gerigotur', 'action' => route('changes.withdraw', $change->id), 'text' => 'Geri götür', 'question' => 'Sorğu tarixçədə qalacaq, amma müqavilədə heç nə dəyişməyəcək. Niyə lazım deyil? Səbəbi iş icraçısı da oxuyacaq: qiymət yazmayın.', 'yes' => 'Bəli, geri götür'])@endif
 </div>

@@ -260,13 +260,14 @@ class Drawings
      * What the estimate has now in these buildings.
      *
      * @param  array<int>  $sites
+     * @param  array<int, int>  $mains  lines for which another one stands, see DrawingCheck::kin(). They are called the same, and nobody has to say which of them is meant
      * @return array<string, list<object>> by whatever each line is called, see EstimateLine::calls()
      */
-    private static function named(Project $project, array $sites): array
+    private static function named(Project $project, array $sites, array $mains = []): array
     {
         $names = [];
         foreach (Items::works($project, array_values(array_unique($sites)))->toBase()->get(self::PLAN) as $plan) {
-            foreach (EstimateLine::calls($plan) as $name) {
+            foreach (isset($mains[$plan->id]) ? [] : EstimateLine::calls($plan) as $name) {
                 $names[$name][] = $plan;
             }
         }
@@ -297,11 +298,15 @@ class Drawings
      */
     private static function recognize(Project $project, array $lines): void
     {
+        $mains = DrawingCheck::kin($project)[1];
+        foreach ($mains ? $lines : [] as $line) {
+            $line->estimate_line_id = $mains[$line->estimate_line_id ?? 0] ?? $line->estimate_line_id;
+        }
         $plans = EstimateLine::whereIntegerInRaw('id', array_filter(array_unique(array_map(fn (DrawingLine $line) => (int) $line->estimate_line_id, $lines))))->toBase()->get(self::PLAN)->keyBy('id');
         $isPlanned = fn (DrawingLine $line) => isset($plans[$line->estimate_line_id ?? 0]) && $plans[$line->estimate_line_id]->removed_in === null;
         $here = Drawing::present($project)->modelKeys();
         if ($open = array_filter($lines, fn (DrawingLine $line) => ! $line->is_apart && ($line->is_found || ! $isPlanned($line)))) {
-            $names = self::named($project, [...array_map(fn (DrawingLine $line) => $line->site_id, $open), ...$plans->pluck('site_id')->all()]);
+            $names = self::named($project, [...array_map(fn (DrawingLine $line) => $line->site_id, $open), ...$plans->pluck('site_id')->all()], $mains);
             // Somebody has said of a volume with this name that it is not that line. A new one is not taken for it either.
             $said = DrawingLine::whereIntegerInRaw('drawing_id', $here)->where(fn (Builder $query) => $query->where('is_apart', true)->orWhere('is_part', true)->orWhereNotNull('refused'))
                 ->get(['site_id', 'name', 'is_part', 'is_apart', 'refused'])->groupBy(fn (DrawingLine $line) => Text::key($line->site_id, $line->name));

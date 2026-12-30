@@ -11,11 +11,14 @@
  *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
  *        ... open <form key> (a new project), tender <form key>
  *        ... order <quantity>:<request line>, answer <question to the customer>:<answer, or "cancelled">
+ *        ... change <change of the contract> (approves it), sheet <what the customer was sent>:<answer, or "back">
  */
 
 use App\Http\Controllers\UserController;
 use App\Models\Approval;
 use App\Models\AssistantKey;
+use App\Models\Change;
+use App\Models\ChangeAnswer;
 use App\Models\DailyReport;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
@@ -31,6 +34,8 @@ use App\Models\ReceiptLine;
 use App\Models\Supplier;
 use App\Models\User;
 use App\Support\Approval\Approvals;
+use App\Support\Change\ChangeCheck;
+use App\Support\Change\Changes;
 use App\Support\Estimate\EstimateChanges;
 use App\Support\Estimate\Estimates;
 use App\Support\Mobilization\Preparations;
@@ -209,12 +214,28 @@ $prepare = [
 
         return fn () => $answer === 'cancelled' ? app(Approvals::class)->cancel($approval, 'x', 'sent') : app(Approvals::class)->answer($approval, $user, $answer, $approval->options->first()->id, 'x', $paper);
     },
+    'change' => function (string $what) use ($user): Closure {
+        $change = Change::with('project')->findOrFail($what);
+        $mark = (new ChangeCheck($change))->mark();
+
+        return fn () => app(Changes::class)->approve($change, $user, function (ChangeCheck $now) use ($mark): void {
+            if ($now->mark() !== $mark) {
+                throw ValidationException::withMessages(['project' => 'x']);
+            }
+        });
+    },
+    'sheet' => function (string $what) use ($user): Closure {
+        [$id, $answer] = explode(':', $what);
+        $sheet = ChangeAnswer::with('change.project')->findOrFail($id);
+
+        return fn () => $answer === 'back' ? app(Changes::class)->giveBack($sheet->change, $user, 'x') : app(Changes::class)->answer($sheet, $user, $answer, 'x');
+    },
 ][$action];
 // Every second round has a pause between reading the balance and writing the movement:
 // without a lock both people then read the same 40, or the same last code of a project. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates)"|"code" from "projects"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates|changes|change_lines|change_answers)"|"code" from "projects"/', $query->sql)) {
         usleep($pause);
     }
 });

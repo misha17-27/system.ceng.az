@@ -36,7 +36,7 @@ class StockController extends Controller
     public function index(Request $request, int $id)
     {
         $project = $this->project($request, $id);
-        Notices::seen($request->user(), "extras:{$id}");
+        Notices::seen($request->user(), "extras:{$id}", "stock:{$id}");
         $stock = $request->user()->seesCosts() ? Supply::stock($project->id) : Supply::amounts($project->id);
         [$site, $query] = [$this->word($request, 'bina'), $this->word($request, 'q')];
         $items = $all = Items::many($project, array_keys($stock));
@@ -63,6 +63,7 @@ class StockController extends Controller
     {
         $project = $this->project($request, $id);
         $found = Items::find($project, $item, $request->user());
+        Notices::seen($request->user(), "stock:{$id}/{$found->ref()}");
         $column = $found instanceof EstimateLine ? 'estimate_line_id' : 'extra_material_id';
 
         return view('stock.item', [

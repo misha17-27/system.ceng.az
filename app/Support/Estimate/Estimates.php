@@ -2,6 +2,7 @@
 
 namespace App\Support\Estimate;
 
+use App\Models\ChangeLine;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\EstimateVersion;
@@ -250,6 +251,56 @@ class Estimates
 
             return $changes;
         });
+    }
+
+    /**
+     * An approved change of the contract makes the next version: other volumes and sale prices of its own lines, new lines at the end, and without those that it takes out. What a purchase or the labour costs stays as it is.
+     * Called inside the operation that approves it. The drawings follow once all the estimates are ready, see Drawings::follow().
+     *
+     * @param  Collection<int, ChangeLine>  $rows  of this estimate, as they are in the database
+     * @return array<int, int> the lines that the change has made or brought back, by row
+     */
+    public static function amend(Estimate $estimate, Collection $rows, User $user, string $note): array
+    {
+        self::archive($estimate, $user);
+        $next = $estimate->version + 1;
+        $all = DB::table('estimate_lines')->where('estimate_id', $estimate->id);
+        $known = EstimateLine::whereIntegerInRaw('id', $rows->pluck('estimate_line_id')->filter()->unique()->all())->where('estimate_id', $estimate->id)->get()->keyBy('id');
+        // Before the new ones come: what is younger than this line may be its heir, see Drawings.
+        $all->clone()->whereIntegerInRaw('id', $rows->where('what', 'remove')->pluck('estimate_line_id'))->update(['removed_in' => $next, 'removed_after' => EstimateLine::max('id')]);
+        // A number is never given twice, not even that of a line that is gone.
+        [$last, $taken, $position] = [[], [], $first = (int) $all->clone()->max('position')];
+        foreach ($all->clone()->get(['site_id', 'seq', 'removed_in']) as $line) {
+            $last[$line->site_id] = max($last[$line->site_id] ?? 0, (int) $line->seq);
+            $line->removed_in === null && $taken["{$line->site_id} {$line->seq}"] = true;
+        }
+        [$new, $numbers, $made] = [[], [], []];
+        foreach ($rows->where('what', '!=', 'remove') as $row) {
+            $line = $row->estimate_line_id ? $known[$row->estimate_line_id] : null;
+            if (! $line) {
+                $seq = (string) $last[$row->site_id] = ($last[$row->site_id] ?? 0) + 1;
+                $numbers["{$row->site_id} {$seq}"] = $row->id;
+                $new[] = ['estimate_id' => $estimate->id, 'position' => ++$position, 'seq' => $seq, ...$row->only(ChangeLine::LINE)];
+            } elseif ($line->isRemoved()) {
+                $seq = isset($taken["{$line->site_id} {$line->seq}"]) ? (string) $last[$line->site_id] = $last[$line->site_id] + 1 : $line->seq;
+                $line->forceFill(['removed_in' => null, 'removed_after' => null, 'seq' => $seq, 'position' => ++$position, 'quantity' => $row->quantity, 'sale_price' => $row->sale_price]);
+                $made[$row->id] = $line->id;
+            } else {
+                // It may have two rows: less of it, and that at another price.
+                $line->forceFill($row->what === 'price' ? ['sale_price' => $row->sale_price] : ['quantity' => (string) $line->plan()->plus($row->quantity)]);
+            }
+        }
+        foreach (array_chunk($new, 200) as $chunk) {
+            EstimateLine::insert($chunk);
+        }
+        rewrite('estimate_lines', $known->filter->isDirty()->map->getAttributes()->values()->all());
+        foreach ($new ? $all->clone()->where('position', '>', $first)->get(['id', 'site_id', 'seq']) : [] as $line) {
+            // A line that has come back stands there as well, and it is known already.
+            isset($numbers["{$line->site_id} {$line->seq}"]) && $made[$numbers["{$line->site_id} {$line->seq}"]] = $line->id;
+        }
+        $estimate->forceFill(['version' => $next, 'origin' => 'change', 'dated_on' => today(), 'note' => $note])->save();
+
+        return $made;
     }
 
     /** What belongs to an estimate changes while the project is open, and in a tender until the customer has answered. @param bool $warns see Project::exclusively() */

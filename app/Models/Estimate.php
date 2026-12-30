@@ -15,7 +15,7 @@ class Estimate extends Model
     public const FROM_FILE = 'Bu smetanın yeni versiyası Excel faylı ilə saxlanılıb. İndi mövqelər yalnız fayl ilə dəyişir.';
 
     /** What the present version was made by. */
-    public const ORIGINS = ['file' => 'ilkin smeta', 'contract' => 'müqavilə smetası', 'update' => 'yenilənmiş smeta'];
+    public const ORIGINS = ['file' => 'ilkin smeta', 'contract' => 'müqavilə smetası', 'update' => 'yenilənmiş smeta', 'change' => 'dəyişiklik'];
 
     protected $fillable = ['project_id', 'number', 'dated_on', 'vat', 'file', 'user_id', 'form_key'];
 

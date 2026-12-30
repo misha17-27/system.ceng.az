@@ -17,6 +17,7 @@ use App\Support\Schedule\WorkMaterial;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use App\Support\Text;
+use Brick\Math\BigDecimal;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
@@ -367,7 +368,8 @@ class Approvals
             // What has left the estimate is not asked about any more, unless there is nothing else: then the site still needs that very material.
             $present = $items->reject(fn (ApprovalItem $row) => $row->item() instanceof EstimateLine && $row->item()->isRemoved());
             $items = $present->isEmpty() ? $items : $present;
-            $positions = $items->map(fn (ApprovalItem $row) => [$row->item(), $row->quantity])->values()->all();
+            // The estimate may have got more of it since, and before the customer has agreed to that nobody can order it.
+            $positions = $items->map(fn (ApprovalItem $row) => [$row->item(), $row->item() instanceof EstimateLine ? (string) BigDecimal::max($row->quantity, $row->item()->plan()) : $row->quantity])->values()->all();
             $this->mustBeFree($project, array_column($positions, 0), $last->number);
             $next = Approval::create([
                 'project_id' => $project->id, 'number' => $last->number, 'version' => $last->version + 1, 'status' => 'draft', 'user_id' => $user->id, 'effect' => $last->effect, 'note' => $last->note,

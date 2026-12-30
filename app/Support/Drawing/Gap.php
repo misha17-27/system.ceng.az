@@ -39,6 +39,7 @@ class Gap
      * @param  ?EstimateLine  $line  what it is compared with, or the work it is a part of
      * @param  ?BigDecimal  $drawn  everything the drawings have, in the unit of the estimate; null while that is not known
      * @param  Collection<int, Difference>  $history  the last decision first, filled in by DrawingCheck
+     * @param  ?BigDecimal  $besides  how much of it stands in lines that go on with this one at another price, see DrawingCheck::kin()
      */
     public function __construct(
         public readonly string $ref,
@@ -47,6 +48,7 @@ class Gap
         public readonly ?EstimateLine $line,
         public readonly ?BigDecimal $drawn,
         public readonly Collection $history = new Collection,
+        private readonly ?BigDecimal $besides = null,
     ) {}
 
     public function ref(): string
@@ -118,12 +120,18 @@ class Gap
         return $this->isOutside() ? null : $this->line->plan();
     }
 
+    /** The same with what goes on with this line at another price: the drawings know nothing of prices. */
+    public function inEstimate(): ?BigDecimal
+    {
+        return $this->planned()?->plus($this->besides ?? 0);
+    }
+
     /** How much the drawings have more than the estimate, or less. */
     public function more(): ?BigDecimal
     {
         return match ($this->kind) {
             'missing' => $this->drawn,
-            'quantity' => $this->drawn->minus($this->planned()),
+            'quantity' => $this->drawn->minus($this->inEstimate()),
             default => null,
         };
     }
@@ -168,7 +176,7 @@ class Gap
         // A line of the estimate with another mark is another pipe.
         $name = $this->isOutside() ? $this->name() : EstimateLine::marked($this->line->name, $this->line->spec);
 
-        return array_combine(self::FACTS, [$this->kind, $this->site()->id, $name, $this->drawn?->__toString(), $this->planned()?->toScale(4)->__toString(), $this->unit()]);
+        return array_combine(self::FACTS, [$this->kind, $this->site()->id, $name, $this->drawn?->__toString(), $this->inEstimate()?->toScale(4)->__toString(), $this->unit()]);
     }
 
     /** Another way of writing the same name or unit is no change. */
@@ -225,7 +233,7 @@ class Gap
         return match (true) {
             $this->kind === 'part' => "{$this->line->code()} {$this->line->name} işinin tərkibindədir, {$drawn}",
             $this->isOutside() => "Smetada yoxdur, {$drawn}",
-            default => 'Smetada '.qty($this->planned())." {$this->unit()}, {$drawn}",
+            default => 'Smetada '.qty($this->inEstimate())." {$this->unit()}, {$drawn}",
         };
     }
 

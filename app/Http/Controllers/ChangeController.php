@@ -9,6 +9,7 @@ use App\Models\Change;
 use App\Models\Project;
 use App\Models\Site;
 use App\Rules\Amount;
+use App\Support\Change\ChangeCheck;
 use App\Support\Change\Changes;
 use App\Support\Change\ChangeSums;
 use App\Support\Change\ChangeTurn;
@@ -43,11 +44,14 @@ class ChangeController extends Controller
 
     public function show(Request $request, int $id)
     {
-        $change = $this->change($request, $id)->load(['site', 'user', 'decider', 'attachments.user', 'answers.user', 'answers.viewer']);
-        $user = $request->user();
-        Notices::seen($user, $change->subject());
+        $change = $this->change($request, $id)->load(['site', 'user', 'decider', 'attachments.user', 'answers.user', 'answers.viewer', 'tasks']);
+        Notices::seen($request->user(), $change->subject());
+        $check = new ChangeCheck($change);
 
-        return view('changes.show', ['change' => $change, 'project' => $change->project, 'turn' => $turn = new ChangeTurn($change, $user, new ChangeSums($change)), 'sums' => $turn->sums]);
+        return view('changes.show', [
+            'change' => $change, 'project' => $change->project, 'contract' => $change->project->contract, 'check' => $check, 'sums' => $check->sums, 'turn' => new ChangeTurn($check, $request->user()),
+            'rows' => $this->paged($check->sums->rows)->fragment('movqeler'),
+        ]);
     }
 
     /** What the customer reads, for paper. */

@@ -11,7 +11,7 @@
 <p class="crumb"><a href="{{ route('check', $project->id) }}">Cizgi ilə yoxlama</a></p>
 <div class="head"><div><span class="code">{{ $gap->code() }}</span><h1>{{ $gap->name() }}</h1><p class="hint">{{ $gap::KINDS[$gap->kind] }}. {{ $gap->site()->name }}</p></div>@include('partials.status', ['status' => $gap->state(), 'names' => $gap::STATES])</div>
 @if ($gap->isChanged() && $gap->isOpen())<p class="note warning">Son qərardan sonra cizgi və ya smeta dəyişib. Yeni rəqəmlərə baxın və qərarı yenidən yazın.</p>@endif
-<dl class="sums small"><div><dt>Smetada</dt><dd>@if ($gap->planned() === null)yoxdur @else{{ qty($gap->planned()) }} {{ $gap->unit() }}@endif</dd></div>
+<dl class="sums small"><div><dt>Smetada</dt><dd>@if ($gap->inEstimate() === null)yoxdur @else{{ qty($gap->inEstimate()) }} {{ $gap->unit() }}@endif</dd></div>
 <div><dt>{{ $found ? 'Baxışda' : 'Cizgidə' }}</dt><dd>@if ($gap->drawn === null)məlum deyil @else{{ qty($gap->drawn) }} {{ $gap->unit() }}@endif</dd></div>
 @if ($gap->kind === 'quantity')<div><dt>Fərq</dt><dd>{{ $more->isPositive() ? '+' : '' }}{{ qty($more) }} {{ $gap->unit() }}</dd></div>
 @php($sale = $gap->sale())<div><dt>Satış qiyməti ilə</dt><dd>@if ($sale === null)məlum deyil @else{{ $sale->isPositive() ? '+' : '' }}{{ azn($sale) }} AZN @endif</dd></div>@endif

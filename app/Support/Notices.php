@@ -106,9 +106,9 @@ class Notices
     }
 
     /** The person has opened the page it is about, from the list or in any other way. */
-    public static function seen(User $user, string $subject): void
+    public static function seen(User $user, string ...$subjects): void
     {
-        Notice::for($user)->where('subject', $subject)->whereNull('read_at')->update(['read_at' => now()]);
+        Notice::for($user)->whereIn('subject', $subjects)->whereNull('read_at')->update(['read_at' => now()]);
     }
 
     public static function unread(User $user): int
