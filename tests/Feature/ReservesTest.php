@@ -800,7 +800,7 @@ class ReservesTest extends TestCase
         [$id, $ref] = [$this->project->id, $this->cement->ref()];
         foreach (['director', 'foreman', 'finance'] as $who) {
             $this->assertStringContainsString('Anbarda 100 kisə Binalara ayrılıb 60 kisə Sərbəst 40 kisə', $page($who, route('stock.item', [$id, $ref])));
-            $this->assertStringContainsString('100 kisə ayrılıb 60, sərbəst 40', $page($who, route('stock', $id)));
+            $this->assertStringContainsString('100 kisə Binalara ayrılıb: 60 Sərbəst: 40', $page($who, route('stock', $id)));
         }
         $this->assertStringContainsString('Bina B01 60 kisə 0 kisə 0 kisə', $page('foreman', route('stock.item', [$id, $ref])));
         $this->assertStringContainsString('Anbarda 100 kisə. Sərbəst: 40. Ayrılıb: Bina B01 üçün 60.', $page('foreman', route('requests.create', [$id, 'movqe' => $ref])));
