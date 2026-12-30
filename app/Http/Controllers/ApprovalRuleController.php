@@ -18,11 +18,20 @@ class ApprovalRuleController extends Controller
 {
     private const OFFERED = 50;
 
+    /** The two ticks beside each person of the customer: field of the form => right, see Project::representatives() */
+    private const TICKS = ['people' => 'may_approve', 'agreed' => 'may_agree'];
+
     public function __construct(private ApprovalRules $rules) {}
 
     private static function mark(Project $project): string
     {
-        return seen([...$project->approvalRules()->get(['id', 'section'])->toArray(), $project->representatives()->modelKeys()]);
+        return seen([...$project->approvalRules()->get(['id', 'section'])->toArray(), ...array_values(self::chosen($project))]);
+    }
+
+    /** @return array<string, list<int>> who has each of the ticks now, by field of the form */
+    private static function chosen(Project $project): array
+    {
+        return array_map(fn (string $right) => $project->representatives($right)->modelKeys(), self::TICKS);
     }
 
     /** @return Collection<int, User> who of the customer is in this project */
@@ -41,16 +50,20 @@ class ApprovalRuleController extends Controller
         return view('approvals.rules', [
             'project' => $project, 'edits' => ! $project->isClosed(), 'whole' => $rest->contains(fn (ApprovalRule $rule) => $rule->isWhole()), 'ticked' => $rest->pluck('section')->filter()->all(),
             'sections' => $sections, 'gone' => $rest->pluck('section')->filter()->diff($sections->pluck('section'))->values(), 'positions' => $positions,
-            'people' => self::customers($project), 'chosen' => $project->representatives()->modelKeys(), 'version' => self::mark($project),
+            'people' => self::customers($project), 'chosen' => self::chosen($project), 'version' => self::mark($project),
         ]);
     }
 
     public function update(Request $request, int $id)
     {
         $project = $this->openProject($request, $id);
-        $data = $request->validate(['ticked' => 'array', 'ticked.*' => 'required|string|max:200', 'people' => 'array', 'people.*' => 'integer']);
+        $data = $request->validate(['ticked' => 'array', 'ticked.*' => 'required|string|max:200', 'people' => 'array', 'people.*' => 'integer', 'agreed' => 'array', 'agreed.*' => 'integer']);
+        $may = [];
+        foreach (self::TICKS as $field => $right) {
+            $may[$right] = array_map(intval(...), array_values($data[$field] ?? []));
+        }
         // Without anybody of the customer in the project the page has nobody to tick.
-        $people = $request->boolean('named') ? [self::customers($project), array_map(intval(...), array_values($data['people'] ?? []))] : null;
+        $people = $request->boolean('named') ? [self::customers($project), $may] : null;
         $this->rules->save($project, $request->user(), $request->boolean('whole'), array_values($data['ticked'] ?? []), $people, function () use ($request, $project) {
             if ($request->input('version') !== self::mark($project)) {
                 throw ValidationException::withMessages(['project' => 'Bu arada başqa əməkdaş siyahını dəyişib. Sizin seçiminiz aşağıda qalıb: yoxlayın və yenidən saxlayın.']);
