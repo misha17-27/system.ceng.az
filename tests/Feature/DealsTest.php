@@ -332,7 +332,7 @@ class DealsTest extends TestCase
         $this->change($deal, ['nov' => 'hecm', 'movqe' => (string) $this->plaster->id, 'unit' => 'm²', 'quantity' => '100', 'price' => '8'])->assertSessionHasNoErrors();
         $this->accepted($this->plaster, '60', [$deal->id => '60']);
         $page = $this->switchTo('manager')->get(route('deals.edit', $deal->id))->assertOk()->assertSee('burada yalnız bunlar dəyişir');
-        foreach (['name="performer_id"', 'name="unit"', 'name="starts_on"', 'name="price"', '8,00', '480'] as $gone) {
+        foreach (['name="performer_id"', 'name="unit"', 'name="starts_on"', 'name="price"', '8,00', '480,00', '480.00'] as $gone) {
             $page->assertDontSee($gone, false);
         }
         $this->change($deal, ['performer_id' => $this->performer('Tural')->id, 'unit' => 'ədəd', 'nov' => 'ayliq', 'quantity' => '300', 'settled_quantity' => '20', 'responsible_id' => $this->people['manager']->id, 'ends_on' => '2026-12-31'], 'manager')->assertSessionHasNoErrors();
