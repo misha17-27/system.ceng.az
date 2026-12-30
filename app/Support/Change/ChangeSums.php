@@ -214,9 +214,10 @@ class ChangeSums
     /**
      * What the customer agrees to in a row. A line that the estimate has already is known by itself: when a colleague corrects its name, nobody has to be asked again.
      *
+     * @param  list<array<string, mixed>>  $rows  as sheet() gives them
      * @return list<string>
      */
-    private static function agreed(array $rows): array
+    public static function agreed(array $rows): array
     {
         $rows = array_map(fn (array $row) => json_encode(Arr::only($row, ['what', 'line', 'quantity', 'price', 'was', ...$row['line'] === null ? ['from', 'estimate', 'site', 'section', 'name', 'spec', 'unit'] : []])), $rows);
         sort($rows);
@@ -224,10 +225,16 @@ class ChangeSums
         return $rows;
     }
 
-    /** Another sum or another last day of the contract is not for the company alone to decide. */
+    /** Some rows have no sale price, and nobody has written by how much the contract changes: whatever the others add up to is not it. */
+    public function isUnknown(): bool
+    {
+        return $this->change->amount === null && $this->unpriced() > 0;
+    }
+
+    /** Another sum or another last day of the contract is not for the company alone to decide. A sum that is not known yet is no zero. */
     public function needsConsent(): bool
     {
-        return $this->change->days !== 0 || ! $this->amount()->isZero();
+        return $this->change->days !== 0 || ! $this->amount()->isZero() || $this->isUnknown();
     }
 
     /** What the customer has said about exactly this, last of all. An answer to other rows, another sum or other days is none. */

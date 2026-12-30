@@ -28,6 +28,7 @@ class OldFormTest extends TestCase
     /** Forms with a mark in which nobody can make such a mistake, or which say it in another way. */
     private const ELSEWHERE = [
         'approvals.rules' => 'has only ticks',
+        'changes.paper' => 'takes a file, see ChangeCustomerTest::test_a_paper_is_about_the_numbers_that_were_signed',
         'drawings.table' => 'takes a file, and in it stands what it was made from',
         'preparations.pick' => 'see test_works_chosen_from_an_old_list',
     ];
@@ -188,6 +189,13 @@ class OldFormTest extends TestCase
                 $this->signed();
 
                 return ['foreman', route('changes.edit', $this->changeAsked()->id), ['what' => 'Daha 60 m² lazımdır'], ['what' => ''], ['what' => 'Daha 50 m² lazımdır']];
+            },
+            'changes.send' => function () {
+                $this->project->contract()->exists() || $this->signed();
+                $change = $this->changeRow($this->changeAsked(), $line = $this->line('63', '100'), '10');
+
+                // The estimator writes another volume while the director reads the sheet.
+                return ['director', route('changes.send', $change->id), fn () => $this->changeRow($change, $line, '20') && $this->switchTo('director'), ['answer_by' => ''], ['answer_by' => '2027-01-15']];
             },
         ];
     }

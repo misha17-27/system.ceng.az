@@ -40,6 +40,17 @@ class Changes
     /** Whoever decides has looked at other numbers. */
     public const MOVED = 'Siz baxarkən rəqəmlər dəyişib. Səhifə yenilənib: yoxlayın və düyməni yenidən basın.';
 
+    /** There is nothing to ask the customer for: the answer is here, or the contract stays as it is. */
+    public const AGREED = 'Sifarişçi buna artıq razılıq verib.';
+
+    public const UNASKED = 'Müqavilənin məbləği və müddəti dəyişmir, ona görə sifarişçidən soruşulmur.';
+
+    /** An answer that was not given in the cabinet is only as good as the paper that shows it. */
+    public const PAPERLESS = 'Sifarişçinin cavabı yazılan sənədi əlavə edin: imzalı vərəq, məktub və ya mesajın şəkli.';
+
+    /** And it is an answer to the numbers that were signed, not to those that somebody has written since. */
+    public const OUTDATED = 'Siz baxarkən rəqəmlər dəyişib. Sifarişçi indi burada yazılan rəqəmlərə cavab veribsə, düyməni yenidən basın.';
+
     public function __construct(private Planning $planning) {}
 
     /**
@@ -471,6 +482,18 @@ class Changes
         return ['what' => $change->what, 'lines' => $sums->sheet(), 'amount' => (string) $sums->amount(), 'amount_reason' => $change->amount_reason, 'days' => $change->days, 'days_reason' => $change->days_reason];
     }
 
+    /** The sheet as it would be sent now, to be looked at before that or to be signed on paper. Nothing is written. */
+    public static function preview(ChangeSums $sums): ChangeAnswer
+    {
+        return (new ChangeAnswer(self::sheet($sums)))->setRelation('change', $sums->change);
+    }
+
+    /** What an answer of today would be about: the sheet that the customer has got, or the numbers as they would be sent. */
+    public static function current(ChangeSums $sums): ChangeAnswer
+    {
+        return $sums->change->status === 'asked' ? $sums->change->lastSheet() : self::preview($sums);
+    }
+
     /**
      * The customer gets it: the rows, the sum and the days as they are now. Until the answer is here nothing of it changes, unless somebody takes it back.
      *
@@ -489,7 +512,7 @@ class Changes
             $unchanged($check);
             $check->mustHold();
             if ($check->sums->isAgreed()) {
-                throw ValidationException::withMessages(['project' => $check->sums->needsConsent() ? 'Sifarişçi buna artıq razılıq verib.' : 'Müqavilənin məbləği və müddəti dəyişmir, ona görə sifarişçidən soruşulmur.']);
+                throw ValidationException::withMessages(['project' => $check->sums->needsConsent() ? self::AGREED : self::UNASKED]);
             }
             $change->attachments()->whereKey($files)->update(['visible_to_customer' => true]);
             $sheet = $change->answers()->make([...self::sheet($check->sums), 'answer_by' => $answerBy, 'form_key' => $formKey]);
@@ -549,25 +572,32 @@ class Changes
      *
      * @param  array{answer: string, name: string, dated_on: string, comment: ?string, form_key: string}  $said  whose answer it is, and of which day
      * @param  list<UploadedFile>  $files  the paper itself
+     * @param  (callable(ChangeAnswer): void)|null  $unchanged  refuses if this is not the sheet that stood on the page
      * @return bool false if it is written down already
      */
-    public function paper(Change $change, User $user, array $said, array $files): bool
+    public function paper(Change $change, User $user, array $said, array $files, ?callable $unchanged = null): bool
     {
-        return $this->step($change, function () use ($change, $user, $said, $files) {
-            [$sums, $last, $isInForce] = [new ChangeSums($change), $change->lastAnswer(), $change->status === 'approved'];
+        return $this->step($change, function () use ($change, $user, $said, $files, $unchanged) {
+            [$sums, $known, $isInForce] = [new ChangeSums($change), $change->answers->firstWhere('form_key', $said['form_key']), $change->status === 'approved'];
             self::mustBe($change, $user->editsProjects() && ($isInForce || $change->isOpen()));
             $keep = fn (ChangeAnswer $sheet) => count(array_filter($files, fn (UploadedFile $file) => Attachment::keep($file, $sheet->setRelation('change', $change), $user)));
-            if ($last?->isOnPaper() && [$last->answer, $last->name, $last->dated_on->format('Y-m-d'), $last->comment] === [$said['answer'], $said['name'], $said['dated_on'], $said['comment']] && ($isInForce || $sums->isSame($last))) {
-                // The same answer once more may bring another page of it.
-                return $keep($last) > 0;
+            foreach (array_filter([$known, $change->lastAnswer()]) as $sheet) {
+                if ($sheet->isOnPaper() && [$sheet->answer, $sheet->name, $sheet->dated_on->format('Y-m-d'), $sheet->comment] === [$said['answer'], $said['name'], $said['dated_on'], $said['comment']] && ($isInForce || $sums->isSame($sheet))) {
+                    // The same answer once more may bring another page of it.
+                    return $keep($sheet) > 0;
+                }
             }
-            self::mustBe($change, $sums->needsConsent() && ($isInForce ? $said['answer'] === 'yes' : $change->isCounted()));
+            self::mustBe($change, $sums->needsConsent() && ! $sums->isUnknown() && ($isInForce ? $said['answer'] === 'yes' : $change->isCounted()));
             if (! $files) {
-                throw ValidationException::withMessages(['files' => 'Sifarişçinin cavabı yazılan sənədi əlavə edin: imzalı vərəq, məktub və ya mesajın şəkli.']);
+                throw ValidationException::withMessages(['files' => self::PAPERLESS]);
             }
             // What was sent is what was signed, and what is in force was agreed to as it stood in the last sheet with a yes.
+            // Whoever goes back in the browser to put a slip of the pen right sends another answer with the same form.
             $sheet = $change->status === 'asked' ? $change->lastSheet()
-                : $change->answers()->make([...$isInForce ? $sums->answer()->only(['what', 'lines', 'amount', 'amount_reason', 'days', 'days_reason']) : self::sheet($sums), 'form_key' => $said['form_key']]);
+                : $change->answers()->make([...$isInForce ? $sums->answer()->only(['what', 'lines', 'amount', 'amount_reason', 'days', 'days_reason']) : self::sheet($sums), 'form_key' => $known ? (string) Str::uuid() : $said['form_key']]);
+            if ($unchanged && ! $isInForce) {
+                $unchanged($sheet);
+            }
             $this->write($change, $sheet, $user, Arr::only($said, ['answer', 'comment', 'name', 'dated_on']));
             $keep($sheet);
 

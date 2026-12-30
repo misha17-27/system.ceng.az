@@ -194,8 +194,8 @@ class ChangesTest extends TestCase
         $this->mayAgree('customer');
         $change = $this->changeAsked();
         $line = $this->line('2', '100');
-        // "line" and "send" lead to pages of their own.
-        $names = ['ready' => 'Hesab hazırdır', 'forward' => 'Rəhbərə göndər', 'approve' => 'Təsdiqlə', 'back' => 'Yenidən hesabla'];
+        // "line" leads to a page of its own.
+        $names = ['ready' => 'Hesab hazırdır', 'forward' => 'Rəhbərə göndər', 'send' => 'Sifarişçiyə göndər', 'approve' => 'Təsdiqlə', 'back' => 'Yenidən hesabla'];
         $mains = function (string $step, array $expected) use ($change, $names) {
             foreach (self::SEES as $who) {
                 $page = $this->switchTo($who)->get(route('changes.show', $change->id))->assertOk()->getContent();

@@ -1,0 +1,3 @@
+{{-- Who of the customer may answer. Where nobody may, the tick is one press away, and so is the paper. $people: see Project::representatives() --}}
+@if ($people->isEmpty())<p class="note warning">Sifarişçi tərəfdən qiymət və müddət dəyişikliyinə razılıq verə bilən şəxs seçilməyib. <a href="{{ route('approvals.rules', $change->project_id) }}#numayende">Şəxsi seçin</a> və ya <a href="{{ route('changes.print', $change->id) }}">vərəqi çap edib</a> cavabı kağız üzərində alın.</p>
+@else<p>Sifarişçi tərəfdən cavab verə bilər: {{ $people->map(fn ($person) => $person->phone ? "{$person->full_name} ({$person->phone})" : $person->full_name)->implode(', ') }}.</p>@endif

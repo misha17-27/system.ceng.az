@@ -72,8 +72,9 @@ class ChangeTurn
             'approve' => $this->isDecided() && $this->sums->isAgreed(),
             'refuse' => $user->isDirector() && in_array($change->status, ['counting', 'deciding'], true),
             // On paper the customer may agree before anything was sent, and the signed sheet may come after everything is in force.
-            'paper' => $user->editsProjects() && $this->sums->needsConsent() && ($change->isOpen() ? $isCounted : $change->status === 'approved'),
-            'print' => $user->seesSale() && ! $this->sums->isEmpty(),
+            'paper' => $user->editsProjects() && $this->sums->needsConsent() && ! $this->sums->isUnknown() && ($change->isOpen() ? $isCounted : $change->status === 'approved'),
+            // Nobody signs a sum that is not known yet.
+            'print' => $user->seesSale() && ! $this->sums->isEmpty() && ! $this->sums->isUnknown(),
             default => false,
         };
     }
