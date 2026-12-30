@@ -288,7 +288,7 @@ class Reserves
             }
             if ($all->isGreaterThan($some)) {
                 $gone[] = [$row, $all->minus($some), $of];
-                if ($row->cause === 'cut' && $line->isDecided()) {
+                if ($row->cause === 'cut' && $line->isDecided() && ($ordered[$line->id] ?? null)?->isPositive()) {
                     $late[] = $line->request_id;
                 }
             }

@@ -115,7 +115,7 @@ class WorkMaterial
         $check = $refs === null ? DrawingCheck::shared($schedule->project, $items) : $check;
         $heaps = self::heaps($items, $check);
         $codes = array_map(strval(...), array_keys($heaps));
-        if (($all = self::withoutPoured($all, $heaps, Poured::uncounted($schedule->project, $heaps, $refs === null)))->isEmpty()) {
+        if (($all = self::withoutPoured($schedule, $all, $heaps, Poured::uncounted($schedule->project, $heaps, $refs === null)))->isEmpty()) {
             return $all;
         }
         self::giveOut($schedule->project, $all->sortBy(fn (self $need) => $need->turn), $heaps, $check?->wanting($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => ['item' => $item]])->all());
@@ -335,23 +335,34 @@ class WorkMaterial
     }
 
     /**
-     * What was poured is not needed any more, although no report has counted the work yet.
+     * What was poured is not needed any more, although no report has counted the work yet. A report that waits for the manager says already whose it was, and the rest was for the work that begins first.
      *
      * @param  Collection<int, self>  $needs
      * @param  array<string, string>  $heaps  see heaps()
      * @param  array<string, array<int, BigDecimal>>  $had  by heap and building, see Poured
      * @return Collection<int, self> those that still need something
      */
-    private static function withoutPoured(Collection $needs, array $heaps, array $had): Collection
+    private static function withoutPoured(Schedule $schedule, Collection $needs, array $heaps, array $had): Collection
     {
-        foreach ($had ? $needs->sortBy(fn (self $need) => [$need->work->task->line->site->isGeneral(), $need->turn]) : [] as $need) {
-            [$heap, $site] = [$heaps[$need->row->ref()], $need->work->task->line->site];
-            // A work of the general area is done in all the buildings, and any of their reports may count it. So it has had what their own works did not need.
-            foreach ($site->isGeneral() ? array_keys($had[$heap] ?? []) : [$site->id] as $from) {
-                $part = BigDecimal::min($need->needed, $had[$heap][$from] ?? 0);
-                if ($part->isPositive()) {
-                    $had[$heap][$from] = $had[$heap][$from]->minus($part);
-                    $need->needed = $need->missing = $need->needed->minus($part);
+        if ($had === []) {
+            return $needs;
+        }
+        // With such a report a work may be over. Nobody buys anything for it any more, but what was poured for it is not there for the next one.
+        $over = $schedule->works->filter(fn (PlannedWork $work) => ! $work->isOpen() && $work->waiting->isPositive());
+        $rows = $over->isEmpty() ? [] : ScheduleMaterial::whereIntegerInRaw('task_id', $over->keys())->tap(fn (Builder $query) => Supply::only($query->getQuery(), 'schedule_materials', array_map(strval(...), array_keys($heaps))))->get();
+        $all = $needs->concat(collect($rows)->map(fn (ScheduleMaterial $row) => new self($row->setRelation('task', $over[$row->task_id]->task), $over[$row->task_id])))
+            ->sortBy(fn (self $need) => [$need->work->task->line->site->isGeneral(), $need->turn]);
+        foreach ([true, false] as $isReported) {
+            foreach ($all as $need) {
+                [$heap, $site] = [$heaps[$need->row->ref()], $need->work->task->line->site];
+                $rest = $isReported ? BigDecimal::min($need->needed, $need->row->neededFor($need->work->waiting)) : $need->needed;
+                // A work of the general area is done in all the buildings, and any of their reports may count it. So it has had what their own works did not need.
+                foreach ($site->isGeneral() ? array_keys($had[$heap] ?? []) : [$site->id] as $from) {
+                    $part = BigDecimal::min($rest, $had[$heap][$from] ?? 0);
+                    if ($part->isPositive()) {
+                        [$rest, $had[$heap][$from]] = [$rest->minus($part), $had[$heap][$from]->minus($part)];
+                        $need->needed = $need->missing = $need->needed->minus($part);
+                    }
                 }
             }
         }
