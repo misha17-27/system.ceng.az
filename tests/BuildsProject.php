@@ -777,9 +777,11 @@ trait BuildsProject
         $report = $this->reported([[$line, $quantity]], daysAgo: $daysAgo);
         $this->workedBy($report, $volumes);
         $this->approve($report)->assertSessionHasNoErrors();
-        Accruing::ofReport($report->refresh(), null, $this->people['manager']);
+        if (! Accrual::where('report_id', $report->id)->exists()) {
+            Accruing::ofReport($report->refresh(), null, $this->people['manager']);
+        }
 
-        return $report;
+        return $report->refresh();
     }
 
     /** "Hesabla": written by hand by the manager. A whole sum has no quantity. There is no page for it yet. */
