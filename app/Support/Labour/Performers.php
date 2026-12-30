@@ -34,7 +34,7 @@ class Performers
     }
 
     /**
-     * Somebody out of the list, or a new one. The page can tell by wasRecentlyCreated which of the two it was.
+     * Somebody out of the list, or a new one, inside the operation that needs him. The page can tell by wasRecentlyCreated which of the two it was.
      *
      * @param  array{performer_id?: ?int, kind?: ?string, name?: ?string, phone?: ?string, same?: ?string, form_key?: ?string}  $whom  same: the answer to "Bu həmin adamdır?", his number or "other"
      */
@@ -43,12 +43,13 @@ class Performers
         if ($id = $whom['performer_id'] ?? null) {
             return Performer::find($id) ?? throw ValidationException::withMessages(['performer_id' => 'Bu adam artıq siyahıda yoxdur. Yenidən seçin.']);
         }
+        self::alone();
         $known = self::find($whom['name'], $whom['phone'] ?? null);
         if ($known->same !== null) {
             return $known->same;
         }
         if ($known->alike->isNotEmpty() && ($whom['same'] ?? null) !== 'other') {
-            $chosen = $known->alike->firstWhere('id', (int) ($whom['same'] ?? 0)) ?? throw ValidationException::withMessages(['same' => 'Siyahıda bu adla artıq var. Bu həmin adamdır? Aşağıda seçin.']);
+            $chosen = $known->alike->firstWhere('id', (int) ($whom['same'] ?? 0)) ?? throw ValidationException::withMessages(['same' => 'Siyahıda bu adla artıq var. Həmin adamdırsa, “Bəli” seçin, başqadırsa, “Xeyr”.']);
             // Now it is known how to reach him.
             if (blank($chosen->phone) && filled($whom['phone'] ?? null)) {
                 $chosen->update(['phone' => $whom['phone']]);
@@ -115,10 +116,22 @@ class Performers
         });
     }
 
-    /** One list for the whole company belongs to no project, so its cards are locked one by one, see Controller::hold(). */
+    /**
+     * Two projects may write down the same new man at one moment: the second one waits here and finds his card. The list belongs to no project and may be empty, so there is no row to lock.
+     * SQLite lets only one person write at a time anyway.
+     */
+    private static function alone(): void
+    {
+        if (DB::getDriverName() === 'pgsql') {
+            DB::statement('lock table performers in share row exclusive mode');
+        }
+    }
+
+    /** The card as it is now, until the end of the operation. */
     private function hold(Performer $performer, callable $work): void
     {
         all_or_nothing(function () use ($performer, $work) {
+            self::alone();
             if (DB::table('performers')->where('id', $performer->id)->update(['name' => DB::raw('name')])) {
                 $performer->refresh();
                 $work();

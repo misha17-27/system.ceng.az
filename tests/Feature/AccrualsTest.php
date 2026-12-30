@@ -50,12 +50,14 @@ class AccrualsTest extends TestCase
         return array_map(fn ($volume) => (string) $volume->strippedOfTrailingZeros(), [$job->free, $job->left, $job->over]);
     }
 
-    /** The foreman corrects an approved report. The copy says the same about who did the work: as long as the correction does not see to that itself, it is done here. */
+    /** The foreman corrects an approved report. The copy says the same about who did the work: as long as the correction does not see to that itself, it is done here, and so are the accruals of its approval. */
     private function correction(DailyReport $report): DailyReport
     {
         $this->switchTo('foreman')->post(route('reports.correct', $report->id), ['reason' => 'Səhv yazılıb'])->assertSessionHasNoErrors();
         $copy = DailyReport::where('corrects_id', $report->id)->latest('id')->first();
-        Accruing::carry($report->id, $copy->id, array_combine($report->works()->orderBy('id')->pluck('id')->all(), $copy->works()->orderBy('id')->pluck('id')->all()));
+        if (! ReportLabour::where('report_id', $copy->id)->exists()) {
+            Accruing::carry($report->id, $copy->id, array_combine($report->works()->orderBy('id')->pluck('id')->all(), $copy->works()->orderBy('id')->pluck('id')->all()));
+        }
 
         return $copy;
     }
@@ -64,7 +66,9 @@ class AccrualsTest extends TestCase
     {
         $this->switchTo('foreman')->post(route('reports.send', $copy->id))->assertSessionHasNoErrors();
         $this->approve($copy->refresh())->assertSessionHasNoErrors();
-        Accruing::ofReport($copy->refresh(), DailyReport::find($copy->corrects_id), $this->people['manager']);
+        if (! Accrual::where('report_id', $copy->id)->exists()) {
+            Accruing::ofReport($copy->refresh(), DailyReport::find($copy->corrects_id), $this->people['manager']);
+        }
     }
 
     /** 40 of the 60 m² are Elşən's: 320. The correction says 30: 240, and the former one is cancelled. */
@@ -108,6 +112,20 @@ class AccrualsTest extends TestCase
         $other = $this->deal('Rauf', 'volume', '8', $this->plaster, ['job' => Deals::OTHER]);
         $this->accepted($this->plaster, '10', [$other->id => '0']);
         $this->assertSame(1, Accrual::count());
+    }
+
+    /** Whatever a draft says: before his first day and after his last one nobody earns anything. That volume waits until somebody has said whose it is, and no accrual waits for a price that cannot come. */
+    public function test_a_day_out_of_the_terms_earns_nothing(): void
+    {
+        $deal = $this->deal('Elşən', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-10']);
+        $partner = $this->deal('Rauf', 'volume', '7', $this->plaster, ['starts_on' => '2026-12-01', 'job' => (string) $deal->id]);
+        $this->leave($deal, '2026-12-16')->assertSessionHasNoErrors();
+        foreach ([11, 3] as $daysAgo) {
+            $this->accepted($this->plaster, '60', [$deal->id => '40', $partner->id => '20'], $daysAgo);
+        }
+        $this->assertSame([['confirmed 20 140.00 09.12', 'confirmed 20 140.00 17.12'], ['80', '80', '0'], 0], [$this->written(), $this->job($deal), $this->wages()->deals[$deal->id]->unpriced]);
+        $report = $this->accepted($this->plaster, '5', [$deal->id => '5'], daysAgo: 2);
+        $this->assertSame([2, "{$report->title()} təsdiqləndi"], [Accrual::count(), LogEntry::latest('id')->value('text')]);
     }
 
     /** 180 are accepted and two share them: 100 and 80 fit, 81 do not. */

@@ -64,11 +64,13 @@ class Deals
      */
     public static function another(Deal $deal, User $user, string $day): array
     {
+        // Stages that somebody has changed since have no sums yet, and without them the price is only half of it: both are written together.
+        $copies = $user->editsPrices() && ! $deal->stages->contains('amount', null);
         $price = $deal->priceOn(Carbon::parse(max($day, $deal->starts_on->format('Y-m-d'))));
 
         return [
             ...$deal->only(['kind', 'site_id', 'responsible_id', 'title', 'estimate_line_id', 'unit', 'month_rule']), 'starts_on' => $day, 'quantity' => $deal->isCompared() ? null : $deal->quantity, 'job' => $deal->isCompared() ? (string) $deal->job_id : null,
-            'stages' => $deal->stages->map(fn (DealStage $stage) => ['name' => $stage->name, 'amount' => $user->editsPrices() ? $stage->amount : null])->all(), ...$user->editsPrices() ? ['price' => $price === null ? null : (string) $price] : [],
+            'stages' => $deal->stages->map(fn (DealStage $stage) => ['name' => $stage->name, 'amount' => $copies ? $stage->amount : null])->all(), ...$copies ? ['price' => $price === null ? null : (string) $price] : [],
         ];
     }
 
@@ -174,8 +176,10 @@ class Deals
     private function write(Deal $deal, Performer $performer, User $user, array $data): void
     {
         [$kind, $isVolume] = [$data['kind'], $data['kind'] === 'volume'];
+        // Whoever was written at the gate is known: his form does not ask who he is, so what is wrong with that is said at the top of the page.
+        $whom = $deal->exists && $deal->isUnknown() ? 'project' : 'performer_id';
         if ($kind === 'month' && ! $performer->isPerson()) {
-            $this->refuse('performer_id', "Aylıq maaş yalnız usta üçündür: {$performer->name} siyahıda “".Performer::KINDS[$performer->kind].'” kimi yazılıb.');
+            $this->refuse($whom, "Aylıq maaş yalnız usta üçündür: {$performer->name} siyahıda “".Performer::KINDS[$performer->kind].'” kimi yazılıb.');
         }
         $line = in_array($kind, Deal::WORK, true) && isset($data['estimate_line_id']) ? $this->line($deal, (int) $data['estimate_line_id']) : null;
         if ($isVolume && $line === null) {
@@ -195,6 +199,7 @@ class Deals
         $this->mustBeOnly($deal);
         $deal->save();
         $this->putJob($deal, $line, $data['job'] ?? null, $isMoved || $isAnother);
+        $this->mustShareOnce($deal, $whom);
         $this->putPrice($deal, $user, $data, $isAnother);
         $this->putStages($deal, $user, $kind === 'fixed' ? $data['stages'] ?? [] : [], $data['price'] ?? null);
     }
@@ -209,6 +214,7 @@ class Deals
         $this->mustBeInOrder($deal, $deal->kind === 'volume' && ! $deal->isCompared());
         if ($deal->isDirty('ends_on')) {
             $this->mustBeOnly($deal);
+            $this->mustShareOnce($deal, 'ends_on');
             $this->mustBeAfterWork($deal);
         }
         $deal->save();
@@ -280,14 +286,20 @@ class Deals
                 $others->isEmpty(), $answer === self::OTHER, $answer === (string) $deal->id => $deal->id,
                 default => $this->refuse('job', 'Bu mövqe üzrə artıq razılaşma var. Seçin: eyni işi bölüşürlər, yoxsa bu başqa işdir?'),
             };
-            if ($job !== $deal->id && self::during(Deal::where('job_id', $job), $deal)->exists()) {
-                $this->refuse('performer_id', "{$deal->performer->name}: bu iş üzrə onunla artıq razılaşma var.");
-            }
         }
         // Whoever goes to another line may keep the number, but those who are left there do not go with him.
         if ($isMoved || $job !== $deal->job_id || $answer === self::OTHER) {
             $this->handOver($deal);
             $deal->forceFill(['job_id' => $job])->save();
+        }
+    }
+
+    /** Whoever comes back to a job has new terms for it, but not for the same days: a report would ask about him twice. */
+    private function mustShareOnce(Deal $deal, string $field): void
+    {
+        $other = $deal->job_id === null ? null : self::during(Deal::where('job_id', $deal->job_id), $deal)->first();
+        if ($other !== null) {
+            $this->refuse($field, "{$deal->performer->name}: bu iş üzrə onunla artıq razılaşma var, {$other->days()}. Günlər üst-üstə düşməməlidir.");
         }
     }
 

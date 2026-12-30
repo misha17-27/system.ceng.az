@@ -144,12 +144,11 @@ class WagesTest extends TestCase
         $line = $this->line('1', '10');
         $this->bring($line, '10', source: 'customer');
         $this->move($line, 'ver', '10', ['owner' => 'customer'])->assertSessionHasNoErrors();
-        $this->accrue($this->deal('Elşən', 'fixed', '40', more: ['title' => 'Montaj']), who: 'director');
+        $deal = $this->deal('Elşən', 'volume', '4', $line);
         $this->approve($this->reported([[$line, '10']], [[$line, '10', 'customer']]))->assertSessionHasNoErrors();
-        $deal = $this->deal('Rauf', 'volume', '4', $line);
         $this->accrue($deal, '10');
         $money = new ProjectMoney($this->project);
-        $this->assertSame(['0.00', 0, '80.00', false], [(string) $money->used(), $money->usedUnknown(), ...$this->sums('cost', 'isPart')]);
+        $this->assertSame(['0.00', 0, '40.00', '40.00', false], [(string) $money->used(), $money->usedUnknown(), ...$this->sums('cost', 'accrued', 'isPart')]);
     }
 
     /** 900 for a hundred with their installation, 300 of it: a master who is paid for the same work makes it 1 200, until somebody has said that it is the same. */
@@ -218,6 +217,8 @@ class WagesTest extends TestCase
         $this->accepted($work, '100', [$deal->id => '100']);
         $this->answer($deal, $row, 'same');
         $this->assertSame(['500.00', '200.00', '300.00', '200.00'], $this->sums('cost', 'accrued', 'montage', 'debt'));
+        // The total above the list is that of the column under it, and what the invoice has already is said beside both.
+        $this->switchTo('finance')->get(route('deals', $this->project->id))->assertSeeInOrder(['<dt>Hesablanıb</dt><dd>500,00 AZN', 'invoysdadır: 300,00', '<dt>Borc</dt><dd>200,00 AZN', '<span>500,00', 'invoysdadır: 300,00'], false);
         // Another master of the same line: nothing of the three hundred is left for him.
         $second = $this->deal('Rauf', 'volume', '1', $work, ['job' => Deals::OTHER]);
         $this->answer($second, $row, 'same');
@@ -249,6 +250,18 @@ class WagesTest extends TestCase
         // He has left before that day.
         $this->leave($deal, '2026-12-27')->assertSessionHasNoErrors();
         $this->assertSame([['0', '0', '0'], false], [$this->job($deal), $this->isPart()]);
+    }
+
+    /** The foreman has said of a day that he did none of it, and then somebody writes that he had left before. That day is not his any more, and what others did on it takes nothing off the days that are. */
+    public function test_what_others_did_after_his_last_day(): void
+    {
+        $line = $this->line('1', '500');
+        $deal = $this->deal('Elşən', 'volume', '8', $line, ['starts_on' => '2026-12-10']);
+        $this->accepted($line, '60', daysAgo: 16);
+        $this->accepted($line, '100', [$deal->id => '0'], daysAgo: 10);
+        $this->assertSame(['160', '60', '0'], $this->job($deal));
+        $this->leave($deal, '2026-12-16')->assertSessionHasNoErrors();
+        $this->assertSame([['60', '60', '0'], true], [$this->job($deal), $this->isPart()]);
     }
 
     /** 800 were paid as an expense for 100 m² before there were terms: 80 × 8 + 800 are 1 440, and he is owed 640. */

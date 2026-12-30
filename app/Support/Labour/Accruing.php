@@ -14,7 +14,6 @@ use App\Models\User;
 use App\Support\Exact;
 use App\Support\Money\Debts;
 use App\Support\Money\Wages;
-use App\Support\Text;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Query\Builder;
@@ -46,11 +45,12 @@ class Accruing
         }
         $done = DB::table('report_labours')->join('deals', 'deals.id', '=', 'report_labours.deal_id')->where('report_labours.report_id', $report->id)->where('report_labours.quantity', '>', 0)->whereNotNull('deals.performer_id')
             ->groupBy('report_labours.deal_id')->orderBy('report_labours.deal_id')->get(['report_labours.deal_id', Exact::sum('report_labours.quantity', 'quantity')])->pluck('quantity', 'deal_id');
-        if ($done->isEmpty()) {
+        $day = $report->work_date;
+        // Before his first day and after his last one nobody earns anything: that volume waits for somebody to say whose it is.
+        $deals = Deal::with([...Deal::NAMED, 'rates'])->findMany($done->keys())->filter(fn (Deal $deal) => $deal->isInForce($day))->values();
+        if ($deals->isEmpty()) {
             return;
         }
-        $deals = Deal::with([...Deal::NAMED, 'rates'])->findMany($done->keys());
-        $day = $report->work_date;
         self::write($deals->map(fn (Deal $deal) => [
             'project_id' => $report->project_id, 'deal_id' => $deal->id, 'report_id' => $report->id, 'from_on' => $day->format('Y-m-d 00:00:00'), 'to_on' => $day->format('Y-m-d 00:00:00'), 'posted_on' => ($old === null ? $day : today())->format('Y-m-d 00:00:00'),
             'quantity' => $done[$deal->id], ...self::worth(decimal($done[$deal->id]), $deal->priceOn($day)), 'status' => 'confirmed', 'user_id' => $user->id, 'decided_by' => $user->id, 'decided_at' => now(),

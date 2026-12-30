@@ -2,11 +2,13 @@
 
 namespace Tests\Feature;
 
+use App\Models\Accrual;
 use App\Models\Approval;
 use App\Models\AssistantKey;
 use App\Models\Attachment;
 use App\Models\Contract;
 use App\Models\Customer;
+use App\Models\Deal;
 use App\Models\Estimate;
 use App\Models\ImportDraft;
 use App\Models\LogEntry;
@@ -14,6 +16,7 @@ use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Notice;
 use App\Models\Offer;
+use App\Models\Performer;
 use App\Models\Project;
 use App\Models\PurchaseOrderLine;
 use App\Models\ReceiptLine;
@@ -666,5 +669,79 @@ class TwoPeopleTest extends TestCase
         }
         // Written, sent and decided.
         $this->assertSame(3 * count($questions), LogEntry::where('text', 'like', 'Təsdiq sorğusu №%')->count());
+    }
+
+    /** Somebody new is written down in two projects at the same moment. The phone says that he is one person: he gets one card, and terms in both. */
+    public function test_one_new_phone_in_two_projects_is_one_card(): void
+    {
+        $bridge = $this->makeProject('Körpü');
+        $in = fn (Project $project) => array_map(fn (int $round) => "{$project->id}:050 123 45 6{$round}", range(1, self::ROUNDS));
+        $passed = array_fill(0, self::ROUNDS, 'passed');
+        $this->assertSame([1 => $passed, 2 => $passed], $this->together('manager', 'terms', $in($this->project), $in($bridge)));
+        $this->assertSame([self::ROUNDS, 2 * self::ROUNDS], [Performer::count(), Deal::count()]);
+    }
+
+    public function test_terms_pressed_twice_at_once_are_written_once(): void
+    {
+        $passed = array_fill(0, self::ROUNDS, 'passed');
+        $this->assertSame([1 => $passed, 2 => $passed], $this->together('manager', 'terms', array_map(fn (int $round) => "{$this->project->id}:050 123 45 6{$round}:{$this->key()}", range(1, self::ROUNDS))));
+        $this->assertSame([self::ROUNDS, self::ROUNDS], [Performer::count(), Deal::count()]);
+    }
+
+    /** Two share a job, 100 m² of it are accepted, and each of them is given 60 at the same moment. */
+    public function test_the_last_volume_is_not_accrued_twice(): void
+    {
+        $lines = array_map(fn (int $round) => $this->line((string) $round, '100'), range(1, self::ROUNDS));
+        [$first, $second] = [[], []];
+        foreach ($lines as $round => $line) {
+            $first[] = '60:'.($deal = $this->deal("Usta {$round}", 'volume', '8', $line))->id;
+            $second[] = '60:'.$this->deal("Köməkçi {$round}", 'volume', '7', $line, ['job' => (string) $deal->id])->id;
+        }
+        $this->approve($this->reported(array_map(fn ($line) => [$line, '100'], $lines)))->assertSessionHasNoErrors();
+        $answers = $this->together('manager', 'accrue', $first, $second);
+        foreach (array_keys($lines) as $round) {
+            $this->assertNotSame($answers[1][$round], $answers[2][$round]);
+        }
+        $this->assertSame(self::ROUNDS, Accrual::count());
+    }
+
+    public function test_a_stage_finished_by_two_at_once_counts_once(): void
+    {
+        $stages = range(1, self::ROUNDS);
+        $deal = $this->deal('Beton Servis', 'fixed', '600', more: ['lines' => array_map(fn (int $round) => ['name' => "Mərhələ {$round}", 'amount' => '100'], $stages)]);
+        $passed = array_fill(0, self::ROUNDS, 'passed');
+        $this->assertSame([1 => $passed, 2 => $passed], $this->together(['foreman', 'manager'], 'stage', $deal->stages()->pluck('id')->map(strval(...))->all()));
+        $this->assertSame([self::ROUNDS, self::ROUNDS], [Accrual::count(), Accrual::distinct()->count('stage_id')]);
+    }
+
+    /** Both have the list of a month open. Everybody on it is paid for it once, and the second one is not told that something went wrong. */
+    public function test_a_month_confirmed_by_two_at_once_is_paid_once(): void
+    {
+        $months = array_map(fn (int $round) => today()->startOfMonth()->subMonths($round)->format('Y-m-d'), range(1, self::ROUNDS));
+        foreach (['Elşən', 'Vaqif'] as $name) {
+            $this->deal($name, 'month', '1500', more: ['starts_on' => end($months)]);
+        }
+        $passed = array_fill(0, self::ROUNDS, 'passed');
+        $this->assertSame([1 => $passed, 2 => $passed], $this->together(['manager', 'director'], 'salary', $months));
+        $this->assertSame([2 * self::ROUNDS, '18000.00'], [Accrual::count(), (string) $this->wages()->of($this->project->id)->accrued]);
+    }
+
+    /** 100 are owed, and two pay 60 at the same moment. The second one would be an advance, and nobody has said that this is meant. */
+    public function test_a_debt_to_a_master_is_not_paid_twice(): void
+    {
+        $bank = $this->account(balance: '1000');
+        $deals = array_map(function (int $round) {
+            $this->accrue($deal = $this->deal("Usta {$round}", 'fixed', '100'), who: 'director');
+
+            return $deal;
+        }, range(1, self::ROUNDS));
+        [1 => $first, 2 => $second] = $this->together('finance', 'wage', array_map(fn (Deal $deal) => "60:{$bank->id}:{$deal->id}", $deals));
+        foreach ($deals as $round => $deal) {
+            $this->assertNotSame($first[$round], $second[$round]);
+            $this->assertSame(['100.00', '60.00', '40.00', '0.00'], $this->owed($deal));
+        }
+        // The same button twice is one payment.
+        $answers = $this->together('finance', 'wage', array_map(fn (Deal $deal) => "40:{$bank->id}:{$deal->id}:{$this->key()}", $deals));
+        $this->assertSame([array_fill(0, self::ROUNDS, 'passed'), array_fill(0, self::ROUNDS, 'passed'), 2 * self::ROUNDS, '400.00'], [$answers[1], $answers[2], MoneyOperation::count(), $this->balance($bank)]);
     }
 }
