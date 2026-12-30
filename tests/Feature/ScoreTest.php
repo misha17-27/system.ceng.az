@@ -254,14 +254,34 @@ class ScoreTest extends TestCase
         $this->assertSame(['17.12' => '1', '16.12' => '1'], $this->days($this->score('19', to: '17')));
     }
 
-    /** The manager has corrected the report of the foreman, and the correction once more: this time the day was wrong. */
-    public function test_a_report_stays_that_of_its_author_when_a_correction_is_corrected(): void
+    /** The manager has corrected two volumes in the report of the foreman, one after the other, and then it turns out that the day was wrong too. */
+    public function test_a_report_stays_that_of_its_author_however_often_it_is_corrected(): void
     {
         $this->reportsSince('14');
+        $report = $this->sendReport('16', '16 18:00');
+        foreach ([null, null, '14'] as $day) {
+            $this->assertSame(['16.12' => '1', '15.12' => '0 göndərilməyib', '14.12' => '0 göndərilməyib'], $this->days($this->score('17')));
+            $this->approve($report, 'director')->assertSessionHasNoErrors();
+            $report = $this->correct($report, 'manager', $day);
+        }
+        $this->assertSame(['16.12' => '1', '15.12' => '0 göndərilməyib'], $this->days($this->score('17')));
+        $this->assertSame([], $this->score('17', 'manager')->marks);
+    }
+
+    /** The day was corrected wrongly, and then once more. So nothing has ever come about the 14th. */
+    public function test_a_day_on_which_a_report_stood_only_by_mistake_is_missing_again(): void
+    {
+        $this->reportsSince('14');
+        $missing = fn () => array_keys($this->days($this->score('17')), '0 göndərilməyib');
         $this->approve($report = $this->sendReport('16', '16 18:00'))->assertSessionHasNoErrors();
-        $this->approve($first = $this->correct($report, 'manager'), 'director')->assertSessionHasNoErrors();
-        $this->correct($first, 'manager', '15');
-        $this->assertSame(['16.12' => '1', '14.12' => '0 göndərilməyib'], $this->days($this->score('17')));
+        $this->assertSame(['15.12', '14.12'], $missing());
+        $this->approve($wrong = $this->correct($report, 'manager', '14'), 'director')->assertSessionHasNoErrors();
+        $this->assertSame(['15.12'], $missing());
+        // Until the new correction is approved the former one stands, and either of them may be right.
+        $right = $this->correct($wrong, 'manager', '15');
+        $this->assertSame([], $missing());
+        $this->approve($right, 'director')->assertSessionHasNoErrors();
+        $this->assertSame(['14.12'], $missing());
     }
 
     /** In time every day from the 15th to the 21st. Then comes the morning of the 23rd, and nothing has come about the 22nd yet. */
@@ -441,8 +461,8 @@ class ScoreTest extends TestCase
         DB::enableQueryLog();
         DB::flushQueryLog();
         Score::of(User::pluck('id')->all(), '2026-12-01', '2026-12-31');
-        // The people themselves, and then who had to report, the reports, the tasks and the preparations.
-        $this->assertCount(1 + 4, DB::getQueryLog());
+        // The people themselves, and then who had to report, the reports, their corrections, the tasks and the preparations.
+        $this->assertCount(1 + 5, DB::getQueryLog());
         DB::disableQueryLog();
     }
 

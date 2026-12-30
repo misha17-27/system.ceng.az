@@ -95,7 +95,7 @@ readonly class Score
      */
     private static function reports(array $duties, string $from, string $to): iterable
     {
-        [$sent, $moved] = self::sent(array_keys($duties), $from, $to);
+        [$sent, $moved] = [self::sent(array_keys($duties), $from, $to), self::moved($from, $to)];
         [$today, $until] = [today()->format('Y-m-d'), []];
         foreach ($duties as $person => $days) {
             foreach (array_keys($days) as $day) {
@@ -116,32 +116,43 @@ readonly class Score
     }
 
     /**
-     * Of every building the report that was sent first. A correction is not another report. But if it has moved a report to another day,
-     * its author has reported about that day, only under a wrong date, and must not be blamed for it.
+     * Of every building the report that was sent first. A correction is not another report.
      *
      * @param  list<int>  $people
-     * @return array{array<int, array<string, array<int, object>>>, array<int, array<string, true>>} by person, day and building; and the days to which a report was moved
+     * @return array<int, array<string, array<int, object>>> by person, day and building
      */
     private static function sent(array $people, string $from, string $to): array
     {
-        // A correction can be corrected as well. Further back it is not looked: hardly anybody writes three of them for one report.
-        $author = 'coalesce(first.user_id, corrected.user_id, daily_reports.user_id)';
-        $rows = DB::table('daily_reports')->join('sites', 'sites.id', '=', 'daily_reports.site_id')
-            ->leftJoin('daily_reports as corrected', 'corrected.id', '=', 'daily_reports.corrects_id')->leftJoin('daily_reports as first', 'first.id', '=', 'corrected.corrects_id')
-            ->whereIntegerInRaw(DB::raw($author), $people)->whereNotNull('daily_reports.first_sent_at')
+        $rows = DB::table('daily_reports')->join('sites', 'sites.id', '=', 'daily_reports.site_id')->whereIntegerInRaw('daily_reports.user_id', $people)->whereNull('daily_reports.corrects_id')->whereNotNull('daily_reports.first_sent_at')
             ->where('daily_reports.work_date', '>=', $from)->where('daily_reports.work_date', '<', day_after($to))->orderBy('daily_reports.first_sent_at')->orderBy('daily_reports.id')
-            ->get(['daily_reports.id', 'daily_reports.project_id', 'daily_reports.site_id', 'sites.code', 'daily_reports.work_date', 'daily_reports.status', 'daily_reports.return_reason', 'daily_reports.first_sent_at', 'daily_reports.corrects_id', DB::raw("{$author} as author_id")]);
-        $sent = $moved = [];
+            ->get(['daily_reports.id', 'daily_reports.project_id', 'daily_reports.site_id', 'sites.code', 'daily_reports.user_id', 'daily_reports.work_date', 'daily_reports.return_reason', 'daily_reports.first_sent_at']);
+        $sent = [];
         foreach ($rows as $row) {
-            $day = substr($row->work_date, 0, 10);
-            if (! $row->corrects_id) {
-                $sent[$row->author_id][$day][$row->site_id] ??= $row;
-            } elseif ($row->status !== 'returned') {
-                $moved[$row->author_id][$day] = true;
-            }
+            $sent[$row->user_id][substr($row->work_date, 0, 10)][$row->site_id] ??= $row;
         }
 
-        return [$sent, $moved];
+        return $sent;
+    }
+
+    /**
+     * The days to which a correction has moved a report. Its author has reported about that day, only under a wrong date, and must not be blamed for it, whoever has corrected it and however often.
+     * What was sent back has moved nothing so far, and once a correction has been replaced itself nothing stands on its day any more.
+     *
+     * @return array<int, array<string, true>> by the author of the first report and by day
+     */
+    private static function moved(string $from, string $to): array
+    {
+        $rows = DB::query()->fromRaw("(with recursive chain (work_date, user_id, corrects_id) as (
+            select work_date, user_id, corrects_id from daily_reports where corrects_id is not null and status in ('sent', 'approved') and work_date >= ? and work_date < ?
+                and not exists (select 1 from daily_reports as newer where newer.corrects_id = daily_reports.id and newer.status = 'approved')
+            union all select chain.work_date, daily_reports.user_id, daily_reports.corrects_id from chain join daily_reports on daily_reports.id = chain.corrects_id
+        ) select work_date, user_id from chain where corrects_id is null) as moved", [$from, day_after($to)])->get();
+        $moved = [];
+        foreach ($rows as $row) {
+            $moved[$row->user_id][substr($row->work_date, 0, 10)] = true;
+        }
+
+        return $moved;
     }
 
     /** Of several buildings the one with the worst report says how the day was: sent back, or else the latest. @param array<int, object> $reports */
