@@ -13,10 +13,12 @@ use App\Support\Change\ChangeCheck;
 use App\Support\Change\Changes;
 use App\Support\Change\ChangeSums;
 use App\Support\Change\ChangeTurn;
+use App\Support\Change\Unagreed;
 use App\Support\Notices;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
@@ -25,6 +27,9 @@ use Illuminate\Validation\Rule;
 class ChangeController extends Controller
 {
     use FindsChanges, TakesFiles;
+
+    /** So much work without consent stands on one page of it: the list of the requests is below. */
+    private const LOOSE = 20;
 
     /** What the form writes. */
     private const ABOUT = ['what', 'asked_by', 'site_id', 'done_quantity', 'done_unit'];
@@ -37,8 +42,12 @@ class ChangeController extends Controller
         // Where a price is still missing, what the other rows add up to is not the difference of the contract.
         $changes = Change::with(['site', 'user'])->withExists(['lines as is_partial' => fn (Builder $rows) => $rows->unpriced()])->where('project_id', $id)->inOrder()->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()->fragment('sorgular');
 
+        // Until there is a contract nobody has agreed to anything yet, and the estimate itself is put right.
+        $unagreed = $project->contract ? new Unagreed($project) : null;
+
         return view('changes.index', [
             'project' => $project, 'contract' => $project->contract, 'changes' => $changes, 'waiting' => Changes::waiting([$id])[$id] ?? null,
+            'unagreed' => $unagreed, 'loose' => tap($this->paged($unagreed->rows ?? collect(), 'is', self::LOOSE)->fragment('razilasdirilmamis'), fn (Paginator $page) => $unagreed?->explained($page->items())),
             'amounts' => $request->user()->seesSale() ? ChangeSums::amounts($changes->items()) : [],
             'asks' => $project->contract && ! $project->isClosed() && $request->user()->asksChanges(),
         ]);

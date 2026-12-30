@@ -78,6 +78,33 @@ class Progress
         return self::sum(self::approved($projectId, $lineIds, $except));
     }
 
+    /**
+     * What is done beyond the estimate as it is now, line by line: priced and added up it is $beyond.
+     *
+     * @param  ?array<int>  $lineIds  null for the whole project
+     * @return array<int, BigDecimal> by line of the estimate, only those that have gone over
+     */
+    public static function over(int $projectId, ?array $lineIds = null): array
+    {
+        $volumes = self::approved($projectId, $lineIds)->groupBy('estimate_line_id')->select('estimate_line_id', Exact::sum('quantity + extra_quantity', 'total'))->selectRaw('sum(quantity + extra_quantity) as volume');
+
+        return DB::query()->fromSub($volumes, 'works')->join('estimate_lines', 'estimate_lines.id', '=', 'works.estimate_line_id')
+            // The same measure as in $beyond: SQLite adds up floats here.
+            ->whereRaw('volume - (case when removed_in is null then quantity else 0 end) > 0.00005')->get(['estimate_lines.id', 'total', 'quantity', 'removed_in'])
+            ->mapWithKeys(fn (object $line) => [$line->id => decimal($line->total)->minus($line->removed_in === null ? decimal($line->quantity) : 0)])->all();
+    }
+
+    /** @return array<int, list<object{id: int, day: string, volume: BigDecimal}>> the approved volumes report by report, by line of the estimate, the first day first */
+    public static function reports(int $projectId, array $lineIds): array
+    {
+        $found = [];
+        foreach (self::approved($projectId, $lineIds)->orderBy('work_date')->orderBy('daily_reports.id')->get(['daily_reports.id', 'estimate_line_id', 'work_date', 'quantity', 'extra_quantity']) as $row) {
+            $found[$row->estimate_line_id][] = (object) ['id' => $row->id, 'day' => substr($row->work_date, 0, 10), 'volume' => decimal($row->quantity)->plus(decimal($row->extra_quantity))];
+        }
+
+        return $found;
+    }
+
     private static function approved(int $projectId, ?array $lineIds, ?int $except = null): Builder
     {
         return self::works($projectId, 'approved', $lineIds, $except)

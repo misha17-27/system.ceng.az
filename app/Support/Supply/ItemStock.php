@@ -158,7 +158,8 @@ class ItemStock
         return $sum;
     }
 
-    private function worth(BigDecimal $quantity): ?BigDecimal
+    /** What so much of the company's own has cost on average. Null while not one price is known. */
+    public function worth(BigDecimal $quantity): ?BigDecimal
     {
         if ($quantity->isZero()) {
             return BigDecimal::zero()->toScale(2);

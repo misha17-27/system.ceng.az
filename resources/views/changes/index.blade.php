@@ -7,7 +7,8 @@
 @if (! $contract)<p class="empty">Bu layihənin müqaviləsi hələ yazılmayıb. Dəyişiklik imzalanmış müqavilədə nəyin dəyişdiyini göstərir, ona görə əvvəlcə müqavilə yazılmalıdır.@if ($user->editsProjects() && ! $project->isClosed()) <a href="{{ route('contracts.create', $project->id) }}">Müqaviləni yazın</a>@endif</p>
 @else
 @php($decided = $waiting && $waiting->decided + $waiting->asked ? $waiting : null)
-<section style="margin-top:0"><table class="grid"><thead><tr><th>Müqavilə</th><th class="n">İlkin</th><th class="n">İndi</th><th class="n">Gözləyən dəyişikliklər</th></tr></thead><tbody>
+@if ($loose->isNotEmpty())@include('changes.unagreed')@endif
+<section @if ($loose->isEmpty()) style="margin-top:0" @endif><table class="grid"><thead><tr><th>Müqavilə</th><th class="n">İlkin</th><th class="n">İndi</th><th class="n">Gözləyən dəyişikliklər</th></tr></thead><tbody>
 @if ($user->seesSale())<tr><td class="what"><strong>Məbləğ</strong><span class="hint">{{ $contract->vat }}</span></td><td class="n" data-l="İlkin">{{ azn($contract->amount) }} AZN</td><td class="n" data-l="İndi"><strong>{{ azn($contract->sum()) }} AZN</strong></td><td class="n" data-l="Gözləyir">{{ $decided ? ($decided->sum->isPositive() ? '+' : '').azn($decided->sum).' AZN' : 'yoxdur' }}</td></tr>@endif
 <tr><td class="what"><strong>Son gün</strong></td><td class="n" data-l="İlkin">{{ $contract->ends_on->format('d.m.Y') }}</td><td class="n" data-l="İndi"><strong>{{ $contract->endsOn()->format('d.m.Y') }}</strong></td><td class="n" data-l="Gözləyir">{{ $decided ? App\Models\Change::inDays($decided->days) : 'yoxdur' }}</td></tr></tbody></table>
 @if ($waiting?->counting)<p class="hint">Daha {{ $waiting->counting }} sorğu hesablanır. {{ $waiting->counting === 1 ? 'Onun' : 'Onların' }} {{ $user->seesSale() ? 'məbləği və müddəti' : 'müddəti' }} hələ dəqiq deyil və burada yoxdur.</p>@endif</section>
