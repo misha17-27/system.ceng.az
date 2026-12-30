@@ -358,9 +358,8 @@ class Reserves
      */
     public function arrive(array $goods, array $before): void
     {
-        [$rows, $spent] = [[], []];
+        $rows = [];
         foreach ($goods as [$movement, $line, $site, $used]) {
-            $spent[$line->id] = $used->plus($spent[$line->id] ?? 0);
             $lacked = BigDecimal::of($line->quantity)->minus($line->stock_quantity ?? 0)->minus($before[$line->id] ?? 0)->minus($used);
             $before[$line->id] = BigDecimal::of($movement->quantity)->plus($before[$line->id] ?? 0);
             $some = BigDecimal::min(BigDecimal::of($movement->quantity)->minus($used), $lacked);
@@ -372,7 +371,7 @@ class Reserves
             }
         }
         StockReserve::insert($rows);
-        $this->trim(collect(array_column($goods, 1))->keyBy('id'), $before, $spent);
+        $this->trim(collect(array_column($goods, 1))->keyBy('id'), $before);
     }
 
     /**
@@ -381,13 +380,13 @@ class Reserves
      *
      * @param  Collection<int, MaterialRequestLine>  $lines
      * @param  array<int, BigDecimal>  $provided  what has come for them, see Purchasing::provided()
-     * @param  array<int, BigDecimal>  $spent  what of that was used up at once
      */
-    public function trim(Collection $lines, array $provided, array $spent = []): void
+    public function trim(Collection $lines, array $provided): void
     {
         if ($lines->isEmpty()) {
             return;
         }
+        $spent = DirectUse::ofRequests($lines->pluck('id')->all());
         $parts = DB::table('stock_reserves')->leftJoin('stock_movements', 'stock_movements.id', '=', 'stock_reserves.movement_id')->whereIntegerInRaw('request_line_id', $lines->pluck('id'))->where('is_claim', true)
             ->groupBy('stock_reserves.project_id', 'request_line_id', 'stock_reserves.owner', 'stock_reserves.for_site_id')->orderBy('stock_reserves.owner')
             ->get(['stock_reserves.project_id', 'request_line_id', 'stock_reserves.owner', 'stock_reserves.for_site_id', Exact::sum('stock_reserves.quantity', 'kept'), Exact::sum("case when kind = 'issue' then -stock_reserves.quantity else 0 end", 'had')])->groupBy('request_line_id');

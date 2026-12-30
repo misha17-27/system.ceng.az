@@ -613,6 +613,23 @@ class ReceiptUseTest extends TestCase
         $this->assertSame(0, StockReserve::where('estimate_line_id', $this->concrete->id)->count());
     }
 
+    /** The goods of an issue that was a mistake come back to the store, and by then the receipt that had brought them is cancelled. What was used up at once is no reason to keep them. */
+    public function test_nothing_is_kept_in_the_place_of_what_was_used_up(): void
+    {
+        $plaster = $this->line('2', '500', 'B01', ['name' => 'Suvaq']);
+        $order = $this->ordered($plaster, '100', '12');
+        $this->poured(['B01' => '40'], '40', $order);
+        $kept = fn () => Kept::ofItem($plaster, $this->project->id);
+        $this->postReceipt($receipt = $this->startReceipt($order), ['60'])->assertSessionHasNoErrors();
+        $this->move($plaster, 'ver', '60')->assertSessionHasNoErrors();
+        $this->bring($plaster, '60');
+        $this->cancel($receipt)->assertSessionHasNoErrors();
+        $this->assertNumbers(['0', '0'], [$kept()->claimed(), $kept()->free()]);
+        $this->post(route('stock.reverse', StockMovement::where('kind', 'issue')->sole()->id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->assertStock('60', '0', '40', $plaster);
+        $this->assertNumbers(['0', '60'], [$kept()->claimed(), $kept()->free()]);
+    }
+
     public function test_the_customers_own_material_costs_nothing(): void
     {
         $receipt = $this->waybill([[$this->concrete, '90']], 'customer');

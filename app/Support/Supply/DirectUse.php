@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Builder as Query;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection as Rows;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /**
@@ -194,6 +195,22 @@ class DirectUse
         }
 
         return $found;
+    }
+
+    /**
+     * What came for these lines of requests and was used up at once. It is neither in the store nor on the site for them, so nothing is kept in its place.
+     *
+     * @param  array<int>  $requestLineIds
+     * @return array<int, BigDecimal> by line of a request
+     */
+    public static function ofRequests(array $requestLineIds): array
+    {
+        // A cancelled receipt has a reverse movement of every use.
+        $signed = 'case when to_place is null then stock_movements.quantity else -stock_movements.quantity end';
+
+        return DB::table('purchase_order_lines')->join('receipt_lines', 'receipt_lines.order_line_id', '=', 'purchase_order_lines.id')->join('stock_movements', 'stock_movements.receipt_line_id', '=', 'receipt_lines.id')
+            ->where('stock_movements.kind', 'use')->whereIntegerInRaw('request_line_id', $requestLineIds)->groupBy('request_line_id')
+            ->get(['request_line_id', Exact::sum($signed, 'quantity')])->mapWithKeys(fn (object $row) => [$row->request_line_id => decimal($row->quantity)])->all();
     }
 
     /**

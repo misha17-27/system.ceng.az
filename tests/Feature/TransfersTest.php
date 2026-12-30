@@ -393,6 +393,19 @@ class TransfersTest extends TestCase
         $this->assertCount(2, $this->news('buyer', 'request'));
     }
 
+    public function test_what_was_bought_for_a_request_is_kept_for_it_again_as_soon_as_it_is_home(): void
+    {
+        $this->receive($this->ordered($this->here, '100'), '100');
+        $line = MaterialRequestLine::sole();
+        $kept = fn (): array => array_map(qty(...), Kept::ofItem($this->here, $this->project->id)->claims());
+        $this->assertSame([$line->id => '100'], $kept());
+        $transfer = $this->give($this->here, $this->there, '40');
+        $this->assertSame([$line->id => '60'], $kept());
+        $this->decideAs('manager', $transfer, 'legv', ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->assertSame([$line->id => '100'], $kept());
+        $this->assertSame('done', $line->refresh()->status);
+    }
+
     /** @return array<string, string> what the buyer takes from the store for these lines, and how much of that is kept there. "?": he has to decide */
     private function decisions(array $lines): array
     {
