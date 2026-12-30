@@ -168,15 +168,16 @@ class Wages
         }
         $current = fn (Builder $query) => $query->where('daily_reports.status', 'approved')
             ->whereNotExists(fn (Builder $newer) => $newer->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'));
+        // Only the days on which somebody of the job had terms. Whoever has left may have been asked about later ones before that was written down.
+        $inTerms = fn (string $job) => fn (Builder $one) => $one->from('deals as one')->whereColumn('one.job_id', $job)->whereColumn('one.starts_on', '<=', 'daily_reports.work_date')
+            ->where(fn (Builder $end) => $end->whereNull('one.ends_on')->orWhereColumn('one.ends_on', '>=', 'daily_reports.work_date'));
         $whole = 'report_works.quantity + report_works.extra_quantity';
         $accepted = DB::table('deals')->join('report_works', 'report_works.estimate_line_id', '=', 'deals.estimate_line_id')->join('daily_reports', 'daily_reports.id', '=', 'report_works.report_id')
-            ->whereIntegerInRaw('deals.id', $jobs)->where($current)
-            ->whereExists(fn (Builder $one) => $one->from('deals as one')->whereColumn('one.job_id', 'deals.id')->whereColumn('one.starts_on', '<=', 'daily_reports.work_date')
-                ->where(fn (Builder $end) => $end->whereNull('one.ends_on')->orWhereColumn('one.ends_on', '>=', 'daily_reports.work_date')))
+            ->whereIntegerInRaw('deals.id', $jobs)->where($current)->whereExists($inTerms('deals.id'))
             ->groupBy('deals.id')->get(['deals.id', Exact::sum($whole, 'volume')])->pluck('volume', 'id');
         // Whoever wrote the report has said who did the work: the rest of that volume was done by people on salary or by the supplier.
         $said = DB::table('report_labours')->join('deals', 'deals.id', '=', 'report_labours.deal_id')->join('report_works', 'report_works.id', '=', 'report_labours.report_work_id')->join('daily_reports', 'daily_reports.id', '=', 'report_works.report_id')
-            ->whereIntegerInRaw('deals.job_id', $jobs)->where($current)
+            ->whereIntegerInRaw('deals.job_id', $jobs)->where($current)->whereExists($inTerms('deals.job_id'))
             ->groupBy('deals.job_id', 'report_works.id', 'report_works.quantity', 'report_works.extra_quantity')->select(['deals.job_id', DB::raw("{$whole} - sum(report_labours.quantity) as others")]);
         $others = DB::query()->fromSub($said, 'said')->groupBy('job_id')->get(['job_id', Exact::sum('others', 'others')])->pluck('others', 'job_id');
         foreach ($jobs as $job) {

@@ -252,6 +252,18 @@ class WagesTest extends TestCase
         $this->assertSame([['0', '0', '0'], false], [$this->job($deal), $this->isPart()]);
     }
 
+    /** The foreman has said of a day that he did none of it, and then somebody writes that he had left before. That day is not his any more, and what others did on it takes nothing off the days that are. */
+    public function test_what_others_did_after_his_last_day(): void
+    {
+        $line = $this->line('1', '500');
+        $deal = $this->deal('Elşən', 'volume', '8', $line, ['starts_on' => '2026-12-10']);
+        $this->accepted($line, '60', daysAgo: 16);
+        $this->accepted($line, '100', [$deal->id => '0'], daysAgo: 10);
+        $this->assertSame(['160', '60', '0'], $this->job($deal));
+        $this->leave($deal, '2026-12-16')->assertSessionHasNoErrors();
+        $this->assertSame([['60', '60', '0'], true], [$this->job($deal), $this->isPart()]);
+    }
+
     /** 800 were paid as an expense for 100 m² before there were terms: 80 × 8 + 800 are 1 440, and he is owed 640. */
     public function test_an_expense_of_former_times_stays_what_it_is(): void
     {

@@ -18,7 +18,6 @@ use App\Support\Money\Wages;
 use App\Support\Role;
 use App\Support\Supply\Items;
 use App\Support\Text;
-use Brick\Math\BigDecimal;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -101,7 +100,7 @@ class DealController extends Controller
         }
         $kind = self::KINDS[$this->word($request, 'nov')] ?? null;
         if ($kind === null) {
-            return view('deals.kind', ['project' => $project, 'deal' => null, 'unwritten' => Deal::with('performer')->whereNull('kind')->where('project_id', $id)->orderBy('id')->get(), 'to' => fn (string $word) => $this->to($project, $word)]);
+            return view('deals.kind', ['project' => $project, 'deal' => null, 'ways' => array_keys(self::KINDS), 'unwritten' => Deal::with('performer')->whereNull('kind')->where('project_id', $id)->orderBy('id')->get(), 'to' => fn (string $word) => $this->to($project, $word)]);
         }
 
         return $this->form($request, new Deal(['project_id' => $id]), $project, $kind);
@@ -134,7 +133,10 @@ class DealController extends Controller
         $word = $this->word($request, 'nov');
         $kind = $word === '' ? $deal->kind : self::KINDS[$word] ?? null;
         if ($kind === null) {
-            return view('deals.kind', ['project' => $deal->project, 'deal' => $deal, 'unwritten' => collect(), 'to' => fn (string $word) => $this->to($deal->project, $word, $deal)]);
+            // Who came through the gate stays who he is, and only a master has a salary.
+            $ways = $deal->isUnknown() && ! $deal->performer->isPerson() ? array_diff(self::KINDS, ['month']) : self::KINDS;
+
+            return view('deals.kind', ['project' => $deal->project, 'deal' => $deal, 'ways' => array_keys($ways), 'unwritten' => collect(), 'to' => fn (string $word) => $this->to($deal->project, $word, $deal)]);
         }
 
         return $this->form($request, $deal, $deal->project, $kind);

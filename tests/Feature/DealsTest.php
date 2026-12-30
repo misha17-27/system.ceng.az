@@ -178,7 +178,7 @@ class DealsTest extends TestCase
         $other = $this->deal('Tural', 'volume', '5', $this->plaster, ['job' => Deals::OTHER]);
         $this->assertSame([$first->id, $first->id, $other->id], [$first->refresh()->job_id, $second->job_id, $other->job_id]);
         $this->get(route('deals.show', $second->id))->assertSee('Eyni işi bölüşür')->assertSee(route('deals.show', $first->id));
-        $this->post_('Elşən', 'volume', '4', $this->plaster, ['job' => (string) $first->id])->assertSessionHasErrors(['performer_id' => 'Elşən: bu iş üzrə onunla artıq razılaşma var.']);
+        $this->post_('Elşən', 'volume', '4', $this->plaster, ['job' => (string) $first->id])->assertSessionHasErrors(['performer_id' => 'Elşən: bu iş üzrə onunla artıq razılaşma var, 20.12.2026 tarixindən. Günlər üst-üstə düşməməlidir.']);
         $this->post_('Vaqif', 'volume', '4', $this->plaster, ['job' => '999'])->assertSessionHasErrors('job');
         // The job has the number of its first terms. They go, and the others keep it under the number of the next ones.
         $third = $this->deal('Vaqif', 'volume', '3', $this->plaster, ['job' => (string) $first->id]);
@@ -428,6 +428,49 @@ class DealsTest extends TestCase
         $second = $this->arrived('Vaqif', '2026-12-18');
         $this->post_('Vaqif', 'month', '1500')->assertRedirect(route('deals.show', $second->id))->assertSessionHas('success', 'Razılaşma yazıldı. Vaqif 18.12.2026 tarixindən ərazidədir, ona görə razılaşma o gündən başlayır.');
         $this->assertSame(['month', '2026-12-18', 2], [$second->refresh()->kind, $second->starts_on->format('Y-m-d'), Deal::count()]);
+    }
+
+    /** Whoever comes back to the same job has new terms for it. If the last day of the former ones is taken away, he would share the job with himself, and a report would ask about him twice. */
+    public function test_nobody_has_two_parts_of_a_job(): void
+    {
+        $first = $this->deal('Elşən', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-01']);
+        $this->accepted($this->plaster, '10', [$first->id => '10'], 10);
+        $this->leave($first, '2026-12-12')->assertSessionHasNoErrors();
+        $second = $this->deal('Elşən', 'volume', '9', $this->plaster, ['starts_on' => '2026-12-16', 'job' => (string) $first->id]);
+        $why = 'Elşən: bu iş üzrə onunla artıq razılaşma var, 16.12.2026 tarixindən. Günlər üst-üstə düşməməlidir.';
+        $this->change($first, ['ends_on' => ''])->assertSessionHasErrors(['ends_on' => $why]);
+        $this->change($first, ['ends_on' => '2026-12-16'])->assertSessionHasErrors(['ends_on' => $why]);
+        $this->change($first, ['ends_on' => '2026-12-15'])->assertSessionHasNoErrors();
+        // Nothing has been counted by the second ones yet, so everything about them can be changed, but not that.
+        $this->change($second, ['starts_on' => '2026-12-15'])->assertSessionHasErrors(['performer_id' => 'Elşən: bu iş üzrə onunla artıq razılaşma var, 01.12.2026 – 15.12.2026. Günlər üst-üstə düşməməlidir.']);
+        // Another job on the same line is another matter.
+        $this->change($second, ['starts_on' => '2026-12-15', 'job' => Deals::OTHER])->assertSessionHasNoErrors();
+        $this->change($first, ['ends_on' => ''])->assertSessionHasNoErrors();
+        $this->assertSame([$first->id, $second->id], [$first->refresh()->job_id, $second->refresh()->job_id]);
+    }
+
+    /** A crew has no salary. It has been written at the gate, so its form does not ask who it is, and the refusal has to stand where it is seen. */
+    public function test_a_crew_from_the_gate_is_not_offered_a_salary(): void
+    {
+        $crew = $this->arrived($this->performer('Rəşadın dəstəsi', 'crew'), '2026-12-18');
+        $man = $this->arrived('Vaqif', '2026-12-18');
+        $this->switchTo('director')->get(route('deals.edit', $crew->id))->assertOk()->assertSee('Günlük')->assertDontSee('Aylıq maaş');
+        $this->get(route('deals.edit', $man->id))->assertOk()->assertSee('Aylıq maaş');
+        $page = route('deals.edit', [$crew->id, 'nov' => 'ayliq']);
+        $form = ['nov' => 'ayliq', 'starts_on' => '2026-12-18', 'responsible_id' => (string) $this->people['foreman']->id, 'month_rule' => 'workdays', 'price' => '1500', 'version' => $this->versionOf($page)];
+        $this->from($page)->followingRedirects()->put($page, $form)->assertOk()->assertSee('Aylıq maaş yalnız usta üçündür: Rəşadın dəstəsi siyahıda “Briqada” kimi yazılıb.');
+        $this->assertNull($crew->refresh()->kind);
+    }
+
+    /** The manager has written other stages, and nobody has said yet what they cost. The same terms for somebody else wait for their price as well, instead of refusing something that has no box on that page. */
+    public function test_the_same_terms_with_stages_that_have_no_sum(): void
+    {
+        $gate = $this->deal('Beton Servis', 'fixed', '900', more: ['lines' => [['name' => 'Dirək', 'amount' => '400'], ['name' => 'Qapı', 'amount' => '500']]]);
+        $this->change($gate, ['lines' => [['name' => 'Dirək'], ['name' => 'Rəng']]], 'manager')->assertSessionHasNoErrors();
+        $this->switchTo('director')->post(route('deals.create', $this->project->id), ['kimi' => (string) $gate->id, 'name' => 'Rauf', 'starts_on' => '2026-12-20', 'form_key' => $this->key()])->assertSessionHasNoErrors()->assertSessionHas('success');
+        $copy = Deal::latest('id')->first();
+        $this->assertSame(['Rauf', [], [['Dirək', null], ['Rəng', null]]], [$copy->performer->name, $this->prices($copy), $copy->stages->map(fn ($stage) => [$stage->name, $stage->amount])->all()]);
+        $this->get(route('deals.show', $copy->id))->assertOk()->assertSee('Qiymət hələ yazılmayıb.');
     }
 
     /** His last day is written into all his terms of the project, and it is not before the day he worked on. */

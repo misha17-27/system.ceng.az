@@ -4,9 +4,9 @@ namespace App\Support\Money;
 
 use App\Models\Account;
 use App\Models\Attachment;
+use App\Models\Deal;
 use App\Models\Expense;
 use App\Models\ExpenseCategory;
-use App\Models\Deal;
 use App\Models\MoneyOperation;
 use App\Models\Performer;
 use App\Models\Project;

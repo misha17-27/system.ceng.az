@@ -14,7 +14,6 @@ use App\Models\User;
 use App\Support\Exact;
 use App\Support\Money\Debts;
 use App\Support\Money\Wages;
-use App\Support\Text;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Query\Builder;

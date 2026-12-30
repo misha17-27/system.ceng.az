@@ -717,9 +717,9 @@ trait BuildsProject
     }
 
     /** Somebody whom the foreman has written at the gate: nobody has said yet how he is paid. There is no page for it yet. */
-    protected function arrived(string $name = 'Elşən', ?string $day = null, ?Project $project = null): Deal
+    protected function arrived(Performer|string $whom = 'Elşən', ?string $day = null, ?Project $project = null): Deal
     {
-        $deal = Deal::create(['project_id' => $project->id ?? $this->project->id, 'performer_id' => $this->performer($name)->id, 'starts_on' => $day ?? today(), 'user_id' => $this->people['foreman']->id]);
+        $deal = Deal::create(['project_id' => $project->id ?? $this->project->id, 'performer_id' => is_string($whom) ? $this->performer($whom)->id : $whom->id, 'starts_on' => $day ?? today(), 'user_id' => $this->people['foreman']->id]);
         $this->mark($deal, $day ?? today()->format('Y-m-d'));
 
         return $deal->refresh();

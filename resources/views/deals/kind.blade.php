@@ -8,6 +8,6 @@
 @foreach ($unwritten as $waiting)<a class="row" href="{{ route('deals.edit', $waiting->id) }}"><strong>{{ $waiting->performer->name }}</strong><span class="hint">{{ $waiting->days() }}</span></a>
 @endforeach</section>
 <h2>Başqa adamla razılaşma</h2>@endif
-@foreach (['ayliq' => 'Usta hər ay eyni məbləği alır. Gəlmədiyi günlər çıxılır.', 'gunluk' => 'İşlədiyi hər gün üçün. Briqadada neçə nəfər gəlibsə, o qədər.', 'hecm' => 'Gördüyü iş üçün, məsələn hər 1 m² üçün. Gündəlik hesabat təsdiqlənəndə haqqı özü hesablanır.', 'goture' => 'Bütün işə bir məbləğ, birdəfəlik və ya mərhələlərlə. İş smetada yoxdursa, bunu seçin.'] as $word => $about)<a class="row" href="{{ $to($word) }}"><strong>{{ App\Models\Deal::KINDS[App\Http\Controllers\DealController::KINDS[$word]] }}</strong><span class="hint">{{ $about }}</span></a>
+@foreach (Arr::only(['ayliq' => 'Usta hər ay eyni məbləği alır. Gəlmədiyi günlər çıxılır.', 'gunluk' => 'İşlədiyi hər gün üçün. Briqadada neçə nəfər gəlibsə, o qədər.', 'hecm' => 'Gördüyü iş üçün, məsələn hər 1 m² üçün. Gündəlik hesabat təsdiqlənəndə haqqı özü hesablanır.', 'goture' => 'Bütün işə bir məbləğ, birdəfəlik və ya mərhələlərlə. İş smetada yoxdursa, bunu seçin.'], $ways) as $word => $about)<a class="row" href="{{ $to($word) }}"><strong>{{ App\Models\Deal::KINDS[App\Http\Controllers\DealController::KINDS[$word]] }}</strong><span class="hint">{{ $about }}</span></a>
 @endforeach</div>
 @endsection
