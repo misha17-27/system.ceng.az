@@ -119,6 +119,17 @@ class Contracts
         }
     }
 
+    /** What is corrected are the first numbers. The approved changes stand on them, and the contract must not become less than nothing. */
+    private function mustMakeSense(Contract $contract): void
+    {
+        if ($contract->sum()->isNegative()) {
+            throw ValidationException::withMessages(['amount' => 'Təsdiqlənmiş dəyişikliklərlə birlikdə müqavilənin məbləği sıfırdan az olur. Məbləği yoxlayın.']);
+        }
+        if ($contract->endsOn()->isBefore($contract->starts_on)) {
+            throw ValidationException::withMessages(['ends_on' => 'Təsdiqlənmiş dəyişikliklərlə birlikdə müqavilənin son günü ilk günündən əvvəl olur. Tarixi yoxlayın.']);
+        }
+    }
+
     private function appoint(Contract $contract): void
     {
         $contract->project->members()->syncWithoutDetaching([$contract->manager_id]);
@@ -142,6 +153,7 @@ class Contracts
             if (! $contract->isDirty()) {
                 return false;
             }
+            $this->mustMakeSense($contract);
             $changed = array_intersect_key(self::NAMES, $contract->getDirty());
             $before = collect($changed)->map(fn (string $name, string $field) => "{$name} ".self::said($field, $contract->getOriginal($field)))->implode(', ');
             $moved = $this->moveDays($contract);
@@ -162,9 +174,11 @@ class Contracts
     private function moveDays(Contract $contract): bool
     {
         $project = $contract->project;
-        foreach (['starts_on', 'ends_on'] as $day) {
-            if ($contract->isDirty($day) && $project->$day?->isSameDay($contract->getOriginal($day))) {
-                $project->$day = $contract->$day;
+        // The approved changes have moved the last day of both.
+        $days = ['starts_on' => [$contract->getOriginal('starts_on'), $contract->starts_on], 'ends_on' => [$contract->endsOn($contract->getOriginal('ends_on')), $contract->endsOn()]];
+        foreach ($days as $day => [$was, $now]) {
+            if ($contract->isDirty($day) && $project->$day?->isSameDay($was)) {
+                $project->$day = $now;
             }
         }
         if (! $project->isDirty() || ($project->starts_on && $project->ends_on?->isBefore($project->starts_on))) {

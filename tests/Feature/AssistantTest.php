@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Change;
 use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\MaterialRequest;
@@ -528,6 +529,11 @@ class AssistantTest extends TestCase
             $answer = $this->asks($who, 'project', ['project' => $won->code]);
             $this->assertSame(array_map(boolval(...), $sees), array_map(fn (string $part) => str_contains($answer, $part), ['2 950,00 AZN', 'Təsdiq gözləyən gündəlik hesabatlar: 1', 'Smeta və cizgilər üzrə açıq suallar: 1']), "{$who}\n{$answer}");
         }
+        // What has been approved since the contract was signed is in its sum and in its last day.
+        $won->contract->forceFill(['ends_on' => '2027-06-30'])->save();
+        (new Change(['project_id' => $won->id, 'number' => 1, 'what' => 'Əlavə iş', 'asked_by' => 'phone', 'user_id' => $this->people['foreman']->id, 'form_key' => $this->key()]))
+            ->forceFill(['status' => 'approved', 'amount' => '50', 'days' => 3, 'decided_at' => now()])->save();
+        $this->assertStringContainsString(', 3 000,00 AZN, son gün 03.07.2027', $this->asks('finance', 'project', ['project' => $won->code]));
     }
 
     public function test_nothing_is_told_about_the_projects_of_others(): void

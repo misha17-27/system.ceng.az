@@ -1,0 +1,99 @@
+<?php
+
+namespace App\Models;
+
+use App\Models\Concerns\QuickRows;
+use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+
+/**
+ * One difference between the estimate and what it is to become: "+40 m² at 25", never "it was 500 and will be 540". Several requests about one line can wait at the same time,
+ * and each of them stays true whichever comes into force first. How they are made of what a person writes: App\Support\Change\ChangeRows.
+ */
+class ChangeLine extends Model
+{
+    use QuickRows;
+
+    public const KINDS = ['volume' => 'Həcm', 'price' => 'Qiymət', 'add' => 'Yeni mövqe', 'remove' => 'Smetadan çıxır'];
+
+    /** What a new line of the estimate is made of. */
+    public const LINE = ['site_id', 'section', 'name', 'spec', 'unit', 'kind', 'note', 'quantity', 'sale_price', 'purchase_price', 'labor_price'];
+
+    protected $fillable = ['estimate_id', 'estimate_line_id', 'from_line_id', 'extra_material_id', 'what', 'quantity', 'sale_price', 'unit', 'site_id', 'section', 'name', 'spec', 'kind', 'note', 'purchase_price', 'labor_price', 'was_price', 'form_key'];
+
+    protected function casts(): array
+    {
+        return ['quantity' => 'decimal:4', 'sale_price' => 'decimal:4', 'purchase_price' => 'decimal:4', 'labor_price' => 'decimal:4', 'was_quantity' => 'decimal:4', 'was_price' => 'decimal:4'];
+    }
+
+    public function change(): BelongsTo
+    {
+        return $this->belongsTo(Change::class);
+    }
+
+    public function estimate(): BelongsTo
+    {
+        return $this->belongsTo(Estimate::class);
+    }
+
+    /** The line it is about. A new line has none until the request comes into force. */
+    public function estimateLine(): BelongsTo
+    {
+        return $this->belongsTo(EstimateLine::class);
+    }
+
+    /** The line that a new one goes on with at another price. */
+    public function fromLine(): BelongsTo
+    {
+        return $this->belongsTo(EstimateLine::class);
+    }
+
+    /** What was bought outside the estimate and becomes a line of it. */
+    public function extraMaterial(): BelongsTo
+    {
+        return $this->belongsTo(ExtraMaterial::class);
+    }
+
+    public function site(): BelongsTo
+    {
+        return $this->belongsTo(Site::class);
+    }
+
+    /** It gives the estimate a line, a new one or one that was taken out before. */
+    public function isNew(): bool
+    {
+        return $this->what === 'add';
+    }
+
+    /** The contract changes by so much because of it. Null while its price is unknown. */
+    public function saleTotal(): ?BigDecimal
+    {
+        return $this->total($this->sale_price, $this->what === 'price' ? $this->was_price : '0');
+    }
+
+    /** The planned cost changes by so much. Another sale price changes nothing in it. Null while the cost is unknown, that is not zero. */
+    public function costTotal(): ?BigDecimal
+    {
+        if ($this->what === 'price') {
+            return BigDecimal::zero()->toScale(2);
+        }
+        // What the estimate has already is counted at its prices of today, until the approval writes them down here.
+        $line = $this->was_quantity === null && $this->estimate_line_id !== null && ! $this->isNew() ? $this->estimateLine : $this;
+        $purchase = $line->purchase_price ?? (($line->kind ?? $this->estimateLine?->kind) === 'work' ? '0' : null);
+
+        return $purchase === null || $line->labor_price === null ? null : $this->total((string) BigDecimal::of($purchase)->plus($line->labor_price), '0');
+    }
+
+    /** Each row is rounded to the qəpik on its own, as the lines of the estimate are. */
+    private function total(?string $price, ?string $was): ?BigDecimal
+    {
+        if ($price === null || $was === null || $this->quantity === null) {
+            return null;
+        }
+        $sum = fn (string $price) => BigDecimal::of($this->quantity)->multipliedBy($price)->toScale(2, RoundingMode::HalfUp);
+
+        return $sum($price)->minus($sum($was));
+    }
+}

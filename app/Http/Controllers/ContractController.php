@@ -10,11 +10,11 @@ use App\Models\Project;
 use App\Models\User;
 use App\Rules\Amount;
 use App\Support\Control\Panel;
+use App\Support\Estimate\Totals;
 use App\Support\Money\Debts;
 use App\Support\Notices;
 use App\Support\Role;
 use App\Support\Tender\Contracts;
-use Brick\Math\BigDecimal;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -30,7 +30,7 @@ class ContractController extends Controller
 
     private function contract(Request $request, int $id): Contract
     {
-        return Contract::with(['project', 'offer', 'manager', 'user', 'attachments.user'])->whereIn('project_id', $request->user()->visibleProjects()->select('projects.id'))->where('project_id', $id)->firstOrFail();
+        return Contract::with(['project', 'offer', 'manager', 'user', 'attachments.user', 'approvedChanges'])->whereIn('project_id', $request->user()->visibleProjects()->select('projects.id'))->where('project_id', $id)->firstOrFail();
     }
 
     public function show(Request $request, int $id)
@@ -39,7 +39,9 @@ class ContractController extends Controller
         Notices::seen($request->user(), "contract:{$id}");
         $came = $request->user()->seesCash() ? Debts::sum(Panel::incomes($contract->project)->pluck('amount')) : null;
 
-        return view('contracts.show', ['contract' => $contract, 'project' => $contract->project, 'came' => $came, 'rest' => $came ? BigDecimal::of($contract->amount)->minus($came) : null]);
+        return view('contracts.show', [
+            'contract' => $contract, 'project' => $contract->project, 'came' => $came, 'rest' => $came ? $contract->sum()->minus($came) : null, 'total' => Totals::of($contract->project),
+        ]);
     }
 
     /** From a tender only once the customer has accepted an offer, from an ordinary project at any time. */

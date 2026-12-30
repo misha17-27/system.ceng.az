@@ -71,10 +71,13 @@ class Project extends Model
         return $this->hasMany(ApprovalRule::class)->orderBy('id');
     }
 
-    /** @return Collection<int, User> those of the customer who may answer for it in this project */
-    public function representatives(): Collection
+    /**
+     * @param  string  $right  "may_approve": they answer about materials; "may_agree": about another price and another last day of the contract
+     * @return Collection<int, User> those of the customer who may answer for it in this project
+     */
+    public function representatives(string $right = 'may_approve'): Collection
     {
-        return $this->members()->with('roles')->wherePivot('may_approve', true)->where('is_active', true)->orderBy('full_name')->get()->filter(fn (User $person) => $person->isOutsider())->values();
+        return $this->members()->with('roles')->wherePivot($right, true)->where('is_active', true)->orderBy('full_name')->get()->filter(fn (User $person) => $person->isOutsider())->values();
     }
 
     public function sites(): HasMany
@@ -104,9 +107,10 @@ class Project extends Model
         return $this->hasMany(Offer::class)->orderByDesc('version')->chaperone();
     }
 
+    /** Whoever shows its sum or its last day shows what the approved changes have made of them, see Contract::sum(). */
     public function contract(): HasOne
     {
-        return $this->hasOne(Contract::class)->chaperone();
+        return $this->hasOne(Contract::class)->with('approvedChanges')->chaperone();
     }
 
     /** Documents for the customer. They stay closed until the manager opens them. */
@@ -126,6 +130,12 @@ class Project extends Model
         $people = $this->members()->where('is_active', true)->whereHas('roles', $with($role))->whereKeyNot($exceptUser)->get();
 
         return $people->isNotEmpty() ? $people : User::where('is_active', true)->whereHas('roles', $with(Role::Director))->whereKeyNot($exceptUser)->get();
+    }
+
+    /** Whether somebody in the team does this work. Here no director stands in for them, see inCharge(). */
+    public function hasPerson(Role $role): bool
+    {
+        return $this->loadMissing('members.roles')->members->contains(fn (User $person) => $person->is_active && $person->hasRole($role));
     }
 
     public function isClosed(): bool

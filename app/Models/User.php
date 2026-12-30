@@ -137,6 +137,24 @@ class User extends Authenticatable
         return $this->hasRole(Role::Director, Role::Manager, Role::Estimator, Role::Finance);
     }
 
+    /** What is asked to be changed in the contract, and what becomes of it. Sale prices and sums only with seesSale(), the cost only with seesCosts(): the foreman sees neither. */
+    public function seesChanges(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Estimator, Role::Foreman, Role::Finance);
+    }
+
+    /** Writes down what was asked for. */
+    public function asksChanges(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Estimator, Role::Foreman);
+    }
+
+    /** Volumes, sale prices and sums of a change. Unlike importsEstimates() it needs no right to the cost: what a new line costs is asked only with seesCosts(). */
+    public function countsChanges(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Estimator);
+    }
+
     public function seesRequests(): bool
     {
         return $this->hasRole(Role::Director, Role::Manager, Role::Estimator, Role::Foreman, Role::Buyer, Role::Storekeeper);
@@ -173,7 +191,18 @@ class User extends Authenticatable
     /** Only a person of the customer answers, and only in the projects where the manager has allowed it. To see a project is not enough. */
     public function mayApprove(Project $project): bool
     {
-        return $this->isOutsider() && $this->memberProjects()->wherePivot('may_approve', true)->whereKey($project->id)->exists();
+        return $this->mayAnswer($project, 'may_approve');
+    }
+
+    /** Agrees to another price or another last day of the contract. Whoever may approve a material need not be allowed that. */
+    public function mayAgree(Project $project): bool
+    {
+        return $this->mayAnswer($project, 'may_agree');
+    }
+
+    private function mayAnswer(Project $project, string $right): bool
+    {
+        return $this->isOutsider() && $this->memberProjects()->wherePivot($right, true)->whereKey($project->id)->exists();
     }
 
     /** Suppliers and the orders placed with them. */

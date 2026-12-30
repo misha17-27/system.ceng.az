@@ -114,7 +114,7 @@ class Answers
             self::term($found) ? self::row('Müddət', [self::term($found), self::isOver($found) ? 'bitmə tarixi keçib' : null]) : null,
             self::row('Smetalar', [$found->estimates->count().' smeta', "{$total->count} mövqe", $user->seesSale() ? 'satış dəyəri '.self::money($total->sale) : null, $user->seesSale() && $total->unpriced ? "{$total->unpriced} mövqenin satış qiyməti hələ yoxdur və cəmə daxil deyil" : null]),
             $user->seesCosts() ? self::row('Plan', ['maya dəyəri '.self::money($total->cost), 'mənfəət '.self::money($total->profit), $total->incomplete ? "natamam: {$total->incomplete} mövqenin alış və ya işçilik qiyməti məlum deyil, onlar cəmə daxil deyil" : null]) : null,
-            $user->seesContracts() && $found->contract ? self::row($found->contract->title(), [self::day($found->contract->dated_on), self::money($found->contract->amount)]) : null,
+            $user->seesContracts() && $found->contract ? self::row($found->contract->title(), [self::day($found->contract->dated_on), self::money($found->contract->sum()), 'son gün '.self::day($found->contract->endsOn())]) : null,
             ...$money ? $this->spent($found, $money) : [],
             $schedule?->endsOn() ? self::row('İş qrafiki', self::pace($schedule)) : null,
             $late ? "Vaxtı keçmiş tapşırıqlar: {$late}" : null,

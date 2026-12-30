@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\Controller;
 use App\Models\Attachment;
+use App\Models\Change;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\Estimate;
@@ -408,6 +409,161 @@ class ContractsTest extends TestCase
         $this->income($bank, '165000.01');
         $this->assertStringContainsString('Sifarişçidən gəlib 200 000,01 AZN Müqavilədən artıq gəlib 0,01 AZN', $page = $said('director'));
         $this->assertStringNotContainsString($left, $page);
+    }
+
+    /** What is left of a change once it is decided. The way there is tested in ChangeApprovalTest. */
+    private function changed(string $amount, int $days, string $status = 'approved'): Change
+    {
+        $change = new Change([
+            'project_id' => $this->project->id, 'number' => Change::where('project_id', $this->project->id)->max('number') + 1, 'what' => 'Sifarişçi əlavə iş istəyib', 'asked_by' => 'phone',
+            'user_id' => $this->people['foreman']->id, 'form_key' => $this->key(),
+        ]);
+        $change->forceFill(['status' => $status, 'amount' => $amount, 'days' => $days, 'decided_by' => $this->people['director']->id, 'decided_at' => now()])->save();
+
+        return $change;
+    }
+
+    /** @return array{string, string} the sum and the last day as they are now */
+    private function now(): array
+    {
+        $contract = Project::findOrFail($this->project->id)->contract;
+
+        return [azn($contract->sum()), $contract->endsOn()->format('d.m.Y')];
+    }
+
+    public function test_the_sum_and_the_last_day_are_what_was_signed_and_all_approved_changes(): void
+    {
+        $this->line('1', '8000', more: ['sale_price' => '25']);
+        $this->sign($this->project, ['amount' => '200000', 'ends_on' => '2027-06-30'])->assertSessionHasNoErrors();
+        $this->assertSame([azn('200000'), '30.06.2027'], $this->now());
+
+        // What waits, was refused or taken back counts for nothing.
+        foreach (['counting', 'deciding', 'asked', 'refused', 'withdrawn'] as $status) {
+            $this->changed('500', 9, $status);
+        }
+        $this->assertSame([azn('200000'), '30.06.2027'], $this->now());
+
+        $this->changed('1000', 3);
+        $this->assertSame([azn('201000'), '03.07.2027'], $this->now());
+        // The Sunday in between is no working day: with five days it ends on 06.07.2027.
+        $this->changed('-950.50', 2);
+        $this->assertSame([azn('200049.50'), '06.07.2027'], $this->now());
+        $this->changed('0', -5);
+        $this->assertSame([azn('200049.50'), '30.06.2027'], $this->now());
+        // Nothing of it is stored in the contract.
+        $contract = Contract::sole();
+        $this->assertSame(['200000.00', '2027-06-30', '200000.00'], [$contract->amount, $contract->ends_on->format('Y-m-d'), $contract->estimate_amount]);
+    }
+
+    public function test_a_contract_that_ends_on_a_sunday_keeps_its_day_until_a_change_moves_it(): void
+    {
+        $this->line('1', '100');
+        $this->sign($this->project, ['ends_on' => '2027-01-31'])->assertSessionHasNoErrors();
+        $this->changed('100', 0);
+        $this->assertSame([azn('2300'), '31.01.2027'], $this->now());
+        $this->changed('0', 1);
+        $this->assertSame([azn('2300'), '01.02.2027'], $this->now());
+    }
+
+    public function test_every_page_shows_the_present_sum_and_the_present_last_day(): void
+    {
+        $line = $this->line('1', '8000', more: ['sale_price' => '25']);
+        $this->project->update(['ends_on' => '2027-07-03']);
+        $this->sign($this->project, ['amount' => '200000', 'ends_on' => '2027-06-30'])->assertSessionHasNoErrors();
+        $this->income($this->account(), '35000');
+        $page = fn (string $who, string $url) => $this->said($this->switchTo($who)->get($url)->assertOk());
+        $contract = route('contracts.show', $this->project->id);
+        $before = $page('director', $contract);
+        $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN Sifarişçidən gəlib 35 000,00 AZN Müqavilə üzrə qalıq 165 000,00 AZN Müddət 23.12.2026 – 30.06.2027 Smetaların cəmi, indi 200 000,00 AZN', $before);
+        $this->assertStringNotContainsString('İlkin', $before);
+
+        $this->changed('700', 1);
+        $this->changed('300', 2);
+        // The first numbers stand beside the present ones.
+        $after = $page('director', $contract);
+        $this->assertStringContainsString('İndiki məbləğ, ƏDV-siz 201 000,00 AZN İlkin məbləğ 200 000,00 AZN Sifarişçidən gəlib 35 000,00 AZN Müqavilə üzrə qalıq 166 000,00 AZN Müddət 23.12.2026 – 03.07.2027 İlkin son gün 30.06.2027', $after);
+        $this->assertStringContainsString('Plan maya dəyəri (müqavilə günü) 136 000,00 AZN Plan maya dəyəri, indi 136 000,00 AZN', $after);
+        $this->assertStringNotContainsString('maya', $page('manager', $contract));
+
+        $this->assertStringContainsString('işin müddəti 23.12.2026 – 03.07.2027 201 000,00 AZN', $page('finance', route('projects.show', $this->project->id)));
+        $this->assertStringContainsString('Müqavilə № M-15, 23.12.2026, 201 000,00 AZN', $page('manager', route('customers.edit', $this->project->customer_id)));
+
+        // The customer reads the days of the contract, not those that the staff has planned for itself.
+        $this->project->update(['starts_on' => '2027-01-10', 'ends_on' => '2027-05-01']);
+        foreach (['customer', 'manager'] as $who) {
+            $cabinet = $page($who, route('cabinet.show', $this->project->id));
+            $this->assertStringContainsString('Başlama tarixi 23.12.2026 Bitmə tarixi 03.07.2027', $cabinet, $who);
+            $this->assertStringNotContainsString('05.2027', $cabinet, $who);
+        }
+
+        // Another file for the estimate.
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+        $estimate = $this->project->estimates()->sole();
+        $this->switchTo('estimator')->post(route('estimates.renew', $estimate->id), ['file' => $this->workbook([$this->row('1', 'Dam örtüyü', '8000', ['sale_price' => '25', 'purchase_price' => '13'])])])->assertSessionHasNoErrors();
+        $this->assertStringContainsString('müqavilənin məbləği (201 000,00 AZN) dəyişmir', $page('estimator', route('estimates.compare', $estimate->id)));
+
+        // The schedule is measured by the present last day.
+        $this->planned($line, '8000', '2027-06-01', '2027-07-02');
+        $review = route('schedule.review', $this->project->id);
+        $this->assertStringNotContainsString('müqavilə üzrə son gün', $page('manager', $review));
+        $this->planned($this->line('2', '10'), '10', '2027-06-01', '2027-07-05');
+        $this->assertStringContainsString('müqavilə üzrə son gün 03.07.2027', $page('manager', $review));
+    }
+
+    public function test_the_first_customers_card_asks_the_database_as_often_for_one_contract_as_for_many(): void
+    {
+        $count = function (): int {
+            DB::enableQueryLog();
+            DB::flushQueryLog();
+            $this->switchTo('manager')->get(route('customers.edit', $this->project->customer_id))->assertOk();
+            DB::disableQueryLog();
+
+            return count(DB::getQueryLog());
+        };
+        $this->line('1', '100');
+        $this->sign($this->project)->assertSessionHasNoErrors();
+        $this->changed('10', 1);
+        $one = $count();
+        foreach (['M-16', 'M-17'] as $number) {
+            $this->project = $this->makeProject("Obyekt {$number}");
+            $this->project->members()->attach($this->people['manager']);
+            $this->sign($this->project, ['number' => $number, 'amount' => '500'])->assertSessionHasNoErrors();
+            $this->changed('10', 1);
+        }
+        $this->assertSame($one, $count());
+    }
+
+    public function test_a_correction_changes_the_first_numbers_and_the_approved_changes_stay_on_top(): void
+    {
+        $tender = $this->tender();
+        $this->offer($tender);
+        $this->contract($tender, ['ends_on' => '2027-06-30']);
+        $this->project = $tender;
+        $url = route('contracts.edit', $tender->id);
+        $this->assertStringNotContainsString('İmzalanan ilk', $this->said($this->switchTo('manager')->get($url)));
+        $this->changed('1000', 3);
+        $tender->update(['ends_on' => '2027-07-03']);
+        $form = $this->said($this->switchTo('manager')->get($url));
+        $this->assertStringContainsString('İmzalanan ilk məbləği düzəldirsiniz. Təsdiqlənmiş dəyişikliklərlə birlikdə indi 3 200,00 AZN-dir.', $form);
+        $this->assertStringContainsString('İmzalanan ilk tarixi düzəldirsiniz. Təsdiqlənmiş dəyişikliklərlə birlikdə son gün indi 03.07.2027.', $form);
+
+        $correct = fn (array $more) => $this->switchTo('manager')->put($url, [...$this->contractForm(['starts_on' => '2026-12-23', ...$more]), 'reason' => 'Səhv yazılıb', 'version' => $this->versionOf($url)]);
+        $correct(['amount' => '2500', 'difference_reason' => 'Razılaşma', 'ends_on' => '2027-07-30'])->assertSessionHas('success', 'Müqavilə düzəldildi. Layihənin tarixləri də dəyişdi.');
+        // Saturday, Monday and Tuesday come after the new day.
+        $this->assertSame([azn('3500'), '03.08.2027'], $this->now());
+        $this->assertSame('2027-08-03', $tender->refresh()->ends_on->format('Y-m-d'));
+        // A day that somebody has planned for the project stays.
+        $tender->update(['ends_on' => '2027-07-30']);
+        $correct(['ends_on' => '2027-06-30'])->assertSessionHas('success', 'Müqavilə düzəldildi.');
+        $this->assertSame([[azn('3200'), '03.07.2027'], '2027-07-30'], [$this->now(), $tender->refresh()->ends_on->format('Y-m-d')]);
+
+        // The first numbers cannot be so small that the changes make less than nothing of them. Of 100 working days 3 are there already: 16 weeks and one day are left.
+        $this->changed('-3000', -100);
+        $correct(['amount' => '1999,99', 'difference_reason' => 'x', 'ends_on' => '2027-06-30'])->assertSessionHasErrors(['amount' => 'Təsdiqlənmiş dəyişikliklərlə birlikdə müqavilənin məbləği sıfırdan az olur. Məbləği yoxlayın.']);
+        $correct(['ends_on' => '2027-04-14'])->assertSessionHasErrors(['ends_on' => 'Təsdiqlənmiş dəyişikliklərlə birlikdə müqavilənin son günü ilk günündən əvvəl olur. Tarixi yoxlayın.']);
+        $this->assertSame([azn('200'), '09.03.2027'], $this->now());
+        $correct(['amount' => '2000', 'difference_reason' => 'x', 'ends_on' => '2027-04-15'])->assertSessionHasNoErrors();
+        $this->assertSame([azn('0'), '23.12.2026'], $this->now());
     }
 
     public function test_a_new_purchase_price_does_not_touch_the_contract(): void

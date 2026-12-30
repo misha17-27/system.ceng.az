@@ -1,0 +1,163 @@
+<?php
+
+namespace App\Models;
+
+use App\Support\Role;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\MorphMany;
+
+/**
+ * A request to change the contract: what is to be done otherwise, who has asked for it, and what it changes in the estimates, in the sum and in the days.
+ * All of that is kept as differences and comes into force as one operation, see App\Support\Change\Changes. Until then nothing counts it in, and afterwards it never changes any more.
+ */
+class Change extends Model
+{
+    public const STATUSES = ['counting' => 'Hesablanır', 'deciding' => 'Şirkət rəhbərinin qərarı', 'asked' => 'Sifarişçinin cavabı', 'approved' => 'Təsdiqlənib', 'refused' => 'Rədd edilib', 'withdrawn' => 'Geri götürülüb'];
+
+    /** Nothing is decided yet. */
+    public const OPEN = ['counting', 'deciding', 'asked'];
+
+    public const ASKED_BY = ['phone' => 'Sifarişçi, telefonla', 'site' => 'Sifarişçi, obyektdə', 'letter' => 'Sifarişçi, yazılı', 'designer' => 'Layihəçi', 'own' => 'Biz özümüz'];
+
+    /** Photos and papers of one request. */
+    public const FILES = 20;
+
+    protected $fillable = ['project_id', 'number', 'what', 'asked_by', 'site_id', 'done_quantity', 'done_unit', 'source', 'user_id', 'form_key'];
+
+    protected $attributes = ['status' => 'counting', 'days' => 0];
+
+    protected function casts(): array
+    {
+        return ['done_quantity' => 'decimal:4', 'amount' => 'decimal:2', 'days' => 'integer', 'counted_at' => 'datetime', 'decided_at' => 'datetime'];
+    }
+
+    public function project(): BelongsTo
+    {
+        return $this->belongsTo(Project::class);
+    }
+
+    /** Null: it is about the whole project. */
+    public function site(): BelongsTo
+    {
+        return $this->belongsTo(Site::class);
+    }
+
+    /** Whoever has written it. */
+    public function user(): BelongsTo
+    {
+        return $this->belongsTo(User::class);
+    }
+
+    /** Whoever has approved it, refused it or taken it back. */
+    public function decider(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'decided_by');
+    }
+
+    public function lines(): HasMany
+    {
+        return $this->hasMany(ChangeLine::class)->orderBy('id');
+    }
+
+    /** What becomes of works that stand in the schedule already. */
+    public function tasks(): HasMany
+    {
+        return $this->hasMany(ChangeTask::class)->orderBy('id');
+    }
+
+    /** What the customer was sent, and what was decided on paper. */
+    public function answers(): HasMany
+    {
+        return $this->hasMany(ChangeAnswer::class)->orderBy('id');
+    }
+
+    public function attachments(): MorphMany
+    {
+        return $this->morphMany(Attachment::class, 'attachable')->orderBy('id');
+    }
+
+    /** The version of the schedule that it has made. */
+    public function scheduleVersion(): BelongsTo
+    {
+        return $this->belongsTo(ScheduleVersion::class);
+    }
+
+    public function scopeVisibleTo(Builder $query, User $user): void
+    {
+        $query->whereIn('project_id', $user->visibleProjects()->select('projects.id'));
+    }
+
+    public function scopeOpen(Builder $query): void
+    {
+        $query->whereIn('status', self::OPEN);
+    }
+
+    /** What waits for somebody first, and then the newest. */
+    public function scopeInOrder(Builder $query): void
+    {
+        $query->orderByRaw("case when status in ('".implode("', '", self::OPEN)."') then 0 else 1 end")->orderByDesc('number');
+    }
+
+    public function title(): string
+    {
+        return "Dəyişiklik № {$this->number}";
+    }
+
+    public function subject(): string
+    {
+        return "change:{$this->id}";
+    }
+
+    public function isOpen(): bool
+    {
+        return in_array($this->status, self::OPEN, true);
+    }
+
+    /** Its lines, its sum and its days can be changed. */
+    public function isCounting(): bool
+    {
+        return $this->status === 'counting';
+    }
+
+    /** Whose turn it is. Null if it is the customer's, or nobody's any more. A team without an estimator has one step less, and where nobody manages the project the director does. */
+    public function turn(): ?Role
+    {
+        return match (true) {
+            $this->status === 'deciding' => Role::Director,
+            ! $this->isCounting() => null,
+            $this->counted_at === null && $this->project->hasPerson(Role::Estimator) => Role::Estimator,
+            $this->project->hasPerson(Role::Manager) => Role::Manager,
+            default => Role::Director,
+        };
+    }
+
+    /** What was asked: everybody while it is counted, the foreman only what he has written himself. As long as the customer has got nothing, the manager and the director later on as well. */
+    public function canBeDescribedBy(User $user): bool
+    {
+        return match ($this->status) {
+            'counting' => $user->countsChanges() || $user->asksChanges() && $this->user_id === $user->id,
+            'deciding' => $user->editsProjects() && $this->answers->isEmpty(),
+            default => false,
+        };
+    }
+
+    public function canBeWithdrawnBy(User $user): bool
+    {
+        return $this->isOpen() && ($user->editsProjects() || $this->isCounting() && $user->asksChanges() && $this->user_id === $user->id);
+    }
+
+    /** The last one the customer has got. */
+    public function lastSheet(): ?ChangeAnswer
+    {
+        return $this->answers->last(fn (ChangeAnswer $sheet) => $sheet->sent_at !== null);
+    }
+
+    /** What the customer has said last, here or on paper. */
+    public function lastAnswer(): ?ChangeAnswer
+    {
+        return $this->answers->last(fn (ChangeAnswer $sheet) => $sheet->answer !== null);
+    }
+}

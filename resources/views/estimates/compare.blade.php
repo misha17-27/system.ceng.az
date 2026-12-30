@@ -25,7 +25,7 @@
 @if ($total->unpriced)<p class="hint">{{ $where }} {{ $total->unpriced }} mövqenin satış qiyməti hələ yoxdur, onlar satış dəyərinə daxil deyil.</p>@endif
 @if ($total->incomplete)<p class="hint">{{ $where }} {{ $total->incomplete }} mövqenin alış və ya işçilik qiyməti məlum deyil, onlar maya dəyərinə daxil deyil.</p>@endif
 @endforeach
-@if ($changes->agreed)<p class="note">Müqavilə var: əvvəlki mövqelərin satış qiyməti və müqavilənin məbləği ({{ azn($project->contract->amount) }} AZN) dəyişmir.</p>
+@if ($changes->agreed)<p class="note">Müqavilə var: əvvəlki mövqelərin satış qiyməti və müqavilənin məbləği ({{ azn($project->contract->sum()) }} AZN) dəyişmir.</p>
 @elseif ($project->isTender() && $project->offers->isNotEmpty())<p class="note">Qiymət təklifində yazılmış satış qiymətləri olduğu kimi qalır.@if ($project->offers->first()->isApproved()) Təsdiqlənmiş versiya yeni smetaya uyğun olmayacaq, sifarişçiyə yenisini hazırlayın.@endif</p>@endif
 @if ($sites = $changes->newSites())<p>Yeni binalar yaradılacaq: @foreach ($sites as $code => $name)<span class="code">{{ $code }}</span> {{ $name }}{{ $loop->last ? '' : ', ' }}@endforeach</p>@endif
 @if ($doubtful = $changes->doubtful())<p class="note warning">{{ $doubtful }} yeni mövqe əvvəlkilərdən biri ola bilər. <a href="#yeni">Siyahıda yoxlayın</a>: əvvəlki mövqedirsə, onu seçin. Onda sifariş, qəbul və hesabatlar onunla qalacaq.</p>@endif
