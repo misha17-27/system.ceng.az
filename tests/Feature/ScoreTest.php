@@ -265,7 +265,8 @@ class ScoreTest extends TestCase
             $report = $this->correct($report, 'manager', $day);
         }
         $this->assertSame(['16.12' => '1', '15.12' => '0 göndərilməyib'], $this->days($this->score('17')));
-        $this->assertSame([], $this->score('17', 'manager')->marks);
+        // Of that day alone there is nothing to say, and nothing for the manager, who has only corrected it.
+        $this->assertSame([[], []], [$this->score('17', from: '14', to: '14')->marks, $this->score('17', 'manager')->marks]);
     }
 
     /** The day was corrected wrongly, and then once more. So nothing has ever come about the 14th. */
@@ -570,6 +571,8 @@ class ScoreTest extends TestCase
         // In the first days of a month nothing has come and nothing is missing, but a report is expected all the same.
         $this->travelTo('2026-12-23 10:00');
         $this->assertSame([['məlumat azdır', 'hələ sayılmır', '0', '0', '0'], ['məlumat azdır', 'gözlənilmir', '0', '0', '0']], [$this->row('manager', 'Foreman'), $this->row('manager', 'Buyer')]);
+        // Before the 22nd nobody waited for one.
+        $this->assertSame(['gözlənilmir', 'hələ sayılmır'], [$this->score('23', to: '21')->reported(), $this->score('23', to: '22')->reported()]);
         $none = 'Məlumat azdır: bal üçün ən azı 5 hesabat və ya iş lazımdır, indi 0 var. Hesabat verib hələ sayılmır Vaxtında görülən iş 0 Gecikən iş 0 Geri qaytarılan hesabat 0 Vaxtında görülən iş tam,';
         $page = $this->said($this->switchTo('foreman')->get(route('tasks.score'))->assertOk());
         $this->assertStringContainsString($none, $page);
