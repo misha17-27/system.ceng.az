@@ -2,8 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\DayOff;
 use App\Models\LogEntry;
 use App\Models\Performer;
+use App\Support\Labour\Performers;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\BuildsProject;
 use Tests\TestCase;
@@ -67,11 +69,25 @@ class PerformersTest extends TestCase
         // Another one of the same name.
         $this->post($create, [...$this->dealForm('Kimsə', 'day', '40'), 'name' => 'Elşən Məmmədov', 'same' => 'other'])->assertSessionHasNoErrors();
         $this->assertSame(2, Performer::count());
+        // Part of a name is another name, so nobody is asked.
+        $this->post($create, [...$this->dealForm('Kimsə', 'day', '40'), 'name' => 'Elşən'])->assertSessionHasNoErrors();
+        $this->assertSame(3, Performer::count());
         // A number that is none of them is no answer.
         $this->post($create, [...$this->dealForm('Kimsə', 'day', '40'), 'name' => 'Elşən Məmmədov', 'same' => '999'])->assertSessionHasErrors('same');
         $this->post($create, [...$this->dealForm($elshan, 'fixed', '40'), 'name' => 'Rauf', 'nov' => 'goture'])->assertSessionHasErrors(['performer_id' => 'Həm siyahıdan seçmisiniz, həm də ad yazmısınız. Birini saxlayın.']);
         $this->post($create, [...$this->dealForm('Rauf', 'day', '40'), 'name' => ''])->assertSessionHasErrors(['name' => 'Siyahıdan seçin və ya adını yazın.']);
         $this->post($create, [...$this->dealForm('Rauf', 'day', '40'), 'name' => null, 'performer_id' => '999'])->assertSessionHasErrors(['performer_id' => 'Siyahıdan seçin.']);
+    }
+
+    /** At the gate somebody is written down in another form than that of the terms. Pressed twice he has one card, and whoever has been taken off the list in the meantime is chosen anew. */
+    public function test_a_card_is_written_once(): void
+    {
+        $this->switchTo('foreman');
+        $write = fn (array $whom) => app(Performers::class)->take($this->people['foreman'], $whom);
+        $new = ['name' => 'Rauf', 'same' => 'other', 'form_key' => $this->key()];
+        $this->assertTrue($write($new)->is($write($new)));
+        $this->assertSame([1, 1], [Performer::count(), LogEntry::where('text', 'like', 'Siyahıya yazıldı:%')->count()]);
+        $this->assertRefused('performer_id', 'Bu adam artıq siyahıda yoxdur. Yenidən seçin.', fn () => $write(['performer_id' => 999]));
     }
 
     public function test_the_list_is_searched_without_prices(): void
@@ -138,6 +154,10 @@ class PerformersTest extends TestCase
         $this->from($page)->put($page, $form(['phone' => '+994551112233']))->assertSessionHasErrors(['phone' => 'Bu telefon siyahıda başqasınındır: Vaqif. Nömrəni yoxlayın.']);
         $this->put($page, $form(['name' => '']))->assertSessionHasErrors(['name' => 'Adını yazın.']);
         $this->put($page, $form(['crew_id' => $man->id]))->assertSessionHasErrors(['crew_id' => 'Briqadanı siyahıdan seçin.']);
+        // A crew belongs to no other one.
+        $second = $this->performer('Tural', more: ['crew_id' => $crew->id]);
+        $this->switchTo('foreman')->put(route('performers.edit', $second->id), ['kind' => 'crew', 'name' => 'Turalın dəstəsi', 'crew_id' => (string) $crew->id, 'version' => $this->versionOf(route('performers.edit', $second->id))])->assertSessionHasNoErrors();
+        $this->assertSame(['crew', null], array_values($second->refresh()->only(['kind', 'crew_id'])));
         // Somebody works in it, so it stays a crew. A salary is only for a master.
         $this->put(route('performers.edit', $crew->id), ['kind' => 'company', 'name' => 'Rəşad', 'version' => $this->versionOf(route('performers.edit', $crew->id))])->assertSessionHasErrors('kind');
         $this->deal($man, 'month', '1500');
@@ -152,10 +172,12 @@ class PerformersTest extends TestCase
         $this->deal($man, 'day', '35');
         $this->switchTo('manager')->get(route('performers.show', $man->id))->assertOk()->assertDontSee('Kartı sil');
         $this->delete(route('performers.drop', $man->id))->assertSessionHasErrors(['project' => 'Onunla razılaşma var, ona görə kart silinmir.']);
+        // Days off that somebody has written for it are no reason to keep it.
+        DayOff::create(['kind' => 'leave', 'starts_on' => '2026-12-21', 'ends_on' => '2026-12-22', 'performer_id' => $crew->id, 'user_id' => $this->people['manager']->id, 'form_key' => $this->key()]);
         $this->get(route('performers.show', $crew->id))->assertSee('Kartı sil');
         $this->delete(route('performers.drop', $crew->id))->assertRedirect(route('performers'))->assertSessionHas('success', 'Kart silindi.');
         // Whoever was in the crew is in none now. A second press asks for the same thing.
-        $this->assertSame([[$man->id], null], [Performer::pluck('id')->all(), $man->refresh()->crew_id]);
+        $this->assertSame([[$man->id], null, 0], [Performer::pluck('id')->all(), $man->refresh()->crew_id, DayOff::count()]);
         $this->delete(route('performers.drop', $crew->id))->assertRedirect(route('performers'))->assertSessionHasNoErrors();
         $this->get(route('performers.show', $crew->id))->assertNotFound();
     }

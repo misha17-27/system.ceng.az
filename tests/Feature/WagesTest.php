@@ -253,6 +253,27 @@ class WagesTest extends TestCase
         $this->assertSame([['300.00', '0.00', '250.00', false], []], [$this->sums('accrued', 'montage', 'debt', 'isPart'), $this->wages()->montage]);
     }
 
+    /** The installation in the invoice costs 300, and of the same work he has earned 120 by now. No more than that may stand there twice, and no more than that is taken off. */
+    public function test_an_invoice_takes_off_no_more_than_he_has_earned(): void
+    {
+        $line = $this->line('14', '100');
+        $row = $this->invoice([[$line, '100', '9']])->lines()->sole();
+        $this->split($row, '300', '40');
+        $deal = $this->deal('Elşən', 'volume', '3', $line, ['starts_on' => '2026-12-20']);
+        $this->accepted($line, '40', [$deal->id => '40'], daysAgo: 1);
+        $this->assertSame(['120.00', '300.00', '120.00', '120.00'], $this->sums('accrued', 'montage', 'debt', 'twice'));
+        $this->answer($deal, $row, 'same');
+        $this->assertSame([['0.00', '300.00', '0.00', '0.00'], '120.00'], [$this->sums('accrued', 'montage', 'debt', 'twice'), (string) $this->wages()->deals[$deal->id]->deducted]);
+        // What he earns later is taken off, too, until the three hundred are used up.
+        $this->accepted($line, '80', [$deal->id => '80']);
+        $this->assertSame(['60.00', '300.00', '60.00', '0.00'], $this->sums('accrued', 'montage', 'debt', 'twice'));
+        // Whoever is going to work there is asked about beforehand. If the project is closed before his first day, there is nothing to ask.
+        $later = $this->deal('Rauf', 'volume', '3', $line, ['starts_on' => '2027-01-05', 'job' => Deals::OTHER]);
+        $this->assertSame(["{$later->id}.{$row->id}"], array_keys($this->wages()->asked));
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->assertSame([], $this->wages()->asked);
+    }
+
     /** Of the same work only what is above the sum of the invoice belongs to the master: 500 − 300. */
     public function test_of_the_same_work_only_what_is_above_the_invoice(): void
     {

@@ -77,6 +77,12 @@ class SalariesTest extends TestCase
         $this->assertSame(['1444.44', '26', 27, 0, true], $this->pay($deal));
         $this->mark($deal, '2026-12-08', share: '0.5');
         $this->assertSame(['1472.22', '26.5', 27, 0, true], $this->pay($deal));
+        // Half of that day he was in a project that pays him by the metre, and nobody has marked him here: the other half is asked about.
+        Attendance::where('work_date', '>=', '2026-12-08')->where('work_date', '<', day_after('2026-12-08'))->delete();
+        $this->mark($deal->performer, '2026-12-08', share: '0.5', project: $this->bridge());
+        $row = Salary::of($this->project->id, Carbon::parse('2026-12-01'))[$deal->id];
+        $this->assertSame([['1472.22', '26.5', 27, 1, true], ['2026-12-08'], 'Başqa layihədə'], [$this->pay($deal), $row->unmarked, $row->missed['2026-12-08']->why]);
+        Attendance::where('project_id', $this->bridge()->id)->delete();
         // Seven days away: twenty out of twenty-seven.
         $this->mark($deal, '2026-12-08', '2026-12-15', share: '0');
         $this->assertSame(['1111.11', '20', 27, 0, true], $this->pay($deal));
@@ -138,6 +144,12 @@ class SalariesTest extends TestCase
         $this->assertSame(['1288.64', '21', 22, 0, true], $this->pay($deal, '2027-03-01'));
         $this->mark($deal, '2027-03-02', share: '0');
         $this->assertSame(['1227.27', '20', 22, 0, true], $this->pay($deal, '2027-03-01'));
+        // The leave of somebody of the staff closes the place for nobody.
+        DayOff::create(['kind' => 'leave', 'starts_on' => '2027-03-15', 'ends_on' => '2027-03-19', 'person_id' => $this->people['foreman']->id, 'user_id' => $this->people['manager']->id, 'form_key' => $this->key()]);
+        $this->assertSame(['1227.27', '20', 22, 0, true], $this->pay($deal, '2027-03-01'));
+        // A month in which nobody works at all is paid like any other.
+        $this->dayOff('holiday', '2027-03-01', '2027-03-31');
+        $this->assertSame(['1350.00', '0', 0, 0, true], $this->pay($deal, '2027-03-01'));
     }
 
     /** 1 350 in two projects, fifteen days here and twelve there: 750 and 600. No day is paid twice. */
@@ -213,6 +225,31 @@ class SalariesTest extends TestCase
         $this->assertSame([['175.00', '5'], 5], [array_slice($this->pay($deal), 0, 2), Attendance::whereNull('accrual_id')->count()]);
         $this->mark($deal, '2026-12-05', share: '0');
         $this->assertSame([1, ['350.00', '0.00', '350.00', '0.00']], [$this->confirmSalaries('2026-12-01')->done, $this->owed($deal)]);
+        // As long as the month goes on nobody waits for his days, but whoever has left waits for them.
+        $isPart = fn () => $this->wages()->of($this->project->id)->isPart;
+        $gone = $this->deal('Tural', 'day', '30', more: ['starts_on' => '2026-12-01']);
+        $this->mark($gone, '2026-12-10', '2026-12-12');
+        $this->leave($gone, '2026-12-12')->assertSessionHasNoErrors();
+        $this->assertFalse($isPart());
+        $this->travelTo('2026-12-13 08:00');
+        $this->assertTrue($isPart());
+        $this->assertSame([1, false], [$this->confirmSalaries('2026-12-01')->done, $isPart()]);
+        // The month is over, and the day on which Elşən was not there waits for no pay.
+        $this->travelTo('2027-01-01 08:00');
+        $this->assertSame([false, 1], [$isPart(), Attendance::whereNull('accrual_id')->count()]);
+    }
+
+    /** Somebody has marked days that have not come yet, or the clock of the computer was wrong. They are paid when they are over. */
+    public function test_a_day_ahead_is_not_paid(): void
+    {
+        $deal = $this->deal('Elşən', 'day', '35', more: ['starts_on' => '2026-12-01']);
+        $this->mark($deal, '2026-12-28', '2026-12-31');
+        $this->travelTo('2026-12-29 18:00');
+        $this->assertSame(['70.00', '2'], array_slice($this->pay($deal), 0, 2));
+        $this->confirmSalaries('2026-12-01');
+        $this->assertSame([['70.00'], 2], [Accrual::pluck('amount')->all(), Attendance::whereNull('accrual_id')->count()]);
+        $this->travelTo('2026-12-31 18:00');
+        $this->assertSame(['70.00', '2'], array_slice($this->pay($deal), 0, 2));
     }
 
     public function test_when_a_salary_can_be_confirmed(): void
@@ -222,6 +259,8 @@ class SalariesTest extends TestCase
         $this->mark($deal, '2026-12-01', '2026-12-30');
         // The month is not over.
         $this->assertSame([false, 0, []], [$this->pay($deal)[4], ...array_values((array) $this->confirmSalaries('2026-12-01'))]);
+        // And of a day that has not come nobody expects a mark.
+        $this->assertSame(0, $this->pay($deal)[3]);
         $this->assertFalse($this->wages()->of($this->project->id)->isPart);
         $this->travelTo('2026-12-31 18:00');
         $this->mark($deal, '2026-12-31');
@@ -238,9 +277,10 @@ class SalariesTest extends TestCase
         app(Accruing::class)->cancel(Accrual::sole(), $this->people['director'], 'Səhv');
         $this->assertSame([1, 2, 1], [$this->confirmSalaries('2026-12-01')->done, Accrual::count(), Accrual::live()->count()]);
         // Whoever has left does not wait for the end of the month.
-        $this->travelTo('2027-01-10 18:00');
+        $this->travelTo('2027-01-09 18:00');
         $this->leave($deal, '2027-01-09')->assertSessionHasNoErrors();
-        $this->assertTrue($this->pay($deal, '2027-01-01')[4]);
+        $this->assertSame([true, false], [$this->pay($deal, '2027-01-01')[4], $this->wages()->of($this->project->id)->isPart]);
+        $this->travelTo('2027-01-10 08:00');
         $this->assertTrue($this->wages()->of($this->project->id)->isPart);
     }
 
