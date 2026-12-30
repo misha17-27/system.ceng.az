@@ -174,6 +174,31 @@ class SalariesTest extends TestCase
         $this->assertSame([['1350.00', '26'], ['0.00', '0']], [array_slice($this->pay($here, '2027-01-01'), 0, 2), array_slice($this->pay($there, '2027-01-01'), 0, 2)]);
     }
 
+    /** In another project he is paid by the day, and that is no second salary: a day that nobody has marked counts here like that of anybody else. */
+    public function test_a_day_wage_in_another_project(): void
+    {
+        $deal = $this->salary();
+        $wage = $this->deal('Vaqif', 'day', '35', more: ['starts_on' => '2026-12-01'], project: $this->bridge());
+        $this->mark($wage, '2026-12-08');
+        $this->assertSame([['1444.44', '26', 27, 26, true], false], [$this->pay($deal), Salary::of($this->project->id, Carbon::parse('2026-12-01'))[$deal->id]->elsewhere]);
+        $this->assertSame(1, $this->confirmSalaries('2026-12-01', unmarkedWorked: true)->done);
+    }
+
+    /** He works by the metre all the time, and from the 7th to the 12th by the day as well. Only these days are for a day wage, and nobody waits for the others. */
+    public function test_days_of_other_terms(): void
+    {
+        $this->deal('Elşən', 'fixed', '900', more: ['starts_on' => '2026-12-01']);
+        $wage = $this->deal('Elşən', 'day', '35', more: ['starts_on' => '2026-12-07', 'ends_on' => '2026-12-12']);
+        $this->mark($wage, '2026-12-01', '2026-12-19');
+        $rows = Salary::of($this->project->id, Carbon::parse('2026-12-01'));
+        $this->assertSame([[$wage->id], '210.00'], [array_keys($rows), (string) $rows[$wage->id]->amount]);
+        $isPart = fn () => $this->wages()->of($this->project->id)->isPart;
+        $this->assertTrue($isPart());
+        $this->confirmSalaries('2026-12-01');
+        $this->travelTo('2027-01-01 08:00');
+        $this->assertSame([false, 11], [$isPart(), Attendance::whereNull('accrual_id')->count()]);
+    }
+
     /** By the calendar nobody looks at the marks, so a second salary needs a tick of its own. */
     public function test_a_second_salary_by_the_calendar_is_ticked_apart(): void
     {
@@ -205,6 +230,8 @@ class SalariesTest extends TestCase
         $this->assertSame(['450.00', '15'], array_slice($this->pay($crew), 0, 2));
         $this->assertSame(3, $this->confirmSalaries('2026-12-01')->done);
         $this->assertSame([['367.50', 1], ['397.50', 1], ['450.00', 1]], array_map(fn (Deal $deal) => [Accrual::where('deal_id', $deal->id)->sole()->amount, Attendance::where('performer_id', $deal->performer_id)->distinct()->count('accrual_id')], [$deal, $other, $crew]));
+        // Only a salary is confirmed for the month as a whole: whoever is paid by the day may come again tomorrow.
+        $this->assertNull(Salary::of($this->project->id, Carbon::parse('2026-12-01'))[$deal->id]->accrual);
         // What had two prices has none of its own.
         $this->assertSame(['35.0000', null, '30.0000'], Accrual::orderBy('deal_id')->pluck('price')->all());
     }

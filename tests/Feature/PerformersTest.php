@@ -48,10 +48,13 @@ class PerformersTest extends TestCase
             $this->post(route('deals.create', $other->id), $form)->assertSessionHasNoErrors()->assertSessionHas('success', 'Razılaşma yazıldı. Siyahıdakı kart götürüldü: Elşən, usta, 050 123 45 67.');
         }
         $this->assertSame([1, 4], [Performer::count(), Performer::sole()->deals()->count()]);
+        // Another operator is another phone.
+        $this->deal('Vaqif', 'day', '35', more: ['phone' => '055 123 45 67']);
+        $this->assertSame(2, Performer::count());
         // Too short to say whose it is.
         $this->deal('Rauf', 'day', '35', more: ['phone' => '123-45']);
         $this->deal('Tural', 'day', '35', more: ['phone' => '123-45']);
-        $this->assertSame(3, Performer::count());
+        $this->assertSame(4, Performer::count());
     }
 
     public function test_the_same_name_is_asked_about(): void
@@ -136,8 +139,11 @@ class PerformersTest extends TestCase
         foreach (['300,00', '500,00', '900,00', '200,00', 'Borc', 'Avans', 'avans'] as $secret) {
             $page->assertDontSee($secret);
         }
-        $this->project->members()->detach($this->people['estimator']);
-        $this->switchTo('estimator')->get(route('performers.show', $here->performer_id))->assertOk()->assertSee('Sizin layihələrdə onunla razılaşma yoxdur, amma başqa layihədə var.')->assertDontSee('Məktəb')->assertDontSee('Körpü');
+        // Nor may he take away a card that has terms where he does not see them.
+        $this->project->members()->detach([$this->people['estimator']->id, $this->people['manager']->id]);
+        foreach (['estimator', 'manager'] as $who) {
+            $this->switchTo($who)->get(route('performers.show', $here->performer_id))->assertOk()->assertSee('Sizin layihələrdə onunla razılaşma yoxdur, amma başqa layihədə var.')->assertDontSee('Məktəb')->assertDontSee('Körpü')->assertDontSee('Kartı sil');
+        }
     }
 
     public function test_a_card_is_corrected(): void

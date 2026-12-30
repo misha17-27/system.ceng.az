@@ -13,6 +13,7 @@ use App\Models\Project;
 use App\Models\ReportLabour;
 use App\Support\Labour\Accruing;
 use App\Support\Labour\Deals;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -299,7 +300,7 @@ class AccrualsTest extends TestCase
         $deal = $this->deal('Beton Servis', 'fixed', '900', more: ['performer_kind' => 'company']);
         $accrual = $this->accrue($deal);
         $this->assertSame(['waiting', '900.00', null], [$accrual->status, $accrual->amount, $accrual->quantity]);
-        $this->assertSame([false, true], [$accrual->canBeDecidedBy($this->people['manager']), $accrual->canBeDecidedBy($this->people['director'])]);
+        $this->assertSame(['director' => true, 'manager' => false, 'foreman' => false, 'finance' => false], array_map(fn (string $who) => $accrual->canBeDecidedBy($this->people[$who]), array_combine($roles = ['director', 'manager', 'foreman', 'finance'], $roles)));
         $this->assertRefused('project', "Bütün iş artıq hesablanıb: {$accrual->title()}.", fn () => $this->accrue($deal, who: 'director'));
         $this->switchTo('director');
         $this->assertRefused('reason', 'Səbəbi yazın.', fn () => $this->accruing->decide($accrual, $this->people['director'], false, ' '));
@@ -402,6 +403,9 @@ class AccrualsTest extends TestCase
         $this->switchTo('manager');
         $this->accruing->cancel($accrual, $this->people['manager'], 'Başqası görüb');
         $this->assertSame([['0.00', '1000.00', '0.00', '1000.00'], ['180', '180', '0']], [$this->owed($deal), $this->job($deal)]);
+        // Whoever is not in the project finds none of them.
+        $this->project->members()->detach($this->people['foreman']);
+        $this->assertSame([1, 0], [Accrual::visibleTo($this->people['manager'])->count(), Accrual::visibleTo($this->people['foreman'])->count()]);
         $this->assertSame(['cancelled', 'Başqası görüb', $this->people['manager']->id, true], [$accrual->status, $accrual->cancel_reason, $accrual->cancelled_by, $accrual->cancelled_at !== null]);
         $this->assertRefused('project', "{$accrual->title()}: “Ləğv edilib” vəziyyətindədir, onu ləğv etmək olmaz.", fn () => $this->accruing->cancel($accrual, $this->people['manager'], 'Yenə'));
     }
@@ -424,6 +428,18 @@ class AccrualsTest extends TestCase
         $this->closeProject()->assertSessionHasNoErrors();
         $this->assertRefused('project', Project::CLOSED, fn () => $this->accrue($deal, '10'));
         $this->assertRefused('project', Project::CLOSED, fn () => $this->accruing->cancel(Accrual::sole(), $this->people['director'], 'Səhv'));
+    }
+
+    /** From the 15th on it is 9. What was done on the 12th is written down later, at the price of that day. */
+    public function test_by_hand_the_price_is_that_of_the_day(): void
+    {
+        $deal = $this->deal('Elşən', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-01']);
+        $this->price($deal, '9', '2026-12-15')->assertSessionHasNoErrors();
+        $this->accepted($this->plaster, '30');
+        $first = $this->accrue($deal, '10', ['day' => '2026-12-12', 'note' => 'Hesabatda yazılmayıb']);
+        $this->accrue($deal, '20', ['day' => '2026-12-15']);
+        $this->assertSame(['confirmed 10 80.00 12.12', 'confirmed 20 180.00 15.12'], $this->written());
+        $this->assertSame(['8.0000', 'Hesabatda yazılmayıb', '12.12.2026'], [$first->refresh()->price, $first->note, $first->about()]);
     }
 
     /** 1 500 of a salary: 900 and 400 belong to two works, 200 stand as not divided. 900 and 601 are more than there is. */
@@ -482,6 +498,31 @@ class AccrualsTest extends TestCase
         $this->mark($free, '2026-12-21');
         $this->confirmSalaries('2026-12-01');
         $this->assertSame([['0.00', '0.00', '0.00', '0.00'], '0.00', false], [$this->owed($free), Accrual::latest('id')->value('amount'), $this->wages()->of($this->project->id)->isPart]);
+    }
+
+    /** Two people at once are stopped by a lock. Whatever goes past it, the database itself keeps no second live accrual of the same report, stage or month, and no second price of the same day. */
+    public function test_the_database_keeps_no_second_one_of_the_same(): void
+    {
+        $volume = $this->deal('Elşən', 'volume', '8', $this->plaster);
+        $this->accepted($this->plaster, '10', [$volume->id => '10']);
+        $stages = $this->deal('Beton Servis', 'fixed', '900', more: ['lines' => [['name' => 'Dirəklər', 'amount' => '900']]]);
+        $this->accruing->finishStage($stages->stages()->sole(), $this->people['director'], $this->key());
+        $this->travelTo('2026-12-31 18:00');
+        $this->deal('Vaqif', 'month', '1500', more: ['starts_on' => '2026-12-01']);
+        $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
+        $again = fn (string $table, object $row) => DB::transaction(fn () => DB::table($table)->insert([...array_diff_key((array) $row, ['id' => 1]), ...$table === 'accruals' ? ['form_key' => $this->key()] : []]));
+        $rows = [...DB::table('accruals')->orderBy('id')->get()->map(fn (object $row) => ['accruals', $row]), ['deal_rates', DB::table('deal_rates')->where('deal_id', $volume->id)->sole()]];
+        $this->assertCount(4, $rows);
+        foreach ($rows as [$table, $row]) {
+            try {
+                $again($table, $row);
+                $this->fail("{$table}: written twice");
+            } catch (UniqueConstraintViolationException) {
+                // What was cancelled or corrected is in nobody's way.
+                DB::table($table)->where('id', $row->id)->update($table === 'accruals' ? ['status' => 'cancelled'] : ['replaced_at' => now()]);
+                $this->assertTrue($again($table, $row));
+            }
+        }
     }
 
     /** A report with many masters and a price for many days ask the database a few times. */

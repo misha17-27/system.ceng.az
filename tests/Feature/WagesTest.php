@@ -238,6 +238,8 @@ class WagesTest extends TestCase
         $deal = $this->deal('Elşən', 'volume', '3', $line);
         $this->accepted($line, '100', [$deal->id => '100']);
         $held = fn () => (string) $this->wages()->deals[$deal->id]->held;
+        // Nor how many metres the supplier has installed, so none are taken off.
+        $this->assertSame(['0', '0', '0'], $this->job($deal));
         $this->assertSame([['0.00', '0.00', '0.00', '0.00', true], '300.00'], [$this->sums('accrued', 'montage', 'debt', 'twice', 'isPart'), $held()]);
         // The same work, but of how much? Money that he gets now is an advance.
         $this->answer($deal, $row, 'same');
