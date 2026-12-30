@@ -80,6 +80,8 @@ return new class extends Migration
                 $table->foreignId('request_line_id')->nullable()->constrained('material_request_lines')->restrictOnDelete();
                 $table->boolean('is_claim')->default(false);
                 $table->foreignId('movement_id')->nullable()->constrained('stock_movements')->restrictOnDelete();
+                // The buyer had wanted to take it from the store, and since this movement it is to be bought.
+                $table->boolean('is_cut')->default(false);
                 $table->string('reason', 300)->nullable();
                 $table->foreignId('user_id')->constrained()->restrictOnDelete();
                 $table->uuid('form_key')->nullable()->unique();

@@ -198,19 +198,22 @@ class DirectUse
     }
 
     /**
-     * What came for these lines of requests and was used up at once. It is neither in the store nor on the site for them, so nothing is kept in its place.
+     * What suppliers have brought for these lines of requests. What went back to them does not count, and neither does what another building used up the moment it came.
+     * What the building that has asked for it used up at once counts, but it is neither in the store nor on the site for it, so nothing is kept in its place.
      *
      * @param  array<int>  $requestLineIds
-     * @return array<int, BigDecimal> by line of a request
+     * @return array<int, object{came: BigDecimal, spent: BigDecimal}> by line of a request
      */
     public static function ofRequests(array $requestLineIds): array
     {
-        // A cancelled receipt has a reverse movement of every use.
-        $signed = 'case when to_place is null then stock_movements.quantity else -stock_movements.quantity end';
+        // Whatever is turned back goes the other way round.
+        $signed = 'case when to_place is null then -stock_movements.quantity else stock_movements.quantity end';
+        $isElsewhere = 'stock_movements.for_site_id is not null and material_request_lines.for_site_id is not null and stock_movements.for_site_id != material_request_lines.for_site_id';
 
         return DB::table('purchase_order_lines')->join('receipt_lines', 'receipt_lines.order_line_id', '=', 'purchase_order_lines.id')->join('stock_movements', 'stock_movements.receipt_line_id', '=', 'receipt_lines.id')
-            ->where('stock_movements.kind', 'use')->whereIntegerInRaw('request_line_id', $requestLineIds)->groupBy('request_line_id')
-            ->get(['request_line_id', Exact::sum($signed, 'quantity')])->mapWithKeys(fn (object $row) => [$row->request_line_id => decimal($row->quantity)])->all();
+            ->join('material_request_lines', 'material_request_lines.id', '=', 'purchase_order_lines.request_line_id')->whereIntegerInRaw('request_line_id', $requestLineIds)->groupBy('request_line_id')
+            ->get(['request_line_id', Exact::sum("case when stock_movements.kind != 'use' or ({$isElsewhere}) then ({$signed}) else 0 end", 'came'), Exact::sum("case when stock_movements.kind = 'use' and not ({$isElsewhere}) then -({$signed}) else 0 end", 'spent')])
+            ->mapWithKeys(fn (object $row) => [$row->request_line_id => (object) ['came' => decimal($row->came), 'spent' => decimal($row->spent)]])->all();
     }
 
     /**

@@ -49,7 +49,8 @@ class StockController extends Controller
             $items = $items->filter(fn ($item) => $item->site->code === $site);
         }
         $items = Items::matching($items, $query);
-        $values = $request->user()->seesCosts() ? $items->map(fn ($item) => $stock[$item->ref()]->value()) : collect();
+        // What is not there any more is worth nothing, and that says nothing about the rest.
+        $values = $request->user()->seesCosts() ? $items->filter(fn ($item) => ! $stock[$item->ref()]->onHand('company')->isZero())->map(fn ($item) => $stock[$item->ref()]->value()) : collect();
         $known = $values->whereNotNull();
 
         $kept = Kept::of($project->id, $stock, isWhole: true);

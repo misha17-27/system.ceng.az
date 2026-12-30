@@ -190,7 +190,7 @@ class Panel
     {
         [$stock, $sums, $unknown] = [$this->money()->materials(), [], []];
         $general = $this->used()->filter(fn (EstimateLine|ExtraMaterial $item) => $item->site->isGeneral())->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => $stock[$item->ref()]])->all();
-        $handed = Handed::of($this->project->id, $general, isWhole: true);
+        $handed = Handed::usedIn($this->project->id, $general);
         foreach ($this->used() as $item) {
             [$ref, $here] = [$item->ref(), $stock[$item->ref()]];
             foreach (isset($handed[$ref]) ? $handed[$ref]->costs() : [$item->site_id => $here->usedValue()] as $site => $cost) {

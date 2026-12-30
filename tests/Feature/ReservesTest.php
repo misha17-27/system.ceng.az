@@ -1009,7 +1009,7 @@ class ReservesTest extends TestCase
         foreach (['x', ['company' => 'x'], ['company' => [$this->one->id => ['1']]]] as $broken) {
             $this->post($page, [...$form, 'kept' => $broken])->assertStatus(400);
         }
-        $line = $this->askFor($this->one, '5');
+        $this->decide($line = $this->askFor($this->one, '5'), '5')->assertSessionHasNoErrors();
         foreach ([[$page, []], [$page, ['kept' => ['company' => [$this->one->id => 'x']]]], [$page, ['kept' => ['company' => [$this->one->id => 'x']], 'reason' => str_repeat('x', 301), 'form_key' => 'x']], [$page, [...$form, 'kept' => ['company' => [$this->one->id => 'x']]]], [route('stock.release', $line->id), []], [route('stock.release', $line->id), ['reason' => str_repeat('x', 301)]]] as [$url, $junk]) {
             $this->switchTo('manager')->post($url, $junk)->assertStatus(302)->assertSessionHas('errors');
             foreach (array_merge(...array_map(fn ($bag) => $bag->all(), array_values(session('errors')->getBags()))) as $text) {

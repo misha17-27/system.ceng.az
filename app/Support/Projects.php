@@ -80,8 +80,13 @@ class Projects
                 return $known->name === $data['name'] ? $known : throw ValidationException::withMessages(['code' => 'Bu kod başqa binanındır: '.$known->name.'. Başqa kod yazın.']);
             }
             journal("Bina əlavə edildi: {$data['code']}", $project);
+            [$only, $site] = [$project->onlySite(), $project->sites()->create($data)];
+            // General material was for this one or for all of the project, and nobody had to ask. From now on it is shared.
+            if ($only !== null && $project->unsetRelation('sites')->onlySite() === null) {
+                Project::mustWarn();
+            }
 
-            return $project->sites()->create($data);
+            return $site;
         }, warns: false);
     }
 

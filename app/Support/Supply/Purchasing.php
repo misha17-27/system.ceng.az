@@ -164,7 +164,7 @@ class Purchasing
                 'project_id' => $project->id, 'number' => 1 + (int) MaterialRequest::where('project_id', $project->id)->max('number'),
                 'user_id' => $user->id, 'status' => 'draft',
             ]);
-            $line = new MaterialRequestLine([...$data, 'for_site_id' => $item->site->isGeneral() ? $project->onlySite()?->id ?? $data['for_site_id'] ?? null : null]);
+            $line = new MaterialRequestLine([...$data, 'for_site_id' => $project->shares($item) ? $data['for_site_id'] ?? null : null]);
             $line->request_id = $request->id;
             $line->setItem($item)->save();
             Attachment::keep($photo, $line, $user);
@@ -322,6 +322,14 @@ class Purchasing
         $this->refresh($requestIds);
         foreach (MaterialRequest::with('project')->findMany($requestIds) as $request) {
             Notices::tell('request', "request:{$request->id}", $request->project, $request->project->inCharge(Role::Buyer), "{$request->title()}: anbarda bu sifariş üçün ayrılmış material azalıb, çatışmayan hissə alınmalıdır");
+        }
+    }
+
+    /** @param list<int> $requestIds the loss was a mistake, and what it had cut off these is kept for them again. Nothing has to be bought instead, and nobody is told so any more */
+    public function mend(array $requestIds): void
+    {
+        if ($requestIds !== []) {
+            $this->refresh($requestIds);
         }
     }
 
