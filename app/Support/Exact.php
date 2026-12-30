@@ -34,9 +34,11 @@ class Exact
         return DB::connection()->getDriverName() === 'sqlite';
     }
 
-    private static function whole(string $number): string
+    /** A number with up to four decimals as a whole number of ten-thousandths, for whoever has to count thousands of rows one after the other, see Handed. */
+    public static function whole(string $number): string
     {
-        return "cast(round(({$number}) * 10000) as integer)";
+        // To SQLite it is an integer like any other.
+        return "cast(round(({$number}) * 10000) as bigint)";
     }
 
     /** "total" and not "sum": it does not fail when somebody has typed a quantity and a price that are both absurd. It is exact up to 90 trillion manats. */

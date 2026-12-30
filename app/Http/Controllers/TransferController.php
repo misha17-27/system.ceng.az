@@ -96,6 +96,9 @@ class TransferController extends Controller
             return view('transfers.site', [...$page, 'sites' => $project->sites->sortBy(fn (Site $site) => $site->id === $found->site_id)]);
         }
         $page += ['site' => $site, 'back' => "{$page['url']}?".http_build_query(['hara' => $site->code, 'siyahi' => 1])];
+        if ($target = $this->word($request, 'movqe')) {
+            return $this->form($page, Items::find($project, $target, $request->user()), $here, $owners);
+        }
         if ($this->word($request, 'elave') !== '') {
             $parent = $this->word($request, 'esas');
             if ($parent === '' || $parent === 'sec') {
@@ -105,9 +108,6 @@ class TransferController extends Controller
             $new = new ExtraMaterial(['project_id' => $id, 'site_id' => $site->id, 'name' => mb_substr(Transfers::called($found), 0, 300), 'unit' => $found->unit, 'parent_line_id' => $parent?->id]);
 
             return $this->form($page, $new->setRelation('site', $site), $here, $owners, $parent);
-        }
-        if ($target = $this->word($request, 'movqe')) {
-            return $this->form($page, Items::find($project, $target, $request->user()), $here, $owners);
         }
         [$same, $others] = Transfers::targets($project, $found, $site, $request->user());
         if ($same->count() === 1 && $this->word($request, 'siyahi') === '') {

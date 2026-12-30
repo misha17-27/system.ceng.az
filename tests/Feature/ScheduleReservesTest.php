@@ -223,7 +223,7 @@ class ScheduleReservesTest extends TestCase
 
     // ---- what has not come yet
 
-    /** What was ordered for a building is for its works first, although another one begins earlier. What these works leave goes by the days, like an order that names no building. */
+    /** What was ordered for a building is for its works, although another one begins earlier. If it is too much for them, nobody else is promised the rest: when it comes, it is kept for the building that has asked. */
     public function test_an_order_is_for_the_building_that_has_asked(): void
     {
         [$later, $earlier] = [$this->needing('B01', '60', '2027-03-22'), $this->needing('B02', '60', '2027-03-15')];
@@ -232,15 +232,37 @@ class ScheduleReservesTest extends TestCase
         $this->ordered($this->cement, '30', more: $this->forSite(null));
         $this->assertSame([['0', '30', '0', '30'], ['0', '40', '0', '20']], [$this->given($earlier), $this->given($later)]);
         $more = $this->ordered($this->cement, '40', more: $this->forSite('B01'));
-        $this->assertSame([['0', '50', '0', '10'], ['0', '60', '0', '0']], [$this->given($earlier), $this->given($later)]);
+        $this->assertSame([['0', '30', '0', '30'], ['0', '60', '0', '0']], [$this->given($earlier), $this->given($later)]);
         // No work of the third building needs cement, so nobody knows how much of this it wants.
         $this->line('3', '10', 'B03');
         $this->ordered($this->cement, '100', more: $this->forSite('B03'));
-        $this->assertSame([['0', '50', '0', '10'], ['0', '60', '0', '0']], [$this->given($earlier), $this->given($later)]);
-        // It has come: from now on it is kept for the building that has asked, and the other one gets nothing of it.
+        $this->assertSame([['0', '30', '0', '30'], ['0', '60', '0', '0']], [$this->given($earlier), $this->given($later)]);
+        // On the day when it comes nobody hears anything new.
+        $toBuy = fn (): array => array_values(array_filter($this->told('buyer'), fn (string $text) => str_starts_with($text, 'purchase')));
+        $told = $toBuy();
         $this->receive($order, '40');
         $this->receive($more, '40');
         $this->assertSame([['0', '30', '0', '30'], ['60', '0', '0', '0']], [$this->given($earlier), $this->given($later)]);
+        $this->assertSame($told, $toBuy());
+    }
+
+    /** Bina 01 has got along with less than it had asked for, and its work is over. What lies there for its request and what is still on the way is for the next building. */
+    public function test_what_a_building_does_not_need_any_more_goes_to_the_others(): void
+    {
+        [$first, $second] = [$this->needing('B01', '100', '2027-02-22'), $this->needing('B02', '80', '2027-03-08')];
+        $order = $this->ordered($this->cement, '100', more: $this->forSite('B01'));
+        $this->ask($this->cement, '10', $this->forSite('B01'));
+        $this->receive($order, '60');
+        $this->travelTo('2027-02-24 18:00');
+        $this->assertSame([['60', '40', '0', '0'], ['0', '0', '0', '80']], [$this->given($first), $this->given($second)]);
+        $this->done($first, '60');
+        $this->closeWork($first)->assertSessionHasNoErrors();
+        $this->assertSame(['60', '20', '0', '0'], $this->given($second));
+        // What people have put aside for it by hand stays, and they are told that it is too much.
+        $this->bring($this->cement, '60');
+        $this->putAside(['B01' => '20'])->assertSessionHasNoErrors();
+        $this->assertSame(['80', '0', '0', '0'], $this->given($second));
+        $this->assertCount(1, $this->toldOf());
     }
 
     public function test_a_request_is_for_the_building_that_has_asked(): void
@@ -254,10 +276,27 @@ class ScheduleReservesTest extends TestCase
         $this->ask($this->cement, '10', $this->forSite(null));
         $this->assertSame([['10', '50'], ['25', '35']], $asked());
         $this->ask($this->cement, '55', $this->forSite('B01'));
-        $this->assertSame([['30', '30'], ['60', '0']], $asked());
+        $this->assertSame([['10', '50'], ['60', '0']], $asked());
         $this->line('3', '10', 'B03');
         $this->ask($this->cement, '100', $this->forSite('B03'));
-        $this->assertSame([['30', '30'], ['60', '0']], $asked());
+        $this->assertSame([['10', '50'], ['60', '0']], $asked());
+    }
+
+    /** With one building nobody is asked which one it is for. The second one changes nothing in what the works have already, and the reminders are counted anew at once. */
+    public function test_a_second_building_takes_nothing_from_the_general_works(): void
+    {
+        $this->line('3', '10', 'B01');
+        $general = $this->needing('UM', '80', '2027-03-08', '9');
+        $this->receive($this->ordered($this->cement, '50'), '50');
+        $this->ordered($this->cement, '30', more: ['excess_reason' => 'Yenə lazımdır'])->update(['expected_on' => '2027-03-01']);
+        $this->countAnew();
+        $this->assertSame(['50', '30', '0', '0'], $this->given($general));
+        $told = $this->told('buyer');
+        $this->switchTo('manager')->post(route('sites.store', $this->project->id), ['code' => 'B02', 'name' => 'Bina 02'])->assertSessionHasNoErrors();
+        $this->project = $this->project->fresh();
+        $this->assertSame(['50', '30', '0', '0'], $this->given($general));
+        $this->assertSame($told, $this->told('buyer'));
+        $this->assertWarningsAreTrue();
     }
 
     /** The buyer sees for which work each request has to be bought, and that is a work of the building that has asked. */
@@ -495,6 +534,24 @@ class ScheduleReservesTest extends TestCase
         $this->assertSame(0, Notice::where('type', 'reserve')->count());
     }
 
+    /** The manager keeps more for Bina 01 than it needs, and does so on purpose. When the part of its first work is handed out, only the numbers change. */
+    public function test_a_handout_does_not_make_it_news_again(): void
+    {
+        [$this->needing('B01', '30', '2027-03-08'), $this->needing('B01', '30', '2027-03-22', '3')];
+        $this->line('4', '10', 'B02');
+        $this->bring($this->cement, '100');
+        $this->putAside(['B01' => '80'])->assertSessionHasNoErrors();
+        $this->assertCount(1, $this->toldOf());
+        $this->reads('manager');
+        $this->move($this->cement, 'ver', '30', ['for_site_id' => $this->site('B01')])->assertSessionHasNoErrors();
+        $this->assertSame(['(oxunub): Sement (UM-001): Bina B01 üçün 50 kisə ayrılıb, qrafikə görə ondan 30 kisə 22.03.2027 tarixindən lazımdır. Bina B01 üçün 30 kisə ayırın, qalanı sərbəst olsun'], $this->toldOf());
+        $this->move($this->cement, 'ver', '30', ['for_site_id' => $this->site('B01')])->assertSessionHasNoErrors();
+        $this->assertSame(['(oxunub): Sement (UM-001): Bina B01 üçün 20 kisə ayrılıb, qrafikə görə artıq lazım deyil. Bu rezervi sərbəst buraxın'], $this->toldOf());
+        // Another plan is news.
+        $this->shift(ScheduleTask::orderByDesc('id')->first(), '2027-03-29');
+        $this->assertStringNotContainsString('oxunub', $this->toldOf()[0]);
+    }
+
     /** The manager and the storekeepers. Where a project has neither, the directors. Whoever cannot do anything about it any more is rid of it. */
     public function test_whoever_can_change_the_reserve_is_told(): void
     {
@@ -601,6 +658,21 @@ class ScheduleReservesTest extends TestCase
         $this->assertSame(["Hidroizolyasiya ({$extra->code()}): Bina B02 üçün 15.03.2027 tarixindən 20 m² çatmır. Bina B01 üçün 50 m² ayrılıb, qrafikə görə 22.03.2027 tarixindən lazımdır. Bina B01 üçün 30, Bina B02 üçün 20 m² ayırın"], $this->toldOf());
         $this->putAside(['B01' => '30', 'B02' => '20'], $extra)->assertSessionHasNoErrors();
         $this->assertSame([], $this->toldOf());
+    }
+
+    /** The schedule names the film for Bina 01 under one code, and it is put aside there under the other one. When the work is over, it is too much all the same. */
+    public function test_the_other_code_of_a_material_is_named_as_well(): void
+    {
+        [, $extra, $order, $later] = $this->film();
+        $this->switchTo('estimator')->post(route('extras.approve', $extra->id))->assertSessionHasNoErrors();
+        // 50 of them come for the request of Bina 01.
+        $this->bring($extra, '90');
+        $this->putAside(['B01' => '40'], $extra->refresh()->load('site'))->assertSessionHasNoErrors();
+        $this->travelTo('2027-03-23 18:00');
+        $this->done($later, '60');
+        $this->closeWork($later)->assertSessionHasNoErrors();
+        $this->assertCount(1, $told = $this->toldOf());
+        $this->assertStringContainsString('Bina B01 üçün 40 m² ayrılıb', $told[0]);
     }
 
     /** A newer version of the estimate has left the cement out, and it lies in the store all the same. Its page still opens, and there it can be made free. */

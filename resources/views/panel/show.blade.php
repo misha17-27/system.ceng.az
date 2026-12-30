@@ -5,7 +5,7 @@
 <h1>{{ App\Support\Control\Panel::FIGURES[$what] }}</h1><p class="hint"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p>
 <dl class="sums"><div><dt>{{ $what === 'gecikme' ? 'Say' : ($what === 'icra' ? 'Faiz' : 'Cəmi, AZN') }}</dt><dd>@include('panel.figure')</dd></div>
 @if ($what === 'icra')<div><dt>Görülən iş, AZN</dt><dd>{{ azn($panel->progress()->done) }}</dd></div><div><dt>Smetalar üzrə, AZN</dt><dd>{{ azn($panel->progress()->plan) }}</dd></div>@endif
-@if ($what === 'maya')<div><dt>İşlədilən material, AZN</dt><dd>{{ azn($panel->money()->used()) }}</dd></div><div><dt>Əlavə xərclər, AZN</dt><dd>{{ azn($panel->money()->expenses) }}</dd></div>@endif</dl>
+@if ($what === 'maya')<div><dt>İşlədilən material, AZN</dt><dd>@if (($used = $panel->money()->used()) === null)<span class="unknown">məlum deyil</span>@else{{ azn($used) }}@endif</dd></div><div><dt>Əlavə xərclər, AZN</dt><dd>{{ azn($panel->money()->expenses) }}</dd></div>@endif</dl>
 @if ($unknown)<p class="note warning">Natamam hesab: {{ $unknown }} materialın alış qiyməti məlum deyil və cəmə daxil edilməyib.</p>@endif
 @if ($partly)<p class="note warning">{{ $partly }} materialın bəzi qəbullarının qiyməti məlum deyil. Dəyəri qiyməti məlum olan qəbulların orta qiyməti ilə hesablanıb.</p>@endif
 @if ($buildings->isNotEmpty())<h2>Binalar üzrə işlədilən material, AZN</h2>

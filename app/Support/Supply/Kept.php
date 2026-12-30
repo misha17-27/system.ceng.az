@@ -220,15 +220,19 @@ class Kept
             // The newest gives way first.
             'cut' => array_reverse($this->claims($of, $owner), true),
             'arrived' => $this->arrived($of, $owner),
+            // The same goods have come later as well, and of these there may be enough.
+            'instead' => $this->arrived($of, $owner, isInstead: true),
         };
     }
 
-    /** @param array<int, BigDecimal> $meant */
-    private function arrived(array $meant, string $owner): array
+    /** @param array<int, array{BigDecimal, BigDecimal}> $meant see Reserves::arrived() */
+    private function arrived(array $meant, string $owner, bool $isInstead = false): array
     {
         $claims = array_intersect_key($this->claims('any', $owner), $meant);
         foreach ($claims as $line => $quantity) {
-            $claims[$line] = BigDecimal::min($quantity, $meant[$line]);
+            [$most, $later] = $meant[$line];
+            $still = BigDecimal::min($most, BigDecimal::max($quantity->minus($later), 0));
+            $claims[$line] = $isInstead ? BigDecimal::min($quantity, $most)->minus($still) : $still;
         }
 
         return $claims;

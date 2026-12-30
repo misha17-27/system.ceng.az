@@ -164,7 +164,7 @@ class Purchasing
                 'project_id' => $project->id, 'number' => 1 + (int) MaterialRequest::where('project_id', $project->id)->max('number'),
                 'user_id' => $user->id, 'status' => 'draft',
             ]);
-            $line = new MaterialRequestLine([...$data, 'for_site_id' => $item->site->isGeneral() ? $project->onlySite()?->id ?? $data['for_site_id'] ?? null : null]);
+            $line = new MaterialRequestLine([...$data, 'for_site_id' => $project->shares($item) ? $data['for_site_id'] ?? null : null]);
             $line->request_id = $request->id;
             $line->setItem($item)->save();
             Attachment::keep($photo, $line, $user);
@@ -325,6 +325,14 @@ class Purchasing
         }
     }
 
+    /** @param list<int> $requestIds the loss was a mistake, and what it had cut off these is kept for them again. Nothing has to be bought instead, and nobody is told so any more */
+    public function mend(array $requestIds): void
+    {
+        if ($requestIds !== []) {
+            $this->refresh($requestIds);
+        }
+    }
+
     /**
      * Another building has given some of this material or has taken it back, so the buyer has decided about a stock that is another one now. What he has not ordered yet waits for him again.
      * What stands in an order or in its draft, and what was handed out, stays as he has decided.
@@ -348,7 +356,7 @@ class Purchasing
         $this->refresh($requestIds = $lines->pluck('request_id')->unique()->values()->all());
         [$requests, $buyers] = [MaterialRequest::whereKey($requestIds)->orderBy('number')->get(), $project->inCharge(Role::Buyer)];
         foreach ($requests as $request) {
-            Notices::tell('request', "request:{$request->id}", $project, $buyers, "{$request->title()}: {$item->name}. Binalar arası köçürmədən sonra anbarda qalıq dəyişib, qərarı yenidən verin");
+            Notices::tell('request', "request:{$request->id}", $project, $buyers, "{$request->title()}: binalar arası köçürmədən sonra anbarda qalıq dəyişib, qərarı yenidən verin. {$item->name}");
         }
         journal($requests->map(fn (MaterialRequest $request) => $request->title())->implode(', ').": {$item->code()} üzrə qərar geri götürüldü, çünki material binalar arasında köçürüldü", $project);
     }
@@ -384,7 +392,11 @@ class Purchasing
                 }
                 $this->reserves->claim($kept, $line, $request->project_id, $fromStock);
             } elseif (($gone = $this->reserves->handedOut($line))->isPositive()) {
-                throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu qərara görə ".qty($gone)." {$unit} artıq sahəyə verilib. Qalanı lazım deyilsə, onu material səhifəsində sərbəst buraxın."]);
+                throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu qərara görə ".qty($gone)." {$unit} artıq sahəyə verilib.".match (true) {
+                    ! isset($kept->claims()[$line->id]) => '',
+                    auth()->user()->reservesStock() => ' Qalanı lazım deyilsə, onu material səhifəsində sərbəst buraxın.',
+                    default => ' Qalanı lazım deyilsə, onu anbardar və ya layihə rəhbəri material səhifəsində sərbəst buraxa bilər.',
+                }]);
             } else {
                 $this->reserves->release([$line->ref() => $kept], collect([$line]), $request->project_id, 'Qərar geri götürüldü');
             }

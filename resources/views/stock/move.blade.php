@@ -7,7 +7,8 @@
 @foreach ($borrowed as $some)<p class="note">{{ qty($some->quantity) }} {{ $item->unit }} {{ $some->from }} köçürülüb. Onu qaytarmaq üçün əvvəlcə {{ $some->home }} <a href="{{ route('transfers.create', [$project->id, $item->ref(), 'hara' => $some->code]) }}">geri köçürün</a>.</p>@endforeach
 @if ($kind === 'supplier_return' && $sources->isEmpty())<p class="empty">Burada təchizatçıdan alınmış material yoxdur.</p></div>
 @else
-<form method="post">@csrf @include('partials.once')
+@if ($served)<p class="note warning">{{ $served }} üçün anbarda artıq heç nə ayrılmayıb: material verilib və ya sərbəst buraxılıb.</p>@endif
+<form method="post">@csrf @include('partials.once') @if ($version)@include('partials.mark')@endif
 @if (count($owners) > 1)@include('partials.input', ['name' => 'owner', 'label' => 'Kimin materialı?', 'value' => $preset['owner'] ?? 'company', 'options' => ['company' => 'Şirkətin', 'customer' => 'Sifarişçinin']])
 @else<input type="hidden" name="owner" value="{{ array_key_first($owners) }}">@endif
 @if ($kind === 'write_off')@include('partials.input', ['name' => 'place', 'label' => 'Haradan silinir?', 'options' => $parts ?: ['stock' => 'Anbardan', 'site' => 'Sahədən']])

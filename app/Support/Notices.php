@@ -122,12 +122,13 @@ class Notices
      */
     public static function handouts(Project $project, bool $isNew = false): void
     {
-        $lines = StockReserve::where('project_id', $project->id)->where('is_claim', true)->groupBy('request_line_id')->havingRaw('abs(sum(quantity)) > 0.00001')->select('request_line_id');
-        [$subject, $count] = ["handouts:{$project->id}", DB::query()->fromSub($lines, 'kept')->count()];
+        $kept = StockReserve::where('project_id', $project->id)->where('is_claim', true)->groupBy('estimate_line_id', 'extra_material_id', 'request_line_id')->havingRaw('abs(sum(quantity)) > 0.00001')->select(['estimate_line_id', 'extra_material_id']);
+        [$subject, $count] = ["handouts:{$project->id}", DB::query()->fromSub($kept, 'kept')->distinct()->get()->count()];
         $text = "{$count} material sifarişlər üçün anbarda ayrılıb";
         match (true) {
             $count === 0 => self::settle($subject),
-            $isNew => self::tell('handout', $subject, $project, $project->inCharge(Role::Storekeeper), $text),
+            // Without a storekeeper in the team whoever else can do it, see User::keepsStock().
+            $isNew => self::tell('handout', $subject, $project, $project->inCharge($project->lacks(Role::Storekeeper) ? Role::Estimator : Role::Storekeeper), $text),
             default => self::reword('handout', $subject, $text),
         };
     }

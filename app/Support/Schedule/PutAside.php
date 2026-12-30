@@ -6,12 +6,12 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\Site;
+use App\Support\Drawing\DrawingCheck;
 use App\Support\Exact;
 use App\Support\Notices;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
-use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -30,7 +30,7 @@ class PutAside
      * @param  BigDecimal  $decided  how much people have put aside. What is handed out later does not change that
      * @param  list<WorkMaterial>  $needs  of this building, in turn
      */
-    private function __construct(private readonly int $site, private readonly BigDecimal $quantity, private readonly BigDecimal $decided, array $needs)
+    private function __construct(private readonly int $site, private readonly BigDecimal $quantity, private readonly BigDecimal $decided, private readonly array $needs)
     {
         // What the building has on the site, for its requests and under another code is used first. Only what was put aside by hand can be given to somebody else.
         $beside = array_reduce($needs, fn (BigDecimal $sum, WorkMaterial $need) => $sum->plus($need->own), $needs ? $needs[0]->spare->minus($quantity) : BigDecimal::zero());
@@ -67,12 +67,13 @@ class PutAside
                 $wanted[$one][] = $need;
             }
         }
+        $named = self::named($project, $rows, $wanted);
         foreach ($rows as $one => $sites) {
             $all = [];
             foreach ($sites as $row) {
                 $own = array_values(array_filter($wanted[$one] ?? [], fn (WorkMaterial $need) => $need->building() === $row->for_site_id));
                 // If the schedule has never named it for this building, nobody knows how much of it is too much.
-                if ($own || $row->is_named) {
+                if ($own || isset($named[$one][$row->for_site_id])) {
                     $all[] = new self($row->for_site_id, decimal($row->quantity), decimal($row->decided), $own);
                 }
             }
@@ -89,18 +90,34 @@ class PutAside
         });
     }
 
+    /**
+     * For which buildings the schedule names what no work needs there any more. It may stand in the schedule under another code of the same material.
+     *
+     * @param  Collection<string, Collection<int, object>>  $rows  see read()
+     * @param  array<string, list<WorkMaterial>>  $wanted  by position
+     * @return array<string, array<int, true>> by position and building
+     */
+    private static function named(Project $project, Collection $rows, array $wanted): array
+    {
+        $isIdle = fn (object $row, string $ref) => ! collect($wanted[$ref] ?? [])->contains(fn (WorkMaterial $need) => $need->building() === $row->for_site_id);
+        $refs = $rows->filter(fn (Collection $sites, string $ref) => $sites->contains(fn (object $row) => $isIdle($row, $ref)))->keys()->map(strval(...));
+        if ($refs->isEmpty()) {
+            return [];
+        }
+        $items = Items::many($project, $refs->all())->toBase();
+        $heaps = WorkMaterial::heaps($items, DrawingCheck::shared($project, $items));
+        $named = WorkMaterial::named($project->id, $heaps);
+
+        return $refs->mapWithKeys(fn (string $ref) => [$ref => $named[$heaps[$ref]] ?? []])->all();
+    }
+
     /** @return Collection<string, Collection<int, object>> by position, one row for every building */
     private static function read(Project $project, ?string $ref): Collection
     {
-        // A work that has ended or has left the schedule since counts as well. What nobody has approved yet does not.
-        $named = DB::table('schedule_materials')->join('schedule_tasks', 'schedule_tasks.id', '=', 'schedule_materials.task_id')->join('estimate_lines', 'estimate_lines.id', '=', 'schedule_tasks.estimate_line_id')
-            ->whereNotNull('schedule_tasks.quantity')->whereColumn('estimate_lines.site_id', 'stock_reserves.for_site_id')
-            ->where(fn (Builder $query) => $query->whereColumn('schedule_materials.estimate_line_id', 'stock_reserves.estimate_line_id')->orWhereColumn('schedule_materials.extra_material_id', 'stock_reserves.extra_material_id'));
-
         return Supply::only(DB::table('stock_reserves')->where(aside('stock_reserves.project_id', $ref !== null), $project->id), 'stock_reserves', $ref === null ? null : [$ref])->where('is_claim', false)
             ->groupBy('stock_reserves.estimate_line_id', 'stock_reserves.extra_material_id', 'for_site_id')->havingRaw('sum(stock_reserves.quantity) > 0.00001')->orderBy('for_site_id')
-            ->select(['stock_reserves.estimate_line_id', 'stock_reserves.extra_material_id', 'for_site_id', Exact::sum('stock_reserves.quantity', 'quantity'), Exact::sum('case when movement_id is null and request_line_id is null then stock_reserves.quantity else 0 end', 'decided')])
-            ->selectSub($named->selectRaw('1')->limit(1), 'is_named')->get()->groupBy(fn (object $row) => Supply::ref($row));
+            ->get(['stock_reserves.estimate_line_id', 'stock_reserves.extra_material_id', 'for_site_id', Exact::sum('stock_reserves.quantity', 'quantity'), Exact::sum('case when movement_id is null and request_line_id is null then stock_reserves.quantity else 0 end', 'decided')])
+            ->groupBy(fn (object $row) => Supply::ref($row));
     }
 
     /**
@@ -178,9 +195,9 @@ class PutAside
         [$title, $text] = [Str::limit($item->name, 40)." ({$item->code()})", $words($here->purpose(), $there->purpose())];
         $code = fn (Site $site) => $site->isGeneral() ? $site->purpose() : "{$site->code} üçün";
         $short = mb_strlen("{$title}: {$text}") > Notices::ROOM ? $words($code($here), $code($there)) : null;
-        // Reports, receipts and handouts change the quantities every day, and that alone is no news. The buildings, the days, the plan of these works and what people put aside are.
+        // Reports, receipts and handouts change the quantities every day, and which work comes next as well. That alone is no news. The buildings, the plan of the works that still need it and what people put aside are.
         $plan = fn (?WorkMaterial $need) => $need ? "{$need->building()} {$need->day} ".qty($need->row->neededFor($need->work->quantity)) : '-';
 
-        return new Warning("reserve{$item->ref()}", $title, $text, ($first ?? $since)?->neededOn() ?? today(), implode(' ', [$this->site, qty($this->decided), $plan($since), $plan($first)]), $first !== null, short: $short);
+        return new Warning("reserve{$item->ref()}", $title, $text, ($first ?? $since)?->neededOn() ?? today(), implode(' ', [$this->site, qty($this->decided), seen(array_map($plan, $this->needs)), $plan($first)]), $first !== null, short: $short);
     }
 }

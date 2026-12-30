@@ -126,6 +126,22 @@ class OldFormTest extends TestCase
 
                 return ['estimator', route('estimates.compare', $line->estimate_id), fn () => $line->forceFill(['purchase_price' => '19'])->save(), ['dated_on' => 'dünən', 'action' => 'save'], ['dated_on' => '2026-12-22', 'action' => 'save']];
             },
+            'stock.move' => function () {
+                $cement = $this->line('9', '500', 'UM', ['name' => 'Sement', 'unit' => 'kisə', 'kind' => 'material']);
+                $this->bring($cement, '100');
+                $this->decide($line = $this->ask($cement, '30', ['for_site_id' => 'none']), '30')->assertSessionHasNoErrors();
+                $form = fn (string $quantity) => ['quantity' => $quantity, 'taken_by' => 'Usta Əli', 'for_site_id' => 'none'];
+
+                return ['storekeeper', route('stock.move', [$this->project->id, $cement->ref(), 'ver', 'sifaris' => $line->id]), $form('10'), $form('on'), $form('20')];
+            },
+            'stock.reserve' => function () {
+                $cement = $this->line('7', '100', 'UM', ['name' => 'Sement', 'unit' => 'kisə', 'kind' => 'material']);
+                [$one] = [$this->line('8', '10')->site_id, $this->line('8', '10', 'B02')];
+                $this->bring($cement, '100');
+                $kept = fn (string $quantity) => ['kept' => ['company' => [$one => $quantity]]];
+
+                return ['manager', route('stock.reserve', [$this->project->id, $cement->ref()]), $kept('30'), $kept('3o'), $kept('40')];
+            },
             'drawings.edit' => fn () => ['manager', route('drawings.edit', $this->drawing()->id), ['note' => 'Dəqiqləşdirilib'], ['name' => ''], ['name' => 'Dam planı']],
             'drawings.line' => function () {
                 $line = $this->volume($this->drawing('AR-13 Fasad'), $this->line('31', '480'), '500');

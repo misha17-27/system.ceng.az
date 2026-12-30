@@ -106,6 +106,86 @@ class ScheduleUseTest extends TestCase
         $this->assertNeed(['50', '0', '0', '50'], $second);
     }
 
+    /** It came in the evening, and the foreman has written the work into the report of the next day. */
+    public function test_the_report_of_the_next_day_may_count_it(): void
+    {
+        $concrete = $this->line('1', '100', 'B01', ['name' => 'Beton', 'unit' => 'm³']);
+        $task = $this->inForce($concrete, '100', '2027-02-23', '2027-03-06');
+        $this->travelTo('2027-02-23 18:00');
+        $this->poured($this->startReceipt($this->ordered($concrete, '60')), '60');
+        $this->assertNeed(['40', '0', '0', '40'], $task);
+        // On the next day 20 more were poured, and the report of that day counts all of it.
+        $this->travelTo('2027-02-24 18:00');
+        $this->poured($this->startReceipt($this->ordered($concrete, '20')), '20');
+        $this->assertNeed(['20', '0', '0', '20'], $task);
+        $report = $this->reported([[$concrete, '80']]);
+        $this->assertNeed(['20', '0', '0', '20'], $task);
+        $this->approve($report)->assertSessionHasNoErrors();
+        $this->assertNeed(['20', '0', '0', '20'], $task);
+        $this->assertCount(1, array_filter($this->told('buyer'), fn (string $text) => str_starts_with($text, 'purchase')));
+    }
+
+    /** The report of the second day is about its own concrete first. That of the first day still waits. */
+    public function test_a_later_report_counts_its_own_day_first(): void
+    {
+        $concrete = $this->line('1', '100', 'B01', ['name' => 'Beton', 'unit' => 'm³']);
+        $task = $this->inForce($concrete, '100', '2027-02-23', '2027-03-06');
+        $this->travelTo('2027-02-23 18:00');
+        $this->poured($this->startReceipt($this->ordered($concrete, '50')), '50');
+        $first = $this->reported([[$concrete, '50']]);
+        $this->travelTo('2027-02-24 18:00');
+        $this->poured($this->startReceipt($this->ordered($concrete, '30')), '30');
+        $this->approve($this->reported([[$concrete, '30']]))->assertSessionHasNoErrors();
+        $this->assertNeed(['20', '0', '0', '20'], $task);
+        $this->approve($first)->assertSessionHasNoErrors();
+        $this->assertNeed(['20', '0', '0', '20'], $task);
+    }
+
+    /** Poured into the general area, and the foreman of a building reports it. A little more came than the work needed by the plan. */
+    public function test_a_building_may_count_what_went_into_the_general_area(): void
+    {
+        $concrete = $this->line('1', '100', 'UM', ['name' => 'Beton', 'unit' => 'm³']);
+        [$this->line('3', '10', 'B01'), $this->line('4', '10', 'B02')];
+        $task = $this->inForce($concrete, '100', '2027-02-23', '2027-03-06');
+        $this->travelTo('2027-02-23 18:00');
+        $this->poured($this->startReceipt($this->ordered($concrete, '60', more: ['for_site_id' => 'none'])), '60', ['UM' => '60']);
+        $this->assertNeed(['40', '0', '0', '40'], $task);
+        $this->approve($this->reported([[$concrete, '57']]))->assertSessionHasNoErrors();
+        $this->assertNeed(['43', '0', '0', '43'], $task);
+    }
+
+    /** Two foremen write about the same building and day. The report that comes first is about something else, and the concrete stands in the other one. */
+    public function test_the_report_of_another_foreman_changes_nothing(): void
+    {
+        [$concrete, $other] = [$this->line('1', '100', 'B01', ['name' => 'Beton', 'unit' => 'm³']), $this->line('2', '50')];
+        $task = $this->inForce($concrete, '100', '2027-02-23', '2027-03-06');
+        $this->travelTo('2027-02-23 18:00');
+        $this->poured($this->startReceipt($this->ordered($concrete, '60')), '60');
+        $mine = $this->reported([[$concrete, '40']]);
+        $this->approve($this->reported([[$other, '10'], [$concrete, '20']], who: 'manager'), 'director')->assertSessionHasNoErrors();
+        // Of the 60 one report has counted 20, and the other 40 are still to be counted.
+        $this->assertNeed(['40', '0', '0', '40'], $task);
+        $this->approve($mine)->assertSessionHasNoErrors();
+        $this->assertNeed(['40', '0', '0', '40'], $task);
+    }
+
+    /** The report has finished one work, and another one needs the same concrete. What went into the first one was not poured for the second one. */
+    public function test_a_finished_work_has_had_its_own_part(): void
+    {
+        $concrete = $this->line('1', '500', 'B01', ['kind' => 'material', 'name' => 'Beton', 'unit' => 'm³']);
+        foreach (['2' => ['2027-02-23', '2027-02-27', '30'], '3' => ['2027-03-01', '2027-03-06', '40']] as $seq => [$from, $to, $quantity]) {
+            $tasks[] = $task = $this->inForce($this->work((string) $seq, '100', more: ['name' => "Divar {$seq}", 'unit' => 'm²']), '100', $from, $to);
+            $this->putMaterial($task, $concrete, ['quantity' => $quantity])->assertSessionHasNoErrors();
+        }
+        [$first, $second] = $tasks;
+        $this->travelTo('2027-02-23 18:00');
+        $this->poured($this->startReceipt($this->ordered($concrete, '30')), '30');
+        $this->travelTo('2027-02-24 18:00');
+        $this->approve($this->reported([[$first->line()->sole(), '100']]))->assertSessionHasNoErrors();
+        $this->assertNeed(null, $first);
+        $this->assertNeed(['40', '0', '0', '40'], $second);
+    }
+
     /** A work of the general area is done in all the buildings, and the report of each of them may count it. */
     public function test_what_a_building_did_not_need_itself_went_into_the_general_work(): void
     {

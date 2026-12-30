@@ -287,7 +287,8 @@ class Transfers
         [$project, $subject] = [$transfer->project, "transfer:{$transfer->id}"];
         Notices::settle($subject, 'transfer_ask');
         if ($user) {
-            Notices::tell('transfer_answer', $subject, $project, [$transfer->user], "{$transfer->summary()} {$answer}");
+            // A long name is cut off at the end, and the answer must not be.
+            Notices::tell('transfer_answer', $subject, $project, [$transfer->user], "{$transfer->title()} {$answer}. {$transfer->goods()}");
         }
         Notices::extrasChecked($project->id);
         journal("{$transfer->summary()} {$answer}", $project);

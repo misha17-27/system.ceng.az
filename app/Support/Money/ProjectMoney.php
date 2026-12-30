@@ -75,10 +75,10 @@ class ProjectMoney
         return $this->worth[$what];
     }
 
-    /** Material used up by approved reports. */
-    public function used(): BigDecimal
+    /** Material used up by approved reports. Null means that nothing of it is known yet, and that is not zero. */
+    public function used(): ?BigDecimal
     {
-        return $this->worth('usedValue')[0];
+        return $this->known('usedValue');
     }
 
     /** How many used materials have a delivery whose price is not known. Those with no known price at all are not in the sum. */
@@ -87,18 +87,22 @@ class ProjectMoney
         return $this->worth('usedValue')[1];
     }
 
-    /** Null means that nothing of it is known yet, and that is not zero. */
+    /** Null as in used(). */
     public function cost(): ?BigDecimal
     {
-        $cost = $this->used()->plus($this->expenses);
-
-        return $cost->isZero() && $this->usedUnknown() ? null : $cost;
+        return $this->expenses->isZero() ? $this->used() : $this->expenses->plus($this->used() ?? 0);
     }
 
-    /** Material on hand at the average price. */
+    /** Material on hand at the average price. Null as in used(). */
     public function stockValue(): ?BigDecimal
     {
-        [$value, $unknown] = $this->worth('value');
+        return $this->known('value');
+    }
+
+    /** @param string $what see worth() */
+    private function known(string $what): ?BigDecimal
+    {
+        [$value, $unknown] = $this->worth($what);
 
         return $value->isZero() && $unknown ? null : $value;
     }
