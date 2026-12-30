@@ -13,8 +13,13 @@ use App\Support\Change\Changes;
 use App\Support\Role;
 use App\Support\Schedule\LineProgress;
 use App\Support\Schedule\Schedule;
+use App\Support\Schedule\Workdays;
 use Brick\Math\BigDecimal;
+use Carbon\CarbonInterface;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Validation\ValidationException;
+use Random\Engine\Mt19937;
+use Random\Randomizer;
 use Tests\BuildsProject;
 use Tests\ChecksChanges;
 use Tests\TestCase;
@@ -280,6 +285,65 @@ class ChangeDaysTest extends TestCase
         $this->assertSame([[], 0], [$this->foreseen($change), (new ChangeCheck($change))->days()->contractDays()]);
         $this->changeApproved($change);
         $this->assertSame([null, 0, '100 01.03–11.03', '140.0000'], [$change->refresh()->schedule_version_id, ScheduleVersion::count(), $this->wanted($task), $line->refresh()->quantity]);
+    }
+
+    /** Reports, edits of a colleague and requests one after another. What comes into force is what the page has said before, nothing else moves, and what others have written goes on waiting. */
+    public function test_after_many_requests_the_schedule_is_what_was_foreseen(): void
+    {
+        // A generator of its own: others draw from the common one as well, and a run that has failed could not be repeated.
+        $any = (new Randomizer(new Mt19937(26)))->getInt(...);
+        $day = fn (int $more, CarbonInterface $from) => Workdays::day(Workdays::from($from) + $more)->format('Y-m-d');
+        $this->signed(['starts_on' => '2027-02-22', 'ends_on' => '2027-12-31']);
+        [$lines, $before, $last] = [[], null, 4];
+        // One work after the other. The second line has two of them.
+        foreach (range(1, 5) as $seq) {
+            $lines[] = $line = $this->line((string) $seq, '100', more: ['name' => "İş {$seq}"]);
+            foreach ($seq === 2 ? ['40', '30'] : ['100'] as $volume) {
+                [$first, $last] = [$last + 1, $last + $any(3, 9)];
+                $work = $this->planned($line, $volume, $day($first, today()), $day($last, today()), ['title' => "İş {$seq}/{$volume}"]);
+                $before && $this->after($work, $before)->assertSessionHasNoErrors();
+                $before = $work;
+            }
+        }
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        $present = fn () => ScheduleTask::present()->where('project_id', $this->project->id)->orderBy('id')->get();
+        $plans = fn () => $present()->mapWithKeys(fn (ScheduleTask $task) => [$task->id => $this->plan($task)])->all();
+        // The days of an edit move with its work, its volume and its length do not. If the work moves as far as the edit wanted, nothing waits any more.
+        $wishes = fn () => $present()->mapWithKeys(fn (ScheduleTask $task) => [$task->id => [qty($task->wanted('quantity')), $task->length()]])->all();
+        $seen = ['approved' => 0, 'own' => 0, 'moved' => 0, 'gone' => 0, 'edits' => 0];
+        foreach (range(1, 12) as $step) {
+            $this->travel($any(1, 3))->days();
+            // On the site they go on one after the other as well. What has begun does not move any more.
+            [$site, $line] = [$lines[intdiv($step, 4)]->refresh(), $lines[$any(0, 4)]->refresh()];
+            if (! $site->isRemoved() && $any(0, 1)) {
+                $this->approve($this->reported([[$site, (string) $any(1, 30)]]))->assertSessionHasNoErrors();
+            }
+            $tasks = $present()->load(['line.estimate', 'line.site']);
+            [$task, $first] = [$tasks[$any(0, $tasks->count() - 1)], $any(0, 3)];
+            $edit = ['title' => $task->title, 'version' => $this->switchTo('manager')->versionOf($url = route('schedule.edit', $task->id))];
+            $this->put($url, [...$this->scheduleForm($task->line, (string) $any(5, 60), $day($first, $task->starts_on), $day($first + $any(0, 9), $task->starts_on)), ...$edit]);
+            $change = $this->changeAsked();
+            try {
+                $this->changeRow($change, $line, (string) $any(-60, 90), isOut: $any(0, 5) === 0);
+            } catch (ValidationException) {
+                continue;
+            }
+            $check = new ChangeCheck($change->refresh());
+            if ($check->touched() || $check->problems()) {
+                continue;
+            }
+            $foreseen = array_map(fn (?array $plan) => $plan === null ? null : qty($plan[0]).' '.date('d.m', strtotime($plan[1])).'–'.date('d.m', strtotime($plan[2])), $check->days()->foreseen());
+            [$old, $wanted, $own, $gone] = [$plans(), $wishes(), $check->days()->works(), array_filter($foreseen, is_null(...))];
+            $this->changeApproved($change);
+            $this->assertSame(array_filter(array_replace($old, $foreseen)), $plans(), "step {$step}");
+            $this->assertSame(array_diff_key($wanted, $own), array_diff_key($wishes(), $own), "step {$step}");
+            foreach (['approved' => 1, 'own' => count(array_intersect_key($foreseen, $own)), 'moved' => count(array_diff_key($foreseen, $own, $gone)), 'gone' => count($gone), 'edits' => $present()->filter->isChanged()->count()] as $what => $times) {
+                $seen[$what] += $times;
+            }
+        }
+        $this->assertWarningsAreTrue();
+        // Each of these has happened at least once.
+        $this->assertGreaterThan(0, min($seen), json_encode($seen));
     }
 
     // ---- the days of the contract

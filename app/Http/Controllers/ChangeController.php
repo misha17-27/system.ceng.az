@@ -14,6 +14,7 @@ use App\Support\Change\Changes;
 use App\Support\Change\ChangeSums;
 use App\Support\Change\ChangeTurn;
 use App\Support\Notices;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -33,7 +34,8 @@ class ChangeController extends Controller
     public function index(Request $request, int $id)
     {
         $project = $this->project($request, $id)->load('contract');
-        $changes = Change::with(['site', 'user'])->where('project_id', $id)->inOrder()->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()->fragment('sorgular');
+        // Where a price is still missing, what the other rows add up to is not the difference of the contract.
+        $changes = Change::with(['site', 'user'])->withExists(['lines as is_partial' => fn (Builder $rows) => $rows->unpriced()])->where('project_id', $id)->inOrder()->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()->fragment('sorgular');
 
         return view('changes.index', [
             'project' => $project, 'contract' => $project->contract, 'changes' => $changes, 'waiting' => Changes::waiting([$id])[$id] ?? null,

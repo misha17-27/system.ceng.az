@@ -387,6 +387,9 @@ class ChangesTest extends TestCase
         [$first, $second, $decided] = [$this->changeAsked(), $this->changeAsked(who: 'estimator'), $this->changeAsked()];
         $this->moveTo($second, 'asked');
         $decided->forceFill(['status' => 'approved', 'amount' => '0', 'decided_by' => $this->people['director']->id, 'decided_at' => now()])->save();
+        // It is said before that happens: they do not come back when the project is opened again.
+        $question = route('projects.show', [$this->project->id, 'bagla' => 1]);
+        $this->switchTo('manager')->get($question)->assertSeeInOrder(['Layihədə hələ açıq qalıb:', 'Qərar verilməyib: 2 dəyişiklik sorğusu. Layihə bağlananda geri götürüləcək', 'Bəli, layihəni bağla']);
         $this->closeProject()->assertSessionHasNoErrors();
         foreach ([$first, $second] as $change) {
             $this->assertSame(['withdrawn', 'Layihə bağlanıb', 'director'], [$change->refresh()->status, $change->decide_reason, $change->decider->username]);
@@ -407,6 +410,7 @@ class ChangesTest extends TestCase
         // Opened again, they stay as they are: whoever still wants it asks anew.
         $this->reopenProject()->assertSessionHasNoErrors();
         $this->assertSame('withdrawn', $first->refresh()->status);
+        $this->switchTo('manager')->get($question)->assertSee('Bəli, layihəni bağla')->assertDontSee('dəyişiklik sorğusu');
         $this->assertSame(4, $this->changeAsked()->number);
     }
 
@@ -489,7 +493,7 @@ class ChangesTest extends TestCase
         $make('refused', '9000', 40);
         $list = $this->listOf('manager');
         // First, now and what waits. What is still counted is only a number: nobody stands behind its sum yet.
-        $this->assertStringContainsString('Məbləğ ƏDV-siz 200 000,00 AZN 201 000,00 AZN +449,50 AZN Son gün 30.06.2027 03.07.2027 +2 iş günü Daha 1 sorğu hesablanır. Onun məbləği və müddəti hələ məlum deyil', $list);
+        $this->assertStringContainsString('Məbləğ ƏDV-siz 200 000,00 AZN 201 000,00 AZN +449,50 AZN Son gün 30.06.2027 03.07.2027 +2 iş günü Daha 1 sorğu hesablanır. Onun məbləği və müddəti hələ dəqiq deyil', $list);
         $order = array_map(fn (int $number) => strpos($list, "№ {$number}. "), [4, 3, 2, 5, 1]);
         $this->assertSame($order, collect($order)->sort()->values()->all());
         $this->assertStringContainsString('+500,00 AZN, +2 iş günü Şirkət rəhbərinin qərarı', $list);
@@ -497,10 +501,26 @@ class ChangesTest extends TestCase
 
         // The foreman reads of the days, and of no sums at all.
         $page = $this->switchTo('foreman')->get(route('changes', $this->project->id))->assertOk()->assertSee('Yeni dəyişiklik');
-        $this->assertStringContainsString('Son gün 30.06.2027 03.07.2027 +2 iş günü Daha 1 sorğu hesablanır. Onun müddəti hələ məlum deyil', $this->said($page));
+        $this->assertStringContainsString('Son gün 30.06.2027 03.07.2027 +2 iş günü Daha 1 sorğu hesablanır. Onun müddəti hələ dəqiq deyil', $this->said($page));
         $this->assertDoesNotMatchRegularExpression('/AZN|201.000|449|1.000,00/u', $this->said($page));
         $this->assertSame(['sum' => '449.50', 'days' => 2, 'decided' => 1, 'asked' => 1, 'counting' => 1], array_map(fn (mixed $one) => is_object($one) ? (string) $one : $one, (array) Changes::waiting([$this->project->id, 999])[$this->project->id]));
         $this->assertSame([], Changes::waiting([]));
+    }
+
+    /** One row has a price and the other has none yet: what is known is not the difference of the contract. */
+    public function test_the_list_shows_no_sum_as_long_as_a_price_is_missing(): void
+    {
+        $this->signed();
+        $change = $this->changeRow($this->changeRow($this->changeAsked(), $this->line('11', '100'), '10'), $this->line('12', '50', more: ['sale_price' => null]), '5');
+        $this->assertStringContainsString('məbləğin fərqi natamam Hesablanır', $this->listOf('manager'));
+        $this->assertStringNotContainsString('+220,00', $this->listOf('manager'));
+        $this->assertStringNotContainsString('natamam', $this->listOf('foreman'));
+        app(Changes::class)->setAmount($change, $this->people['manager'], '330', 'Sifarişçi ilə razılaşma', fn () => null);
+        $this->assertStringContainsString('+330,00 AZN Hesablanır', $this->listOf('manager'));
+
+        // The former price is not known: nobody can say by how much a new one changes the contract.
+        $this->changeRow($this->changeAsked(), $this->line('13', '40', more: ['sale_price' => null]), null, '20');
+        $this->assertStringContainsString('məbləğin fərqi natamam Hesablanır', $this->listOf('manager'));
     }
 
     private function listOf(string $who): string

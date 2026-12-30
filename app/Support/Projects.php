@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\Change;
 use App\Models\DailyReport;
 use App\Models\Notice;
 use App\Models\Project;
@@ -125,6 +126,8 @@ class Projects
         $counts = array_filter([
             // Two suppliers may have brought the same material.
             'Gəlib, amma invoysu yoxdur: %d material' => collect($unbilled)->keys()->unique(fn (string $key) => Str::afterLast($key, '.'))->count(),
+            // Unlike the rest of this list they do not wait until the project is opened again, see Changes::close().
+            'Qərar verilməyib: %d dəyişiklik sorğusu. Layihə bağlananda geri götürüləcək' => Change::open()->where('project_id', $project->id)->count(),
             'Təsdiq gözləyir: %d hesabat' => DailyReport::where('project_id', $project->id)->where('status', 'sent')->count(),
             'Təsdiq gözləyir: %d material köçürməsi' => Transfer::where('project_id', $project->id)->where('status', 'waiting')->count(),
             'Təchizatçıdan hələ tam gəlməyib: %d sifariş' => PurchaseOrder::where('project_id', $project->id)->whereIn('status', PurchaseOrder::OPEN)->count(),

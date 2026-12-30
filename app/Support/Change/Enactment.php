@@ -82,7 +82,8 @@ class Enactment
         foreach ($this->rows as $row) {
             [$line, $cost] = [$row->estimateLine, $row->priced()];
             $row->forceFill([
-                'purchase_price' => $cost->purchase_price, 'labor_price' => $cost->labor_price,
+                // For a work nobody buys anything, and without its kind that would read as a price that is not known.
+                'kind' => $cost->kind, 'purchase_price' => $cost->purchase_price, 'labor_price' => $cost->labor_price,
                 'was_quantity' => $line === null || $line->isRemoved() ? '0' : $line->quantity, 'was_price' => $line?->sale_price,
             ]);
         }

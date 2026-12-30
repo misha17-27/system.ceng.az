@@ -258,6 +258,13 @@ class ChangeConsentTest extends TestCase
         // And then the customer has signed after all.
         $this->assertTrue($this->changeOnPaper($change));
         $this->assertSame([2, true], [$change->answers()->count(), $this->isAgreed($change)]);
+        // Another page of the same paper comes only from whoever may write it down, and only as long as there is something to decide.
+        $more = fn (string $who) => $this->changeOnPaper($change, files: [$this->upload("{$who}.pdf", self::PDF.$who)], who: $who);
+        $this->assertArrayHasKey('project', $this->refusal(fn () => $more('estimator')));
+        $this->assertTrue($more('director'));
+        $this->changesBy('director')->refuse($change, $this->people['director'], 'Baha başa gəlir');
+        $this->assertArrayHasKey('project', $this->refusal(fn () => $more('manager')));
+        $this->assertSame(2, $change->lastAnswer()->attachments()->count());
     }
 
     public function test_the_signed_sheet_may_come_after_the_approval(): void

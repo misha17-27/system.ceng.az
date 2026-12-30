@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Models\Concerns\QuickRows;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
@@ -59,6 +60,12 @@ class ChangeLine extends Model
     public function site(): BelongsTo
     {
         return $this->belongsTo(Site::class);
+    }
+
+    /** Those of which saleTotal() is not known. */
+    public function scopeUnpriced(Builder $query): void
+    {
+        $query->where(fn (Builder $query) => $query->whereNull('sale_price')->orWhere(fn (Builder $query) => $query->where('what', 'price')->whereNull('was_price')));
     }
 
     /** It gives the estimate a line: a new one, or one that was taken out before. */
