@@ -181,7 +181,7 @@ class ScheduleTaskController extends Controller
     /** @param ?Collection<int, ScheduleTask> $moved works that had to move with it */
     private function said(ScheduleTask $task, string $text, ?Collection $moved = null): RedirectResponse
     {
-        return $this->to($task)->with('success', $text.($moved?->isNotEmpty() ? ' Tarixi dəyişən işlər: '.$moved->take(5)->map(fn (ScheduleTask $other) => "“{$other->title}”")->implode(', ').($moved->count() > 5 ? ' və daha '.($moved->count() - 5).' iş' : '').'.' : ''));
+        return $this->to($task)->with('success', $text.($moved?->isNotEmpty() ? ' Tarixi dəyişən işlər: '.$moved->take(5)->map(fn (ScheduleTask $other) => "“{$other->titleBeside($task->line->site_id)}”")->implode(', ').($moved->count() > 5 ? ' və daha '.($moved->count() - 5).' iş' : '').'.' : ''));
     }
 
     /** Which work has to end before this one. Those that wait for this one are not offered. */
@@ -204,7 +204,7 @@ class ScheduleTaskController extends Controller
         $before = ScheduleTask::where('project_id', $task->project_id)->findOrFail((int) $request->validate(['previous' => 'required|integer|digits_between:1,15'])['previous']);
         $moved = $this->planning->link($task, $before);
 
-        return $this->said($task, "Yazıldı: bu iş “{$before->title}” bitəndən sonra başlayır.", $moved);
+        return $this->said($task, "Yazıldı: bu iş “{$before->titleBeside($task->line->site_id)}” bitəndən sonra başlayır.", $moved);
     }
 
     public function unlink(Request $request, int $id, int $line)

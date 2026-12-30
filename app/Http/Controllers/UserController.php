@@ -11,6 +11,7 @@ use App\Support\Money\Money;
 use App\Support\Notices;
 use App\Support\Role;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
@@ -76,10 +77,13 @@ class UserController extends Controller
             'projects' => 'array',
             'projects.*' => 'integer|exists:projects,id',
             'had' => 'nullable|string|regex:/^\d{1,15}(,\d{1,15})*$/',
-        ], [
-            // A second press on the button takes the page with the password away, and nothing else would say how to get another one.
-            'username.unique' => 'Bu istifadəçi adı artıq var. '.($person->exists ? 'Başqa ad yazın.' : 'Hesabı indicə yaratmısınızsa, əməkdaşın səhifəsində “Yeni parol yarat” düyməsini basın. Əks halda başqa ad yazın.'),
-        ]);
+        ], ['username.unique' => self::taken($person)]);
+    }
+
+    /** A second press on the button takes the page with the password away, and nothing else would say how to get another one. */
+    private static function taken(User $person): string
+    {
+        return 'Bu istifadəçi adı artıq var. '.($person->exists ? 'Başqa ad yazın.' : 'Hesabı indicə yaratmısınızsa, əməkdaşın səhifəsində “Yeni parol yarat” düyməsini basın. Əks halda başqa ad yazın.');
     }
 
     /**
@@ -106,7 +110,12 @@ class UserController extends Controller
         }
         // Whoever is new, switched on or off or has another role is another one in all projects.
         $isAnother = ! $person->exists || $person->isDirty('is_active') || array_diff($roles, $now) || array_diff($now, $switches, $roles);
-        $person->save();
+        try {
+            $person->save();
+        } catch (UniqueConstraintViolationException) {
+            // Somebody has taken it since the form was checked, perhaps the first of two presses.
+            throw ValidationException::withMessages(['username' => self::taken($person)]);
+        }
         $isCalledOtherwise = $person->wasChanged(['full_name', 'phone']);
         $person->setRoles($roles);
         [$had, $has] = [array_filter(explode(',', $data['had'] ?? '')), $data['projects'] ?? []];

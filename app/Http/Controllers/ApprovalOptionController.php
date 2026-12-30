@@ -69,7 +69,7 @@ class ApprovalOptionController extends Controller
         $approval = $this->find($request, $id);
         $option = $approval->options->find($line) ?? abort(404);
         $data = ApprovalController::product($request->validate(...ApprovalController::productRules()), self::material($approval), $request->user());
-        $this->approvals->saveOption($approval, $request->user(), $option, $data, fn () => $this->guardVersion($request, $option->refresh()));
+        $this->approvals->saveOption($approval, $request->user(), $option, $data, fn () => $this->guardVersion($request, $option->refresh(), $data));
 
         return $this->toPart(route('approvals.show', $id), "variant{$line}")->with('success', 'Saxlanıldı.');
     }

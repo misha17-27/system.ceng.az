@@ -482,6 +482,22 @@ class EstimateUpdateTest extends TestCase
         $this->assertSame('Bütöv rulon', $more->lines()->sole()->excess_reason);
     }
 
+    /** The reason still says why it is more than this estimate has. */
+    public function test_a_new_version_of_another_estimate_asks_for_no_reason_again(): void
+    {
+        $roof = $this->line('1', '500');
+        $other = Estimate::create([...$this->estimate->only(['project_id', 'vat', 'file', 'user_id']), 'number' => 'S-2']);
+        $first = $this->decided($roof, '500');
+        $this->ordered($roof, '50', more: ['excess_reason' => 'Tullantı üçün']);
+        $this->travel(1)->minutes();
+        $this->renewed([$this->row('1', '1200', ['name' => 'Kərpic'], 'B02')], estimate: $other);
+        $needed = fn (string $quantity) => $this->switchTo('buyer')->get(route('orders.create', $this->project->id))->assertOk()->assertSee("data-l=\"Almaq lazımdır\">{$quantity} m²", false);
+        $needed('500');
+        $this->renewed([$this->row('1', '490')]);
+        $needed('440');
+        $this->post(route('orders.store', $this->project->id), $this->orderForm([[$first, '500', '12']]))->assertSessionHasErrors("lines.{$first->id}.excess_reason");
+    }
+
     public function test_a_draft_order_from_before_the_smaller_estimate_is_not_placed_as_it_is(): void
     {
         $asked = $this->decided($this->line('1', '500'), '500');

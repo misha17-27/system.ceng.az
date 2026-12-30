@@ -131,7 +131,8 @@ class ProjectController extends Controller
     public function update(Request $request, int $id)
     {
         $project = $this->openProject($request, $id);
-        $this->projects->save($project, $this->validated($request, $project), fn () => $this->guardVersion($request, self::card($project)));
+        $data = $this->validated($request, $project);
+        $this->projects->save($project, $data, fn () => $this->guardVersion($request, self::card($project), $data));
 
         return redirect()->route('projects.show', $id)->with('success', 'Layihə saxlanıldı.');
     }
@@ -160,11 +161,7 @@ class ProjectController extends Controller
     {
         $project = $this->mustBeInWork($this->project($request, $id, tenders: true));
         $request->merge(['code' => mb_strtoupper(trim((string) $request->input('code')))]);
-        $site = $project->sites()->create($request->validate([
-            'code' => ['required', 'string', 'max:12', 'regex:/^[A-Z0-9.-]+$/', Rule::unique('sites')->where('project_id', $project->id)],
-            'name' => 'required|string|max:150',
-        ]));
-        journal("Bina əlavə edildi: {$site->code}", $project);
+        $site = $this->projects->addSite($project, $request->validate(['code' => ['required', 'string', 'max:12', 'regex:/^[A-Z0-9.-]+$/'], 'name' => 'required|string|max:150']));
 
         return redirect()->to($project->url())->with('success', "{$site->code} əlavə edildi.");
     }

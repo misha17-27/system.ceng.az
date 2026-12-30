@@ -26,7 +26,7 @@ class Shares
      * @param  array<string, ItemStock>  $stock
      * @param  bool  $isAsked  it has been asked for already, see Gap::wasShortage()
      */
-    public function __construct(private readonly array $goods, private readonly array $alone, array $stock, bool $isAsked = false)
+    public function __construct(private readonly array $goods, private readonly array $alone, array $stock, private readonly bool $isAsked = false)
     {
         $brought = $gaps = $left = [];
         foreach ($goods as $ref => $good) {
@@ -75,8 +75,9 @@ class Shares
         $ref = $item->ref();
         $good = $this->goods[$ref] ?? ['gaps' => [$item], 'isOther' => false];
         $plan = $item instanceof EstimateLine ? $item->plan() : null;
+        $lines = array_filter($good['gaps'], fn (Gap $gap) => ! $gap->isOutside());
         // It was ordered because of the drawings. If they do not have it any more, or somebody else provides it, nothing is needed.
-        $beyond = $item instanceof ExtraMaterial && $item->drawing_lines && ! $good['isOther'] && ! array_filter($good['gaps'], fn (Gap $gap) => ! $gap->isOutside()) ? BigDecimal::zero() : null;
+        $beyond = $item instanceof ExtraMaterial && $item->drawing_lines && ! $good['isOther'] && ! $lines ? BigDecimal::zero() : null;
         $others = [];
         foreach ($good['gaps'] as $gap) {
             if (! $gap->isOutside() && $gap->line->isNot($item)) {
@@ -92,8 +93,13 @@ class Shares
                 }
             }
         }
+        $open = array_filter($lines ?: $good['gaps'], fn (Gap $gap) => $gap->wasShortage() || $gap->isUnclear());
+        if ($this->isAsked && array_filter($open, fn (Gap $gap) => $gap->isUnclear())) {
+            // Then nobody can say either that what was asked for is more than that.
+            $plan = $beyond = null;
+        }
         $own = $this->alone[$ref] ?? new Need(null, BigDecimal::zero(), BigDecimal::zero(), BigDecimal::zero(), BigDecimal::zero());
 
-        return new Need($plan, $own->used, $own->onHand, $own->onWay, $own->requested, $beyond, array_map(fn (array $share) => new Need(null, $share[0], BigDecimal::zero(), BigDecimal::zero(), $share[1]), $others));
+        return new Need($plan, $own->used, $own->onHand, $own->onWay, $own->requested, $beyond, array_map(fn (array $share) => new Need(null, $share[0], BigDecimal::zero(), BigDecimal::zero(), $share[1]), $others), $open !== []);
     }
 }

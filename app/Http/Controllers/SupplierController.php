@@ -94,7 +94,7 @@ class SupplierController extends Controller
         if ($supplier->exists) {
             all_or_nothing(function () use ($request, $supplier, $data) {
                 $this->hold($supplier);
-                $this->guardVersion($request, $supplier->refresh());
+                $this->guardVersion($request, $supplier->refresh(), $data);
                 $supplier->update($data);
                 if ($supplier->wasChanged('name')) {
                     // It is named in the reminders of what it has to bring, see Project::exclusively(), of what is too much of that, and of what it has to be paid.
@@ -106,7 +106,9 @@ class SupplierController extends Controller
         } elseif (! ($supplier = Supplier::createOrFirst(['form_key' => $data['form_key']], $data))->wasRecentlyCreated) {
             return redirect()->route('suppliers.show', $supplier->id)->with('warning', 'Bu təchizatçı artıq saxlanılıb, təkrar yazılmadı. Məlumatları “Düzəliş et” ilə dəyişmək olar.');
         }
-        journal("Təchizatçı saxlanıldı: {$supplier->name}");
+        if ($supplier->wasRecentlyCreated || $supplier->wasChanged()) {
+            journal("Təchizatçı saxlanıldı: {$supplier->name}");
+        }
 
         return redirect()->route('suppliers.show', $supplier->id)->with('success', 'Təchizatçı saxlanıldı.');
     }

@@ -176,4 +176,20 @@ class DrawingLinksTest extends TestCase
         $this->switchTo('estimator')->post($form[1], array_diff_key(array_combine($boxes[1], $boxes[2]), ['_token' => 0]));
         $this->assertSame($iron->id, $volume->fresh()->estimate_line_id);
     }
+
+    /** The form comes back with a mistake of the person's own and says nothing of the colleague yet. The buttons under it must not touch what nobody has told them of. */
+    public function test_a_page_that_came_back_with_a_mistake_takes_nothing_from_a_colleague(): void
+    {
+        $door = $this->line('2', '4', more: ['name' => 'Qapı', 'unit' => 'ədəd']);
+        $volume = $this->volume($this->drawing(), $door, '2', ['unit' => 'ədəd']);
+        $url = route('drawings.line.edit', [$volume->drawing_id, $volume->id]);
+        $old = $this->switchTo('estimator')->versionOf($url);
+        $this->correctVolume($volume, ['quantity' => '3'])->assertSessionHasNoErrors();
+        $page = $this->switchTo('estimator')->followingRedirects()->from($url)->put($url, ['quantity' => 'beş', 'unit' => 'ədəd', 'version' => $old])->assertDontSee('dəyişib')->getContent();
+        foreach (['~action="([^"]*ayir)".*?name="version" value="(\w+)"~s', '~id="sil".*?action="([^"]*)".*?name="version" value="(\w+)"~s'] as $at => $button) {
+            $this->assertSame(1, preg_match($button, $page, $form));
+            $this->from($url)->{$at ? 'delete' : 'post'}($form[1], ['version' => $form[2]])->assertSessionHas('warning');
+        }
+        $this->assertSame([$door->id, '3'], [$volume->fresh()->estimate_line_id, box($volume->fresh()->quantity)]);
+    }
 }

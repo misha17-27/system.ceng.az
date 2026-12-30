@@ -151,6 +151,18 @@ class MobilizationTogetherTest extends TestCase
         $drop($version)->assertSessionHas('success');
     }
 
+    /** The form comes back with a mistake of the person's own and says nothing of the colleague yet. The box under it must not delete what nobody has told them of. */
+    public function test_a_list_that_came_back_with_a_mistake_is_not_deleted_with_what_a_colleague_added(): void
+    {
+        $url = route('preparations.templates.edit', PreparationTemplate::sole()->id);
+        $old = $this->seenAt($url);
+        $this->switchTo('director')->put($url, ['name' => 'Standart siyahı', 'rows' => ['site' => "Yol\nQar təmizləmək"], 'version' => $old])->assertSessionHas('success');
+        $page = $this->switchTo('manager')->followingRedirects()->from($url)->put($url, ['name' => '', 'rows' => ['site' => 'Yol'], 'version' => $old])->assertDontSee('dəyişib');
+        $this->assertSame(1, preg_match('/id="sil".*?name="version" value="(\w+)"/s', $page->getContent(), $box));
+        $this->from($url)->delete($url, ['version' => $box[1]])->assertSessionHasErrors('project');
+        $this->assertSame(['Yol', 'Qar təmizləmək'], PreparationTemplate::sole()->works['site']);
+    }
+
     public function test_a_visit_is_deleted_only_as_the_person_has_seen_it(): void
     {
         $visit = $this->visit();

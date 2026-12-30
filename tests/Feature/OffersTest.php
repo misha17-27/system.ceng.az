@@ -220,6 +220,28 @@ class OffersTest extends TestCase
     }
 
     /** What the customer reads above the table of the first building. @return array{string, string} in print and in Excel */
+    /** The prices are kept before the percent is read or the offer is sent. The page that comes back knows them: otherwise the next press is refused because of a colleague who was never there. */
+    public function test_a_slip_is_put_right_at_once_although_the_prices_were_saved(): void
+    {
+        $tender = $this->tender();
+        $this->line('2', '10', project: $tender);
+        $offer = $this->draftOffer($tender, null);
+        $form = $this->priceForm($offer);
+        [$first, $second] = array_keys($form['rows']);
+        $press = fn (string $version, array $typed) => $this->from(route('offers.show', $offer->id))->post(route('offers.save', $offer->id), [...$form, 'version' => $version, ...$typed]);
+        $mark = function (TestResponse $page): string {
+            preg_match('/name="version" value="(\w+)"/', $page->assertOk()->assertSee('role="alert"', false)->assertDontSee('Siz yazarkən')->getContent(), $found);
+
+            return $found[1];
+        };
+        $this->followingRedirects();
+        $version = $mark($press($form['version'], ['rows' => [$first => '25', $second => ''], 'action' => 'count', 'way' => 'percent', 'more' => 'on']));
+        $this->followingRedirects();
+        $version = $mark($press($version, ['rows' => [$first => '26', $second => ''], 'action' => 'send']));
+        $press($version, ['rows' => [$first => '26', $second => '30'], 'action' => 'send'])->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame(['1' => '26.0000', '2' => '30.0000'], $this->prices($offer));
+    }
+
     private function firstSite(Offer $offer): array
     {
         preg_match('/<h3><span class="code">(\w+)<\/span> ([^<]+)<\/h3>/', $this->get(route('offers.print', $offer->id))->assertOk()->getContent(), $print);

@@ -14,6 +14,7 @@ use App\Support\Drawing\Shares;
 use App\Support\Exact;
 use App\Support\Money\Coverage;
 use Brick\Math\BigDecimal;
+use Closure;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -216,19 +217,32 @@ class Supply
      */
     public static function needs(Project $project, iterable $items, ?DrawingCheck $check = null, bool $isAsked = false): array
     {
+        return self::counting($project, $items, $check, $isAsked)([]);
+    }
+
+    /**
+     * The same for whoever has to count again and again: everything is read once.
+     *
+     * @return Closure(array<string, BigDecimal>): array<string, Need> what is needed if so much more has been ordered, by position
+     */
+    public static function counting(Project $project, iterable $items, ?DrawingCheck $check = null, bool $isAsked = false): Closure
+    {
         $items = collect($items);
         $check ??= DrawingCheck::needed($project, $items);
         $goods = $check?->wanting($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => ['item' => $item]])->all();
         $refs = array_keys($goods);
         [$stock, $onWay, $requested] = [self::amounts($project->id, $refs), self::onWay($project->id, $refs), self::requested($project->id, $refs)];
-        $alone = [];
-        foreach ($goods as $ref => ['item' => $item]) {
-            $here = $stock[$ref] ??= new ItemStock;
-            $alone[$ref] = new Need($item instanceof EstimateLine ? $item->plan() : null, $here->used(), $here->onHand(), $onWay[$ref] ?? BigDecimal::zero(), $requested[$ref] ?? BigDecimal::zero());
-        }
-        $shares = $check ? new Shares($goods, $alone, $stock, $isAsked) : null;
 
-        return $items->mapWithKeys(fn (EstimateLine|ExtraMaterial|Gap $item) => [$ref = $item->ref() => $shares?->need($item) ?? $alone[$ref]])->all();
+        return function (array $more) use ($items, $check, $isAsked, $goods, $stock, $onWay, $requested): array {
+            $alone = [];
+            foreach ($goods as $ref => ['item' => $item]) {
+                $here = $stock[$ref] ??= new ItemStock;
+                $alone[$ref] = new Need($item instanceof EstimateLine ? $item->plan() : null, $here->used(), $here->onHand(), BigDecimal::sum($onWay[$ref] ?? 0, $more[$ref] ?? 0), $requested[$ref] ?? BigDecimal::zero());
+            }
+            $shares = $check ? new Shares($goods, $alone, $stock, $isAsked) : null;
+
+            return $items->mapWithKeys(fn (EstimateLine|ExtraMaterial|Gap $item) => [$ref = $item->ref() => $shares?->need($item) ?? $alone[$ref]])->all();
+        };
     }
 
     /**

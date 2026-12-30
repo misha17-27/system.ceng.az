@@ -242,8 +242,8 @@ class Preparations
             throw ValidationException::withMessages(['name' => 'Bir siyahıda ən çox '.self::MOST.' iş ola bilər.']);
         }
         $save = fn () => DB::transaction(function () use ($template, $name, $works, $unchanged) {
+            self::hold($template);
             if ($template->exists) {
-                self::hold($template);
                 $unchanged();
             }
             if ($twin = PreparationTemplate::whereKeyNot($template->id)->get()->first(fn (PreparationTemplate $other) => Text::plain($other->name) === Text::plain($name))) {
@@ -268,10 +268,10 @@ class Preparations
         }
     }
 
-    /** Until the end of the transaction nobody else saves this list. */
+    /** Until the end of the transaction nobody else saves a list, not even a new one: no two of them are called the same. */
     private static function hold(PreparationTemplate $template): void
     {
-        DB::table('preparation_templates')->where('id', $template->id)->update(['name' => DB::raw('name')]);
+        DB::table('preparation_templates')->update(['name' => DB::raw('name')]);
         $template->refresh();
     }
 

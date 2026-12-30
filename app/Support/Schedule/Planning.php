@@ -102,11 +102,13 @@ class Planning
     public function change(ScheduleTask $task, array $data, callable $unchanged): Collection
     {
         return $this->present($task, function () use ($task, $data, $unchanged) {
-            $unchanged();
+            $write = fn (ScheduleTask $task) => $task->fill(array_intersect_key($data, array_flip(['title', 'responsible_id', 'executor', 'resource'])))->want($data['quantity'], $data['starts_on'], $data['ends_on']);
+            if ($write(clone $task)->isDirty()) {
+                $unchanged();
+            }
             $this->mustFit($task->line, $data['quantity'], $task);
             $this->mustFollow($schedule = new Schedule($task->project), $task, $data['starts_on']);
-            $task->fill(array_intersect_key($data, array_flip(['title', 'responsible_id', 'executor', 'resource'])))->want($data['quantity'], $data['starts_on'], $data['ends_on']);
-            if ($task->isClean()) {
+            if ($write($task)->isClean()) {
                 return collect();
             }
             if ($task->isDirty(['title', 'responsible_id'])) {
@@ -129,7 +131,7 @@ class Planning
         }
         $last = self::before($schedule, $task)->sortByDesc(fn (ScheduleTask $before) => $before->wanted('ends_on'))->first();
         if ($last && Workdays::from($startsOn) <= Workdays::number($last->wanted('ends_on'))) {
-            throw ValidationException::withMessages(['starts_on' => "Əvvəlki iş {$last->wanted('ends_on')->format('d.m.Y')} tarixində bitir: “{$last->title}”. Bu iş ".Workdays::day(Workdays::number($last->wanted('ends_on')) + 1)->format('d.m.Y').' və ya daha sonra başlaya bilər.']);
+            throw ValidationException::withMessages(['starts_on' => "Əvvəlki iş {$last->wanted('ends_on')->format('d.m.Y')} tarixində bitir: “{$last->titleBeside($task->line->site_id)}”. Bu iş ".Workdays::day(Workdays::number($last->wanted('ends_on')) + 1)->format('d.m.Y').' və ya daha sonra başlaya bilər.']);
         }
     }
 
@@ -218,12 +220,12 @@ class Planning
                 return collect();
             }
             if (isset($schedule->dependents($task)[$before->id])) {
-                throw ValidationException::withMessages(['project' => $before->is($task) ? 'İş özündən asılı ola bilməz.' : "“{$before->title}” özü bu işdən asılıdır. Əks asılılıq yazmaq olmaz."]);
+                throw ValidationException::withMessages(['project' => $before->is($task) ? 'İş özündən asılı ola bilməz.' : "“{$before->titleBeside($task->line->site_id)}” özü bu işdən asılıdır. Əks asılılıq yazmaq olmaz."]);
             }
             $task->previous()->attach($before->id);
             $task->previous->push($before);
             self::watch($task, $before);
-            journal("Qrafikdə asılılıq yazıldı: “{$task->title}” yalnız “{$before->title}” bitəndən sonra başlayır", $task->project);
+            journal("Qrafikdə asılılıq yazıldı: “{$task->title}” yalnız “{$before->titleBeside($task->line->site_id)}” bitəndən sonra başlayır", $task->project);
 
             return $this->arrange($schedule);
         });
@@ -234,7 +236,7 @@ class Planning
         $this->present($task, function () use ($task, $before) {
             if ($task->previous()->detach($before->id)) {
                 self::watch($task, $before);
-                journal("Qrafikdə asılılıq silindi: “{$task->title}” artıq “{$before->title}” işini gözləmir", $task->project);
+                journal("Qrafikdə asılılıq silindi: “{$task->title}” artıq “{$before->titleBeside($task->line->site_id)}” işini gözləmir", $task->project);
             }
         });
     }

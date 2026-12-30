@@ -67,7 +67,7 @@ class PreparationTemplateController extends Controller
     {
         $template = PreparationTemplate::findOrFail($id);
         [$name, $works] = $this->validated($request);
-        $this->preparations->saveTemplate($template, $name, $works, fn () => $this->guardVersion($request, $template));
+        $this->preparations->saveTemplate($template, $name, $works, fn () => $this->guardVersion($request, $template, ['name' => $name, 'works' => $works]));
 
         return redirect()->route('preparations.templates')->with('success', 'Hazır siyahı saxlanıldı.');
     }

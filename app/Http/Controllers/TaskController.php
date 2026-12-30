@@ -112,7 +112,7 @@ class TaskController extends Controller
         $task = $this->find($request, $id);
         $this->mustBeOpen($task->project);
         $data = $this->validated($request, $task->project, $task);
-        $this->tasks->change($task, $data, fn () => $this->guardVersion($request, $task->withoutRelations()));
+        $this->tasks->change($task, $data, fn () => $this->guardVersion($request, $task->withoutRelations(), $data));
 
         return redirect()->route('tasks.show', $id)->with('success', 'Tapşırıq saxlanıldı.');
     }

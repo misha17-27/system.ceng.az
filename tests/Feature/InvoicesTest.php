@@ -271,6 +271,22 @@ class InvoicesTest extends TestCase
         $this->get(route('invoices.show', $this->invoice([[$line, '10', '11']])->id))->assertDontSee('qiymət: ');
     }
 
+    /** Whoever multiplies it by the quantity has to get the sum that stands beside it. */
+    public function test_a_price_of_a_unit_keeps_its_third_digit(): void
+    {
+        $line = $this->line('1', '1000');
+        $priced = $this->bring($line, '100', '10.125');
+        $this->billed($priced, '100', '12');
+        $this->get(route('invoices.show', Invoice::sole()->id))->assertSee('qəbulda qiymət: 10,125');
+        $this->switchTo('pricer')->get(route('receipts.show', $priced->id))->assertSee('10,125');
+        // Two invoices, 1 m² for 1,00 and 2 m² for 2,00 each: 5,00 for 3 m² is 1,6667.
+        $receipt = $this->bring($line, '3');
+        foreach (['1' => '1', '2' => '2'] as $quantity => $price) {
+            $this->billed($receipt, (string) $quantity, $price);
+        }
+        $this->switchTo('pricer')->get(route('receipts.show', $receipt->id))->assertSee('1,6667')->assertSee('invoysdan');
+    }
+
     public function test_an_invoice_gives_its_price_to_a_receipt_that_had_none(): void
     {
         $line = $this->line('1', '1000');

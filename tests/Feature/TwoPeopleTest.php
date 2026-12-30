@@ -6,6 +6,7 @@ use App\Models\Approval;
 use App\Models\AssistantKey;
 use App\Models\Attachment;
 use App\Models\Contract;
+use App\Models\Customer;
 use App\Models\Estimate;
 use App\Models\ImportDraft;
 use App\Models\LogEntry;
@@ -333,6 +334,17 @@ class TwoPeopleTest extends TestCase
         $this->assertSame(1, $this->people['director']->fresh()->is_active + $this->people['second']->fresh()->is_active);
     }
 
+    /** Both have found it free. */
+    #[TestWith(['person'])]
+    #[TestWith(['list'])]
+    public function test_a_name_that_two_want_at_once_is_given_to_one_of_them(string $action): void
+    {
+        $answers = $this->together(['director', 'manager'], $action, array_map(fn (int $round) => "yeni{$round}", range(1, self::ROUNDS)));
+        foreach (array_map(null, $answers[1], $answers[2]) as $both) {
+            $this->assertEqualsCanonicalizing(['passed', 'refused'], $both);
+        }
+    }
+
     public function test_of_two_new_versions_saved_at_once_the_second_has_to_be_looked_at_again(): void
     {
         [$estimates, $first, $second] = [[], [], []];
@@ -383,10 +395,31 @@ class TwoPeopleTest extends TestCase
             }
         });
         $remove = fn () => $this->delete(route('requests.remove', [$line->request_id, $line->id]));
-        $remove()->assertRedirect()->assertSessionHasErrors(['project' => 'Eyni anda başqa əməkdaş da yazırdı, ona görə heç nə saxlanılmadı. Yenidən basın.']);
+        $remove()->assertRedirect()->assertSessionHasErrors(['project' => Project::BUSY]);
         $this->assertSame([2, 1], [$step, MaterialRequestLine::count()]);
         $remove()->assertRedirect()->assertSessionHasNoErrors();
         $this->assertSame(0, MaterialRequestLine::count());
+    }
+
+    /** "Press again" says nothing of what a colleague has written on that card before. */
+    public function test_an_action_that_was_broken_off_does_not_make_an_old_page_new(): void
+    {
+        $customer = Customer::first();
+        [$url, $save] = [route('customers.edit', $customer), route('customers.update', $customer)];
+        $card = fn (string $version, array $more) => [...$customer->only(['name', 'sector']), 'version' => $version, ...$more];
+        $old = $this->switchTo('director')->versionOf($url);
+        $this->put($save, $card($old, ['phone' => '050 111 22 33']))->assertSessionHasNoErrors();
+        $isBrokenOff = false;
+        DB::connection()->beforeExecuting(function (string $sql) use (&$isBrokenOff) {
+            if (! $isBrokenOff && str_starts_with($sql, 'update "customers"')) {
+                $isBrokenOff = true;
+                throw $this->brokenOff('ERROR:  deadlock detected');
+            }
+        });
+        $page = $this->followingRedirects()->from($url)->put($save, $card($old, ['address' => 'Bakı']))->assertSee('Yenidən basın')->getContent();
+        preg_match('/name="version" value="(\w+)"/', $page, $mark);
+        $this->from($url)->put($save, $card($mark[1], ['address' => 'Bakı']))->assertSessionHasErrors('project');
+        $this->assertSame(['050 111 22 33', null], [$customer->refresh()->phone, $customer->address]);
     }
 
     /** The reminders of a project are counted while somebody marks theirs as read, and the database breaks one of the two off. To mark them once more does no harm. */

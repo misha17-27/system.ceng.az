@@ -4,6 +4,7 @@
  * Works in a process of its own, so that two people really press the button at the same moment.
  * Usage: php at-once.php <folder for signals> <own number> <project> <user> issue <quantity>:<position>[:<form key>] ...
  *        php at-once.php <folder for signals> <own number> <project> <user> staff <whose card>:<tick> ...
+ *        ... person <login of a new staff member>, list <name of a new ready list>
  *        php at-once.php <folder for signals> <own number> <project> <user> approve <report> ...
  *        ... pay <amount>:<account>[:<form key>], refund <amount>:<account>, settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
  *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>, card <staff member>:<tick>
@@ -23,6 +24,7 @@ use App\Models\ImportDraft;
 use App\Models\Invoice;
 use App\Models\MoneyOperation;
 use App\Models\Offer;
+use App\Models\PreparationTemplate;
 use App\Models\Project;
 use App\Models\Receipt;
 use App\Models\ReceiptLine;
@@ -31,6 +33,7 @@ use App\Models\User;
 use App\Support\Approval\Approvals;
 use App\Support\Estimate\EstimateChanges;
 use App\Support\Estimate\Estimates;
+use App\Support\Mobilization\Preparations;
 use App\Support\Money\Billing;
 use App\Support\Money\Money;
 use App\Support\Projects;
@@ -49,6 +52,7 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
+use Illuminate\Support\ViewErrorBag;
 use Illuminate\Validation\ValidationException;
 
 require __DIR__.'/../vendor/autoload.php';
@@ -87,6 +91,16 @@ $prepare = [
 
         return fn () => app(UserController::class)->update($card, $person);
     },
+    'person' => function (string $what) use ($user): Closure {
+        // The answer is a page with the password.
+        auth()->setUser($user);
+        view()->share('errors', new ViewErrorBag);
+        $card = Request::create('/', 'POST', ['full_name' => 'x', 'username' => $what, 'roles' => ['foreman']]);
+        $card->setUserResolver(fn () => $user);
+
+        return fn () => app(UserController::class)->store($card);
+    },
+    'list' => fn (string $what) => fn () => app(Preparations::class)->saveTemplate(new PreparationTemplate, $what, ['site' => ["Hasar {$user->id}"]]),
     'approve' => function (string $what) use ($user): Closure {
         $report = DailyReport::findOrFail($what);
 
@@ -200,7 +214,7 @@ $prepare = [
 // without a lock both people then read the same 40, or the same last code of a project. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|user_roles|approvals|approval_items)"|"code" from "projects"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates)"|"code" from "projects"/', $query->sql)) {
         usleep($pause);
     }
 });

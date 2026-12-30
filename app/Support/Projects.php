@@ -17,6 +17,7 @@ use Brick\Math\BigDecimal;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Throwable;
 
 /** The card of a project: from the day it is opened until it is closed, and opened again. */
@@ -49,6 +50,9 @@ class Projects
             $unchanged();
             $was = self::stage($project);
             $project->update($data);
+            if (! $project->wasChanged()) {
+                return;
+            }
             if ($project->wasChanged('status')) {
                 Duties::sync();
                 Project::mustWarn();
@@ -62,6 +66,20 @@ class Projects
     private static function stage(Project $project): string
     {
         return Project::STATUSES[$project->status].($project->handed_on ? ", {$project->handed_on->format('d.m.Y')}" : '');
+    }
+
+    /** @param array{code: string, name: string} $data */
+    public function addSite(Project $project, array $data): Site
+    {
+        return Estimates::open($project, function () use ($project, $data) {
+            if ($known = $project->sites()->firstWhere('code', $data['code'])) {
+                // The second press finds it there.
+                return $known->name === $data['name'] ? $known : throw ValidationException::withMessages(['code' => 'Bu kod başqa binanındır: '.$known->name.'. Başqa kod yazın.']);
+            }
+            journal("Bina əlavə edildi: {$data['code']}", $project);
+
+            return $project->sites()->create($data);
+        }, warns: false);
     }
 
     /**
