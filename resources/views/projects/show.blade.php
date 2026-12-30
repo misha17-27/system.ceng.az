@@ -4,7 +4,8 @@
 @php($edits = auth()->user()->editsProjects() && ! $project->isClosed())
 <p class="crumb"><a href="{{ route('home') }}">Layihələr</a></p>
 <div class="head"><div><span class="code">{{ $project->code }}</span> <span class="tag {{ $project->status }}">{{ $project::STATUSES[$project->status] }}</span><h1>{{ $project->name }}</h1>
-<p class="hint">{{ collect([$project->customer->name, $project->address])->filter()->implode(', ') }}@if ($project->starts_on)<br>{{ $project->starts_on->format('d.m.Y') }}@if ($project->ends_on) – {{ $project->ends_on->format('d.m.Y') }}@endif @endif @if ($project->handed_on)<br>Təhvil verilib: {{ $project->handed_on->format('d.m.Y') }}@endif</p></div>
+<p class="hint">{{ collect([$project->customer->name, $project->address])->filter()->implode(', ') }}@if ($project->starts_on)<br>{{ $project->starts_on->format('d.m.Y') }}@if ($project->ends_on) – {{ $project->ends_on->format('d.m.Y') }}@endif @endif
+@if ($project->ends_on && auth()->user()->seesChanges() && $project->contract?->endsOn()->isSameDay($project->ends_on) === false)<br>Müqavilə üzrə son gün: {{ $project->contract->endsOn()->format('d.m.Y') }}@endif @if ($project->handed_on)<br>Təhvil verilib: {{ $project->handed_on->format('d.m.Y') }}@endif</p></div>
 @if ($edits)<a class="btn quiet" href="{{ route('projects.edit', $project->id) }}">Düzəliş et</a>@endif</div>
 @can('see-estimates')
 @can('see-sale')@include('partials.totals')@endcan
@@ -42,10 +43,12 @@
 @can('see-contracts')@php($contract = $project->contract)<section><div class="head"><h2>Müqavilə</h2>@if (! $contract && $edits)<a class="btn quiet" href="{{ route('contracts.create', $project->id) }}">Müqavilə yaz</a>@endif</div>
 @if ($contract)<a class="row" href="{{ route('contracts.show', $project->id) }}"><strong>{{ $contract->title() }}</strong><span class="hint">{{ $contract->dated_on->format('d.m.Y') }}, işin müddəti {{ $contract->starts_on->format('d.m.Y') }} – {{ $contract->endsOn()->format('d.m.Y') }}</span><b>{{ azn($contract->sum()) }} AZN</b></a>@include('changes.link', ['waiting' => $changes])@else<p class="empty">Hələ müqavilə yazılmayıb.</p>@endif
 @if ($project->tender && auth()->user()->seesTenders())<a class="row" href="{{ route('tenders.show', $project->id) }}"><strong>Tender və qiymət təklifləri</strong><span class="hint">Sifarişçiyə göndərilən versiyalar və tenderin faylları</span></a>@endif</section>@endcan
-<section><div class="head"><h2>Smetalar</h2>@if (auth()->user()->can('import-estimates') && ! $project->isClosed())<a class="btn {{ $first === 'estimate' ? '' : 'quiet' }}" href="{{ route('estimates.create', $project->id) }}">Smeta yüklə</a>@endif</div>
+@php($frozen = $project->hasAgreedEstimates())
+<section><div class="head"><h2>Smetalar</h2>@if (! $frozen && auth()->user()->can('import-estimates') && ! $project->isClosed())<a class="btn {{ $first === 'estimate' ? '' : 'quiet' }}" href="{{ route('estimates.create', $project->id) }}">Smeta yüklə</a>@endif</div>
 @forelse ($estimates as ['estimate' => $estimate, 'total' => $sum])
 <a class="row" href="{{ route('estimates.show', $estimate->id) }}"><strong>Smeta {{ $estimate->number }}</strong><span class="hint">{{ collect([$estimate->dated_on?->format('d.m.Y'), $sum->count.' mövqe', $estimate->vat])->filter()->implode(', ') }}</span>@can('see-sale')<b>{{ azn($sum->sale) }} AZN</b>@endcan</a>
-@empty<p class="empty">Bu layihədə hələ smeta yoxdur.</p>@endforelse</section>
+@empty<p class="empty">Bu layihədə hələ smeta yoxdur.</p>@endforelse
+@if ($frozen && auth()->user()->can('import-estimates') && ! $project->isClosed())<p class="hint">{{ App\Models\Estimate::NO_MORE }} Smetanı açın və “Yeni versiya” düyməsini basın.</p>@endif</section>
 @include('check.section')
 <section><div class="head"><h2>Binalar və sahələr</h2>@if ($edits)<a class="btn quiet" href="{{ route('sites.create', $project->id) }}">Bina əlavə et</a>@endif</div>
 @php($lateIn = $schedule?->late()->countBy(fn ($work) => $work->task->line->site_id))

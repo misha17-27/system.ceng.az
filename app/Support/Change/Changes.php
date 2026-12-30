@@ -7,11 +7,16 @@ use App\Models\Change;
 use App\Models\ChangeAnswer;
 use App\Models\ChangeLine;
 use App\Models\ChangeTask;
+use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
+use App\Models\ImportDraft;
 use App\Models\Project;
 use App\Models\ScheduleTask;
 use App\Models\User;
+use App\Support\Estimate\EstimateChanges;
+use App\Support\Estimate\Estimates;
+use App\Support\Files;
 use App\Support\Notices;
 use App\Support\Role;
 use App\Support\Schedule\Planning;
@@ -58,13 +63,68 @@ class Changes
             if ($project->contract()->doesntExist()) {
                 throw ValidationException::withMessages(['project' => self::UNSIGNED]);
             }
-            $change = Change::create([...$about, 'project_id' => $project->id, 'number' => 1 + (int) Change::where('project_id', $project->id)->max('number'), 'user_id' => $user->id])->setRelation('project', $project);
+            $change = self::begin($project, $user, $about);
             Attachment::keepAll($photos, $papers, $change, $user, Change::FILES, 'Bir sorğuda');
             self::mustShowWork($change);
             journal("{$change->title()} yazıldı: {$change->what}", $project);
             foreach ($rows as [$line, $said]) {
                 $line ? $this->putKnown($change, $line, $said, fn () => null, isTyped: false) : $this->putNew($change, null, ['form_key' => (string) Str::uuid(), ...$said], fn () => null, isTyped: false);
             }
+            $this->hand($change, self::counting($project), "{$change->title()}: {$change->what}");
+
+            return $change;
+        }, warns: false);
+    }
+
+    private static function begin(Project $project, User $user, array $about): Change
+    {
+        return Change::create([...$about, 'project_id' => $project->id, 'number' => 1 + (int) Change::where('project_id', $project->id)->max('number'), 'user_id' => $user->id])->setRelation('project', $project);
+    }
+
+    /**
+     * A corrected file of an estimate after the contract: what it changes in what was signed becomes a request, and the file itself is gone, see ChangeFile. There may be thousands of rows, so they are written together, and the journal says how many.
+     *
+     * @param  array{what: string, asked_by: string, form_key: string}  $about
+     * @param  callable(EstimateChanges): void  $unchanged  refuses if it is not the comparison the person has looked at
+     * @return ?Change also the one that the first press of the button has made. Null if the file is gone and nothing has come of it
+     */
+    public function fromFile(Estimate $estimate, ImportDraft $draft, User $user, array $about, callable $unchanged): ?Change
+    {
+        return $estimate->project->exclusively(function () use ($estimate, $draft, $user, $about, $unchanged) {
+            if ($known = Change::firstWhere('form_key', $about['form_key'])) {
+                return $known;
+            }
+            if (! $draft = ImportDraft::find($draft->id)) {
+                return null;
+            }
+            $changes = new EstimateChanges($estimate->refresh(), $draft);
+            $unchanged($changes);
+            if (! $changes->needsRequest()) {
+                throw ValidationException::withMessages(['project' => 'Bu fayl müqavilədə heç nəyi dəyişmir.']);
+            }
+            if ($problem = $changes->problems()[0] ?? null) {
+                throw ValidationException::withMessages(['project' => $problem]);
+            }
+            if ($open = ChangeFile::known($estimate)) {
+                throw ValidationException::withMessages(['project' => "Bu smetanın faylından açılan sorğu hələ həll olunmayıb: {$open->title()}. Fərqləri orada düzəldin və ya əvvəlcə onu geri götürün."]);
+            }
+            $file = new ChangeFile($changes);
+            $sites = Estimates::build($changes);
+            if ($new = array_keys($changes->newSites())) {
+                // What was for the only building may have to be shared from now on, see Projects::addSite().
+                Project::mustWarn();
+            }
+            [$project, $place] = [$estimate->project, $file->place()];
+            $change = self::begin($project, $user, [...$about, 'source' => ChangeFile::source($estimate), 'site_id' => $place === null ? null : $sites[$place]]);
+            $empty = array_fill_keys((new ChangeLine)->getFillable(), null);
+            $rows = array_map(fn (ChangeLine $row) => array_replace($empty, $row->getAttributes(), ['change_id' => $change->id, 'site_id' => $row->estimateLine ? null : $sites[$row->site->code], 'created_at' => now(), 'updated_at' => now()]), $file->rows);
+            foreach (array_chunk($rows, 200) as $chunk) {
+                ChangeLine::insert($chunk);
+            }
+            ImportDraft::whereKey($draft->id)->delete();
+            Files::remove([$draft->file]);
+            journal("{$change->title()} yazıldı: {$change->what}", $project);
+            journal("{$change->title()}: smeta {$estimate->number} faylından ".count($rows).' mövqe götürüldü'.($new ? '. Yeni bina: '.implode(', ', $new) : ''), $project);
             $this->hand($change, self::counting($project), "{$change->title()}: {$change->what}");
 
             return $change;

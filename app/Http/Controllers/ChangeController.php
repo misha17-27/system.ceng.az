@@ -127,11 +127,11 @@ class ChangeController extends Controller
         $isShown = ! $request->filled('done_quantity') || $change?->attachments()->exists();
         $data = $request->validate([
             ...$rules, 'files' => ($isShown ? 'nullable' : 'required').'|array|max:'.Change::FILES,
-            'what' => 'required|string|max:1000', 'asked_by' => ['required', Rule::in(array_keys(Change::ASKED_BY))],
+            ...Change::rules(),
             'site_id' => ['nullable', 'integer', Rule::in($buildings->pluck('id'))],
             'done_quantity' => ['nullable', new Amount], 'done_unit' => 'nullable|required_with:done_quantity|string|max:20',
         ], [
-            ...$texts, 'files.required' => 'Görülən işin fotosunu və ya ölçü sənədini əlavə edin.', 'what.required' => 'Nə dəyişir? Bir neçə sözlə yazın.', 'asked_by.required' => 'Bunu kim istəyib? Seçin.', 'asked_by.in' => 'Bunu kim istəyib? Seçin.',
+            ...$texts, ...Change::TEXTS, 'files.required' => 'Görülən işin fotosunu və ya ölçü sənədini əlavə edin.',
             'done_unit.required_with' => 'Nə ilə ölçülür? Məsələn: m², m³, ədəd.',
         ]);
         $done = isset($data['done_quantity']) ? (string) Amount::parse($data['done_quantity']) : null;

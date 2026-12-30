@@ -127,6 +127,20 @@ class Project extends Model
         return $this->hasOne(Contract::class)->with('approvedChanges')->chaperone();
     }
 
+    /**
+     * The volumes, the lines and the sale prices of its estimates belong to what was signed. From then on only an approved request changes them, see App\Support\Change\Changes.
+     * Where the contract was there before the first estimate, nobody has agreed on any line: such files are taken until a change of a line has been approved. One that only gives more days says nothing about the lines.
+     */
+    public function hasAgreedEstimates(): bool
+    {
+        if ($this->contract === null || $this->contract->estimate_amount !== null) {
+            return $this->contract !== null;
+        }
+        $changes = $this->contract->approvedChanges->modelKeys();
+
+        return $changes !== [] && ChangeLine::whereIntegerInRaw('change_id', $changes)->exists();
+    }
+
     /** Documents for the customer. They stay closed until the manager opens them. */
     public function attachments(): MorphMany
     {

@@ -598,12 +598,13 @@ class ContractsTest extends TestCase
         }
         $this->assertSame([1, 'preparing'], [$tender->offers()->count(), $tender->refresh()->status]);
 
-        // An estimate can be added to the project now as to any other: with all its prices.
-        $this->post(route('estimates.upload', $tender->id), ['file' => $this->workbook([[1, 'B01', 'Dam işləri', 'Mismar', null, 'Material', 'kq', 10, null, 2, 0]], 'S-9')]);
-        $this->assertStringContainsString('Satış qiyməti', json_encode(ImportDraft::sole()->data['errors'], JSON_UNESCAPED_UNICODE));
+        // No estimate can be added to the project now, not even with all its prices: more work is a change of the contract.
+        $this->post(route('estimates.upload', $tender->id), ['file' => $this->workbook([[1, 'B01', 'Dam işləri', 'Mismar', null, 'Material', 'kq', 10, 3, 2, 0]], 'S-9')])->assertRedirect(route('projects.show', $tender->id))->assertSessionHas('warning', Estimate::NO_MORE);
+        $this->assertSame(0, ImportDraft::count());
     }
 
-    public function test_a_file_looked_at_before_the_contract_is_not_saved_without_prices_after_it(): void
+    /** In a tender a line may have no price yet, and in what was signed it may not. */
+    public function test_a_file_looked_at_before_the_contract_is_not_saved_after_it(): void
     {
         $tender = $this->tender();
         $this->offer($tender);
@@ -612,7 +613,7 @@ class ContractsTest extends TestCase
         $this->accept($tender);
         $this->switchTo('estimator')->post(route('estimates.store', $draft->id), $draft->data['info'])->assertSessionHasErrors('project');
         $this->sign($tender)->assertSessionHasNoErrors();
-        $this->switchTo('estimator')->post(route('estimates.store', $draft->id), $draft->data['info'])->assertSessionHasErrors(['project' => 'Müqavilədən sonra hər mövqenin satış qiyməti olmalıdır. Faylı yenidən yükləyin.']);
+        $this->switchTo('estimator')->post(route('estimates.store', $draft->id), $draft->data['info'])->assertSessionHasErrors(['project' => Estimate::NO_MORE]);
         $this->assertSame([1, 0], [$tender->estimates()->count(), DB::table('estimate_lines')->whereNull('sale_price')->count()]);
     }
 

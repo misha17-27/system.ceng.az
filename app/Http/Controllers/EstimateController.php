@@ -2,9 +2,11 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Change;
 use App\Models\Drawing;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
+use App\Models\EstimateVersion;
 use App\Models\ImportDraft;
 use App\Models\Project;
 use App\Support\Estimate\EstimateImporter;
@@ -13,6 +15,7 @@ use App\Support\Estimate\Totals;
 use App\Support\Files;
 use App\Support\ImportProblem;
 use App\Support\Text;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -33,7 +36,17 @@ class EstimateController extends Controller
 
     private function taking(Request $request, int $id): Project
     {
-        return $this->mustBeInWork($this->project($request, $id, tenders: true));
+        return $this->mustTakeMore($this->mustBeInWork($this->project($request, $id, tenders: true)));
+    }
+
+    /** What was signed was signed about the estimates that are here. More work comes with a change of the contract, and into one of them. */
+    private function mustTakeMore(Project $project): Project
+    {
+        if ($project->hasAgreedEstimates()) {
+            throw new HttpResponseException(redirect()->route('projects.show', $project->id)->with('warning', Estimate::NO_MORE));
+        }
+
+        return $project;
     }
 
     /** Lines are typed in by hand only in a tender. */
@@ -126,6 +139,7 @@ class EstimateController extends Controller
     public function preview(Request $request, int $id)
     {
         $draft = $this->draft($request, $id);
+        $this->mustTakeMore($draft->project);
         // The whole file is unpacked every time that the draft is asked for it.
         $data = $draft->data;
 
@@ -186,7 +200,15 @@ class EstimateController extends Controller
             $lines = $lines->filter(fn (EstimateLine $line) => str_contains(Text::fold("{$line->code()} {$line->name} {$line->spec} {$line->section}"), $word));
         }
 
-        return view('estimates.show', ['estimate' => $estimate, 'project' => $estimate->project, 'total' => new Totals($lines), 'lines' => $this->paged($lines, size: self::LINES), ...compact('sites', 'chosen', 'query'), 'version' => null, 'types' => false, 'renews' => false, 'drops' => false, 'removed' => collect(), ...$more]);
+        $page = ['estimate' => $estimate, 'project' => $estimate->project, 'total' => new Totals($lines), 'lines' => $this->paged($lines, size: self::LINES), ...compact('sites', 'chosen', 'query'), 'version' => null, 'types' => false, 'renews' => false, 'drops' => false, 'removed' => collect(), ...$more];
+
+        return view('estimates.show', [...$page, 'frozen' => $estimate->project->hasAgreedEstimates(), 'change' => $request->user()->seesChanges() ? self::changeOf($page['version'] ?? $estimate, $estimate->project) : null]);
+    }
+
+    /** The approved change of the contract that has made this version. It has its name from there. */
+    private static function changeOf(Estimate|EstimateVersion $version, Project $project): ?Change
+    {
+        return $version->origin === 'change' ? $project->contract?->approvedChanges->first(fn (Change $change) => $change->title() === $version->note) : null;
     }
 
     /** Loaded or started by mistake. */

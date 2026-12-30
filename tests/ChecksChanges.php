@@ -6,6 +6,7 @@ use App\Models\Change;
 use App\Models\ChangeAnswer;
 use App\Models\ChangeLine;
 use App\Models\Contract;
+use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Project;
 use App\Models\ScheduleTask;
@@ -186,6 +187,23 @@ trait ChecksChanges
         }
 
         return $this->changeApproved($change);
+    }
+
+    /**
+     * A corrected file of an estimate that says something else than what was signed: from the comparison to the request. Goes with MakesWorkbook.
+     *
+     * @param  list<array>  $rows  see MakesWorkbook::row()
+     */
+    protected function changeFromFile(array $rows, ?Estimate $estimate = null, User|string $who = 'estimator'): Change
+    {
+        $estimate ??= $this->project->estimates()->firstOrFail();
+        $url = route('estimates.compare', $estimate->id);
+        $this->switchTo($who)->post(route('estimates.renew', $estimate->id), ['file' => $this->workbook($rows, $estimate->number)])->assertSessionHasNoErrors()->assertRedirect($url);
+        $answer = $this->post($url, ['action' => 'change', 'version' => $this->versionOf($url), 'form_key' => $this->key(), 'what' => 'Sifarişçi yeni smeta göndərib', 'asked_by' => 'letter'])->assertSessionHasNoErrors()->assertSessionHas('success');
+        $change = Change::where('project_id', $estimate->project_id)->orderByDesc('id')->firstOrFail();
+        $answer->assertRedirect(route('changes.show', $change->id));
+
+        return $change;
     }
 
     /** @return array<string, string> what an action refuses with, by field */

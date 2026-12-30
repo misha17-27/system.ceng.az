@@ -6,6 +6,7 @@ use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\ImportDraft;
 use App\Models\Site;
+use App\Support\Change\ChangeCheck;
 use App\Support\Text;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Collection as Lines;
@@ -44,6 +45,9 @@ class EstimateChanges
 
     /** After the contract the sale prices of the lines that are here do not change. */
     public readonly bool $agreed;
+
+    /** The volumes and the lines do not either, see Project::hasAgreedEstimates(). */
+    public readonly bool $frozen;
 
     /**
      * By what a row of the file finds its line, the surest signs first. The building, the name and the unit are the same in any case.
@@ -91,6 +95,12 @@ class EstimateChanges
     /** @var ?array<string, list<int>> lines of one name that a person can exchange, by building, name and unit */
     private ?array $alike = null;
 
+    /** @var ?array<int, BigDecimal> see held() */
+    private ?array $held = null;
+
+    /** @var ?array<int, string> see staying() */
+    private ?array $staying = null;
+
     /** @var array<int, list<string>> the words of a line, for the list of offers */
     private array $words = [];
 
@@ -105,7 +115,7 @@ class EstimateChanges
         $data = $draft->data;
         [$this->info, $this->sites] = [$data['info'], $data['new_sites']];
         $this->rows = array_map(fn (array $row) => ['spec' => self::filled($row['spec']), 'note' => self::filled($row['note'])] + $row, $data['rows']);
-        $this->agreed = $estimate->project->contract()->exists();
+        [$this->agreed, $this->frozen] = [$estimate->project->contract !== null, $estimate->project->hasAgreedEstimates()];
         $this->chosen = array_map(intval(...), $data['links'] ?? []);
         $this->recognise();
     }
@@ -274,7 +284,7 @@ class EstimateChanges
 
     /**
      * What will stand in the estimate. An empty price in the file means "as it is now": a price is taken away on its own page.
-     * A line that was taken out before the contract was never agreed on, so its sale price can only come from the file.
+     * A line that was taken out before the contract was never agreed on, so its sale price can only come from the file. The volume of a line that stays is that of the line.
      *
      * @return array<string, ?string>
      */
@@ -295,6 +305,9 @@ class EstimateChanges
             } elseif (! $this->agreed) {
                 $row['sale_price'] ??= $line->sale_price;
             }
+            if (isset($this->staying()[$line->id])) {
+                $row['quantity'] = $line->quantity;
+            }
         }
 
         return $this->after[$index] = $row;
@@ -304,6 +317,59 @@ class EstimateChanges
     private function isAgreed(EstimateLine $line): bool
     {
         return $this->agreed && (! $line->isRemoved() || $line->removed_in > (int) $this->estimate->agreed_version);
+    }
+
+    /**
+     * Lines that the file leaves out, or of which it wants 0 m², which means the same: how much of each is done, or of its material used, whichever is more. That has to be paid for, so it stays in what was signed.
+     * Before the contract nobody asks.
+     *
+     * @return array<int, BigDecimal> by line
+     */
+    public function held(): array
+    {
+        if ($this->held === null) {
+            $wanted = array_filter($this->pairs, fn (int $index) => ! BigDecimal::of($this->rows[$index]['quantity'])->isZero(), ARRAY_FILTER_USE_KEY);
+            [$project, $ids] = [$this->estimate->project, $this->frozen ? $this->lines->except(array_values($wanted))->modelKeys() : []];
+            [$done, $used, $none] = [ChangeCheck::done($project, $ids), ChangeCheck::used($project, $ids), BigDecimal::zero()];
+            $this->held = array_combine($ids, array_map(fn (int $id) => BigDecimal::max($done[$id] ?? $none, $used[$id] ?? $none), $ids));
+        }
+
+        return $this->held;
+    }
+
+    /**
+     * Those of them of which nothing can go any more. The file has nothing to say about such a line: it stays as it is, with this number. Where the file gives its number to another line, it gets the next one that nobody has had.
+     *
+     * @return array<int, string> by line
+     */
+    public function staying(): array
+    {
+        if ($this->staying === null) {
+            $this->staying = [];
+            $lines = $this->lines->only(array_keys(array_filter($this->held(), fn (BigDecimal $held, int $id) => $held->isPositive() && $held->isGreaterThanOrEqualTo($this->lines[$id]->plan()), ARRAY_FILTER_USE_BOTH)));
+            [$given, $taken, $last] = [array_flip($this->pairs), [], []];
+            foreach ($lines->isEmpty() ? [] : [...array_map(fn (array $row) => [$row['site'], $row['seq']], $this->rows), ...$this->lines->concat($this->gone)->map(fn (EstimateLine $line) => [$line->site->code, $line->seq])] as [$site, $seq]) {
+                $last[$site] = max($last[$site] ?? 0, (int) $seq);
+            }
+            foreach ($lines->isEmpty() ? [] : array_keys($this->rows) as $index) {
+                $taken[$this->code($index)] = true;
+            }
+            foreach ($lines as $line) {
+                $this->staying[$line->id] = match (true) {
+                    isset($given[$line->id]) => $this->rows[$given[$line->id]]['seq'],
+                    isset($taken[$line->code()]) => (string) ++$last[$line->site->code],
+                    default => $line->seq,
+                };
+            }
+        }
+
+        return $this->staying;
+    }
+
+    /** @return array<int, string> those of them that the file does not have at all, with their numbers */
+    public function left(): array
+    {
+        return array_diff_key($this->staying(), array_flip($this->pairs));
     }
 
     /** @return array<string, array{?string, ?string}> what the line says now and what it will say, by field */
@@ -393,10 +459,33 @@ class EstimateChanges
         return $this->ofKind('added');
     }
 
-    /** @return Lines<int, EstimateLine> lines that the file does not have */
+    /** @return Lines<int, EstimateLine> lines that the file does not have, without those that stay in any case */
     public function removed(): Lines
     {
-        return $this->lines->except(array_values($this->pairs));
+        return $this->lines->except([...array_values($this->pairs), ...array_keys($this->left())]);
+    }
+
+    /** @return list<int> rows whose line gets another volume, in the order of the file */
+    public function volumes(): array
+    {
+        $found = array_filter([...$this->changed(), ...$this->renumbered()], fn (int $index) => isset($this->differences($index)['quantity']));
+        sort($found);
+
+        return $found;
+    }
+
+    /** It says something else than what was signed. So it is not saved: these differences become a request, see App\Support\Change\ChangeFile. */
+    public function needsRequest(): bool
+    {
+        return $this->frozen && ($this->added() !== [] || $this->returned() !== [] || $this->removed()->isNotEmpty() || $this->volumes() !== []);
+    }
+
+    /** It says something about the lines besides that: names, numbers, what the purchase and the labour cost. Nobody has to agree to it, and it waits for the next version. */
+    public function hasMore(): bool
+    {
+        $isMore = fn (int $index) => array_diff_key($this->differences($index), ['quantity' => true, 'sale_price' => true]) !== [];
+
+        return $this->renumbered() !== [] || array_filter([...$this->changed(), ...$this->returned()], $isMore) !== [];
     }
 
     /** @return list<int> lines of which the estimate has less from now on, or nothing any more */
@@ -420,7 +509,7 @@ class EstimateChanges
 
     public function total(): Totals
     {
-        return Totals::ofRows(array_map(fn (int $index) => (object) $this->after($index), array_keys($this->rows)));
+        return Totals::ofRows([...array_map(fn (int $index) => (object) $this->after($index), array_keys($this->rows)), ...array_map(fn (int $id) => (object) $this->lines[$id]->getAttributes(), array_keys($this->left()))]);
     }
 
     /** @return list<string> what has been done on this line, in words */
@@ -547,6 +636,10 @@ class EstimateChanges
         if (in_array($vat, Estimate::VAT, true) && $vat !== $this->estimate->vat) {
             $problems[] = "Bu smetanın qiymətləri “{$this->estimate->vat}”, faylda isə “{$vat}” yazılıb. Qiymətləri eyni qaydada yazın.";
         }
+        if ($this->needsRequest()) {
+            // A price that is missing yet is asked for in the request, and the kind of a line stays as it is.
+            return $problems;
+        }
         foreach ($this->estimate->project->isTender() ? [] : array_keys($this->rows) as $index) {
             if ($this->after($index)['sale_price'] === null) {
                 $problems[] = "{$this->code($index)} {$this->rows[$index]['name']}: ".(isset($this->pairs[$index]) ? 'bu mövqe müqavilədə yoxdur. Onun satış qiymətini faylda yazın.' : 'yeni mövqenin satış qiyməti yazılmayıb. Bu, əvvəlki mövqedirsə, onu aşağıda seçin.');
@@ -568,10 +661,10 @@ class EstimateChanges
         return array_diff_key($this->sites, $this->estimate->project->sites->mapWithKeys(fn (Site $site) => [$site->code => true])->all());
     }
 
-    /** A mark of what the person has looked at: the lines as they were, the file and what stands for what. */
+    /** A mark of what the person has looked at: the lines as they were, the file, what stands for what and how much of a line can go. */
     public function mark(): string
     {
-        return seen([$this->estimate->version, $this->agreed, $this->lines->map(fn (EstimateLine $line) => $line->getAttributes())->values(), $this->rows, $this->pairs]);
+        return seen([$this->estimate->version, $this->agreed, $this->frozen, $this->lines->map(fn (EstimateLine $line) => $line->getAttributes())->values(), $this->rows, $this->pairs, array_map(fn (BigDecimal $held) => qty($held), $this->held())]);
     }
 
     /** For the journal and the message after saving: who reads it may not know the prices, so there are none here. */

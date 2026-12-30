@@ -22,6 +22,9 @@ class Change extends Model
 
     public const ASKED_BY = ['phone' => 'Sifarişçi, telefonla', 'site' => 'Sifarişçi, obyektdə', 'letter' => 'Sifarişçi, yazılı', 'designer' => 'Layihəçi', 'own' => 'Biz özümüz'];
 
+    /** What the form answers to rules(). */
+    public const TEXTS = ['what.required' => 'Nə dəyişir? Bir neçə sözlə yazın.', 'asked_by.required' => 'Bunu kim istəyib? Seçin.', 'asked_by.in' => 'Bunu kim istəyib? Seçin.'];
+
     /** Photos and papers of one request. */
     public const FILES = 20;
 
@@ -32,6 +35,12 @@ class Change extends Model
     protected function casts(): array
     {
         return ['done_quantity' => 'decimal:4', 'amount' => 'decimal:2', 'days' => 'integer', 'counted_at' => 'datetime', 'decided_at' => 'datetime'];
+    }
+
+    /** @return array<string, string> what has to be said about every request, whether it is written on the site or comes from a file */
+    public static function rules(): array
+    {
+        return ['what' => 'required|string|max:1000', 'asked_by' => 'required|in:'.implode(',', array_keys(self::ASKED_BY))];
     }
 
     public function project(): BelongsTo
