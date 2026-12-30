@@ -72,13 +72,13 @@ class PurchasesTest extends TestCase
         $again = ['excess_reason' => 'Başqa mərtəbə'];
         [$all, $none, $split] = [$this->ask($item, '30'), $this->ask($item, '50', $again), $this->ask($item, '100', $again)];
         $this->switchTo('buyer')->get(route('purchases'))->assertOk()->assertSee('Anbarda 40 m² var');
-        foreach ([[$all, '30'], [$none, '0'], [$split, '40']] as [$line, $fromStock]) {
+        foreach ([[$all, '30'], [$none, '0'], [$split, '10']] as [$line, $fromStock]) {
             $this->decide($line, $fromStock)->assertSessionHasNoErrors();
         }
         $this->assertSame(['done', 'progress', 'partial'], [$all->fresh()->status, $none->fresh()->status, $split->fresh()->status]);
-        $this->assertNumbers(['0', '50', '60'], [$all->fresh()->toBuy(), $none->fresh()->toBuy(), $split->fresh()->toBuy()]);
+        $this->assertNumbers(['0', '50', '90'], [$all->fresh()->toBuy(), $none->fresh()->toBuy(), $split->fresh()->toBuy()]);
         $page = $this->get(route('purchases'))->assertSee('Qərar gözləyən material yoxdur');
-        $this->assertSame(['50', '60'], $page->viewData('toBuy')->flatten()->map(fn ($line) => qty($line->left))->all());
+        $this->assertSame(['50', '90'], $page->viewData('toBuy')->flatten()->map(fn ($line) => qty($line->left))->all());
         // Deciding is not handing out: nothing has moved.
         $this->assertNumbers(['40'], [$this->stock($item)->at('stock')]);
     }

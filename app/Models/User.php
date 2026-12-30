@@ -238,6 +238,18 @@ class User extends Authenticatable
         return $this->hasRole(Role::Storekeeper, Role::Estimator);
     }
 
+    /** Who says which building the material in the store is for. */
+    public function reservesStock(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Estimator, Role::Storekeeper);
+    }
+
+    /** Whether one building gives its material to another. Whoever may keep the store without this only asks for it. */
+    public function decidesTransfers(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager);
+    }
+
     /** A material outside the estimate is confirmed by the estimator. */
     public function approvesExtras(): bool
     {

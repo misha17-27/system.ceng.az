@@ -27,14 +27,14 @@ class Estimates
     /** Where a line of the estimate can be met, and how that is called. */
     private const OPERATIONS = [
         'material_request_lines' => 'sifariş', 'receipt_lines' => 'qəbul', 'invoice_lines' => 'invoys', 'report_materials' => 'istifadə', 'report_works' => 'görülən iş', 'expenses' => 'xərc',
-        'schedule_tasks' => 'qrafik', 'schedule_materials' => 'qrafik', 'approval_items' => 'təsdiq sorğusu',
+        'schedule_tasks' => 'qrafik', 'schedule_materials' => 'qrafik', 'approval_items' => 'təsdiq sorğusu', 'transfers' => 'material köçürməsi',
     ];
 
     /** Somebody has asked for the material, or it has come. */
     public const SUPPLIED = ['sifariş', 'qəbul', 'invoys', 'istifadə'];
 
     /** What a line without material cannot have. */
-    public const WITH_MATERIAL = [...self::SUPPLIED, 'təsdiq sorğusu'];
+    public const WITH_MATERIAL = [...self::SUPPLIED, 'təsdiq sorğusu', 'material köçürməsi'];
 
     /** An estimate without a file: a private customer often has none. Pressing the button twice makes one. */
     public function blank(Project $project, User $user, array $info): Estimate
@@ -353,6 +353,8 @@ class Estimates
                 'approval_items' => $papers->whereExists(fn (Builder $question) => $question->from('approvals')->whereColumn('approvals.id', 'approval_id')->where('status', '!=', 'cancelled')),
                 // Two long lists for the two columns of one index would make SQLite try every pair of them.
                 'schedule_materials' => $papers->whereExists(fn (Builder $task) => $task->from('schedule_tasks')->whereColumn('schedule_tasks.id', 'task_id')->whereNull('removed_in')),
+                // The place where the material arrives counts as well as the one that it leaves. What was cancelled has lain there: only what nobody has allowed has moved nothing.
+                'transfers' => $papers->whereNotIn('status', $idle = ['refused', 'withdrawn'])->union(DB::table('transfers')->whereIntegerInRaw('to_line_id', $lineIds)->whereNotIn('status', $idle)->select('to_line_id')),
                 default => null,
             };
             foreach ($papers->distinct()->pluck('estimate_line_id') as $id) {

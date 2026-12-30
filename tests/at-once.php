@@ -9,8 +9,11 @@
  *        ... pay <amount>:<account>[:<form key>], refund <amount>:<account>, settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
  *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>, card <staff member>:<tick>
  *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
+ *        ... come <receipt> (posts it), pour <quantity>:<receipt line> (used up at once), turn <receipt> (cancels it)
  *        ... open <form key> (a new project), tender <form key>
  *        ... order <quantity>:<request line>, answer <question to the customer>:<answer, or "cancelled">
+ *        ... give <quantity>:<from line>:<to line>[:<form key>], confirm <transfer>, withdraw <transfer>, undo <transfer>
+ *        ... reserve <quantity>:<position>:<building>[:<form key>], provide <quantity>:<line of a request> (what the buyer takes from the store)
  *        ... change <change of the contract> (approves it), sheet <what the customer was sent>:<answer, or "back">
  */
 
@@ -25,6 +28,7 @@ use App\Models\EstimateLine;
 use App\Models\Expense;
 use App\Models\ImportDraft;
 use App\Models\Invoice;
+use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Offer;
 use App\Models\PreparationTemplate;
@@ -32,6 +36,7 @@ use App\Models\Project;
 use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\Supplier;
+use App\Models\Transfer;
 use App\Models\User;
 use App\Support\Approval\Approvals;
 use App\Support\Change\ChangeCheck;
@@ -46,10 +51,13 @@ use App\Support\Report\Reporting;
 use App\Support\Schedule\Planning;
 use App\Support\Schedule\Schedule;
 use App\Support\Supply\Purchasing;
+use App\Support\Supply\Reserves;
+use App\Support\Supply\Transfers;
 use App\Support\Supply\Warehouse;
 use App\Support\Tender\Contracts;
 use App\Support\Tender\Offers;
 use App\Support\Tender\Tenders;
+use Brick\Math\BigDecimal;
 use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
@@ -65,6 +73,7 @@ require __DIR__.'/../vendor/autoload.php';
 
 [, $signals, $number, $project, $user, $action] = $argv;
 [$project, $user] = [Project::findOrFail($project), User::findOrFail($user)];
+auth()->setUser($user);
 config(['filesystems.disks.local.root' => "{$signals}/files"]);
 /** Everything is found before the signal, as on a page that is already open. */
 $prepare = [
@@ -80,10 +89,54 @@ $prepare = [
 
         return fn () => app(Warehouse::class)->move($project, $item, 'supplier_return', ['owner' => 'company', 'quantity' => $quantity, 'happened_on' => '2026-12-23', 'given_by' => 'a', 'reason' => 'x', 'receipt_line_id' => (int) $id, 'form_key' => (string) Str::uuid()], $user);
     },
+    'give' => function (string $what) use ($project, $user): Closure {
+        [$quantity, $from, $to, $key] = [...explode(':', $what), (string) Str::uuid()];
+        [$item, $target] = [EstimateLine::with('site')->findOrFail($from), EstimateLine::with('site')->findOrFail($to)];
+
+        return fn () => app(Transfers::class)->ask($project, $item, $target, $user, ['owner' => 'company', 'quantity' => $quantity, 'happened_on' => '2026-12-23', 'reason' => 'x', 'form_key' => $key], null);
+    },
+    ...array_map(fn (Closure $press) => function (string $what) use ($press): Closure {
+        $transfer = Transfer::with('project')->findOrFail($what);
+
+        return fn () => $press($transfer);
+    }, [
+        'confirm' => fn (Transfer $transfer) => app(Transfers::class)->confirm($transfer, null, $user),
+        'withdraw' => fn (Transfer $transfer) => app(Transfers::class)->withdraw($transfer),
+        'undo' => fn (Transfer $transfer) => app(Transfers::class)->cancel($transfer, 'Səhv', $user),
+    ]),
+    'reserve' => function (string $what) use ($project): Closure {
+        [$quantity, $id, $site, $key] = [...explode(':', $what), (string) Str::uuid()];
+        $line = EstimateLine::findOrFail($id);
+
+        return fn () => app(Reserves::class)->setAside($project, $line, ['company' => [(int) $site => BigDecimal::of($quantity)]], null, $key, fn () => null);
+    },
+    'provide' => function (string $what): Closure {
+        [$quantity, $id] = explode(':', $what);
+        $line = MaterialRequestLine::with(['request.project', ...MaterialRequestLine::ITEM])->findOrFail($id);
+
+        return fn () => app(Purchasing::class)->decide($line, BigDecimal::of($quantity));
+    },
     'attach' => function (string $what) use ($signals, $user): Closure {
         $receipt = Receipt::findOrFail($what);
 
         return fn () => app(Warehouse::class)->attach($receipt, new UploadedFile("{$signals}/photo.jpg", 'photo.jpg', test: true), $user);
+    },
+    'come' => function (string $what) use ($user): Closure {
+        $receipt = Receipt::with('lines.uses')->findOrFail($what);
+        $shown = $receipt->lines->mapWithKeys(fn (ReceiptLine $line) => [$line->id => ['quantity' => $line->quantity, 'uses' => $line->usesMark()]])->all();
+
+        return fn () => app(Warehouse::class)->post($receipt, $user, $shown, false);
+    },
+    'pour' => function (string $what): Closure {
+        [$quantity, $id] = explode(':', $what);
+        $line = ReceiptLine::with(['receipt', ...ReceiptLine::ITEM])->findOrFail($id);
+
+        return fn () => app(Warehouse::class)->saveUses($line->receipt, $line, [$line->item()->site_id => BigDecimal::of($quantity)]);
+    },
+    'turn' => function (string $what) use ($user): Closure {
+        $receipt = Receipt::findOrFail($what);
+
+        return fn () => app(Warehouse::class)->cancelReceipt($receipt, 'Səhv', $user);
     },
     // The tick is put where it is missing and taken away where it stands.
     'staff' => function (string $what) use ($user): Closure {
@@ -235,7 +288,7 @@ $prepare = [
 // without a lock both people then read the same 40, or the same last code of a project. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates|changes|change_lines|change_answers)"|"code" from "projects"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates|stock_reserves|transfers|changes|change_lines|change_answers)"|"code" from "projects"/', $query->sql)) {
         usleep($pause);
     }
 });

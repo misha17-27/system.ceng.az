@@ -30,6 +30,7 @@ use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\Task;
 use App\Models\Tender;
+use App\Models\Transfer;
 use App\Models\User;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Drawing\Gap;
@@ -295,9 +296,28 @@ trait BuildsProject
     /** @param string $action ver, qaytar, techizatciya or silinme */
     protected function move(EstimateLine|ExtraMaterial $item, string $action, string $quantity, array $more = []): TestResponse
     {
+        // Of general material a project with several buildings asks which one it is for. A test that does not care answers that nobody knows yet.
+        if ($this->project->fresh()->shares($item)) {
+            $action === 'silinme' ? $more['place'] = ['stock' => 'stock:free', 'site' => 'site:none'][$more['place']] ?? $more['place'] : $more += ['for_site_id' => 'none'];
+        }
+
         return $this->switchTo('storekeeper')->post(route('stock.move', [$this->project->id, $item->ref(), $action]), [
             'owner' => 'company', 'quantity' => $quantity, 'happened_on' => today()->format('Y-m-d'), 'given_by' => 'Anbardar', 'taken_by' => 'Usta Əli', 'form_key' => $this->key(), ...$more,
         ]);
+    }
+
+    protected function transferForm(EstimateLine|ExtraMaterial $to, string $quantity, array $more = []): array
+    {
+        return ['hara' => $to->site->code, 'movqe' => $to->ref(), 'owner' => 'company', 'quantity' => $quantity, 'reason' => 'Orada iş gözləyir', 'happened_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
+    }
+
+    /** From one position to another, at once if this person may decide about it. */
+    protected function give(EstimateLine|ExtraMaterial $from, EstimateLine|ExtraMaterial $to, string $quantity, array $more = [], string $who = 'manager'): Transfer
+    {
+        $form = $this->transferForm($to, $quantity, $more);
+        $this->switchTo($who)->post(route('transfers.create', [$this->project->id, $from->ref()]), $form)->assertSessionHasNoErrors();
+
+        return Transfer::with(['project', ...Transfer::PLACES])->where('form_key', $form['form_key'])->sole();
     }
 
     /** An empty report that has only been started. */
@@ -589,11 +609,17 @@ trait BuildsProject
         return ['title' => 'Sahənin ətrafına hasar çəkmək', 'area' => 'site', 'responsible_id' => $this->people[$who]->id, 'planned_on' => today()->addDays(3)->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
     }
 
-    /** Planned by the manager. */
+    /** Planned by the manager. Nobody writes one for a day that is over, so what is late today was written on its last day. */
     protected function preparation(string $who = 'foreman', array $more = []): Preparation
     {
-        $form = $this->preparationForm($who, $more);
+        [$form, $now] = [$this->preparationForm($who, $more), now()];
+        if ($isLate = $form['planned_on'] < $now->format('Y-m-d')) {
+            $this->travelTo("{$form['planned_on']} 08:00");
+        }
         $this->switchTo('manager')->post(route('preparations.create', $this->project->id), $form)->assertSessionHasNoErrors();
+        if ($isLate) {
+            $this->travelTo($now);
+        }
 
         return Preparation::where('form_key', $form['form_key'])->sole();
     }

@@ -30,10 +30,12 @@ use Illuminate\Validation\ValidationException;
 /** Requests from the site, the buyer's decisions and orders to suppliers. */
 class Purchasing
 {
+    public function __construct(private Reserves $reserves) {}
+
     /** Lines of sent requests in the open projects that this person sees. */
     public function asked(User $user): Builder
     {
-        return MaterialRequestLine::with(['request.project', 'request.user', 'attachments', ...MaterialRequestLine::ITEM])->where('status', '!=', 'cancelled')
+        return MaterialRequestLine::with(['request.project', 'request.user', 'attachments', 'forSite', ...MaterialRequestLine::ITEM])->where('status', '!=', 'cancelled')
             // From the few open requests to their lines. The other way round every line that was ever written would be looked at.
             ->whereIn('request_id', MaterialRequest::whereIn('status', MaterialRequest::OPEN)
                 ->whereIn('project_id', $user->visibleProjects()->where('status', '!=', 'closed')->select('projects.id'))->select('id'));
@@ -106,15 +108,16 @@ class Purchasing
 
     /**
      * What has to be bought first stands first. The schedule knows that best: when it changes, so does this order, whatever day was written in the request.
-     * What no schedule asks for goes by that day. Adds "need": what the schedule says about it, or null.
+     * What no schedule asks for goes by that day. Adds "need": what the schedule says about it, or null. What is asked for one building goes by the works of that building.
      *
      * @param  Collection<int, MaterialRequestLine>  $lines
      */
     public function inOrder(Collection $lines): Collection
     {
         foreach ($lines->groupBy('request.project_id') as $some) {
-            $needs = Schedule::firstNeeds($some->first()->request->project, $some->map(fn (MaterialRequestLine $line) => $line->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref()));
-            $some->each(fn (MaterialRequestLine $line) => $line->need = $needs[$line->ref()] ?? null);
+            $project = $some->first()->request->project;
+            $needs = Schedule::firstNeeds($project, $some->map(fn (MaterialRequestLine $line) => $line->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref()));
+            $some->each(fn (MaterialRequestLine $line) => $line->need = $needs[$line->ref()][$project->shares($line->item()) ? (int) $line->for_site_id : 0] ?? null);
         }
 
         return $lines->sortBy(fn (MaterialRequestLine $line) => [$line->need?->buyBy()->format('Y-m-d') ?? $line->day('needed_on'), $line->day('needed_on'), $line->id])->values();
@@ -152,7 +155,7 @@ class Purchasing
                 }
             }
             if (is_array($item)) {
-                $item = ExtraMaterial::create([...$item, 'project_id' => $project->id, 'user_id' => $user->id, 'drawing_lines' => $drawn ?: null]);
+                $item = ExtraMaterial::create([...$item, 'project_id' => $project->id, 'user_id' => $user->id, 'drawing_lines' => $drawn ?: null])->load('site');
             } elseif ($drawn && $item instanceof ExtraMaterial) {
                 // Somebody has asked for it by hand. From now on it is known what it is for, whatever it will be called.
                 $item->update(['drawing_lines' => array_values(array_unique([...$item->drawing_lines ?? [], ...$drawn]))]);
@@ -161,7 +164,7 @@ class Purchasing
                 'project_id' => $project->id, 'number' => 1 + (int) MaterialRequest::where('project_id', $project->id)->max('number'),
                 'user_id' => $user->id, 'status' => 'draft',
             ]);
-            $line = new MaterialRequestLine($data);
+            $line = new MaterialRequestLine([...$data, 'for_site_id' => $project->shares($item) ? $data['for_site_id'] ?? null : null]);
             $line->request_id = $request->id;
             $line->setItem($item)->save();
             Attachment::keep($photo, $line, $user);
@@ -274,7 +277,7 @@ class Purchasing
     {
         $request->project->exclusively(function () use ($request, $only, $user, $reason) {
             $request->refresh();
-            $lines = $request->lines()->when($only, fn ($query) => $query->whereKey($only->id))->whereNotIn('status', ['cancelled', 'done'])->get();
+            $lines = $request->lines()->with(MaterialRequestLine::ITEM)->when($only, fn ($query) => $query->whereKey($only->id))->whereNotIn('status', ['cancelled', 'done'])->get();
             if (! in_array($request->status, MaterialRequest::OPEN, true) || $lines->isEmpty()) {
                 throw ValidationException::withMessages(['project' => 'Bunu artıq ləğv etmək olmur: sifariş bağlanıb.']);
             }
@@ -288,13 +291,107 @@ class Purchasing
                 $line->cancel_reason = $reason;
                 $line->save();
             }
+            $this->free($request->project, $lines, $reason);
             $this->refresh([$request->id]);
             Notices::extrasChecked($request->project_id);
             journal($request->title().($only ? ', bir sətir' : '')." ləğv edildi: {$reason}", $request->project);
         }, warns: false);
     }
 
-    /** The buyer takes a part from the store; the rest is to be bought. Null takes the decision back. */
+    /** Nobody needs what is still kept for these lines of requests. */
+    private function free(Project $project, Collection $lines, string $reason): void
+    {
+        $kept = Kept::of($project->id, Supply::amounts($project->id, $lines->map(fn (MaterialRequestLine $line) => $line->ref())->unique()->all()));
+        $lines = $lines->filter(fn (MaterialRequestLine $line) => isset(($kept[$line->ref()] ?? null)?->claims()[$line->id]));
+        if ($lines->isNotEmpty()) {
+            $this->reserves->release($kept, $lines, $project->id, $reason);
+            // As in decide(): only what several buildings share is there for others now.
+            if ($lines->contains(fn (MaterialRequestLine $line) => $project->shares($line->item()))) {
+                Project::mustWarn();
+            }
+        }
+        Notices::handouts($project);
+    }
+
+    /** @param list<int> $requestIds a part of what was kept for them is there no more, see Reserves::take(). It has to be bought, and the buyer has to know that */
+    public function cut(array $requestIds): void
+    {
+        if ($requestIds === []) {
+            return;
+        }
+        $this->refresh($requestIds);
+        foreach (MaterialRequest::with('project')->findMany($requestIds) as $request) {
+            Notices::tell('request', "request:{$request->id}", $request->project, $request->project->inCharge(Role::Buyer), "{$request->title()}: anbarda bu sifariş üçün ayrılmış material azalıb, çatışmayan hissə alınmalıdır");
+        }
+    }
+
+    /**
+     * A loss was a mistake. What it had cut off a decision is kept for the request again, and nobody has to buy anything instead, unless something else of the request was lost as well.
+     *
+     * @param  list<int>  $requestIds  requests that have it again
+     * @param  list<int>  $late  those for which the buyer has ordered something instead already, or has begun to. He may still give that up
+     */
+    public function mend(array $requestIds, array $late): void
+    {
+        if (! $all = array_values(array_unique([...$requestIds, ...$late]))) {
+            return;
+        }
+        foreach (MaterialRequest::with('user')->findMany(array_diff($all, $this->stillCut($all))) as $request) {
+            // If another line of it still waits, that is what the notification was about at first.
+            Notices::reword('request', "request:{$request->id}", "{$request->title()}, {$request->user->full_name}");
+        }
+        $this->refresh($all);
+        foreach (MaterialRequest::with('project')->findMany($late) as $request) {
+            Notices::tell('request', "request:{$request->id}", $request->project, $request->project->inCharge(Role::Buyer), "{$request->title()}: silinmə geri alınıb, material yenə anbardadır. Onun əvəzinə verdiyiniz sifarişi yoxlayın");
+        }
+    }
+
+    /**
+     * @param  array<int>  $requestIds
+     * @return list<int> requests of which something in the store was lost, see Reserves::cut(), and nobody has ordered it yet. The buyer still has to read that
+     */
+    private function stillCut(array $requestIds): array
+    {
+        $lost = DB::table('material_request_lines')->join('stock_reserves', 'stock_reserves.request_line_id', '=', 'material_request_lines.id')->whereIntegerInRaw('request_id', $requestIds)->where('cause', 'cut')
+            ->groupBy('material_request_lines.id')->havingRaw('sum(stock_reserves.quantity) < -0.00001')->pluck('material_request_lines.id');
+        if ($lost->isEmpty()) {
+            return [];
+        }
+        $lines = MaterialRequestLine::whereNotNull('stock_quantity')->where('status', '!=', 'cancelled')->findMany($lost);
+        $ordered = Supply::ordered($lines->modelKeys(), withDrafts: true);
+
+        return $lines->filter(fn (MaterialRequestLine $line) => $line->toBuy()->isGreaterThan($ordered[$line->id] ?? 0))->pluck('request_id')->unique()->values()->all();
+    }
+
+    /**
+     * Another building has given some of this material or has taken it back, so the buyer has decided about a stock that is another one now. What he has not ordered yet waits for him again.
+     * What stands in an order or in its draft, and what was handed out, stays as he has decided.
+     *
+     * @param  bool  $isMore  there is more of it than before. Then nobody is asked anew about what all comes from the store: nothing is bought for that anyway
+     */
+    public function reconsider(Project $project, EstimateLine|ExtraMaterial $item, bool $isMore): void
+    {
+        $lines = MaterialRequestLine::with(MaterialRequestLine::ITEM)->ofItem($item)->whereNotNull('stock_quantity')->where('status', '!=', 'cancelled')
+            ->whereIn('request_id', MaterialRequest::where('project_id', $project->id)->whereIn('status', [...MaterialRequest::OPEN, 'done'])->select('id'))->orderBy('id')->get();
+        $settled = fn (array $some): array => array_keys(array_filter($some, fn (BigDecimal $quantity) => $quantity->isPositive()));
+        $lines = $lines->except([
+            ...$isMore ? $lines->filter(fn (MaterialRequestLine $line) => $line->toBuy()->isZero())->modelKeys() : [],
+            ...$settled(Supply::ordered($lines->modelKeys(), withDrafts: true)), ...$settled($this->reserves->handedOutOf($lines->modelKeys())),
+        ]);
+        if ($lines->isEmpty()) {
+            return;
+        }
+        $this->free($project, $lines, 'Binalar arası köçürmə: qərar yenidən verilməlidir');
+        MaterialRequestLine::whereKey($lines->modelKeys())->update(['stock_quantity' => null]);
+        $this->refresh($requestIds = $lines->pluck('request_id')->unique()->values()->all());
+        [$requests, $buyers] = [MaterialRequest::whereKey($requestIds)->orderBy('number')->get(), $project->inCharge(Role::Buyer)];
+        foreach ($requests as $request) {
+            Notices::tell('request', "request:{$request->id}", $project, $buyers, "{$request->title()}: binalar arası köçürmədən sonra anbarda qalıq dəyişib, qərarı yenidən verin. {$item->name}");
+        }
+        journal($requests->map(fn (MaterialRequest $request) => $request->title())->implode(', ').": {$item->code()} üzrə qərar geri götürüldü, çünki material binalar arasında köçürüldü", $project);
+    }
+
+    /** The buyer takes a part from the store, and it is kept for this line; the rest is to be bought. Null takes the decision back. */
     public function decide(MaterialRequestLine $line, ?BigDecimal $fromStock): void
     {
         $line->request->project->exclusively(function () use ($line, $fromStock) {
@@ -303,22 +400,40 @@ class Purchasing
             if ($line->status === 'cancelled' || ! in_array($request->status, [...MaterialRequest::OPEN, 'done'], true)) {
                 throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu sətir artıq bağlanıb."]);
             }
+            // Pressed twice, or a colleague has done the same.
+            if ($fromStock === null ? $line->stock_quantity === null : $line->stock_quantity !== null && $fromStock->isEqualTo($line->stock_quantity)) {
+                return;
+            }
             // The page may be open since before a colleague decided.
-            if ($fromStock !== null && $line->stock_quantity !== null && ! $fromStock->isEqualTo($line->stock_quantity)) {
+            if ($fromStock !== null && $line->stock_quantity !== null) {
                 throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu material üzrə qərar artıq verilib, anbardan ".qty($line->stock_quantity)." {$line->item()->unit}. Dəyişmək üçün material sifarişini açın və qərarı geri götürün."]);
             }
             if ((Supply::ordered([$line->id], withDrafts: true)[$line->id] ?? BigDecimal::zero())->isPositive()) {
                 throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu material artıq təchizatçıya sifariş olunub."]);
             }
+            $kept = Kept::ofItem($line->item(), $request->project_id);
+            $unit = $line->item()->unit;
             if ($fromStock !== null) {
-                $unit = $line->item()->unit;
-                $here = Supply::stockOf($line->item(), $request->project_id)->at('stock');
                 if ($fromStock->isGreaterThan($line->quantity)) {
                     throw ValidationException::withMessages(['stock' => 'Sifarişdə cəmi '.qty($line->quantity)." {$unit} var."]);
                 }
-                if ($fromStock->isGreaterThan($here)) {
-                    throw ValidationException::withMessages(['stock' => 'Anbarda cəmi '.qty($here)." {$unit} var."]);
+                if ($fromStock->isGreaterThan($here = $kept->forRequest($line->building()))) {
+                    throw ValidationException::withMessages(['stock' => $kept->total()->isZero() ? 'Anbarda cəmi '.qty($here)." {$unit} var." : 'Bu sifariş üçün anbardan ən çox '.qty($here)." {$unit} götürmək olar. {$kept->told($request->project, isShared: $request->project->shares($line->item()))}"]);
                 }
+                $this->reserves->claim($kept, $line, $request->project_id, $fromStock);
+            } elseif (($gone = $this->reserves->handedOut($line))->isPositive()) {
+                throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu qərara görə ".qty($gone)." {$unit} artıq sahəyə verilib.".match (true) {
+                    ! isset($kept->claims()[$line->id]) => '',
+                    auth()->user()->reservesStock() => ' Qalanı lazım deyilsə, onu material səhifəsində sərbəst buraxın.',
+                    default => ' Qalanı lazım deyilsə, onu anbardar və ya layihə rəhbəri material səhifəsində sərbəst buraxa bilər.',
+                }]);
+            } else {
+                $this->reserves->release([$line->ref() => $kept], collect([$line]), $request->project_id, 'Qərar geri götürüldü');
+            }
+            Notices::handouts($request->project, isNew: $fromStock?->isPositive() ?? false);
+            // What is kept for one building the works of the others do not have any more.
+            if ($request->project->shares($line->item())) {
+                Project::mustWarn();
             }
             $line->stock_quantity = $fromStock === null ? null : (string) $fromStock;
             $line->save();
@@ -465,12 +580,12 @@ class Purchasing
     private function refresh(array $requestIds): void
     {
         $requests = MaterialRequest::with('lines')->whereKey($requestIds)->where('status', '!=', 'draft')->get();
-        $provided = $this->provided($requests->pluck('lines')->flatten()->pluck('id')->all());
+        $ids = $requests->pluck('lines')->flatten()->pluck('id')->all();
+        [$provided, $elsewhere, $cut] = [$this->provided($ids), DirectUse::elsewhere($ids), $this->stillCut($requests->modelKeys())];
         foreach ($requests as $request) {
             $active = $request->lines->where('status', '!=', 'cancelled');
             foreach ($active as $line) {
-                $have = $provided[$line->id] ?? BigDecimal::zero();
-                $have = $have->plus($line->stock_quantity ?? 0);
+                $have = BigDecimal::of($line->stock_quantity ?? 0)->plus($provided[$line->id] ?? 0)->minus($elsewhere[$line->id] ?? 0);
                 $line->status = match (true) {
                     $line->stock_quantity === null => 'waiting',
                     $have->isGreaterThanOrEqualTo($line->quantity) => 'done',
@@ -486,7 +601,7 @@ class Purchasing
                 default => 'sent',
             };
             $request->save();
-            if ($active->doesntContain('status', 'waiting')) {
+            if ($active->doesntContain('status', 'waiting') && ! in_array($request->id, $cut, true)) {
                 Notices::settle("request:{$request->id}");
             }
         }

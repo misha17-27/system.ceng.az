@@ -18,14 +18,14 @@ class StockMovement extends Model
 
     public const KINDS = [
         'receipt' => 'Qəbul', 'issue' => 'Sahəyə verildi', 'return' => 'Anbara qaytarıldı',
-        'supplier_return' => 'Təchizatçıya qaytarıldı', 'write_off' => 'Silindi', 'use' => 'İstifadə olundu',
+        'supplier_return' => 'Təchizatçıya qaytarıldı', 'write_off' => 'Silindi', 'use' => 'İstifadə olundu', 'transfer' => 'Binalar arası köçürmə',
     ];
 
     public const OWNERS = ['company' => 'Şirkətin materialı', 'customer' => 'Sifarişçinin materialı'];
 
     public const PLACES = ['stock' => 'Anbar', 'site' => 'Sahə'];
 
-    protected $fillable = ['project_id', 'owner', 'kind', 'from_place', 'to_place', 'quantity', 'unit_price', 'receipt_line_id', 'report_material_id', 'reverses_id', 'user_id', 'given_by', 'taken_by', 'reason', 'happened_on', 'form_key'];
+    protected $fillable = ['project_id', 'owner', 'kind', 'from_place', 'to_place', 'quantity', 'unit_price', 'receipt_line_id', 'report_material_id', 'reverses_id', 'for_site_id', 'transfer_id', 'user_id', 'given_by', 'taken_by', 'reason', 'happened_on', 'form_key'];
 
     protected function casts(): array
     {
@@ -58,8 +58,30 @@ class StockMovement extends Model
         return $this->belongsTo(ReportMaterial::class);
     }
 
+    /** The building that general material was handed out for, came back from or was used up in. */
+    public function forSite(): BelongsTo
+    {
+        return $this->belongsTo(Site::class, 'for_site_id');
+    }
+
+    public function transfer(): BelongsTo
+    {
+        return $this->belongsTo(Transfer::class);
+    }
+
     public function reversal(): HasOne
     {
         return $this->hasOne(StockMovement::class, 'reverses_id');
+    }
+
+    /** Used up the moment it came. What an approved report has used up has no receipt behind it. */
+    public function isDirectUse(): bool
+    {
+        return $this->kind === 'use' && $this->receipt_line_id !== null;
+    }
+
+    public function title(): string
+    {
+        return $this->isDirectUse() ? 'Dərhal istifadə olundu' : self::KINDS[$this->kind];
     }
 }

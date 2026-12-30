@@ -137,7 +137,8 @@ class AssistantTest extends TestCase
     {
         $this->assertSame('L-001 Məktəb: anbar boşdur.', explode("\n", $this->asks('foreman', 'stock'))[0]);
         $this->work();
-        $line = '- B01-103 Sement, Smeta S-1, Materiallar, M400 Norm: qalıq 55 kisə, anbarda 40 kisə, sahədə 15 kisə';
+        // All that has come was asked for, and what is left of it in the store is kept for that request.
+        $line = '- B01-103 Sement, Smeta S-1, Materiallar, M400 Norm: qalıq 55 kisə, anbarda 40 kisə, sifarişlər üçün ayrılıb 40 kisə, sərbəst 0 kisə, sahədə 15 kisə';
         $need = ', smeta üzrə 1 200 kisə, istifadə olunub 5 kisə, yoldadır 40 kisə, alınmalıdır 1 100 kisə';
         $page = 'Səhifə: '.route('stock', $this->project->id);
         $this->assertAnswer(['Anbar, L-001 Məktəb:', $line, $page], $this->asks('foreman', 'stock'));
@@ -151,7 +152,7 @@ class AssistantTest extends TestCase
         $this->assertSame('“kərpic” L-001 Məktəb layihəsində tapılmadı. Daha qısa söz və ya materialın kodunu yazın.', $this->unclear('buyer', 'stock', ['material' => 'kərpic']));
         // What the customer has brought has no price and is told apart.
         $this->bring($this->cement, '10', source: 'customer');
-        $this->assertStringContainsString('qalıq 65 kisə, anbarda 50 kisə, sahədə 15 kisə, o cümlədən sifarişçinin materialı 10 kisə', $this->asks('foreman', 'stock'));
+        $this->assertStringContainsString('qalıq 65 kisə, anbarda 50 kisə, sifarişlər üçün ayrılıb 40 kisə, sərbəst 10 kisə, sahədə 15 kisə, o cümlədən sifarişçinin materialı 10 kisə', $this->asks('foreman', 'stock'));
         $this->assertStringContainsString('qalığın dəyəri 440,00 AZN (sifarişçinin materialı daxil deyil)', $this->asks('director', 'stock'));
         $this->bring($this->roof, '7');
         $this->assertStringContainsString('qalıq 7 m², anbarda 7 m², sahədə 0 m², qalığın dəyəri məlum deyil', $this->asks('director', 'stock'));
@@ -173,7 +174,7 @@ class AssistantTest extends TestCase
         $other->members()->attach($this->people['foreman']);
         $this->line('5', '40', more: ['name' => 'Sement', 'kind' => 'material', 'unit' => 'kisə'], project: $other);
         $answer = $this->asks('foreman', 'stock', ['material' => 'sement']);
-        $this->assertStringStartsWith("Bütün layihələr üzrə qalıq:\n- B01-103 Sement, L-001 Məktəb, Smeta S-1, Materiallar, M400 Norm: qalıq 55 kisə, anbarda 40, sahədə 15\n", $answer);
+        $this->assertStringStartsWith("Bütün layihələr üzrə qalıq:\n- B01-103 Sement, L-001 Məktəb, Smeta S-1, Materiallar, M400 Norm: qalıq 55 kisə, anbarda 40, sifarişlər üçün ayrılıb 40, sərbəst 0, sahədə 15\n", $answer);
         $this->assertStringContainsString('layihəni də göstərin', $answer);
         $this->assertStringStartsWith('Hansı layihə? L-002 Xəstəxana; L-001 Məktəb', $this->unclear('foreman', 'stock'));
         // Words that name a page of the site are no material.
@@ -236,7 +237,7 @@ class AssistantTest extends TestCase
         $request = $this->decided($this->roof, '30', ['needed_on' => '2027-01-05', 'excess_reason' => 'Ehtiyat'])->request;
         $asked = $this->asks('manager', 'requests');
         $this->assertStringContainsString("- Material sifarişi № 1, L-001 Məktəb: Qismən təmin olunub, Foreman, 24.12.2026, Sement 100 kisə, ", $asked);
-        $this->assertStringContainsString('tarixinə, qismən təmin olunub (anbardan 0, təchizatçıya sifariş 100, gəlib 60)', $asked);
+        $this->assertStringContainsString('tarixinə, qismən təmin olunub (anbardan 0, təchizatçıya sifariş 100, gəlib 60, anbarda bu sifariş üçün ayrılıb 60)', $asked);
         $this->assertStringContainsString('Dam örtüyü 30 m², 05.01.2027 tarixinə, təmin olunur (anbardan 0, təchizatçıya sifariş 0, gəlib 0)', $asked);
         $this->assertStringContainsString('Dam örtüyü 10 m², 26.12.2026 tarixinə, qərar gözləyir', $asked);
         // Nobody else knows about a draft.
@@ -434,7 +435,7 @@ class AssistantTest extends TestCase
         $this->assertSame('“L-002” adlı layihə tapılmadı. Layihələr: L-001 Məktəb', $this->unclear('foreman', 'project', ['project' => 'L-002']));
         $line = $this->ask($this->roof, '10');
         $news = $this->asks('buyer', 'notifications');
-        $this->assertStringContainsString("Yeni bildirişlər:\n- Yeni material sifarişi: ", $news);
+        $this->assertStringContainsString("Yeni bildirişlər:\n- Material sifarişi: ", $news);
         // To hear about it is not to have dealt with it.
         $this->assertSame($news, $this->asks('buyer', 'notifications'));
         $this->switchTo('buyer')->get(route('requests.show', $line->request_id))->assertOk();

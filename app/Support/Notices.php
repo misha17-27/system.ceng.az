@@ -10,6 +10,8 @@ use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\ScheduleTask;
+use App\Models\Site;
+use App\Models\StockReserve;
 use App\Models\Tender;
 use App\Models\User;
 use App\Support\Approval\ApprovalRules;
@@ -33,9 +35,12 @@ class Notices
     /** A payment is reminded of this many days ahead. */
     public const AHEAD = 3;
 
+    /** So many characters of the words are shown. */
+    public const ROOM = 250;
+
     private const PAYMENTS = ['due', 'late'];
 
-    public const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery', 'approval_ask', 'approval_due', 'approval_rule', 'change_ask', 'change_due'];
+    public const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery', 'reserve', 'approval_ask', 'approval_due', 'approval_rule', 'change_ask', 'change_due'];
 
     /** An offer is reminded of this many days before it has to be handed in. Each of these days makes the reminder new again. */
     private const TENDER_DAYS = [0, 1, 3, 7];
@@ -84,7 +89,7 @@ class Notices
 
     private static function data(string $text, array $more = []): string
     {
-        return json_encode(['text' => Str::limit($text, 250), ...$more], JSON_UNESCAPED_UNICODE);
+        return json_encode(['text' => Str::limit($text, self::ROOM), ...$more], JSON_UNESCAPED_UNICODE);
     }
 
     /** Dealt with, by whoever it was. */
@@ -122,6 +127,24 @@ class Notices
         if (collect($materials)->contains(fn (?ExtraMaterial $material) => $material && ! $material->isApproved())) {
             self::tell('extra', "extras:{$project->id}", $project, $project->inCharge(Role::Estimator), self::waiting($project->id));
         }
+    }
+
+    /**
+     * What lies in the store for requests has to be handed out. There is one notification for the whole project as well.
+     *
+     * @param  bool  $isNew  whether there is more of it than before. Otherwise nobody is told anything, but the number must be true
+     */
+    public static function handouts(Project $project, bool $isNew = false): void
+    {
+        $kept = StockReserve::where('project_id', $project->id)->where('is_claim', true)->groupBy('estimate_line_id', 'extra_material_id', 'request_line_id')->havingRaw('abs(sum(quantity)) > 0.00001')->select(['estimate_line_id', 'extra_material_id']);
+        [$subject, $count] = ["handouts:{$project->id}", DB::query()->fromSub($kept, 'kept')->distinct()->get()->count()];
+        $text = "{$count} material sifarişlər üçün anbarda ayrılıb";
+        match (true) {
+            $count === 0 => self::settle($subject),
+            // Without a storekeeper in the team whoever else can do it, see User::keepsStock().
+            $isNew => self::tell('handout', $subject, $project, $project->inCharge($project->lacks(Role::Storekeeper) ? Role::Estimator : Role::Storekeeper), $text),
+            default => self::reword('handout', $subject, $text),
+        };
     }
 
     /** After a material outside the estimate was confirmed, or what brought it was cancelled. */
@@ -359,8 +382,13 @@ class Notices
         foreach ($warnings->deliveries() as $warning) {
             yield ['delivery', "order:{$warning->order->id}", $warning, [...$inCharge(Role::Buyer), ...$inCharge(Role::Storekeeper), ...$warning->isProblem ? $inCharge(Role::Manager) : []]];
         }
-        // Most projects have neither, and one look tells.
-        $has = DB::selectOne('select exists (select 1 from approvals where project_id = ? and status = ?) as questions, exists (select 1 from approval_rules where project_id = ? and section is not null) as sections, exists (select 1 from changes where project_id = ? and status = ?) as changes', [$project->id, 'sent', $project->id, $project->id, 'asked']);
+        // Most projects have none of this, and one look tells.
+        $has = DB::selectOne('select exists (select 1 from stock_reserves where project_id = ? and for_site_id is not null and site_id in (select id from sites where project_id = ? and code = ?)) as reserves, exists (select 1 from approvals where project_id = ? and status = ?) as questions, exists (select 1 from approval_rules where project_id = ? and section is not null) as sections, exists (select 1 from changes where project_id = ? and status = ?) as changes', [$project->id, $project->id, Site::GENERAL, $project->id, 'sent', $project->id, $project->id, 'asked']);
+        // Both the manager and the storekeeper can put it right. The directors only have to where there is neither.
+        $keepers = null;
+        foreach ($has->reserves ? $warnings->reserves() : [] as $ref => $warning) {
+            yield ['reserve', "reserve:{$project->id}/{$ref}", $warning, $keepers ??= $project->inCharge([Role::Manager, Role::Storekeeper])->all()];
+        }
         $representatives = null;
         foreach ($has->questions ? Approval::with(['options', 'viewer'])->where('project_id', $project->id)->where('status', 'sent')->orderBy('decide_by')->orderBy('id')->get() : [] as $approval) {
             yield ['approval_ask', $approval->subject(), Warnings::question($approval), ($representatives ??= $project->representatives())->all()];

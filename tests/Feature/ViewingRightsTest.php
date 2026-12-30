@@ -33,7 +33,7 @@ class ViewingRightsTest extends TestCase
     {
         [$id, $task, $person] = [$this->project->id, $this->task->id, $this->people['foreman']->id];
         $pages = [
-            [route('tasks'), self::WORKS], [route('tasks.show', $task), self::WORKS], [route('notices'), [...self::WORKS, 'customer']],
+            [route('tasks'), self::WORKS], [route('tasks.show', $task), self::WORKS], [route('tasks.score'), self::WORKS], [route('notices'), [...self::WORKS, 'customer']],
             [route('tasks.create', $id), self::GIVES], [route('tasks.edit', $task), self::GIVES], [route('control'), self::GIVES], [route('control.show', $person), self::GIVES],
             [route('panel'), ['director']], [route('panel.show', [$id, 'borc']), ['director']],
             [route('cabinet.show', $id), ['director', 'manager', 'customer']], [route('cabinet'), ['director', 'manager', 'customer']], [route('cabinet.files', $id), self::GIVES],
@@ -78,7 +78,7 @@ class ViewingRightsTest extends TestCase
         ] as [$method, $url]) {
             $this->assertSame(404, $this->{$method}($url)->getStatusCode(), "{$method} {$url}");
         }
-        foreach (['tasks', 'control', 'notices', 'cabinet'] as $name) {
+        foreach (['tasks', 'tasks.score', 'control', 'notices', 'cabinet'] as $name) {
             $this->get(route($name))->assertOk()->assertDontSee('Dam örtüyünü yoxla')->assertDontSee('Məktəb');
         }
         $this->assertSame('new', $this->task->fresh()->status);
@@ -95,5 +95,11 @@ class ViewingRightsTest extends TestCase
         $this->post(route('tasks.move', $task->id), ['action' => 'done', 'answer' => $evil])->assertSessionHasNoErrors();
         $this->get(route('tasks.show', $task->id))->assertDontSee($evil, false);
         $this->post(route('tasks.move', $task->id), ['action' => 'delete'])->assertSessionHasErrors('action');
+        // The score names what was done, and the period stays in the field as it was typed.
+        $period = ['bas' => today()->format('Y-m-d'), 'son' => $task->due_on->format('Y-m-d')];
+        foreach ([['foreman', route('tasks.score', $period)], ['manager', route('control.show', [$this->people['foreman']->id, ...$period])]] as [$who, $url]) {
+            $this->switchTo($who)->get($url)->assertOk()->assertDontSee($evil, false)->assertSee($evil);
+        }
+        $this->get(route('tasks.score', ['bas' => $evil]))->assertOk()->assertDontSee($evil, false);
     }
 }

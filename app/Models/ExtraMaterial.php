@@ -20,6 +20,11 @@ class ExtraMaterial extends Model
         return ['approved_at' => 'datetime', 'drawing_lines' => 'array'];
     }
 
+    public function project(): BelongsTo
+    {
+        return $this->belongsTo(Project::class);
+    }
+
     public function site(): BelongsTo
     {
         return $this->belongsTo(Site::class);
@@ -76,13 +81,20 @@ class ExtraMaterial extends Model
             ->orWhereExists(self::rows(StockMovement::class))
             ->orWhereExists(self::rows(ScheduleMaterial::class))
             ->orWhereExists(self::rows(ChangeLine::class))
-            ->orWhereExists(self::rows(ApprovalItem::class)->when(! $user->editsApprovals(), fn (Builder $query) => $query->whereHas('approval', fn (Builder $approval) => $approval->whereNotNull('sent_at')))));
+            ->orWhereExists(self::rows(ApprovalItem::class)->when(! $user->editsApprovals(), fn (Builder $query) => $query->whereHas('approval', fn (Builder $approval) => $approval->whereNotNull('sent_at'))))
+            ->orWhereExists(self::arriving()));
     }
 
     /** What that table says about the material in question. There are few of these materials and very many rows there, so each of them is looked up. */
     private static function rows(string $model): Builder
     {
         return $model::query()->selectRaw('1')->whereColumn('extra_material_id', 'extra_materials.id');
+    }
+
+    /** What another building gives, once it is allowed, see Transfer::target(). */
+    private static function arriving(): Builder
+    {
+        return Transfer::query()->selectRaw('1')->whereColumn('to_extra_id', 'extra_materials.id');
     }
 
     /** Waiting for the estimator. Unsent drafts are nobody else's business yet, and what was cancelled needs no check. */
@@ -98,7 +110,8 @@ class ExtraMaterial extends Model
             ->whereExists(self::rows(MaterialRequestLine::class)->where('status', '!=', 'cancelled')
                 ->when(! $withDrafts, fn (Builder $query) => $query->whereHas('request', fn (Builder $request) => $request->where('status', '!=', 'draft'))))
             ->orWhereExists(self::rows(InvoiceLine::class)->whereHas('invoice', fn (Builder $invoice) => $invoice->where('status', 'posted')))
-            ->orWhereExists(self::rows(StockMovement::class)->whereNull('reverses_id')->whereDoesntHave('reversal')));
+            ->orWhereExists(self::rows(StockMovement::class)->whereNull('reverses_id')->whereDoesntHave('reversal'))
+            ->orWhereExists(self::arriving()->whereIn('status', Transfer::ALIVE)));
     }
 
     /** Some paper speaks of it, be it a draft. What was cancelled or turned back does not count. */
@@ -114,10 +127,13 @@ class ExtraMaterial extends Model
     /** Called when a draft line goes away: the material it introduced must not stay behind. */
     public function dropIfUnused(): void
     {
-        foreach ([MaterialRequestLine::class, ReceiptLine::class, StockMovement::class, ReportMaterial::class, InvoiceLine::class, ScheduleMaterial::class, ApprovalItem::class, ChangeLine::class] as $model) {
+        foreach ([MaterialRequestLine::class, ReceiptLine::class, StockMovement::class, ReportMaterial::class, InvoiceLine::class, ScheduleMaterial::class, ApprovalItem::class, Transfer::class, ChangeLine::class] as $model) {
             if ($model::where('extra_material_id', $this->id)->exists()) {
                 return;
             }
+        }
+        if (Transfer::where('to_extra_id', $this->id)->exists()) {
+            return;
         }
         $this->delete();
         // By its name or by the drawing that it came from, it could say that what stands under several codes is the same.

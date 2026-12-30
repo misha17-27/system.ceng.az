@@ -31,13 +31,13 @@ class Duties
     }
 
     /**
-     * Today is not over yet, so nothing is expected of it so far.
+     * Up to today. Whether a report can still come in time says until().
      *
-     * @return array<int, list<string>> days by person
+     * @return array<int, array<string, true>> by person and day
      */
     public static function days(string $from, string $to): array
     {
-        $to = min($to, today()->subDay()->format('Y-m-d'));
+        $to = min($to, today()->format('Y-m-d'));
         $days = $named = [];
         foreach (DB::table('report_duties')->where('starts_on', '<=', $to)->where(fn ($query) => $query->whereNull('ends_on')->orWhere('ends_on', '>=', $from))->get() as $duty) {
             $last = Workdays::number(min($to, substr($duty->ends_on ?? $to, 0, 10)));
@@ -46,7 +46,13 @@ class Duties
             }
         }
 
-        return array_map(fn (array $set) => array_keys($set), $days);
+        return $days;
+    }
+
+    /** A report comes in time until this day is over: the next one on which work is done. */
+    public static function until(string $day): string
+    {
+        return Workdays::day(Workdays::number($day) + 1)->format('Y-m-d');
     }
 
     /**

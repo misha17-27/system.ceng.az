@@ -10,13 +10,16 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class Notice extends Model
 {
     public const TYPES = [
-        'request' => 'Yeni material sifarişi', 'report' => 'Hesabat təsdiq gözləyir', 'returned' => 'Hesabat geri qaytarılıb',
+        'request' => 'Material sifarişi', 'report' => 'Hesabat təsdiq gözləyir', 'returned' => 'Hesabat geri qaytarılıb',
         'due' => 'Ödəniş vaxtı yaxınlaşır', 'late' => 'Ödəniş vaxtı keçib', 'extra' => 'Material yoxlama gözləyir', 'task' => 'Yeni tapşırıq',
         'tender' => 'Tender üzrə xatırlatma', 'offer' => 'Qiymət təklifi təsdiq gözləyir', 'offer_back' => 'Qiymət təklifi geri qaytarılıb', 'offer_ok' => 'Qiymət təklifi təsdiqlənib', 'contract' => 'Yeni müqavilə',
         'difference' => 'Smeta yoxlaması üzrə sual', 'preparation' => 'Hazırlıq işi',
         'work_start' => 'İşin başlanması yaxınlaşır', 'work_late' => 'İş plandan geri qalır', 'work_material' => 'İşin materialı gecikir', 'purchase' => 'Materialın son alış günü', 'delivery' => 'Materialın çatdırılması', 'surplus' => 'Artıq sifariş',
         'approval_ask' => 'Materialı təsdiqləyin', 'approval_due' => 'Sifarişçinin təsdiqi gözlənilir', 'approval_check' => 'Təsdiq sorğusunu yoxlayın', 'approval_back' => 'Təsdiq sorğusu geri qaytarılıb', 'approval_answer' => 'Təsdiq sorğusunun nəticəsi',
         'approval_rule' => 'Təsdiq qaydasını yoxlayın', 'misfit' => 'Gələn material təsdiqlənmiş deyil',
+        'handout' => 'Material sahəyə verilməlidir',
+        'transfer_ask' => 'Material köçürməsini təsdiqləyin', 'transfer_answer' => 'Material köçürməsinin nəticəsi',
+        'reserve' => 'Rezervi dəyişmək lazımdır',
         'change' => 'Dəyişiklik sizi gözləyir', 'change_ask' => 'Dəyişikliyə cavab verin', 'change_due' => 'Dəyişikliyə cavab gözlənilir', 'change_result' => 'Dəyişikliyin nəticəsi',
         'change_work' => 'İş qrafiki dəyişib', 'change_stock' => 'Materialın həcmi dəyişib',
     ];
@@ -29,6 +32,9 @@ class Notice extends Model
         'difference' => 'checksDrawings', 'preparation' => 'seesPreparations',
         'work_start' => 'seesSchedule', 'work_late' => 'seesSchedule', 'work_material' => 'seesSchedule', 'purchase' => 'seesSchedule', 'delivery' => 'seesPurchases', 'surplus' => 'seesPurchases',
         'approval_ask' => 'isOutsider', 'approval_due' => 'seesApprovals', 'approval_check' => 'editsApprovals', 'approval_back' => 'editsApprovals', 'approval_answer' => 'seesApprovals', 'approval_rule' => 'sendsApprovals', 'misfit' => 'seesStock',
+        'handout' => 'seesStock',
+        'transfer_ask' => 'decidesTransfers', 'transfer_answer' => 'seesStock',
+        'reserve' => 'reservesStock',
         // Whoever is told that a work or a material has changed need not see what the contract is about.
         'change' => 'seesChanges', 'change_ask' => 'isOutsider', 'change_due' => 'seesChanges', 'change_result' => 'seesChanges', 'change_work' => 'seesSchedule', 'change_stock' => 'seesStock',
     ];
@@ -68,6 +74,8 @@ class Notice extends Model
             'invoice' => route('invoices.show', $id),
             'task' => route('tasks.show', $id),
             'extras' => route('stock', $id),
+            'handouts' => route('stock', $id).'#verilecek',
+            'reserve' => route('stock.reserve', explode('/', $id)),
             'tender' => route('tenders.show', $id),
             'offer' => route('offers.show', $id),
             'contract' => route('contracts.show', $id),
@@ -80,6 +88,7 @@ class Notice extends Model
             'approval_rules' => route('approvals.rules', $id),
             'decision' => route('cabinet.approval', explode('/', $id)),
             'receipt' => route('receipts.show', $id),
+            'transfer' => route('transfers.show', $id),
             'change' => route('changes.show', $id),
             'agreement' => route('cabinet.change', explode('/', $id)),
             // One material, or the whole list if there are several of them.

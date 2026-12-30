@@ -6,12 +6,14 @@ use App\Models\Approval;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Expense;
+use App\Models\ExtraMaterial;
 use App\Models\Invoice;
 use App\Models\MoneyOperation;
 use App\Models\PaymentAllocation;
 use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
+use App\Models\Site;
 use App\Models\Task;
 use App\Support\Estimate\Totals;
 use App\Support\Money\Debts;
@@ -19,6 +21,7 @@ use App\Support\Money\ProjectMoney;
 use App\Support\Report\Progress;
 use App\Support\Schedule\Warning;
 use App\Support\Schedule\Warnings;
+use App\Support\Supply\Handed;
 use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
 use Brick\Math\BigDecimal;
@@ -42,6 +45,9 @@ class Panel
 
     private ?ProjectMoney $money = null;
 
+    /** @var ?Collection<int, EstimateLine|ExtraMaterial> see used() */
+    private ?Collection $used = null;
+
     /** @var ?Collection<int, array{title: string, hint: string, url: string}> */
     private ?Collection $late = null;
 
@@ -51,8 +57,9 @@ class Panel
      * Everything is counted when it is asked for: whoever opens one figure does not wait for the other six.
      *
      * @param  ?Overdue  $overdue  if there are other projects on the page, too
+     * @param  ?array  $sources  the same, see Supply::sourcesOf()
      */
-    public function __construct(public readonly Project $project, ?Overdue $overdue = null)
+    public function __construct(public readonly Project $project, ?Overdue $overdue = null, private readonly ?array $sources = null)
     {
         $this->overdue = $overdue ?? new Overdue([$project->id]);
     }
@@ -69,7 +76,7 @@ class Panel
 
     public function money(): ProjectMoney
     {
-        return $this->money ??= new ProjectMoney($this->project);
+        return $this->money ??= new ProjectMoney($this->project, $this->sources);
     }
 
     /** What should have happened already. */
@@ -154,11 +161,17 @@ class Panel
         ]);
     }
 
+    /** @return Collection<int, EstimateLine|ExtraMaterial> what something of the company's has been used up of */
+    private function used(): Collection
+    {
+        return $this->used ??= Items::many($this->project, array_keys(array_filter($this->money()->materials(), fn (ItemStock $stock) => ! $stock->used('company')->isZero())))->toBase()->values();
+    }
+
     private function usedMaterial(): Collection
     {
-        $stock = array_filter($this->money()->materials(), fn (ItemStock $stock) => ! $stock->used('company')->isZero());
+        $stock = $this->money()->materials();
 
-        return Items::many($this->project, array_keys($stock))->toBase()->values()->map(function ($item) use ($stock) {
+        return $this->used()->map(function ($item) use ($stock) {
             $here = $stock[$item->ref()];
 
             return [
@@ -166,6 +179,29 @@ class Panel
                 'hint' => fn () => self::hint('işlədilib: '.qty($here->used('company'))." {$item->unit}", $here->averagePrice() ? 'orta alış qiyməti: '.azn($here->averagePrice()).($here->hasUnpriced() ? ' (bəzi qəbulların qiyməti məlum deyil)' : '') : null),
             ];
         });
+    }
+
+    /**
+     * What the used material has cost in every building: general material where it was used up, any other in the building of its own position. All together it is ProjectMoney::used().
+     *
+     * @return Collection<int, array{name: string, value: ?BigDecimal, isPartial: bool}> null: not one price is known, and that is not zero
+     */
+    public function buildings(): Collection
+    {
+        [$stock, $sums, $unknown] = [$this->money()->materials(), [], []];
+        $general = $this->used()->filter(fn (EstimateLine|ExtraMaterial $item) => $item->site->isGeneral())->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => $stock[$item->ref()]])->all();
+        $handed = Handed::usedIn($this->project->id, $general);
+        foreach ($this->used() as $item) {
+            [$ref, $here] = [$item->ref(), $stock[$item->ref()]];
+            foreach (isset($handed[$ref]) ? $handed[$ref]->costs() : [$item->site_id => $here->usedValue()] as $site => $cost) {
+                $sums[$site] = $cost === null ? $sums[$site] ?? null : $cost->plus($sums[$site] ?? 0);
+                $unknown[$site] = ($unknown[$site] ?? false) || $cost === null || $cost->isPositive() && $here->hasUnpriced();
+            }
+        }
+
+        return collect([...$this->project->sites->all(), null])->filter(fn (?Site $site) => array_key_exists($site->id ?? 0, $sums))->values()->map(fn (?Site $site) => [
+            'name' => $site->name ?? 'Binası bilinmir', 'value' => $sums[$site->id ?? 0], 'isPartial' => $unknown[$site->id ?? 0],
+        ]);
     }
 
     private function expenses(): Collection
@@ -216,7 +252,7 @@ class Panel
             return $invoices->values();
         }
         $ends = $this->project->ends_on;
-        $warnings = Warnings::of($this->project);
+        $warnings = Warnings::of($this->project, tasks: $this->overdue->works($this->project));
 
         return collect($ends?->isBefore(today()) && $this->project->status !== 'handed' ? [$row('Layihənin bitmə tarixi keçib', 'Bitməli idi', $ends, route('projects.show', $this->project->id))] : [])
             ->concat($this->overdue->tasks($this->project)->map(fn (Task $task) => $row("Tapşırıq: {$task->title}, {$task->assignee->full_name}", 'Son tarix', $task->due_on, route('tasks.show', $task->id))))

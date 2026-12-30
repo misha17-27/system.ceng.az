@@ -38,6 +38,7 @@ use App\Http\Controllers\PurchaseController;
 use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RequestController;
+use App\Http\Controllers\ReserveController;
 use App\Http\Controllers\ScheduleController;
 use App\Http\Controllers\ScheduleTableController;
 use App\Http\Controllers\ScheduleTaskController;
@@ -46,6 +47,7 @@ use App\Http\Controllers\StockController;
 use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\TaskController;
 use App\Http\Controllers\TenderController;
+use App\Http\Controllers\TransferController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VisitController;
 use App\Support\Control\Panel;
@@ -103,6 +105,8 @@ Route::middleware('auth')->group(function () {
         Route::get('tapsiriqlar', [TaskController::class, 'index'])->name('tasks');
         Route::get('tapsiriq/{id}', [TaskController::class, 'show'])->name('tasks.show');
         Route::post('tapsiriq/{id}', [TaskController::class, 'move'])->name('tasks.move');
+        // The name puts it under «Tapşırıqlar» in the menu.
+        Route::get('balim', [ControlController::class, 'mine'])->name('tasks.score');
     });
     Route::middleware('can:see-notices')->group(function () {
         Route::get('bildirisler', [NoticeController::class, 'index'])->name('notices');
@@ -453,6 +457,21 @@ Route::middleware('auth')->group(function () {
         Route::get('layihe/{id}/anbar', [StockController::class, 'index'])->name('stock');
         Route::get('layihe/{id}/anbar/{item}', [StockController::class, 'show'])->name('stock.item');
         Route::get('qebul/{id}', [ReceiptController::class, 'show'])->name('receipts.show');
+        Route::get('layihe/{id}/kocurmeler', [TransferController::class, 'index'])->name('transfers');
+        Route::get('kocurme/{id}', [TransferController::class, 'show'])->name('transfers.show');
+    });
+    Route::middleware('can:reserve-stock')->group(function () {
+        Route::get('layihe/{id}/anbar/{item}/rezerv', [ReserveController::class, 'form'])->name('stock.reserve');
+        Route::post('layihe/{id}/anbar/{item}/rezerv', [ReserveController::class, 'store']);
+        Route::post('anbar/rezerv/{line}/burax', [ReserveController::class, 'release'])->name('stock.release');
+        Route::get('layihe/{id}/anbar/{item}/kocurme', [TransferController::class, 'create'])->name('transfers.create');
+        Route::post('layihe/{id}/anbar/{item}/kocurme', [TransferController::class, 'store']);
+        Route::post('kocurme/{id}/geri', [TransferController::class, 'withdraw'])->name('transfers.withdraw');
+    });
+    Route::middleware('can:decide-transfers')->group(function () {
+        Route::post('kocurme/{id}/tesdiq', [TransferController::class, 'confirm'])->name('transfers.confirm');
+        Route::post('kocurme/{id}/imtina', [TransferController::class, 'refuse'])->name('transfers.refuse');
+        Route::post('kocurme/{id}/legv', [TransferController::class, 'cancel'])->name('transfers.cancel');
     });
     Route::middleware('can:keep-stock')->group(function () {
         Route::get('layihe/{id}/anbar/{item}/{action}', [StockController::class, 'form'])->name('stock.move');
@@ -462,6 +481,8 @@ Route::middleware('auth')->group(function () {
         Route::post('layihe/{id}/qebul/yeni', [ReceiptController::class, 'store']);
         Route::get('qebul/{id}/material', [ReceiptController::class, 'pickLine'])->name('receipts.line');
         Route::post('qebul/{id}/material', [ReceiptController::class, 'addLine']);
+        Route::get('qebul/{id}/istifade/{line}', [ReceiptController::class, 'uses'])->name('receipts.uses');
+        Route::post('qebul/{id}/istifade/{line}', [ReceiptController::class, 'saveUses']);
         Route::post('qebul/{id}', [ReceiptController::class, 'save'])->name('receipts.save');
         Route::delete('layihe/{id}/qebul/{receipt}', [ReceiptController::class, 'destroy'])->name('receipts.drop');
         Route::post('qebul/{id}/fayl', [ReceiptController::class, 'attach'])->name('receipts.attach');

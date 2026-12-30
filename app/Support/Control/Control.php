@@ -16,7 +16,7 @@ use Carbon\CarbonInterface;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
-/** How people work: what is late now, and what each of them did in a period. No marks are given. The manager sees only the own projects. */
+/** How people work: what is late now, and what each of them did in a period. The manager sees only the people and the matters of the own projects. */
 class Control
 {
     /** A request waits too long after this many days. */
@@ -112,32 +112,21 @@ class Control
     }
 
     /**
-     * The table shows how many, a person's own page shows which.
+     * The numbers of a person are the same for whoever sees that person, those of projects that the viewer does not see included.
      *
-     * @return Collection<int, object{person: User, expected: int, missing: list<string>, inTime: Collection<int, Task>, late: Collection<int, Task>, returned: Collection<int, DailyReport>}>
+     * @return Collection<int, object{person: User, score: Score}>
      */
-    public static function work(User $viewer, string $from, string $to, ?int $personId = null): Collection
+    public static function rows(User $viewer, string $from, string $to): Collection
     {
-        [$expected, $handedIn] = [Duties::days($from, $to), Duties::handedIn($from, $to)];
-        $within = fn (string $day) => $day >= $from && $day <= $to;
-        $tasks = Task::visibleTo($viewer)->with(['project', 'site'])->where('status', '!=', 'cancelled')->when($personId, fn (Builder $query) => $query->where('assignee_id', $personId))
-            ->where(fn (Builder $query) => $query->where('due_on', '>=', $from)->orWhere('done_at', '>=', $from))->orderBy('due_on')->orderBy('id')->get()->toBase();
-        // Done in time on the day it was done, late on the day that was the last one.
-        $inTime = $tasks->filter(fn (Task $task) => $task->isDoneInTime() && $within($task->day('done_at')))->groupBy('assignee_id');
-        $late = $tasks->filter(fn (Task $task) => $within($task->day('due_on')) && ($task->status === 'done' ? ! $task->isDoneInTime() : $task->state() === 'late' && ! $task->project->isClosed()))->groupBy('assignee_id');
-        $returned = DailyReport::visibleTo($viewer)->with(['project', 'site'])->whereNotNull('return_reason')->where('work_date', '>=', $from)->where('work_date', '<', day_after($to))
-            ->when($personId, fn (Builder $query) => $query->where('user_id', $personId))->orderBy('work_date')->orderBy('id')->get()->toBase()->groupBy('user_id');
+        $people = self::people($viewer)->get()->toBase();
+        $scores = Score::of($people->pluck('id')->all(), $from, $to);
 
-        return self::people($viewer)->when($personId, fn (Builder $query) => $query->whereKey($personId))->get()->toBase()
-            ->map(function (User $person) use ($expected, $handedIn, $inTime, $late, $returned) {
-                $days = $expected[$person->id] ?? [];
+        // Whoever has left is shown only as long as there is something to show.
+        return $people->map(fn (User $person) => (object) ['person' => $person, 'score' => $scores[$person->id]])->filter(fn (object $row) => $row->person->is_active || $row->score->marks)->values();
+    }
 
-                return (object) [
-                    'person' => $person, 'expected' => count($days), 'missing' => array_values(array_diff($days, $handedIn[$person->id] ?? [])),
-                    'inTime' => $inTime->get($person->id, collect()), 'late' => $late->get($person->id, collect()), 'returned' => $returned->get($person->id, collect()),
-                ];
-            })
-            // Whoever has left is shown only as long as there is something to show.
-            ->filter(fn (object $row) => $row->person->is_active || $row->expected || $row->inTime->isNotEmpty() || $row->late->isNotEmpty() || $row->returned->isNotEmpty())->values();
+    public static function person(User $viewer, int $id): User
+    {
+        return self::people($viewer)->findOrFail($id);
     }
 }

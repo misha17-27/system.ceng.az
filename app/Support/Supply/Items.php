@@ -65,7 +65,7 @@ class Items
         [$extras, $lines] = collect($refs)->map(fn (int|string $ref) => (string) $ref)->partition(fn (string $ref) => str_starts_with($ref, 'e'));
 
         return collect(EstimateLine::ofProject($project, $lines))->values()
-            ->concat(ExtraMaterial::with('site')->where('project_id', $project->id)->whereIn('id', $extras->map(fn (string $ref) => (int) substr($ref, 1))->all())->orderBy('id')->get());
+            ->concat($extras->isEmpty() ? [] : ExtraMaterial::with('site')->where('project_id', $project->id)->whereIntegerInRaw('id', $extras->map(fn (string $ref) => (int) substr($ref, 1))->all())->orderBy('id')->get());
     }
 
     /** Whatever has been in the store, even if nothing is left of it. */

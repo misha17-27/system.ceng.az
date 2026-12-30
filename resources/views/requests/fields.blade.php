@@ -1,4 +1,6 @@
 @if ($need && ($item || $need->covered()->isPositive())) @include('items.need', ['unit' => $item->unit ?? $preset['unit']]) @endif
+@includeWhen($inStore?->total()->isPositive(), 'items.kept', ['kept' => $inStore])
+@if ($isShared)@include('partials.input', ['name' => 'for_site_id', 'label' => 'Hansı bina üçün?', 'value' => $preset['for_site_id'] ?? '', 'options' => ['' => 'Binanı seçin'] + $project->sites->pluck('name', 'id')->all() + ['none' => 'Hələ bilinmir']])@endif
 @include('partials.input', ['name' => 'quantity', 'label' => 'Nə qədər lazımdır'.($item ? ", {$item->unit}" : '').'?', 'value' => $preset['quantity'] ?? '', 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
 @if ($need && ($need->asked()->isPositive() || $errors->has('excess_reason') || old('excess_reason')))
 @if ($need->asked()->isPositive() && ! $errors->has('excess_reason'))<p class="note warning">Bu material artıq sifarişdə var. Yenə lazımdırsa, səbəbini yazın.</p>@endif
