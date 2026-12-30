@@ -384,7 +384,11 @@ class Purchasing
                 }
                 $this->reserves->claim($kept, $line, $request->project_id, $fromStock);
             } elseif (($gone = $this->reserves->handedOut($line))->isPositive()) {
-                throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu qərara görə ".qty($gone)." {$unit} artıq sahəyə verilib. Qalanı lazım deyilsə, onu material səhifəsində sərbəst buraxın."]);
+                throw ValidationException::withMessages(['project' => "{$line->item()->code()}: bu qərara görə ".qty($gone)." {$unit} artıq sahəyə verilib.".match (true) {
+                    ! isset($kept->claims()[$line->id]) => '',
+                    auth()->user()->reservesStock() => ' Qalanı lazım deyilsə, onu material səhifəsində sərbəst buraxın.',
+                    default => ' Qalanı lazım deyilsə, onu anbardar və ya layihə rəhbəri material səhifəsində sərbəst buraxa bilər.',
+                }]);
             } else {
                 $this->reserves->release([$line->ref() => $kept], collect([$line]), $request->project_id, 'Qərar geri götürüldü');
             }

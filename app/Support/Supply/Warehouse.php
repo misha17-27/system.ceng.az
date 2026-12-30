@@ -435,7 +435,7 @@ class Warehouse
     /**
      * Hands out, takes back, returns to the supplier or writes off.
      *
-     * @param  array{owner: string, quantity: string, place?: string, for_site_id?: ?int, kept?: bool, receipt_line_id?: int, given_by?: string, taken_by?: string, reason?: string, happened_on: string, form_key: string}  $data
+     * @param  array{owner: string, quantity: string, place?: string, for_site_id?: ?int, kept?: bool, request_line_id?: int, receipt_line_id?: int, given_by?: string, taken_by?: string, reason?: string, happened_on: string, form_key: string}  $data
      *                                                                                                                                                                                                                                 for_site_id: which building general material is for, null: nobody knows yet. kept: what is written off was kept for this building, or for the requests without one
      */
     public function move(Project $project, EstimateLine|ExtraMaterial $item, string $kind, array $data, User $user): StockMovement
@@ -467,11 +467,11 @@ class Warehouse
                 $from === 'stock' ? $this->mustBeFree($project, $item, $kept, $places, $data['owner'], $quantity, $kind === 'issue' ? $site : false) : $this->mustHold($project, $item, $site, $data['owner'], $quantity);
             }
             $movement = new StockMovement([
-                ...array_diff_key($data, ['place' => 0, 'kept' => 0]), 'for_site_id' => $from === 'stock' && $kind === 'write_off' ? null : $site, 'project_id' => $project->id, 'kind' => $kind, 'from_place' => $from, 'to_place' => $to,
+                ...array_diff_key($data, ['place' => 0, 'kept' => 0, 'request_line_id' => 0]), 'for_site_id' => $from === 'stock' && $kind === 'write_off' ? null : $site, 'project_id' => $project->id, 'kind' => $kind, 'from_place' => $from, 'to_place' => $to,
                 'unit_price' => $source?->price, 'user_id' => $user->id,
             ]);
             $movement->setItem($item)->save();
-            $this->purchasing->cut($this->reserves->take($kept, $movement, $places));
+            $this->purchasing->cut($this->reserves->take($kept, $movement, $places, $data['request_line_id'] ?? null));
             Notices::handouts($project);
             journal(StockMovement::KINDS[$kind].": {$item->code()}, ".qty($quantity)." {$item->unit}".(($data['reason'] ?? null) ? ". Səbəb: {$data['reason']}" : ''), $project);
             if ($kind === 'supplier_return') {

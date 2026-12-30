@@ -19,6 +19,7 @@ use App\Support\Schedule\WorkMaterial;
 use App\Support\Supply\Items;
 use App\Support\Supply\Kept;
 use App\Support\Supply\Purchasing;
+use App\Support\Supply\Reserves;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -29,7 +30,7 @@ class RequestController extends Controller
 {
     use PicksItems;
 
-    public function __construct(private Purchasing $purchasing) {}
+    public function __construct(private Purchasing $purchasing, private Reserves $reserves) {}
 
     public function index(Request $request, int $id)
     {
@@ -64,6 +65,7 @@ class RequestController extends Controller
             'found' => $found, 'project' => $found->project, 'clearance' => $clearance = Clearance::in($found->project, $found->lines->toBase()->whereNotIn('status', ['cancelled', 'done'])->map(fn (MaterialRequestLine $line) => $line->item())), 'use' => $clearance->left($found->project),
             'ordered' => Supply::ordered($ids, withDrafts: false, withSurplus: false), 'reserved' => Supply::ordered($ids, withDrafts: true),
             'arrived' => $this->purchasing->provided($ids), 'here' => $found->lines->mapWithKeys(fn (MaterialRequestLine $line) => [$line->id => ($kept[$line->ref()] ?? null)?->claims()[$line->id] ?? null])->filter(),
+            'handed' => $decided ? array_filter($this->reserves->handedOutOf($ids), fn (BigDecimal $quantity) => $quantity->isPositive()) : [],
         ]);
     }
 

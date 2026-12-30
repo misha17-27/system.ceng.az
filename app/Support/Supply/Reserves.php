@@ -74,20 +74,29 @@ class Reserves
      * What people put aside for buildings by hand: the new numbers, all of them at once.
      *
      * @param  array<string, array<int, BigDecimal>>  $wanted  by owner and building
-     * @param  callable(Kept): void  $guard  whether it still is what the page showed
-     * @return bool whether anything has changed
+     * @param  callable(Kept): void  $guard  refuses if it is not what the page showed any more
+     * @return bool whether anything was written, now or by the first press of the same button
      */
     public function setAside(Project $project, EstimateLine|ExtraMaterial $item, array $wanted, ?string $reason, string $key, callable $guard): bool
     {
         return $project->exclusively(function () use ($project, $item, $wanted, $reason, $key, $guard) {
-            if (StockReserve::where('form_key', $key)->exists()) {
-                return true;
-            }
             if (! $item->refresh()->isApproved()) {
                 throw ValidationException::withMessages(['project' => 'Bu material smetada yoxdur. Smeta mühəndisi təsdiq edənə qədər onu ayırmaq olmaz.']);
             }
-            $guard($kept = Kept::ofItem($item, $project->id));
-            [$changes, $names] = [[], $project->sites->pluck('name', 'id')];
+            [$kept, $changes, $names] = [Kept::ofItem($item, $project->id), [], $project->sites->pluck('name', 'id')];
+            foreach ($wanted as $owner => $sites) {
+                foreach ($sites as $site => $quantity) {
+                    if (! ($change = $quantity->minus($before = $kept->aside($site, $owner)))->isZero()) {
+                        $changes[] = [$owner, $site, $change, "{$names[$site]} ".qty($before).' → '.qty($quantity)];
+                    }
+                }
+            }
+            // Whoever goes back to the form and writes something else into it sends the same key once more, and that is no second press.
+            $isKnown = StockReserve::where('form_key', $key)->exists();
+            if (! $changes) {
+                return $isKnown;
+            }
+            $guard($kept);
             foreach ($wanted as $owner => $sites) {
                 // A building that the form has left out keeps what it has.
                 $all = $sites + $names->map(fn (string $name, int $site) => $kept->aside($site, $owner))->all();
@@ -96,24 +105,17 @@ class Reserves
                 if ($sum->isGreaterThan(BigDecimal::max($most, 0))) {
                     throw ValidationException::withMessages(['kept' => ($owner === 'customer' ? 'Sifarişçinin materialı: anbarda ' : 'Anbarda ').qty($kept->stock->at('stock', $owner))." {$item->unit} var".($claimed->isPositive() ? ', sifarişlər üçün '.qty($claimed).' ayrılıb' : '').'. Binalara cəmi '.qty($most)." {$item->unit} ayırmaq olar, siz ".qty($sum).' yazmısınız.']);
                 }
-                foreach ($sites as $site => $quantity) {
-                    if (! ($change = $quantity->minus($before = $kept->aside($site, $owner)))->isZero()) {
-                        $changes[] = [$owner, $site, $change, "{$names[$site]} ".qty($before).' → '.qty($quantity)];
-                    }
-                }
             }
             if ($reason === null && array_filter($changes, fn (array $change) => $change[2]->isNegative())) {
                 throw ValidationException::withMessages(['reason' => 'Rezervi azaldırsınız. Səbəbini yazın.']);
             }
             foreach ($changes as $index => [$owner, $site, $change]) {
-                $this->put($kept, ['project_id' => $project->id, ...self::position($item), 'owner' => $owner], $site, $change, ['reason' => $reason, 'form_key' => $index === 0 ? $key : null]);
+                $this->put($kept, ['project_id' => $project->id, ...self::position($item), 'owner' => $owner], $site, $change, ['reason' => $reason, 'form_key' => $index === 0 && ! $isKnown ? $key : null]);
             }
-            if ($changes) {
-                journal("Rezerv dəyişdi: {$item->code()} {$item->name}, ".implode(', ', array_column($changes, 3)).($reason ? ". Səbəb: {$reason}" : ''), $project);
-                Project::mustWarn();
-            }
+            journal("Rezerv dəyişdi: {$item->code()} {$item->name}, ".implode(', ', array_column($changes, 3)).($reason ? ". Səbəb: {$reason}" : ''), $project);
+            Project::mustWarn();
 
-            return $changes !== [];
+            return true;
         }, warns: false);
     }
 
@@ -122,15 +124,15 @@ class Reserves
         return ['site_id' => $item->site_id, 'estimate_line_id' => $item instanceof EstimateLine ? $item->id : null, 'extra_material_id' => $item instanceof ExtraMaterial ? $item->id : null];
     }
 
-    /** What still lies in the store for a request is not needed there. The decision of the buyer stands: nothing has to be bought instead. @return Kept what is kept after that */
-    public function letGo(MaterialRequestLine $line, string $reason): Kept
+    /** What still lies in the store for a request is not needed there. The decision of the buyer stands: nothing has to be bought instead. @return ?Kept what is kept after that. Null if nothing lies there for it any more */
+    public function letGo(MaterialRequestLine $line, string $reason): ?Kept
     {
         $project = $line->request->project;
 
         return $project->exclusively(function () use ($project, $line, $reason) {
             [$item, $kept] = [$line->item(), Kept::ofItem($line->item(), $project->id)];
             if (! $left = $kept->claims()[$line->id] ?? null) {
-                throw ValidationException::withMessages(['reason' => 'Bu sifariş üçün anbarda artıq heç nə ayrılmayıb.']);
+                return null;
             }
             $this->release([$item->ref() => $kept], collect([$line]), $project->id, $reason);
             journal("Rezerv sərbəst buraxıldı: {$line->request->title()}, {$item->code()} {$item->name}, ".qty($left)." {$item->unit}. Səbəb: {$reason}", $project);
@@ -186,13 +188,17 @@ class Reserves
      * Goods leave the store: what was kept of them is kept no more. Called before the balance is counted anew.
      *
      * @param  list<array{string, mixed}>  $places  one after the other
+     * @param  ?int  $for  the line of a request that somebody hands it out for. What lies in these places for that one goes first
      * @return list<int> requests that lack something again, see Purchasing::cut()
      */
-    public function take(Kept $kept, StockMovement $movement, array $places): array
+    public function take(Kept $kept, StockMovement $movement, array $places, ?int $for = null): array
     {
         [$rest, $free, $cut] = [BigDecimal::of($movement->quantity), $kept->free($movement->owner), []];
-        foreach ($places as [$place, $of]) {
-            foreach ($place === 'free' ? [$free] : $kept->in($place, $of, $movement->owner) as $line => $left) {
+        $first = $for === null ? [] : array_map(fn (array $place) => [...$place, $for], array_filter($places, fn (array $place) => $place[0] === 'claims'));
+        foreach ([...$first, ...$places] as $turn) {
+            [$place, $of] = $turn;
+            $found = $place === 'free' ? [$free] : $kept->in($place, $of, $movement->owner);
+            foreach (isset($turn[2]) ? array_intersect_key($found, [$turn[2] => true]) : $found as $line => $left) {
                 $some = BigDecimal::min($rest, $left);
                 if (! $some->isPositive()) {
                     continue;

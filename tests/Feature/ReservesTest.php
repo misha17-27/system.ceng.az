@@ -253,7 +253,10 @@ class ReservesTest extends TestCase
         $this->decide($line, '60')->assertSessionHasNoErrors();
         $this->assertSame('60', $this->claimOf($line));
         $this->move($this->roof, 'ver', '10')->assertSessionHasNoErrors();
-        $this->undecide($line)->assertSessionHasErrors(['project' => 'B01-014: bu qərara görə 10 m² artıq sahəyə verilib. Qalanı lazım deyilsə, onu material səhifəsində sərbəst buraxın.']);
+        // Only an old page still has the button. The buyer cannot release the rest himself.
+        $this->switchTo('buyer')->get(route('requests.show', $line->request_id))->assertSee('Sahəyə verilib: 10 m²')->assertDontSee('Qərarı geri götür');
+        $this->undecide($line)->assertSessionHasErrors(['project' => 'B01-014: bu qərara görə 10 m² artıq sahəyə verilib. Qalanı lazım deyilsə, onu anbardar və ya layihə rəhbəri material səhifəsində sərbəst buraxa bilər.']);
+        $this->switchTo('director')->post(route('purchases.decide', $line->id), ['undo' => '1'])->assertSessionHasErrors(['project' => 'B01-014: bu qərara görə 10 m² artıq sahəyə verilib. Qalanı lazım deyilsə, onu material səhifəsində sərbəst buraxın.']);
         $this->assertSame(['50', '60.0000'], [$this->claimOf($line), $line->refresh()->stock_quantity]);
         $this->turnBack()->assertSessionHasNoErrors();
         $this->undecide($line)->assertRedirect(route('requests.show', $line->request_id));
@@ -435,7 +438,7 @@ class ReservesTest extends TestCase
         $old = $this->switchTo('storekeeper')->versionOf($page = $this->reservePage());
         $this->setAside([$this->one->id => '30', $this->two->id => '40'])->assertSessionHasNoErrors();
         $typed = ['kept' => ['company' => [$this->one->id => '25', $this->two->id => '']], 'reason' => 'Bina 02 gözləyir', 'version' => $old, 'form_key' => $this->key()];
-        $answer = $this->switchTo('storekeeper')->from($page)->followingRedirects()->post($page, $typed)->assertOk()->assertSee('başqa əməkdaş rezervi dəyişib');
+        $answer = $this->switchTo('storekeeper')->from($page)->followingRedirects()->post($page, $typed)->assertOk()->assertSee('Siz yazarkən rezerv dəyişib.');
         $this->assertKept(['100', '30', '40', '30']);
         // What was typed is still there, and beside it stands what is put aside now.
         $answer->assertSee("name=\"kept[company][{$this->one->id}]\" value=\"25\"", false)->assertSee("name=\"kept[company][{$this->two->id}]\" value=\"\"", false)->assertSee('value="Bina 02 gözləyir"', false);
@@ -500,8 +503,57 @@ class ReservesTest extends TestCase
         $this->assertSame([2, 1], [LogEntry::where('text', 'like', '%UM-007 üzrə qərar verildi')->count(), LogEntry::where('text', 'like', '%UM-007 üzrə qərar geri götürüldü')->count()]);
         $this->letGo($line)->assertSessionHasNoErrors();
         $rows = StockReserve::count();
-        $this->letGo($line)->assertSessionHasErrorsIn("free{$line->id}", ['reason' => 'Bu sifariş üçün anbarda artıq heç nə ayrılmayıb.']);
+        // The page does not have this question any more, so a refusal would stand nowhere.
+        foreach (['Daha lazım deyil', ''] as $reason) {
+            $this->letGo($line, $reason)->assertRedirect(route('stock.item', [$this->project->id, $this->cement->ref()]))->assertSessionHasNoErrors()->assertSessionHas('warning', 'Material sifarişi № 1 üçün anbarda artıq heç nə ayrılmayıb.');
+        }
         $this->assertSame($rows, StockReserve::count());
+    }
+
+    /** The browser goes back to the form as it was sent, with the same hidden fields. */
+    public function test_after_going_back_another_number_is_never_only_said_to_be_saved(): void
+    {
+        $this->bring($this->cement, '100');
+        $form = ['version' => $this->switchTo('manager')->versionOf($page = $this->reservePage()), 'form_key' => $this->key()];
+        foreach ([1, 2] as $press) {
+            $this->from($page)->post($page, [...$form, 'kept' => ['company' => [$this->one->id => '30']]])->assertSessionHasNoErrors()->assertSessionHas('success', 'Rezerv saxlanıldı.');
+        }
+        $this->assertKept(['100', '30', '0', '70']);
+        $answer = $this->from($page)->followingRedirects()->post($page, [...$form, 'kept' => ['company' => [$this->one->id => '50']]])->assertSee('Siz yazarkən rezerv dəyişib.');
+        $this->assertKept(['100', '30', '0', '70']);
+        preg_match('/name="version" value="(\w+)"/', $answer->getContent(), $new);
+        $this->post($page, [...$form, 'version' => $new[1], 'kept' => ['company' => [$this->one->id => '50']]])->assertSessionHasNoErrors()->assertSessionHas('success', 'Rezerv saxlanıldı.');
+        $this->assertKept(['100', '50', '0', '50']);
+    }
+
+    /** The button stands at a request, so what lies for that one goes, and not what lies for an older one. */
+    public function test_what_is_handed_out_for_a_request_lay_there_for_it(): void
+    {
+        $this->bring($this->cement, '100');
+        [$old, $new, $unknown] = [$this->askFor($this->one, '10'), $this->askFor($this->one, '20', ['excess_reason' => 'x']), $this->askFor(null, '15', ['excess_reason' => 'x'])];
+        foreach ([[$old, '10'], [$new, '20'], [$unknown, '15']] as [$line, $quantity]) {
+            $this->decide($line, $quantity)->assertSessionHasNoErrors();
+        }
+        $page = fn (MaterialRequestLine $line) => route('stock.move', [$this->project->id, $this->cement->ref(), 'ver', 'sifaris' => $line->id]);
+        $give = fn (MaterialRequestLine $line, string $quantity, array $more = []) => $this->switchTo('storekeeper')->from($page($line))->post($page($line), [
+            'owner' => 'company', 'for_site_id' => $this->one->id, 'quantity' => $quantity, 'given_by' => 'A', 'taken_by' => 'B', 'happened_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more,
+        ])->assertSessionHasNoErrors();
+        $left = fn () => array_map($this->claimOf(...), [$old, $new, $unknown]);
+        $this->switchTo('storekeeper')->get(route('stock', $this->project->id))->assertSee(e($page($new)), false);
+        $give($new, '5');
+        $this->assertSame(['10', '15', '15'], $left());
+        // Nobody knew the building when it was asked for. Now it is known.
+        $give($unknown, '4');
+        $this->assertSame(['10', '15', '11'], $left());
+        // More than it needs is taken as always: the oldest request of the building first.
+        $give($new, '18');
+        $this->assertSame(['7', '0', '11'], $left());
+        // For another building nothing goes that lies for this one.
+        $give($old, '3', ['for_site_id' => $this->two->id]);
+        $this->assertSame(['7', '0', '8'], $left());
+        // Without a request, or with one of something else, the oldest goes first.
+        $this->move($this->cement, 'ver', '2', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $this->assertSame(['5', '0', '8'], $left());
     }
 
     /** What the customer has given and what the company has bought are never mixed. */

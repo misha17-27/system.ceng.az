@@ -215,6 +215,10 @@ class StockController extends Controller
         if ($isShared) {
             $data = [...$data, ...self::part($project, $data[$kind === 'write_off' ? 'place' : 'for_site_id'])];
         }
+        // The request that somebody has come from is in the address, see wanted().
+        if ($kind === 'issue' && ctype_digit($line = $this->word($request, 'sifaris'))) {
+            $data['request_line_id'] = (int) $line;
+        }
         $movement = $this->warehouse->move($project, $found, $kind, $data, $request->user());
 
         return redirect()->route('stock.item', [$id, $item])->with(...$movement->wasRecentlyCreated

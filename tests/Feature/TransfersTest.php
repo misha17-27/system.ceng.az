@@ -333,6 +333,20 @@ class TransfersTest extends TestCase
         $this->assertNumbers(['60', '40'], $this->lies($this->here, $this->there));
     }
 
+    /** Somebody has kept such an address, or typed it. */
+    public function test_a_strange_address_of_the_form_breaks_nothing(): void
+    {
+        $this->bring($this->here, '100');
+        $this->switchTo('manager');
+        $this->form($this->here, ['hara' => 'B02', 'elave' => '1', 'movqe' => $this->there->ref()])->assertOk()->assertViewIs('transfers.form');
+        $this->form($this->here, ['hara' => 'B02', 'esas' => 'sec', 'movqe' => $this->there->ref()])->assertOk()->assertViewIs('transfers.form');
+        foreach ([['esas' => 'sec'], ['elave' => '1'], ['elave' => '1', 'esas' => 'sec'], ['elave' => '1', 'esas' => 'yox'], ['siyahi' => '1'], ['q' => 'x']] as $query) {
+            $this->form($this->here, ['hara' => 'B02', ...$query])->assertOk();
+        }
+        $this->form($this->here, ['hara' => 'B99'])->assertOk()->assertViewIs('transfers.site');
+        $this->form($this->here, ['hara' => 'B02', 'movqe' => '999999'])->assertNotFound();
+    }
+
     public function test_an_empty_store_gives_nothing(): void
     {
         $this->switchTo('manager')->form($this->here)->assertRedirect("/layihe/{$this->project->id}/anbar/{$this->here->id}")->assertSessionHas('warning', 'Anbarda bu material yoxdur. Sahədədirsə, əvvəlcə onu anbara qaytarın.');

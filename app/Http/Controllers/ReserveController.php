@@ -66,7 +66,7 @@ class ReserveController extends Controller
         $data = $request->validate(['kept' => 'required|array', 'reason' => 'nullable|string|max:300', 'form_key' => 'required|uuid']);
         $isChanged = $this->reserves->setAside($project, $found, $this->wanted($project, $data['kept']), $data['reason'] ?? null, $data['form_key'], function (Kept $kept) use ($request, $project) {
             if ($request->input('version') !== self::mark($project, $kept)) {
-                throw ValidationException::withMessages(['project' => 'Siz yazarkən başqa əməkdaş rezervi dəyişib. Yeni rəqəmlər cədvəldədir, sizin yazdıqlarınız xanalarda qalıb: yoxlayın və yenidən saxlayın.']);
+                throw ValidationException::withMessages(['project' => 'Siz yazarkən rezerv dəyişib. Yeni rəqəmlər cədvəldədir, sizin yazdıqlarınız xanalarda qalıb: yoxlayın və yenidən saxlayın.']);
             }
         });
 
@@ -100,8 +100,10 @@ class ReserveController extends Controller
         $found = MaterialRequestLine::with(['request.project', ...MaterialRequestLine::ITEM])
             ->whereHas('request', fn (Builder $query) => $query->where('status', '!=', 'draft')->whereIn('project_id', $request->user()->visibleProjects()->select('projects.id')))->findOrFail($line);
         $project = $this->mustBeOpen($found->request->project);
-        $reason = $this->reason($request, "free{$line}");
-        $kept = $this->inBag("free{$line}", fn () => $this->reserves->letGo($found, $reason));
+        // A second press, or a colleague was first: the page does not have this question any more, so the answer cannot stand beside it.
+        if (! Kept::ofLines([$line]) || ! $kept = $this->reserves->letGo($found, $this->reason($request, "free{$line}"))) {
+            return redirect()->route('stock.item', [$project->id, $found->ref()])->with('warning', "{$found->request->title()} üçün anbarda artıq heç nə ayrılmayıb.");
+        }
 
         // What was put aside for the building before goes back there, and so not all of it is free now.
         return redirect()->route('stock.item', [$project->id, $found->ref()])->with('success', "{$found->request->title()} üçün ayrılmış material sərbəst buraxıldı. {$kept->told($project)}");
