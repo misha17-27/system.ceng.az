@@ -13,6 +13,7 @@ use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\BuildsProject;
 use Tests\TestCase;
 
@@ -263,6 +264,62 @@ class ScoreTest extends TestCase
         $this->assertSame(['16.12' => '1', '14.12' => '0 göndərilməyib'], $this->days($this->score('17')));
     }
 
+    /** In time every day from the 15th to the 21st. Then comes the morning of the 23rd, and nothing has come about the 22nd yet. */
+    private function sendReportsUntilThe21st(): void
+    {
+        $this->reportsSince('15');
+        foreach (['15', '16', '17', '18', '19', '21'] as $day) {
+            $this->sendReport($day, "{$day} 18:00");
+        }
+        $this->travelTo('2026-12-23 08:00');
+    }
+
+    /** The director saves the card of the foreman with something else in it. */
+    private function saveCard(array $more): void
+    {
+        $foreman = $this->people['foreman'];
+        $card = ['full_name' => $foreman->full_name, 'username' => $foreman->username, 'roles' => ['foreman'], 'is_active' => '1', 'had' => (string) $this->project->id, 'projects' => [$this->project->id], ...$more];
+        $this->switchTo('director')->put(route('users.update', $foreman), $card)->assertSessionHasNoErrors()->assertRedirect(route('users'));
+    }
+
+    /** @return array<string, array{?array<string, mixed>}> what the director changes on the card of the foreman; null: the project is closed */
+    public static function endings(): array
+    {
+        return ['the project is closed' => [null], 'out of the team' => [['projects' => []]], 'another role' => [['roles' => ['storekeeper']]], 'switched off' => [['is_active' => '0']]];
+    }
+
+    /** The report about the 22nd may come until the 23rd is over, but on that morning somebody makes it impossible. */
+    #[DataProvider('endings')]
+    public function test_a_report_that_could_not_come_until_its_last_day_was_over_is_not_missing(?array $card): void
+    {
+        $this->sendReportsUntilThe21st();
+        $card === null ? $this->closeProject()->assertSessionHas('success', 'Layihə bağlandı.') : $this->saveCard($card);
+        $this->travelTo('2026-12-23 12:00');
+        $form = ['site_id' => $this->project->sites()->where('code', 'B01')->value('id'), 'work_date' => '2026-12-22', 'weather' => 'clear', 'workers' => '12', 'idle_reason' => 'Yağış yağıb', 'form_key' => $this->key()];
+        $this->switchTo($this->people['foreman']->fresh())->post(route('reports.create', $this->project->id), $form);
+        $this->assertFalse(DailyReport::where('form_key', $form['form_key'])->exists(), 'the report is still taken');
+        $score = $this->score('24');
+        $this->assertSame([100, '6 / 6'], [$score->points(), $score->reported()]);
+        // Of that day alone nothing is waited for any more.
+        $this->assertSame('gözlənilmir', $this->score('24', from: '22')->reported());
+    }
+
+    /** One report a day is enough, in whatever project. The former one is out of reach, but what was yesterday can be written in the new one. */
+    public function test_whoever_goes_to_another_project_can_still_report_about_yesterday(): void
+    {
+        $this->sendReportsUntilThe21st();
+        $bridge = $this->makeProject('Körpü');
+        $bridge->sites()->create(['code' => 'B01', 'name' => 'Bina 1']);
+        $this->saveCard(['projects' => [$bridge->id]]);
+        $this->switchTo('foreman')->get(route('reports.create', $this->project->id))->assertNotFound();
+        $score = $this->score('24', to: '22');
+        $this->assertSame([86, '6 / 7'], [$score->points(), $score->reported()]);
+        $this->project = $bridge;
+        $this->sendReport('22', '23 18:00');
+        $score = $this->score('24', to: '22');
+        $this->assertSame([100, '7 / 7'], [$score->points(), $score->reported()]);
+    }
+
     public function test_only_days_on_which_the_person_had_to_report_count(): void
     {
         $this->sendReport('14', '14 18:00');
@@ -272,8 +329,8 @@ class ScoreTest extends TestCase
         $this->travelTo('2026-12-22 08:00');
         $this->project->update(['status' => 'handed']);
         Duties::sync();
-        // Not the 14th, when nothing was expected yet, not Sunday, and not the 22nd, when the building had been handed over.
-        $this->assertSame(['21.12' => '0 göndərilməyib', '19.12' => '0 göndərilməyib', '18.12' => '0 göndərilməyib', '17.12' => '0 göndərilməyib', '16.12' => '1'], $this->days($this->score('24')));
+        // Not the 14th, when nothing was expected yet, not Sunday, and not the 22nd, when the building had been handed over. That morning the report about the 21st was not waited for any more either.
+        $this->assertSame(['19.12' => '0 göndərilməyib', '18.12' => '0 göndərilməyib', '17.12' => '0 göndərilməyib', '16.12' => '1'], $this->days($this->score('24')));
         $this->assertSame(['18.12' => '0 göndərilməyib', '17.12' => '0 göndərilməyib'], $this->days($this->score('24', from: '17', to: '18')));
     }
 

@@ -22,9 +22,9 @@ readonly class Score
 
     /**
      * @param  list<Mark>  $marks  the newest first
-     * @param  bool  $mustReport  whether a report was expected on some day of the period, today included
+     * @param  bool  $isAwaited  whether some report of the period may still come in time
      */
-    public function __construct(public array $marks = [], public bool $mustReport = false) {}
+    public function __construct(public array $marks = [], public bool $isAwaited = false) {}
 
     /** From 0 to 100. Null when there are too few marks. */
     public function points(): ?int
@@ -57,7 +57,7 @@ readonly class Score
     {
         ['days' => $days, 'sent' => $sent] = $this->numbers();
 
-        return $days ? "{$sent} / {$days}" : ($this->mustReport ? 'hələ sayılmır' : 'gözlənilmir');
+        return $days ? "{$sent} / {$days}" : ($this->isAwaited ? 'hələ sayılmır' : 'gözlənilmir');
     }
 
     /**
@@ -66,38 +66,49 @@ readonly class Score
      */
     public static function of(array $people, string $from, string $to): array
     {
-        $expected = array_intersect_key(Duties::days($from, $to), array_flip($people));
-        $marks = array_fill_keys($people, []);
-        foreach ([self::reports($expected, $from, $to), self::works('task', $people, $from, $to), self::works('preparation', $people, $from, $to)] as $found) {
+        // Until the day on which the last report of the period may still come.
+        $duties = array_intersect_key(Duties::days($from, Duties::until($to)), array_flip($people));
+        [$marks, $awaited] = [array_fill_keys($people, []), []];
+        foreach ([self::reports($duties, $from, $to), self::works('task', $people, $from, $to), self::works('preparation', $people, $from, $to)] as $found) {
             foreach ($found as $person => $mark) {
-                $marks[$person][] = $mark;
+                if ($mark) {
+                    $marks[$person][] = $mark;
+                } else {
+                    $awaited[$person] = true;
+                }
             }
         }
         $scores = [];
         foreach ($marks as $person => $some) {
             usort($some, fn (Mark $one, Mark $other) => $other->day <=> $one->day);
-            $scores[$person] = new self($some, isset($expected[$person]));
+            $scores[$person] = new self($some, isset($awaited[$person]));
         }
 
         return $scores;
     }
 
     /**
-     * One mark for a person and a day.
+     * One mark for a person and a day, or null as long as a report about that day may still come in time.
      *
-     * @param  array<int, list<string>>  $expected  days by person
-     * @return iterable<int, Mark> by person
+     * @param  array<int, array<string, true>>  $duties  by person the days on which there was something to report, see Duties::days()
+     * @return iterable<int, ?Mark> by person
      */
-    private static function reports(array $expected, string $from, string $to): iterable
+    private static function reports(array $duties, string $from, string $to): iterable
     {
-        [$sent, $moved] = self::sent(array_keys($expected), $from, $to);
+        [$sent, $moved] = self::sent(array_keys($duties), $from, $to);
         [$today, $until] = [today()->format('Y-m-d'), []];
-        foreach ($expected as $person => $days) {
-            foreach ($days as $day) {
-                $until[$day] ??= Duties::until($day);
+        foreach ($duties as $person => $days) {
+            foreach (array_keys($days) as $day) {
+                if ($day > $to) {
+                    continue;
+                }
+                $last = $until[$day] ??= Duties::until($day);
                 if (isset($sent[$person][$day])) {
-                    yield $person => self::worst($sent[$person][$day], $day, $until[$day]);
-                } elseif ($until[$day] < $today && ! isset($moved[$person][$day])) {
+                    yield $person => self::worst($sent[$person][$day], $day, $last);
+                } elseif ($last >= $today) {
+                    yield $person => null;
+                } elseif (isset($days[$last]) && ! isset($moved[$person][$day])) {
+                    // Whoever had nothing to report any more by then is not to blame: the project was closed or they had left it, and the report was not taken.
                     yield $person => new Mark('report', null, $day, 0, 'göndərilməyib', 'Gündəlik hesabat', null);
                 }
             }

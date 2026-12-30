@@ -114,11 +114,11 @@ class ControlTest extends TestCase
         $save(['projects' => [$this->project->id]]);
         $this->travelTo('2026-12-23 09:00');
         $save(['is_active' => 0, 'projects' => [$this->project->id]]);
-        // The 16th, 17th and 18th, then the 21st. The 22nd can still be sent today.
-        $this->assertSame(['məlumat azdır', '0 / 4', '0', '0', '0'], $this->numbers('Elvin'));
+        // The 16th and 17th, then the 21st. Neither the report about the 18th nor that about the 22nd could come until its last day was over.
+        $this->assertSame(['məlumat azdır', '0 / 3', '0', '0', '0'], $this->numbers('Elvin'));
         $this->control()->assertSee('deaktiv')->assertDontSee('+994');
         $page = $this->get(route('control.show', [$elvin->id, 'bas' => '2026-12-01', 'son' => '2026-12-23']))->assertOk();
-        $page->assertSeeInOrder(['Elvin', 'indi 4 var', '0 / 4', 'Balı azaldanlar', '21.12.2026', '18.12.2026', '17.12.2026', '16.12.2026', 'Vaxtında görülənlər', 'Bu dövrdə yoxdur.']);
+        $page->assertSeeInOrder(['Elvin', 'indi 3 var', '0 / 3', 'Balı azaldanlar', '21.12.2026', '17.12.2026', '16.12.2026', 'Vaxtında görülənlər', 'Bu dövrdə yoxdur.'])->assertDontSee('18.12.2026');
         // Without anything to show for the days that were chosen, whoever has left is not in the table.
         $this->control(period: ['bas' => '2026-12-01', 'son' => '2026-12-15'])->assertDontSee('>Elvin</a>', false)->assertSee('>Buyer</a>', false);
     }

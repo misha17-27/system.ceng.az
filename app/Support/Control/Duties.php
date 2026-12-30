@@ -33,7 +33,7 @@ class Duties
     /**
      * Up to today. Whether a report can still come in time says until().
      *
-     * @return array<int, list<string>> days by person
+     * @return array<int, array<string, true>> by person and day
      */
     public static function days(string $from, string $to): array
     {
@@ -46,7 +46,7 @@ class Duties
             }
         }
 
-        return array_map(fn (array $set) => array_keys($set), $days);
+        return $days;
     }
 
     /** A report comes in time until this day is over: the next one on which work is done. */
