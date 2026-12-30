@@ -1,0 +1,2 @@
+{{-- A material outside the estimate waits for the estimator, and the project has none. --}}
+@if (! $project->isClosed() && $project->lacks(App\Support\Role::Estimator))<p class="note warning">Bu layihədə smeta mühəndisi yoxdur, materialı təsdiq edən yoxdur. @can('manage-users')<a href="{{ route('users') }}">Əməkdaşlar</a> səhifəsində bu layihəyə smeta mühəndisi əlavə edin.@else Şirkət rəhbəri layihəyə smeta mühəndisi əlavə etməlidir.@endcan</p>@endif

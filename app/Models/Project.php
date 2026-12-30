@@ -143,6 +143,12 @@ class Project extends Model
         return $people->isNotEmpty() ? $people : User::where('is_active', true)->whereHas('roles', $with([Role::Director]))->whereKeyNot($exceptUser)->get();
     }
 
+    /** Whether nobody in the team may do what only this role does. The directors are told of it, see inCharge(), but they cannot do it either: somebody has to be added. */
+    public function lacks(Role $role): bool
+    {
+        return $this->members()->where('is_active', true)->whereHas('roles', fn (Builder $query) => $query->where('role', $role->value))->doesntExist();
+    }
+
     /**
      * The other way round: the projects where inCharge() names this person.
      *

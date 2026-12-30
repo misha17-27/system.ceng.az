@@ -7,6 +7,7 @@
 <h1>{{ $item->name }}</h1><p class="hint"><span class="code">{{ $item->code() }}</span> {{ $item->hint() }}</p>
 @if ($item instanceof App\Models\ExtraMaterial)@include('items.extra', ['extra' => $item])@endif
 @unless ($item->isApproved())<p class="note warning">Bu material smetada yoxdur. Smeta mühəndisi təsdiq edənə qədər sahəyə verilmir.</p>
+@include('items.nobody')
 @if (! $project->isClosed() && auth()->user()->approvesExtras())<form method="post" action="{{ route('extras.approve', $item->id) }}">@csrf<button class="btn">Təsdiqlə</button></form>@endif @endunless
 <dl class="sums"><div><dt>Anbarda</dt><dd>{{ qty($stock->at('stock')) }} {{ $item->unit }}</dd></div>@if ($isShared || $claims)<div><dt>{{ $isShared ? 'Binalara ayrılıb' : 'Sifarişlər üçün ayrılıb' }}</dt><dd>{{ qty($kept->total()) }} {{ $item->unit }}</dd></div><div><dt>Sərbəst</dt><dd>{{ qty($kept->free()) }} {{ $item->unit }}</dd></div>@endif<div><dt>Sahədə</dt><dd>{{ qty($stock->at('site')) }} {{ $item->unit }}</dd></div>
 @foreach (['Köçürmə ilə gəlib' => $moved[0], 'Köçürmə ilə verilib' => $moved[1]] as $name => $some)@if ($some->isPositive())<div><dt>{{ $name }}</dt><dd>{{ qty($some) }} {{ $item->unit }}</dd></div>@endif @endforeach

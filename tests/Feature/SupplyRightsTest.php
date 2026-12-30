@@ -296,4 +296,18 @@ class SupplyRightsTest extends TestCase
         $this->get($this->pages['purchases'])->assertForbidden()->assertSee('Layihələrə qayıt');
         $this->call('POST', route('requests.create', $this->project->id), server: ['CONTENT_LENGTH' => 10 ** 12])->assertStatus(413)->assertSee('Fayl çox böyükdür');
     }
+
+    /** Only the estimator may confirm a material outside the estimate. Where the team has none the director is told of it, and the pages have to say what helps. */
+    public function test_without_an_estimator_the_pages_say_who_has_to_be_added(): void
+    {
+        $pages = [route('stock', $this->project->id), route('stock.item', [$this->project->id, ExtraMaterial::first()->ref()])];
+        foreach ($pages as $page) {
+            $this->switchTo('director')->get($page)->assertOk()->assertDontSee('smeta mühəndisi yoxdur');
+        }
+        $this->people['estimator']->forceFill(['is_active' => false])->save();
+        foreach ($pages as $page) {
+            $this->switchTo('director')->get($page)->assertOk()->assertSee('Bu layihədə smeta mühəndisi yoxdur')->assertSee('səhifəsində bu layihəyə smeta mühəndisi əlavə edin');
+            $this->switchTo('foreman')->get($page)->assertOk()->assertSee('Şirkət rəhbəri layihəyə smeta mühəndisi əlavə etməlidir')->assertDontSee('səhifəsində bu layihəyə');
+        }
+    }
 }

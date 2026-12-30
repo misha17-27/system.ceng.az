@@ -6,6 +6,7 @@
 <p class="crumb"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p>
 <div class="head"><h1>Anbar</h1>@if ($open && auth()->user()->keepsStock())<a class="btn" href="{{ route('receipts.create', $project->id) }}">Material qəbul et</a>@endif</div>
 @if ($waiting->isNotEmpty())<section style="margin-top:0"><h2>Yoxlama gözləyən materiallar</h2>
+@include('items.nobody')
 @foreach ($waiting as $extra)<div class="task"><div><h3><span class="code">{{ $extra->code() }}</span> {{ $extra->name }}, {{ $extra->unit }}</h3>@include('items.extra')</div>
 @if ($open && auth()->user()->approvesExtras())<form method="post" action="{{ route('extras.approve', $extra->id) }}">@csrf<button class="btn wide">Təsdiqlə</button></form>@else<p class="hint">Smeta mühəndisi təsdiq edənə qədər sahəyə verilmir.</p>@endif</div>@endforeach</section>@endif
 @if ($toHandOut->isNotEmpty())<section id="verilecek"><h2>Sahəyə verilməlidir</h2>
