@@ -71,6 +71,28 @@ class ReservesTest extends TestCase
         return $this->ask($this->cement, $quantity, ['for_site_id' => $site->id ?? 'none', ...$more]);
     }
 
+    /**
+     * Posts a draft of which something is used up at once.
+     *
+     * @param  array<int, string>  $uses  by building
+     */
+    private function used(Receipt $receipt, string $quantity, array $uses): void
+    {
+        $line = $receipt->lines()->sole();
+        $this->post(route('receipts.save', $receipt->id), ['action' => "uses-{$line->id}", 'lines' => [$line->id => ['quantity' => $quantity]]]);
+        $this->post(route('receipts.uses', [$receipt->id, $line->id]), ['rows' => $uses])->assertSessionHasNoErrors();
+        $form = ['quantity' => $quantity, 'uses' => $line->refresh()->usesMark()];
+        $this->post(route('receipts.save', $receipt->id), ['action' => 'post', 'confirm_over' => '1', 'lines' => [$line->id => $form]])->assertSessionHas('success');
+    }
+
+    /** The first building asks for it, and the buyer takes nothing from the store. */
+    private function toBuy(string $quantity): MaterialRequestLine
+    {
+        $this->decide($line = $this->askFor($this->one, $quantity, ['excess_reason' => 'Bir də lazımdır']), '0')->assertSessionHasNoErrors();
+
+        return $line;
+    }
+
     /** The buyer takes the decision back. */
     private function undecide(MaterialRequestLine $line): TestResponse
     {
@@ -371,10 +393,11 @@ class ReservesTest extends TestCase
         $this->assertContains('Material sifarişi № 1: anbarda bu sifariş üçün ayrılmış material azalıb, çatışmayan hissə alınmalıdır', Notice::for($this->people['buyer'])->where('type', 'request')->get()->map(fn (Notice $notice) => $notice->data['text']));
         $lose('none', '4')->assertSessionHasNoErrors();
         $this->assertSame(['20', '6'], [$this->claimOf($one), $this->claimOf($nobody)]);
-        // A decision that was cut stays cut, because the buyer has been told to buy. The rest is as if nothing had happened.
+        // As if nothing had happened. The buyer has not ordered anything instead, so he takes it from the store after all.
         $this->turnBack(StockMovement::where('kind', 'write_off')->where('quantity', '50')->sole())->assertSessionHasNoErrors();
         $kept = Kept::ofItem($this->cement, $this->project->id);
-        $this->assertNumbers(['30', '20', '20'], [$kept->aside($this->one->id), $kept->claimed($this->one->id), $kept->free()]);
+        $this->assertNumbers(['30', '40', '0', '0'], [$kept->aside($this->one->id), $kept->claimed($this->one->id), $kept->free(), $one->refresh()->toBuy()]);
+        $this->assertSame('done', $one->status);
     }
 
     public function test_a_return_from_the_site_names_the_building_and_is_free(): void
@@ -404,7 +427,8 @@ class ReservesTest extends TestCase
         $this->bring($item, '100');
         $this->switchTo('foreman')->get(route('requests.create', [$this->project->id, 'movqe' => $item->ref()]))->assertOk()->assertDontSee('Hansı bina üçün?');
         $line = $this->ask($item, '60');
-        $this->assertSame($only->id, $line->for_site_id);
+        // Nobody has asked, so nobody has said it either: the works of the general area may need it as well.
+        $this->assertNull($line->for_site_id);
         $this->decide($line, '60')->assertSessionHasNoErrors();
         $this->switchTo('storekeeper')->get(route('stock.reserve', [$this->project->id, $item->ref()]))->assertNotFound();
         $this->get(route('stock.item', [$this->project->id, $item->ref()]))->assertOk()->assertDontSee('Binalara ayır')->assertSee('Sifarişlər üçün ayrılıb');
@@ -632,8 +656,8 @@ class ReservesTest extends TestCase
         $this->assertNumbers(['40', '15'], [$this->stock($this->cement)->at('stock'), $this->stock($this->cement)->at('site')]);
     }
 
-    /** A decision of the buyer that a loss has cut stays cut. But what had been bought for the request is there again, and nobody was told anything. */
-    public function test_a_mistaken_loss_gives_back_what_was_bought_for_a_request(): void
+    /** What had been bought for the request is there again, and the buyer takes from the store again what he wanted to. */
+    public function test_a_mistaken_loss_gives_back_all_that_was_kept_for_a_request(): void
     {
         $line = $this->askFor($this->one, '100');
         $this->bring($this->cement, '30');
@@ -643,8 +667,95 @@ class ReservesTest extends TestCase
         $this->move($this->cement, 'silinme', '50', ['place' => "stock:{$this->one->id}", 'reason' => 'Nəm çəkib', 'sure' => 1])->assertSessionHasNoErrors();
         $this->assertSame(['50', '0.0000'], [$this->claimOf($line), $line->refresh()->stock_quantity]);
         $this->turnBack()->assertSessionHasNoErrors();
-        $this->assertKept(['100', '70', '0', '30']);
-        $this->assertSame(['70', '0.0000'], [$this->claimOf($line), $line->refresh()->stock_quantity]);
+        $this->assertKept(['100', '100', '0', '0']);
+        $this->assertSame(['100', '30.0000', 'done'], [$this->claimOf($line), $line->refresh()->stock_quantity, $line->status]);
+    }
+
+    /** 55 were written off instead of 5. The mistake is taken back at once, and nobody has anything to buy. */
+    public function test_a_mistaken_loss_leaves_nothing_to_buy(): void
+    {
+        $bricks = $this->line('8', '1000', 'B01', ['name' => 'Kərpic', 'unit' => 'ədəd']);
+        $this->bring($bricks, '100');
+        $this->decide($line = $this->ask($bricks, '100'), '100')->assertSessionHasNoErrors();
+        $this->move($bricks, 'ver', '40')->assertSessionHasNoErrors();
+        $told = fn () => Notice::for($this->people['buyer'])->whereNull('read_at')->where('type', 'request')->count();
+        $toBuy = 'Satın alınmalıdır';
+        $this->switchTo('buyer')->get(route('purchases'))->assertOk()->assertDontSee($toBuy);
+        $this->move($bricks, 'silinme', '55', ['place' => 'stock', 'reason' => 'Sınıb', 'sure' => 1])->assertSessionHasNoErrors();
+        $this->assertSame(['5', '45.0000', 1], [$this->claimOf($line), $line->refresh()->stock_quantity, $told()]);
+        $this->switchTo('buyer')->get(route('purchases'))->assertOk()->assertSee($toBuy);
+
+        $this->turnBack()->assertSessionHasNoErrors();
+        $this->assertSame(['60', '100.0000', 'done', 0], [$this->claimOf($line), $line->refresh()->stock_quantity, $line->status, $told()]);
+        $this->switchTo('buyer')->get(route('purchases'))->assertOk()->assertDontSee($toBuy);
+    }
+
+    /** What the buyer has ordered in the meantime comes all the same, so only the rest is taken from the store again. */
+    public function test_a_loss_that_is_taken_back_late_does_not_undo_an_order(): void
+    {
+        $line = $this->askFor($this->one, '100');
+        $this->bring($this->cement, '100');
+        $this->decide($line, '100')->assertSessionHasNoErrors();
+        $this->move($this->cement, 'silinme', '60', ['place' => "stock:{$this->one->id}", 'reason' => 'Nəm çəkib', 'sure' => 1])->assertSessionHasNoErrors();
+        $order = $this->buy([[$line, '45', '10']]);
+        $this->turnBack(StockMovement::where('kind', 'write_off')->sole())->assertSessionHasNoErrors();
+        $this->assertKept(['100', '55', '0', '45']);
+        $this->assertSame('55.0000', $line->refresh()->stock_quantity);
+        $this->receive($order, '45');
+        $this->assertKept(['145', '100', '0', '45']);
+        $this->assertSame('done', $line->refresh()->status);
+    }
+
+    /** 80 came although the first building had bought only 50, and 30 of them went straight into the second one. The first one has had nothing yet. */
+    public function test_what_another_building_uses_at_once_is_not_taken_from_the_one_that_has_bought_it(): void
+    {
+        $line = $this->toBuy('50');
+        $this->used($this->startReceipt($this->buy([[$line, '50', '10']])), '80', [$this->two->id => '30']);
+        $this->assertKept(['50', '50', '0', '0']);
+        // What it uses at once itself it has had.
+        $line = $this->toBuy('50');
+        $this->used($this->startReceipt($this->buy([[$line, '50', '10']])), '50', [$this->one->id => '20', $this->two->id => '10']);
+        $this->assertSame('20', $this->claimOf($line));
+        // The other building has had 10 of these, so they are still to come.
+        $this->assertKept(['70', '70', '0', '0']);
+    }
+
+    /** 60 have come and are on the site, 40 more lie in the store. Ten of the first ones are bad and go back to the supplier: the 40 still wait for their building. */
+    public function test_bad_goods_from_the_site_do_not_take_away_what_came_later(): void
+    {
+        $order = $this->buy([[$this->toBuy('100'), '100', '10']]);
+        $first = $this->receive($order, '60');
+        $this->move($this->cement, 'ver', '60', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $this->receive($order, '40');
+        $this->move($this->cement, 'qaytar', '10', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $this->assertKept(['50', '40', '0', '10']);
+        $this->move($this->cement, 'techizatciya', '10', ['receipt_line_id' => $first->lines()->sole()->id, 'reason' => 'Zay'])->assertSessionHasNoErrors();
+        $this->assertKept(['40', '40', '0', '0']);
+        // And back again.
+        $this->turnBack()->assertSessionHasNoErrors();
+        $this->assertKept(['50', '40', '0', '10']);
+    }
+
+    /** Ten of the first 60 were bad and went back. With the other 40 the supplier brings ten new ones, and all 50 are waited for. */
+    public function test_new_goods_instead_of_bad_ones_are_kept_as_well(): void
+    {
+        $order = $this->buy([[$this->toBuy('100'), '100', '10']]);
+        $first = $this->receive($order, '60');
+        $this->move($this->cement, 'techizatciya', '10', ['receipt_line_id' => $first->lines()->sole()->id, 'reason' => 'Zay'])->assertSessionHasNoErrors();
+        $this->assertKept(['50', '50', '0', '0']);
+        $this->postReceipt($this->startReceipt($order), ['50'], ['confirm_over' => '1'])->assertSessionHasNoErrors();
+        $this->assertKept(['100', '100', '0', '0']);
+    }
+
+    /** The paper of the first receipt was wrong. Its goods are on the site already, but as much of them lies in the store from the second one. */
+    public function test_a_receipt_can_be_cancelled_as_long_as_there_is_enough_from_the_others(): void
+    {
+        $order = $this->buy([[$this->toBuy('100'), '100', '10']]);
+        $first = $this->receive($order, '60');
+        $this->receive($order, '40');
+        $this->move($this->cement, 'ver', '20', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
+        $this->switchTo('storekeeper')->post(route('receipts.cancel', $first->id), ['reason' => 'Səhv qaimə'])->assertSessionHasNoErrors();
+        $this->assertKept(['20', '20', '0', '0']);
     }
 
     /** The request is gone, but its building still has the part that was put aside for it. */
@@ -1019,7 +1130,7 @@ class ReservesTest extends TestCase
         // Nobody has an owner or a building that does not exist.
         $foreign = $this->line('1', '10', project: $this->makeProject('Bağça'))->site_id;
         $this->switchTo('manager')->post($page, [...$form, 'kept' => ['nobody' => [$this->one->id => '5'], 'company' => [$foreign => '5', 999 => '5', 'x' => '5']]])->assertSessionHas('warning', 'Heç nə dəyişməyib.');
-        $this->assertSame(0, StockReserve::count());
+        $this->assertSame(0, StockReserve::where('is_claim', false)->count());
     }
 
     public function test_four_roles_change_the_reserve_and_the_others_only_see_it(): void

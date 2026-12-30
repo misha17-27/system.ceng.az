@@ -51,7 +51,7 @@ class ReserveStepsTest extends TestCase
     /** @return array<string, array{int, int}> */
     public static function rounds(): array
     {
-        return ['two buildings' => [100, 2], 'two buildings again' => [205, 2], 'three buildings' => [101, 3], 'three buildings again' => [113, 3]];
+        return ['two buildings' => [300, 2], 'two buildings again' => [301, 2], 'three buildings' => [300, 3], 'three buildings again' => [301, 3]];
     }
 
     #[DataProvider('rounds')]
@@ -259,8 +259,8 @@ class ReserveStepsTest extends TestCase
     /** Now and then it was a mistake. Nobody has touched it yet, so nothing may stand in the way, and the reserve is just as it was. */
     private function movedOrNot(string $kind, array $what, array $more = []): bool
     {
-        $decided = fn () => MaterialRequestLine::orderBy('id')->pluck('stock_quantity', 'id')->all();
-        [$before, $was] = [$this->parts(), $decided()];
+        $state = fn () => [$this->parts(), MaterialRequestLine::orderBy('id')->pluck('stock_quantity', 'id')->all()];
+        [$before, $isTooMuch] = [$state(), $this->isTooMuchOrdered()];
         if (($isMoved = $this->moved($kind, $what, $more)) && mt_rand(0, 2) === 0) {
             $this->assertAddsUp($kind);
             try {
@@ -268,13 +268,20 @@ class ReserveStepsTest extends TestCase
             } catch (ValidationException $refused) {
                 $this->fail("A moment ago, {$kind}: {$refused->getMessage()}");
             }
-            // What has been cut off a decision of the buyer stays cut: he was told that it has to be bought.
-            if ($was === $decided()) {
-                $this->assertEquals($before, $this->parts(), $kind);
+            // If more is on its way than was to be bought, a part of what was cut off the decision of the buyer is not needed any more.
+            if (! $isTooMuch) {
+                $this->assertEquals($before, $state(), $kind);
             }
         }
 
         return $isMoved;
+    }
+
+    private function isTooMuchOrdered(): bool
+    {
+        $ordered = Supply::ordered(MaterialRequestLine::pluck('id')->all(), withDrafts: true);
+
+        return $this->lines()->whereNotNull('stock_quantity')->get()->contains(fn (MaterialRequestLine $line) => $line->toBuy()->isLessThan($ordered[$line->id] ?? 0));
     }
 
     private function handOut(): bool

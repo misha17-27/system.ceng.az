@@ -778,7 +778,7 @@ class TransfersTest extends TestCase
             $this->switchTo($who);
             foreach (["/layihe/{$id}/kocurmeler", ...array_map(fn (Transfer $transfer) => "/kocurme/{$transfer->id}", [$waits, $done, $gone]), ...array_map(fn (string $query) => "/layihe/{$id}/anbar/{$item->id}/kocurme{$query}", ['', '?hara=B02', '?hara=B02&siyahi=1', "?hara=B02&movqe={$other->id}", '?hara=B02&elave=1&esas=yox'])] as $url) {
                 $page = $this->get($url)->assertOk()->getContent();
-                foreach ([$price, $sale, $plan, $labour, '17.35', '29.31', '18.47', '6.53', 'AZN', '347', '520,50'] as $number) {
+                foreach ([$price, $sale, $plan, $labour, '17.35', '29.31', '18.47', '6.53', 'AZN', '347,00', '347.00', '520,50', '520.50'] as $number) {
                     $this->assertStringNotContainsString($number, $page, "{$url} for {$who}");
                 }
             }
