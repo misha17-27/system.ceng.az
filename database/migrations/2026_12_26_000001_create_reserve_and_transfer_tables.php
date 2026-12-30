@@ -111,6 +111,7 @@ return new class extends Migration
     public function down(): void
     {
         DB::transaction(function () {
+            DB::table('notifications')->whereIn('type', ['handout', 'reserve', 'transfer_ask', 'transfer_answer'])->delete();
             foreach (array_keys(self::INDEXES) as $name) {
                 DB::statement("drop index {$name}");
             }

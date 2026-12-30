@@ -6,6 +6,7 @@ use App\Models\Approval;
 use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
+use App\Models\ScheduleTask;
 use App\Models\Task;
 use Illuminate\Support\Collection;
 
@@ -40,6 +41,12 @@ class Overdue
     public function orders(Project $project): Collection
     {
         return $this->of($project, 'orders', fn () => PurchaseOrder::whereIn('status', PurchaseOrder::OPEN)->whereDate('expected_on', '<', today())->with('supplier')->orderBy('expected_on'));
+    }
+
+    /** @return Collection<int, ScheduleTask> all its works. Which of them are late only the schedule can say, and many projects have none */
+    public function works(Project $project): Collection
+    {
+        return $this->of($project, 'works', fn () => ScheduleTask::present()->with('responsible'));
     }
 
     private function of(Project $project, string $kind, callable $query): Collection

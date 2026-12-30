@@ -29,6 +29,7 @@ trait HasItem
     /**
      * What with(self::ITEM) does, for thousands of rows of one project.
      *
+     * @param  Project  $project  with its buildings and estimates
      * @param  iterable<self>  $rows
      * @param  array<int, EstimateLine>  $known  by id, what EstimateLine::ofProject() has read already
      */
@@ -38,7 +39,7 @@ trait HasItem
         foreach ($rows as $row) {
             [$lines[], $extras[]] = [$row->attributes['estimate_line_id'], $row->attributes['extra_material_id']];
         }
-        relate($rows, 'estimateLine', 'estimate_line_id', $known + EstimateLine::ofProject($project, array_diff($lines, array_keys($known))));
+        relate($rows, 'estimateLine', 'estimate_line_id', $known + EstimateLine::ofProject($project, array_diff($lines, array_keys($known)), isLoaded: true));
         relate($rows, 'extraMaterial', 'extra_material_id', array_filter($extras) ? ExtraMaterial::with('site')->whereIntegerInRaw('id', array_unique(array_filter($extras)))->get() : []);
     }
 

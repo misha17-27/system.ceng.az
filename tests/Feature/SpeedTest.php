@@ -136,6 +136,9 @@ class SpeedTest extends TestCase
         $work = $this->inForce($line, '50', $day(-2), $day(9));
         $next = $this->planned($other, '30', $day(12), $day(20));
         $this->after($next, $work)->assertSessionHasNoErrors();
+        // The works of a building get first what is kept and what lies on the site for it.
+        $url = route('schedule.material', [$work->id, 'movqe' => $cement->ref()]);
+        $this->post($url, ['movqe' => $cement->ref(), 'quantity' => '20', 'delivery_days' => '3', 'version' => $this->versionOf($url)])->assertSessionHasNoErrors();
 
         [$tender, $won, $signed] = [$this->tender(), $this->tender(), $this->tender()];
         $offer = $this->offer($won);
