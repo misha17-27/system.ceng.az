@@ -216,6 +216,22 @@ class ChangeApprovalTest extends TestCase
         $this->assertSame([azn('190950'), azn('201000')], [$this->now()[0], azn(Totals::of($this->project)->sale)]);
     }
 
+    /** Nobody can add up prices without VAT to a contract with VAT. */
+    public function test_the_page_says_when_the_estimate_and_the_contract_are_with_and_without_vat(): void
+    {
+        $line = $this->line('1', '100');
+        $this->signed(['amount' => '2596', 'vat' => 'ƏDV ilə']);
+        $change = $this->changeRow($this->changeAsked(), $line, '10');
+        $said = 'Müqavilənin məbləği ƏDV ilə, S-1 smetasının qiymətləri isə ƏDV-siz yazılıb.';
+        $this->assertStringContainsString($said, $this->pageOf($change, 'manager'));
+        $this->assertStringNotContainsString($said, $this->pageOf($change, 'foreman'));
+        // Somebody has thought of it.
+        app(Changes::class)->setAmount($change, $this->people['manager'], '259.6', 'ƏDV 18%', fn () => null);
+        $this->assertStringNotContainsString($said, $this->pageOf($change, 'manager'));
+        $this->changeApproved($change);
+        $this->assertSame(azn('2855.60'), $this->now()[0]);
+    }
+
     /** 60 of 100 are done, and the customer wants 40 more: the percent becomes smaller. */
     public function test_the_percent_is_that_of_the_present_estimate_and_so_is_what_goes_beyond_it(): void
     {

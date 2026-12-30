@@ -5,6 +5,7 @@ namespace App\Support\Change;
 use App\Models\Change;
 use App\Models\ChangeAnswer;
 use App\Models\ChangeLine;
+use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Support\Exact;
@@ -19,7 +20,20 @@ class ChangeSums
     /** @var Collection<int, ChangeLine> its rows in the order in which they were written, each with its line, its building, its estimate and its material */
     public readonly Collection $rows;
 
+    /** What the rows add up to. A page asks for it many times, and there may be thousands of them. */
+    private ?BigDecimal $sum = null;
+
+    /** @var ?array{BigDecimal, int} see costs() */
+    private ?array $costs = null;
+
+    /** @var ?list<array<string, mixed>> see sheet() */
+    private ?array $sheet = null;
+
+    /** @var ?list<string> see agreed() */
     private ?array $asked = null;
+
+    /** @var array<int, bool> by sheet, see isSame() */
+    private array $same = [];
 
     public function __construct(public readonly Change $change)
     {
@@ -103,10 +117,20 @@ class ChangeSums
         return $this->rows->filter(fn (ChangeLine $row) => $row->saleTotal() === null)->count();
     }
 
+    /**
+     * The contract is with VAT and the prices of the estimate are without it, or the other way round: then the rows do not add up to the difference of the contract, and only a person can say what it is.
+     *
+     * @return Collection<int, Estimate>
+     */
+    public function otherVat(): Collection
+    {
+        return $this->rows->pluck('estimate')->unique('id')->where('vat', '!=', $this->change->project->contract->vat)->values();
+    }
+
     /** The contract changes by so much: what was written by hand, and otherwise what the rows add up to. */
     public function amount(): BigDecimal
     {
-        return $this->change->amount === null ? self::rows($this->rows) : BigDecimal::of($this->change->amount);
+        return $this->change->amount === null ? $this->sum ??= self::rows($this->rows) : BigDecimal::of($this->change->amount);
     }
 
     /**
@@ -116,13 +140,16 @@ class ChangeSums
      */
     public function costs(): array
     {
-        [$sum, $unknown] = [BigDecimal::zero()->toScale(2), 0];
-        foreach ($this->rows as $row) {
-            $cost = $row->costTotal();
-            $cost === null ? $unknown++ : $sum = $sum->plus($cost);
+        if ($this->costs === null) {
+            [$sum, $unknown] = [BigDecimal::zero()->toScale(2), 0];
+            foreach ($this->rows as $row) {
+                $cost = $row->costTotal();
+                $cost === null ? $unknown++ : $sum = $sum->plus($cost);
+            }
+            $this->costs = [$sum, $unknown];
         }
 
-        return [$sum, $unknown];
+        return $this->costs;
     }
 
     /**
@@ -167,7 +194,7 @@ class ChangeSums
      */
     public function sheet(): array
     {
-        return $this->rows->map(function (ChangeLine $row) {
+        return $this->sheet ??= $this->rows->map(function (ChangeLine $row) {
             [$about, $exact] = [$row->about(), fn (?string $number) => $number === null ? null : (string) decimal($number)];
 
             return [
@@ -178,10 +205,10 @@ class ChangeSums
         })->values()->all();
     }
 
-    /** The answer is about these very rows, this sum and these days, in whatever order they stand. */
+    /** The answer is about these very rows, this sum and these days, in whatever order they stand. What was sent never changes. */
     public function isSame(ChangeAnswer $sheet): bool
     {
-        return $sheet->days === $this->change->days && $this->amount()->isEqualTo($sheet->amount) && self::agreed($sheet->lines) === ($this->asked ??= self::agreed($this->sheet()));
+        return $this->same[$sheet->id] ??= $sheet->days === $this->change->days && $this->amount()->isEqualTo($sheet->amount) && self::agreed($sheet->lines) === ($this->asked ??= self::agreed($this->sheet()));
     }
 
     /**

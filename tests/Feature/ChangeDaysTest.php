@@ -255,6 +255,23 @@ class ChangeDaysTest extends TestCase
         $this->assertSame(['140 01.03–16.03', null], [$this->plan($task), $this->wanted($task)]);
     }
 
+    /** Somebody has written down a smaller volume and a longer time for the work that waits. It moves on with the plan, and what was written about it goes on waiting, moved as well. */
+    public function test_the_edit_of_a_work_that_moves_on_goes_on_waiting(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        [$tiles, $paint] = [$this->line('1', '100', more: ['name' => 'Kafel']), $this->line('2', '60', more: ['name' => 'Boya'])];
+        [$first, $second] = [$this->inForce($tiles, '100', '2027-03-01', '2027-03-11'), $this->inForce($paint, '60', '2027-03-12', '2027-03-15')];
+        $this->after($second, $first)->assertSessionHasNoErrors();
+        $edit = [...$this->scheduleForm($paint, '50', '2027-03-12', '2027-03-18'), 'version' => $this->versionOf(route('schedule.edit', $second->id))];
+        $this->put(route('schedule.edit', $second->id), $edit)->assertSessionHasNoErrors();
+        $this->assertSame('50 12.03–18.03', $this->wanted($second));
+        $this->changeInForce($tiles, '40');
+        // Three working days in the plan, and six as they are wanted.
+        $this->assertSame(['140 01.03–16.03', '60 17.03–19.03', '50 17.03–23.03'], [$this->plan($first), $this->plan($second), $this->wanted($second)]);
+        $this->approveSchedule('Boya az qalıb')->assertSessionHasNoErrors();
+        $this->assertSame('50 17.03–23.03', $this->plan($second));
+    }
+
     public function test_a_schedule_that_nobody_has_approved_is_left_alone(): void
     {
         $this->signed(['starts_on' => '2027-02-22']);
@@ -318,13 +335,21 @@ class ChangeDaysTest extends TestCase
     {
         $this->signed(['starts_on' => '2027-02-22']);
         $keeper = $this->people['storekeeper'];
-        $line = $this->line('1', '100', more: ['name' => 'Kafel']);
-        $this->inForce($line, '100', '2027-03-01', '2027-03-11', ['responsible_id' => $keeper->id]);
+        [$tiles, $doors] = [$this->line('1', '100', more: ['name' => 'Kafel']), $this->line('3', '10', more: ['name' => 'Qapı'])];
+        $first = $this->inForce($tiles, '100', '2027-02-22', '2027-02-26', ['responsible_id' => $keeper->id]);
         $this->inForce($this->line('2', '100', more: ['name' => 'Boya']), '100', '2027-03-01', '2027-03-11', ['responsible_id' => $this->people['buyer']->id]);
-        $this->changeInForce($line, '40');
+        // It waits for the first one and has to begin soon.
+        $this->after($this->inForce($doors, '10', '2027-02-27', '2027-03-01', ['responsible_id' => $this->people['foreman']->id]), $first)->assertSessionHasNoErrors();
+        $soon = fn () => Notice::where('type', 'work_start')->where('notifiable_id', $this->people['foreman']->id)->get()->map(fn (Notice $notice) => $notice->data['text'])->implode('; ');
+        $this->assertStringContainsString('Qapı (B01-003): 27.02.2027 tarixində başlamalıdır', $soon());
+        $this->changeInForce($tiles, '40');
         $told = Notice::where('type', 'change_work')->get();
-        // The foreman and the others are told of the request itself, and the buyer has nothing to do with this work.
-        $this->assertSame([[$keeper->id], 'Dəyişiklik № 1 təsdiqlənib, iş qrafiki dəyişib: “Kafel” 01.03.2027 – 16.03.2027'], [$told->pluck('notifiable_id')->all(), $told[0]->data['text']]);
+        // The foreman is told of the request itself and not once more of the work, and the buyer has nothing to do with these two.
+        $this->assertSame([[$keeper->id], 'Dəyişiklik № 1 təsdiqlənib, iş qrafiki dəyişib: “Kafel” 22.02.2027 – 01.03.2027; “Qapı” 02.03.2027 – 03.03.2027'], [$told->pluck('notifiable_id')->all(), $told[0]->data['text']]);
+        $this->assertSame(1, Notice::where('type', 'change_result')->where('notifiable_id', $this->people['foreman']->id)->count());
+        // It does not begin within a week any more, and nobody is reminded of the former day.
+        $this->assertSame('', $soon());
+        $this->assertWarningsAreTrue();
         $this->switchTo($keeper)->get($told[0]->url())->assertOk();
         $this->assertFalse($keeper->hasRole(Role::Manager));
         $this->assertNotNull($told[0]->fresh()->read_at);

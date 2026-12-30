@@ -215,6 +215,17 @@ class ChangeMaterialTest extends TestCase
         $this->assertArrayNotHasKey("stock:{$this->project->id}", $this->told('change_stock', 'buyer'));
     }
 
+    /** No work of the schedule changes by it, and still the reminders are counted again: the customer wants to agree to the material of a section, and the estimate has no such section any more. */
+    public function test_a_rule_of_the_customer_whose_section_goes_is_told_to_the_manager(): void
+    {
+        $this->signed();
+        $lamp = $this->line('2', '10', more: ['name' => 'Lampa', 'section' => 'İşıqlandırma']);
+        $this->demandApproval('İşıqlandırma');
+        $this->assertSame([], $this->told('approval_rule', 'manager'));
+        $this->changeInForce($lamp, isOut: true);
+        $this->assertSame(["approval_rules:{$this->project->id}" => '“İşıqlandırma”: smetada bu bölmə üzrə material yoxdur. Adı dəyişibsə, sifarişçinin təsdiqi üçün yeni adı ilə seçilməlidir'], $this->told('approval_rule', 'manager'));
+    }
+
     public function test_a_line_that_was_ordered_under_the_code_of_an_outside_material_is_too_much_once(): void
     {
         $this->signed();

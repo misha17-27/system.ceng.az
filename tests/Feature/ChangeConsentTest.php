@@ -95,6 +95,13 @@ class ChangeConsentTest extends TestCase
         $this->assertFalse($this->isAgreed($change));
         app(Changes::class)->setAmount($change, $this->people['manager'], null, null, fn () => null);
         $this->assertTrue($this->isAgreed($change));
+        // Neither have they agreed to other work for the same money.
+        $this->changeRow($change, $line, isOut: false, more: '20');
+        $this->changeNew($change, 'Dam örtüyü', '20', '25');
+        $this->assertSame([azn('1000'), false], [azn((new ChangeSums($change->refresh()))->amount()), $this->isAgreed($change)]);
+        app(Changes::class)->drop($change, $this->people['manager'], $change->lines()->whereNull('estimate_line_id')->sole());
+        $this->changeRow($change, $line, '40');
+        $this->assertTrue($this->isAgreed($change));
         $this->changeDays($change, 4);
         $this->assertFalse($this->isAgreed($change));
         // All of it is in the history.
