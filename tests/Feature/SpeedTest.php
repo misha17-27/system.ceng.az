@@ -3,13 +3,17 @@
 namespace Tests\Feature;
 
 use App\Models\Account;
+use App\Models\Change;
+use App\Models\ChangeAnswer;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\ImportDraft;
 use App\Models\Notice;
 use App\Models\PreparationTemplate;
+use App\Models\Project;
 use App\Models\Receipt;
+use App\Support\Role;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -154,6 +158,7 @@ class SpeedTest extends TestCase
             $this->changeNew($change, "Qapı {$row}", '2', '150');
         }
         $sheet = $change->answers()->forceCreate(['what' => $change->what, 'lines' => [], 'amount' => '0', 'days' => 3, 'sent_by' => $this->people['director']->id, 'sent_at' => now(), 'answer_by' => $day(7), 'form_key' => $this->key()]);
+        $waits = $this->askedOfTheCustomer($signed, $number);
 
         $estimate = $this->loadedEstimate("Y-{$number}");
         $draftEstimate = $this->uploadEstimate(route('estimates.upload', $project->id), "Z-{$number}", '10');
@@ -167,7 +172,7 @@ class SpeedTest extends TestCase
         $this->places = [
             '' => [], 'layihe/{id}' => [$project->id], 'panel/{project}' => [$project->id, 'maya'], 'kabinet/{id}' => [$project->id],
             'layihe/{id}/anbar/{item}' => [$project->id, $line->ref(), 'ver'], 'layihe/{id}/anbar/{item}/rezerv' => [$project->id, $cement->ref()], 'layihe/{id}/bina/{line}' => [$project->id, $line->site_id], 'layihe/{id}/ferq' => [$project->id, $gap->ref], 'layihe/{id}/ferq/{ref}/movqe' => [$project->id, "c{$outside->root()}"], 'layihe/{id}/muqavile' => [$signed->id], 'layihe/{id}/muqavile/yeni' => [$won->id],
-            'layihe/{id}/deyisiklik' => [$signed->id], 'deyisiklik/{id}' => [$change->id], 'kabinet/{id}/deyisiklik/{line}' => [$signed->id, $sheet->id],
+            'layihe/{id}/deyisiklik' => [$signed->id], 'deyisiklik/{id}' => [$change->id], 'kabinet/{id}/deyisiklik/{line}' => [$signed->id, $waits->id],
             'sifaris/{id}' => [$waiting->request_id], 'sifaris/{id}/material' => [$draft->request_id], 'satinalma/{id}' => [$order->id], 'qebul/{id}' => [$receipt->id], 'qebul/{id}/material' => [$draftReceipt->id], 'qebul/{id}/istifade/{line}' => [$draftReceipt->id, $come->id], 'kocurme/{id}' => [$offered->id],
             'hesabat/{id}' => [$report->id], 'hesabat/{id}/duzelis' => [$draftReport->id], 'hesabat/{id}/is' => [$draftReport->id], 'hesabat/{id}/material' => [$draftReport->id],
             'invoys/{id}' => [$invoice->id], 'invoys/{id}/duzelis' => [$draftInvoice->id], 'invoys/{id}/material' => [$draftInvoice->id, $project->id], 'odenis/{id}' => [$payment->id], 'xerc/{id}' => [$expense->id], 'kassa/{form}' => ['kocurme'],
@@ -177,6 +182,44 @@ class SpeedTest extends TestCase
             'tesdiq/{id}' => [$question->id], 'tesdiq/{id}/duzelis' => [$draftQuestion->id], 'tesdiq/{id}/variant' => [$draftQuestion->id, $draftQuestion->options->sole()->id], 'kabinet/{id}/tesdiq/{line}' => [$project->id, $question->id],
             'smeta/{id}' => [$estimate->id, 1], 'layihe/{id}/smeta/yeni' => [$tender->id], 'smeta/{id}/duzelis' => [$written->id], 'smeta/{id}/setir' => [$written->id, $written->lines()->sole()->id], 'smeta/yoxlama' => [$draftEstimate->id],
         ];
+    }
+
+    /** Step 21, the customer: a sheet that was refused, counted anew and agreed to on paper, and another one that waits for an answer. */
+    private function askedOfTheCustomer(Project $project, int $number): ChangeAnswer
+    {
+        $project->members()->syncWithoutDetaching([$this->people['customer']->id => ['may_agree' => true], $this->person("leyla{$number}", [Role::Customer])->id => ['may_agree' => true]]);
+        $line = $project->estimates()->first()->lines()->first();
+        [$first, $second] = array_map(function () use ($project, $line, $number): Change {
+            $change = $this->changeRow($this->changeAsked(['files' => [$this->picture(), $this->upload('mektub.pdf', self::PDF)]], 'manager', $project), $line, '3');
+            foreach (range(1, 2 * $number) as $row) {
+                $this->changeNew($change, "Pəncərə {$row}", '1', '90');
+            }
+
+            return $change;
+        }, [1, 2]);
+        $forward = function (Change $change): void {
+            $this->switchTo('estimator')->post(route('changes.ready', $change->id))->assertSessionHas('success');
+            $this->switchTo('manager')->post(route('changes.forward', $change->id))->assertSessionHas('success');
+        };
+        $send = function (Change $change) use ($forward): ChangeAnswer {
+            $forward($change);
+            $this->switchTo('director');
+            $url = route('changes.send', $change->id);
+            $this->post($url, ['form_key' => $this->key(), 'version' => $this->versionOf($url), 'answer_by' => today()->addDays(7)->format('Y-m-d'), 'ticked' => $change->attachments()->pluck('id')->all()])->assertSessionHas('success');
+
+            return $change->answers()->reorder()->latest('id')->first();
+        };
+        $sheet = $send($first);
+        $this->switchTo('customer')->get($url = route('cabinet.change', [$project->id, $sheet->id]))->assertOk();
+        $this->post($url, ['answer' => 'no', 'comment' => 'Çox bahadır'])->assertSessionHas('success');
+        $this->switchTo('director')->post(route('changes.back', $first->id), ['reason' => 'Bir də baxın'])->assertSessionHas('success');
+        $forward($first);
+        $url = route('changes.show', $first->id);
+        $this->post(route('changes.paper', $first->id), ['form_key' => $this->key(), 'version' => $this->versionOf($url), 'answer' => 'yes', 'name' => 'Rauf Quliyev', 'dated_on' => today()->format('Y-m-d'), 'files' => [$this->upload('imzali.pdf', self::PDF)]])->assertSessionHas('success');
+        $sheet = $send($second);
+        $this->switchTo('customer')->get(route('cabinet.show', $project->id))->assertSee('Cavabınız gözlənilir');
+
+        return $sheet;
     }
 
     /** Every line of it is used up the moment it comes. */
