@@ -21,6 +21,7 @@ use Illuminate\Database\ConcurrencyErrorDetector as KnownWords;
 use Illuminate\Database\DeadlockException;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\Relation;
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
@@ -38,6 +39,14 @@ class AppServiceProvider extends ServiceProvider
             {
                 return $e instanceof DeadlockException || $e->getCode() === '40P01' || parent::causedByConcurrencyError($e);
             }
+        });
+        // A list that the database divides does not know where it ends. Behind its end, by an old address or because it has become shorter, it would say that there is nothing yet.
+        $this->app->bind(Paginator::class, function ($app, array $with) {
+            if ($with['currentPage'] > 1 && $with['items']->isEmpty()) {
+                throw new HttpResponseException(redirect()->to(request()->fullUrlWithoutQuery($with['options']['pageName'])));
+            }
+
+            return new Paginator($with['items'], $with['perPage'], $with['currentPage'], $with['options']);
         });
     }
 
