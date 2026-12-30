@@ -80,18 +80,47 @@ class Deals
     public function update(Deal $deal, User $user, array $data, callable $unchanged): void
     {
         Labour::change($deal->project, function () use ($deal, $user, $data, $unchanged) {
-            $deal->refresh();
-            $unchanged();
-            [$former, $performer] = [clone $deal, $deal->performer];
-            if (self::isFree($deal)) {
-                // Whoever has come through the gate has his marks by now, so he stays the one he is.
-                $this->write($deal, $deal->isUnknown() || ! isset($data['whom']) ? $performer : $this->performers->take($user, $data['whom']), $user, $data);
-            } else {
-                $this->correct($deal, $data);
+            $isWritten = $this->once($deal->refresh(), $unchanged, function () use ($deal, $user, $data) {
+                [$former, $performer] = [clone $deal, $deal->performer];
+                if (self::isFree($deal)) {
+                    // Whoever has come through the gate has his marks by now, so he stays the one he is.
+                    $this->write($deal, $deal->isUnknown() || ! isset($data['whom']) ? $performer : $this->performers->take($user, $data['whom']), $user, $data);
+                } else {
+                    $this->correct($deal, $data);
+                }
+                $this->mustCover($former);
+            });
+            if ($isWritten) {
+                journal("Razılaşma dəyişdirildi: {$deal->said()}", $deal->project);
             }
-            $this->mustCover($former);
-            journal("Razılaşma dəyişdirildi: {$deal->said()}", $deal->project);
         });
+    }
+
+    /**
+     * Writes something into the terms, inside a transaction. If someone else has changed them since the page was opened, all of it is taken back. The second press of a button finds everything written already, and then no colleague is to blame.
+     *
+     * @param  callable(): void  $unchanged  refuses if the terms are not what the person saw
+     * @return bool whether anything was written
+     */
+    private function once(Deal $deal, callable $unchanged, callable $write): bool
+    {
+        [$blame, $before] = [null, self::version($deal)];
+        try {
+            $unchanged();
+        } catch (ValidationException $refusal) {
+            $blame = $refusal;
+        }
+        try {
+            $write();
+        } catch (ValidationException $refusal) {
+            throw $blame ?? $refusal;
+        }
+        $isWritten = self::version($deal->fresh()) !== $before;
+        if ($blame !== null && $isWritten) {
+            throw $blame;
+        }
+
+        return $isWritten;
     }
 
     /** Terms that were written by mistake. */
@@ -347,34 +376,43 @@ class Deals
     public function price(Deal $deal, User $user, ?Carbon $from, BigDecimal $price, array $stages, ?string $reason, callable $unchanged): int
     {
         return Labour::change($deal->project, function () use ($deal, $user, $from, $price, $stages, $reason, $unchanged) {
-            $deal->refresh();
-            $unchanged();
-            if ($deal->isUnknown()) {
-                $this->refuse('project', 'Əvvəlcə haqqın necə hesablandığını yazın.');
-            }
-            $rates = $deal->rates()->get();
-            $from = $rates->isEmpty() || $deal->kind === 'fixed' || $from === null ? $deal->starts_on->copy() : $from;
-            $this->mustBeInTerms($deal, $from);
-            $isWritten = $this->putAmounts($deal, $user, $stages, $price);
-            if ($deal->priceOn($from)?->isEqualTo($price)) {
-                if ($isWritten) {
-                    journal("Mərhələlərin məbləği yazıldı: {$deal->loadMissing(Deal::NAMED)->said()}", $deal->project);
-                }
+            $wrong = 0;
+            $this->once($deal->refresh(), $unchanged, function () use ($deal, $user, $from, $price, $stages, $reason, &$wrong) {
+                $wrong = $this->reprice($deal, $user, $from, $price, $stages, $reason);
+            });
 
-                return 0;
-            }
-            $next = $rates->reject(fn (DealRate $rate) => $rate->starts_on->equalTo($from))->push(new DealRate(['starts_on' => $from, 'price' => (string) $price]))->sortBy(fn (DealRate $rate) => $rate->starts_on->format('Y-m-d'))->values()->toBase();
-            [$open, $wrong] = Accruing::touched($deal, $from, $next);
-            if ($wrong->isNotEmpty()) {
-                $this->mustSayWhy($deal, $user, $wrong, $reason);
-            }
-            $this->enter($deal, $user, $from, $price, $reason);
-            Accruing::reprice($open, $wrong, $next, $user);
-            $deal->unsetRelation('rates');
-            journal("Qiymət yazıldı: {$deal->loadMissing(Deal::NAMED)->said()}, {$from->format('d.m.Y')} tarixindən".($wrong->isEmpty() ? '' : ". Yenidən yazılan hesablamalar: {$wrong->count()}"), $deal->project);
-
-            return $wrong->count();
+            return $wrong;
         });
+    }
+
+    /** The same inside the transaction. */
+    private function reprice(Deal $deal, User $user, ?Carbon $from, BigDecimal $price, array $stages, ?string $reason): int
+    {
+        if ($deal->isUnknown()) {
+            $this->refuse('project', 'Əvvəlcə haqqın necə hesablandığını yazın.');
+        }
+        $rates = $deal->rates()->get();
+        $from = $rates->isEmpty() || $deal->kind === 'fixed' || $from === null ? $deal->starts_on->copy() : $from;
+        $this->mustBeInTerms($deal, $from);
+        $isWritten = $this->putAmounts($deal, $user, $stages, $price);
+        if ($deal->priceOn($from)?->isEqualTo($price)) {
+            if ($isWritten) {
+                journal("Mərhələlərin məbləği yazıldı: {$deal->loadMissing(Deal::NAMED)->said()}", $deal->project);
+            }
+
+            return 0;
+        }
+        $next = $rates->reject(fn (DealRate $rate) => $rate->starts_on->equalTo($from))->push(new DealRate(['starts_on' => $from, 'price' => (string) $price]))->sortBy(fn (DealRate $rate) => $rate->starts_on->format('Y-m-d'))->values()->toBase();
+        [$open, $wrong] = Accruing::touched($deal, $from, $next);
+        if ($wrong->isNotEmpty()) {
+            $this->mustSayWhy($deal, $user, $wrong, $reason);
+        }
+        $this->enter($deal, $user, $from, $price, $reason);
+        Accruing::reprice($open, $wrong, $next, $user);
+        $deal->unsetRelation('rates');
+        journal("Qiymət yazıldı: {$deal->loadMissing(Deal::NAMED)->said()}, {$from->format('d.m.Y')} tarixindən".($wrong->isEmpty() ? '' : ". Yenidən yazılan hesablamalar: {$wrong->count()}"), $deal->project);
+
+        return $wrong->count();
     }
 
     private function mustBeInTerms(Deal $deal, Carbon $from): void

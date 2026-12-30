@@ -49,7 +49,7 @@ class PerformerController extends Controller
             'kind' => ['required', Rule::in(array_keys(Performer::KINDS))], 'name' => 'required|string|max:150', 'phone' => 'nullable|string|max:40', 'speciality' => 'nullable|string|max:150',
             'crew_id' => ['nullable', 'integer', 'digits_between:1,15', Rule::exists('performers', 'id')->where('kind', 'crew')->whereNot('id', $id)], 'note' => 'nullable|string|max:300',
         ], ['name.required' => 'Adını yazın.', 'crew_id.*' => 'Briqadanı siyahıdan seçin.', 'kind.*' => 'Siyahıdan seçin.']);
-        $this->performers->update($performer, [...array_fill_keys(['phone', 'speciality', 'note'], null), ...$data, 'crew_id' => isset($data['crew_id']) ? (int) $data['crew_id'] : null], fn () => $this->guardVersion($request, $performer));
+        $this->performers->update($performer, [...array_fill_keys(['phone', 'speciality', 'note'], null), ...$data, 'crew_id' => isset($data['crew_id']) ? (int) $data['crew_id'] : null], fn (array $card) => $this->guardVersion($request, $performer, $card));
 
         return redirect()->route('performers.show', $id)->with('success', 'Kart saxlanıldı.');
     }

@@ -76,12 +76,13 @@ class Performers
 
     /**
      * @param  array{kind: string, name: string, phone: ?string, speciality: ?string, crew_id: ?int, note: ?string}  $data
-     * @param  callable(): void  $unchanged  refuses if someone else has saved this card in the meantime
+     * @param  callable(array): void  $unchanged  refuses if someone else has saved this card in the meantime, unless it says already what is about to be written
      */
     public function update(Performer $performer, array $data, callable $unchanged): void
     {
+        $data = [...$data, 'name' => Text::clean($data['name']), 'crew_id' => $data['kind'] === 'person' ? $data['crew_id'] : null];
         $this->hold($performer, function () use ($performer, $data, $unchanged) {
-            $unchanged();
+            $unchanged($data);
             $other = self::find('', $data['phone'], $performer->id)->same;
             if ($other !== null) {
                 throw ValidationException::withMessages(['phone' => "Bu telefon siyahıda başqasınındır: {$other->name}. Nömrəni yoxlayın."]);
@@ -93,8 +94,10 @@ class Performers
                 throw ValidationException::withMessages(['kind' => 'Bu briqadada adamlar var. Əvvəlcə onların kartında briqadanı dəyişin.']);
             }
             $former = $performer->name;
-            $performer->update([...$data, 'name' => Text::clean($data['name']), 'crew_id' => $data['kind'] === 'person' ? $data['crew_id'] : null]);
-            journal("Kart dəyişdirildi: {$performer->name}".($former === $performer->name ? '' : ". Əvvəl: {$former}"));
+            $performer->update($data);
+            if ($performer->wasChanged()) {
+                journal("Kart dəyişdirildi: {$performer->name}".($former === $performer->name ? '' : ". Əvvəl: {$former}"));
+            }
         });
     }
 
