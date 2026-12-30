@@ -77,10 +77,10 @@ class PutAside
                 $own = array_values(array_filter($wanted[$one] ?? [], fn (WorkMaterial $need) => $need->building() === $row->for_site_id));
                 // If the schedule has never named it for this building, nobody knows how much of it is too much.
                 $over = $named[$one][$row->for_site_id] ?? null;
-                if ($row->line === null && ($own || $over)) {
+                if ($row->line === null && ($own || $over !== null)) {
                     $all[] = new self($row->for_site_id, decimal($row->quantity), decimal($row->decided), $own);
-                } elseif ($row->line !== null && ! $own && $over && $row->asked_at < $over) {
-                    $idle[$row->for_site_id][$row->line] = decimal($row->quantity);
+                } elseif ($row->line !== null && ! $own && $row->asked_at < $over) {
+                    $idle[$row->for_site_id][] = $row;
                 }
             }
             if ($wrong = self::find($all, $wanted[$one] ?? [])) {
@@ -95,7 +95,7 @@ class PutAside
             if (! $from instanceof self) {
                 return [$ref => self::unused($item, $project->sites->firstWhere('id', $from), $lacking)];
             }
-            $has = $lacking ? $rows[$ref]->firstWhere('for_site_id', $lacking[0]->building())?->quantity : null;
+            $has = $lacking ? $rows[$ref]->whereNull('line')->firstWhere('for_site_id', $lacking[0]->building())?->quantity : null;
 
             return [$ref => $from->warning($item, $project->sites->keyBy('id'), $lacking, decimal($has ?? 0))];
         });
@@ -110,11 +110,11 @@ class PutAside
      */
     private static function named(Project $project, Collection $rows, array $wanted): array
     {
-        $isIdle = fn (object $row, string $ref) => ! collect($wanted[$ref] ?? [])->contains(fn (WorkMaterial $need) => $need->building() === $row->for_site_id);
-        $refs = $rows->filter(fn (Collection $sites, string $ref) => $sites->contains(fn (object $row) => $isIdle($row, $ref)))->keys()->map(strval(...));
-        if ($refs->isEmpty()) {
+        $idle = $rows->map(fn (Collection $sites, string $ref) => $sites->reject(fn (object $row) => collect($wanted[$ref] ?? [])->contains(fn (WorkMaterial $need) => $need->building() === $row->for_site_id)))->reject(fn (Collection $sites) => $sites->isEmpty());
+        if ($idle->isEmpty()) {
             return [];
         }
+        $refs = $idle->keys()->map(strval(...));
         $heaps = [];
         foreach ($refs as $ref) {
             foreach ($wanted[$ref][0]->refs ?? [] as $code) {
@@ -125,7 +125,7 @@ class PutAside
             $items = Items::many($project, $unknown)->toBase();
             $heaps += WorkMaterial::heaps($items, DrawingCheck::shared($project, $items));
         }
-        $named = WorkMaterial::named($project->id, $heaps);
+        $named = WorkMaterial::named($project->id, $heaps, $idle->flatten(1)->pluck('for_site_id')->all());
 
         return $refs->mapWithKeys(fn (string $ref) => [$ref => $named[$heaps[$ref]] ?? []])->all();
     }
@@ -139,24 +139,29 @@ class PutAside
             // Only what several buildings share.
             ->where('stock_reserves.site_id', $project->sites->first(fn (Site $site) => $site->isGeneral())?->id)->whereNotNull('stock_reserves.for_site_id')
             ->leftJoin('material_request_lines', fn (JoinClause $join) => $join->on('material_request_lines.id', '=', 'stock_reserves.request_line_id')->where('is_claim', true))
-            ->groupByRaw("stock_reserves.estimate_line_id, stock_reserves.extra_material_id, stock_reserves.for_site_id, {$line}, material_request_lines.created_at")->havingRaw('sum(stock_reserves.quantity) > 0.00001')->orderBy('stock_reserves.for_site_id')->orderByRaw($line)
-            ->get(['stock_reserves.estimate_line_id', 'stock_reserves.extra_material_id', 'stock_reserves.for_site_id', DB::raw("{$line} as line"), 'material_request_lines.created_at as asked_at',
+            ->leftJoin('material_requests', 'material_requests.id', '=', 'material_request_lines.request_id')
+            ->groupByRaw("stock_reserves.estimate_line_id, stock_reserves.extra_material_id, stock_reserves.for_site_id, {$line}, sent_at, material_requests.number")->havingRaw('sum(stock_reserves.quantity) > 0.00001')->orderBy('stock_reserves.for_site_id')->orderByRaw($line)
+            ->get(['stock_reserves.estimate_line_id', 'stock_reserves.extra_material_id', 'stock_reserves.for_site_id', DB::raw("{$line} as line"), 'sent_at as asked_at', 'material_requests.number',
                 Exact::sum('stock_reserves.quantity', 'quantity'), Exact::sum('case when movement_id is null and request_line_id is null then stock_reserves.quantity else 0 end', 'decided')])
             ->groupBy(fn (object $row) => Supply::ref($row));
     }
 
     /**
      * Something still lies there for requests of a building whose works are over. The schedule gives it to the others, and the store does not as long as nobody lets it go.
+     * The building may have asked for more since, so it matters which of its requests that is.
      *
-     * @param  array<int, BigDecimal>  $claims  by line of a request
+     * @param  list<object>  $claims  one for every line of a request, see read()
      */
     private static function unused(EstimateLine|ExtraMaterial $item, Site $site, array $claims): Warning
     {
         $title = Str::limit($item->name, 40)." ({$item->code()})";
-        $words = fn (string $for) => "{$for} sifarişlər üzrə ".qty(array_reduce($claims, fn (BigDecimal $sum, BigDecimal $quantity) => $sum->plus($quantity), BigDecimal::zero()))." {$item->unit} ayrılıb, qrafikə görə artıq lazım deyil. Materialın səhifəsində onu sərbəst buraxın";
+        $quantity = array_reduce($claims, fn (BigDecimal $sum, object $row) => $sum->plus(decimal($row->quantity)), BigDecimal::zero());
+        $numbers = array_values(array_unique(array_map(fn (object $row) => "№ {$row->number}", $claims)));
+        $asked = count($numbers) === 1 ? "material sifarişi {$numbers[0]}" : 'material sifarişləri '.implode(', ', array_slice($numbers, 0, 3)).(count($numbers) > 3 ? ' və daha '.(count($numbers) - 3) : '');
+        $words = fn (string $for) => "{$for} {$asked} üzrə ".qty($quantity)." {$item->unit} ayrılıb, qrafikə görə artıq lazım deyil. Materialın səhifəsində onu sərbəst buraxın";
         $text = $words($site->purpose());
 
-        return new Warning("reserve{$item->ref()}", $title, $text, today(), "asked {$site->id} ".implode(' ', array_keys($claims)), false, short: mb_strlen("{$title}: {$text}") > Notices::ROOM ? $words("{$site->code} üçün") : null);
+        return new Warning("reserve{$item->ref()}", $title, $text, today(), "asked {$site->id} ".implode(' ', array_column($claims, 'line')), false, short: mb_strlen("{$title}: {$text}") > Notices::ROOM ? $words("{$site->code} üçün") : null);
     }
 
     /**

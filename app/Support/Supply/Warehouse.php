@@ -6,7 +6,6 @@ use App\Models\Attachment;
 use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
-use App\Models\MaterialRequestLine;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\PurchaseOrderLine;
@@ -258,9 +257,8 @@ class Warehouse
             }
             $this->shareOut($receipt, $lines);
             // Some of them have found another order by now.
-            [$goods, $wanted] = [[], $lines->load(['orderLine.approval', 'orderLine.requestLine'])->pluck('orderLine.requestLine')->filter()];
-            $before = DirectUse::ofRequests($wanted->pluck('id')->all());
-            DirectUse::divide($receipt->project, $lines);
+            DirectUse::divide($receipt->project, $lines->load(['orderLine.approval', 'orderLine.requestLine']));
+            $goods = [];
             foreach ($lines as $line) {
                 $line->save();
                 $movement = new StockMovement([
@@ -270,12 +268,11 @@ class Warehouse
                 ]);
                 $movement->setItem($line->item())->save();
                 if ($asked = $line->orderLine?->requestLine) {
-                    $site = $line->item()->site->isGeneral() ? $asked->for_site_id : $line->site_id;
-                    $goods[] = [$movement, $asked, $site, $line->usedAtOnce(), $line->usedElsewhere($site)];
+                    $goods[] = [$movement, $asked, $line->item()->site->isGeneral() ? $asked->for_site_id : $line->site_id, BigDecimal::of($line->quantity)->minus($line->usedAtOnce())];
                 }
             }
             $this->useUp($receipt, $lines, $user);
-            $this->reserves->arrive($goods, $before);
+            $this->reserves->arrive($goods);
             Notices::handouts($receipt->project);
             $receipt->posted_at = now();
             $receipt->save();
@@ -625,6 +622,9 @@ class Warehouse
             if ($movement->kind === 'receipt' && in_array($movement->receipt_line_id, $returned, true)) {
                 $refuse("{$item->code()}: bu qəbuldan təchizatçıya qaytarma var. Əvvəlcə onu geri alın.");
             }
+            // What was used up at once has come back a moment ago and only here: nobody would find it in the store.
+            $unseen = $movement->kind !== 'receipt' ? BigDecimal::zero() : $movements->where('kind', 'use')->where('receipt_line_id', $movement->receipt_line_id)
+                ->reduce(fn (BigDecimal $sum, StockMovement $use) => $sum->plus($use->quantity), BigDecimal::zero());
             if ($movement->to_place !== null) {
                 [$here, $for] = [$stock[$item->ref()]->at($movement->to_place, $movement->owner), ''];
                 // What another building has on the site is not taken from it. What nobody has named a building for may be the very same goods.
@@ -633,14 +633,12 @@ class Warehouse
                     $for = $movement->for_site_id ? $project->sites->firstWhere('id', $movement->for_site_id)->purpose().' ' : '';
                 }
                 if (BigDecimal::of($movement->quantity)->isGreaterThan($here)) {
-                    // What was used up at once has come back a moment ago and only here: nobody would find it in the store.
-                    $here = $movements->where('kind', 'use')->where('receipt_line_id', $movement->receipt_line_id)->reduce(fn (BigDecimal $left, StockMovement $use) => $left->minus($use->quantity), $here);
-                    $refuse("{$item->code()}: {$for}{$whose}".($movement->to_place === 'stock' ? 'anbarda' : 'sahədə').' cəmi '.qty($here)." {$item->unit} qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.");
+                    $refuse("{$item->code()}: {$for}{$whose}".($movement->to_place === 'stock' ? 'anbarda' : 'sahədə').' cəmi '.qty($here->minus($unseen))." {$item->unit} qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.");
                 }
             }
             $places = $movement->to_place === 'stock' ? Reserves::forLeaving($isShared, $movement->kind === 'receipt' ? $arrived[$movement->receipt_line_id] ?? [] : []) : [];
             if ($places && $isShared && BigDecimal::of($movement->quantity)->isGreaterThan($most = Reserves::most($kept[$item->ref()], $places, $movement->owner))) {
-                $refuse("{$item->code()}: {$whose}anbardan ən çox ".qty($most)." {$item->unit} götürmək olar. {$kept[$item->ref()]->told($project, $movement->owner)} Əvvəlcə rezervi azaldın.");
+                $refuse("{$item->code()}: {$whose}anbardan ən çox ".qty($most->minus($unseen))." {$item->unit} götürmək olar. {$kept[$item->ref()]->told($project, $movement->owner, unseen: $unseen)} Əvvəlcə rezervi azaldın.");
             }
             $back = $this->oppose($movement, $reason, $user);
             if ($places) {
@@ -651,8 +649,9 @@ class Warehouse
             // The next one may be of the same material.
             $stock[$item->ref()]->move($back);
         }
-        $asked = MaterialRequestLine::findMany([...$rows->flatten()->pluck('request_line_id'), ...array_merge(...array_map(array_keys(...), array_values($arrived)))]);
-        $this->reserves->trim($asked);
+        // Something may have come for a request without being kept for it: its building had more than enough by then.
+        $brought = PurchaseOrderLine::whereIn('id', ReceiptLine::whereIntegerInRaw('id', $movements->pluck('receipt_line_id')->filter()->all())->select('order_line_id'))->pluck('request_line_id');
+        $this->reserves->trim($brought->concat($rows->flatten()->pluck('request_line_id'))->filter()->unique()->values()->all());
         $this->purchasing->mend(array_merge(...$mended), array_merge(...$late));
         $this->purchasing->cut(array_merge(...$cut));
         Notices::handouts($project);

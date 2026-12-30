@@ -29,7 +29,7 @@ class SpeedTest extends TestCase
     private const PER_PROJECT = ['panel' => 55, 'control' => 9, 'purchases' => 27];
 
     /** Every day of work adds to these tables, and after some years most of them have a hundred thousand rows. */
-    private const ENDLESS = ['stock_movements', 'notifications', 'attachments', 'report_works', 'report_materials', 'receipt_lines', 'material_request_lines', 'stock_reserves', 'purchase_order_lines', 'daily_reports', 'attendances', 'accruals', 'report_labours'];
+    private const ENDLESS = ['stock_movements', 'notifications', 'attachments', 'report_works', 'report_materials', 'receipt_lines', 'receipt_uses', 'material_request_lines', 'stock_reserves', 'purchase_order_lines', 'daily_reports', 'attendances', 'accruals', 'report_labours'];
 
     /** Nothing that people write is shown there: the pages before signing in and ready files. */
     private const OTHER = ['login', 'setup', 'assistant.program', 'estimates.template', 'files.show', 'files.tile'];

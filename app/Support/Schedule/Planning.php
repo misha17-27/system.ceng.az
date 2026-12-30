@@ -406,7 +406,7 @@ class Planning
             }
             $number = self::nextNumber($project);
             $settled = $schedule->settled();
-            $changes = $changed->map(fn (ScheduleTask $task) => $this->enforce($task, $settled[$task->estimate_line_id][$task->id] ?? BigDecimal::zero(), $schedule->line($task->estimate_line_id)->goesOn, $number))->values()->all();
+            $changes = $changed->map(fn (ScheduleTask $task) => $this->enforce($task, $settled[$task->estimate_line_id][$task->id] ?? BigDecimal::zero(), $schedule->line($task->estimate_line_id)->goesOn, $number, $schedule->works->get($task->id)?->isDone() ?? false))->values()->all();
             self::saveAll($changed);
             LineProgress::keep($schedule, $settled);
 
@@ -451,15 +451,16 @@ class Planning
      *
      * @param  BigDecimal  $done  so much of the work is done
      * @param  int  $goesOn  the first working day of which nothing is reported yet
+     * @param  bool  $wasDone  all of it was done before that already, so it is not this decision that ends the work
      * @return array{id: int, title: string, code: string, unit: string, was: ?array, now: ?array} what has changed, for the version
      */
-    private function enforce(ScheduleTask $task, BigDecimal $done, int $goesOn, int $number): array
+    private function enforce(ScheduleTask $task, BigDecimal $done, int $goesOn, int $number, bool $wasDone): array
     {
         $plan = fn () => $task->isInForce() ? [(string) $task->quantity, $task->starts_on->format('Y-m-d'), $task->ends_on->format('Y-m-d')] : null;
         $change = ['id' => $task->id, 'title' => $task->title, 'code' => $task->line->code(), 'unit' => $task->line->unit, 'was' => $plan(), 'now' => null];
         $nothing = ['new_quantity' => null, 'new_starts_on' => null, 'new_ends_on' => null, 'is_leaving' => false];
         if ($task->is_leaving) {
-            $task->forceFill([...$nothing, 'removed_in' => $number]);
+            $task->forceFill([...$nothing, 'removed_in' => $number] + ($wasDone ? [] : ['over_at' => now()]));
 
             return $change;
         }
@@ -470,6 +471,11 @@ class Planning
         }
         // Whoever approves new days for a work that goes on starts from what is done: the days lost before are not counted against it any more.
         $task->forceFill($done->isPositive() ? self::from($task, $done, $goesOn) : ['from_on' => $task->starts_on, 'from_quantity' => '0']);
+        if ($done->isLessThan($task->quantity)) {
+            $task->over_at = null;
+        } elseif (! $wasDone) {
+            $task->over_at = now();
+        }
 
         return [...$change, 'now' => $plan()];
     }
@@ -520,9 +526,19 @@ class Planning
             $days = [$task->starts_on->format('Y-m-d'), $task->ends_on->format('Y-m-d')];
             $change = ['id' => $task->id, 'title' => $task->title, 'code' => $task->line->code(), 'unit' => $task->line->unit, 'was' => [(string) $task->quantity, ...$days], 'now' => [(string) $work->done, ...$days]];
             LineProgress::keep($schedule, $schedule->settle([$task->estimate_line_id], fn (ScheduleTask $other) => $other->isInForce() ? [$other->is($task) ? $work->done : $other->quantity, $other->starts_on, $other->ends_on] : null));
-            $task->forceFill(['quantity' => (string) $work->done, ...self::from($task, $work->done, $work->goesOn), 'new_quantity' => null, 'new_starts_on' => null, 'new_ends_on' => null, 'is_leaving' => false])->save();
+            $task->forceFill(['quantity' => (string) $work->done, ...self::from($task, $work->done, $work->goesOn), 'new_quantity' => null, 'new_starts_on' => null, 'new_ends_on' => null, 'is_leaving' => false, 'over_at' => now()])->save();
 
             return $this->write($task->project, $user, self::nextNumber($task->project), "İş bitib. {$reason}", [$change], $formKey);
         });
+    }
+
+    /** The new version of the estimate does not have these lines any more, and that ends their works. @param array<int> $lines */
+    public static function leftOut(Project $project, array $lines): void
+    {
+        $tasks = ScheduleTask::present()->where('project_id', $project->id)->whereNotNull('quantity')->whereIntegerInRaw('estimate_line_id', $lines);
+        if ($lines && $tasks->exists()) {
+            $open = (new Schedule($project, $lines))->works->reject(fn (PlannedWork $work) => $work->isDone())->keys();
+            ScheduleTask::whereKey($open)->toBase()->update(['over_at' => now()]);
+        }
     }
 }

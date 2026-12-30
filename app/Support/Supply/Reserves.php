@@ -15,6 +15,7 @@ use App\Support\Schedule\Schedule;
 use App\Support\Schedule\WorkMaterial;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\JoinClause;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -228,10 +229,12 @@ class Reserves
     {
         $why = mb_substr(implode(': ', array_filter([StockMovement::KINDS[$movement->kind], $movement->reason])), 0, 300);
         $lines = MaterialRequestLine::where('stock_quantity', '>', 0)->findMany(array_keys($lost))->keyBy('id');
+        $ordered = $lines->isEmpty() ? [] : Supply::ordered($lines->modelKeys(), withDrafts: true);
         foreach (array_keys($lost) as $id) {
             $of = ['request_line_id' => $id, 'is_claim' => true, 'movement_id' => $movement->id, 'reason' => $why];
             $again = BigDecimal::min($lost[$id], $lines->get($id)->stock_quantity ?? 0);
-            $this->put($kept, $movement, $kept->siteOf($id), $again->negated(), [...$of, 'cause' => 'cut']);
+            $spare = BigDecimal::max(($ordered[$id] ?? BigDecimal::zero())->minus($lines->get($id)?->toBuy() ?? 0), 0);
+            $this->put($kept, $movement, $kept->siteOf($id), $again->negated(), [...$of, 'cause' => 'cut', 'spare' => (string) $spare]);
             // What had been bought for the request already is not bought once more.
             $this->put($kept, $movement, $kept->siteOf($id), $lost[$id]->minus($again)->negated(), $of);
             if ($line = $lines->get($id)) {
@@ -270,14 +273,13 @@ class Reserves
      */
     public function giveBack(Kept $kept, Collection $rows, StockMovement $back): array
     {
-        [$cut, $gone, $mended, $late] = [$rows->where('cause', 'cut')->pluck('request_line_id')->unique()->all(), [], [], []];
-        $ordered = $cut ? Supply::ordered($cut, withDrafts: true) : [];
+        [$instead, $gone, $mended, $late] = [$this->orderedInstead($rows->where('cause', 'cut')), [], [], []];
         foreach ($rows as $row) {
             [$line, $all, $of] = [$row->requestLine, BigDecimal::of($row->quantity)->negated(), ['movement_id' => $back->id, 'request_line_id' => $row->request_line_id]];
             $some = match (true) {
                 ! $row->is_claim => $all,
                 ! $line->isDecided() => BigDecimal::zero(),
-                $row->cause === 'cut' => BigDecimal::max(BigDecimal::min($all, $line->toBuy()->minus($ordered[$line->id] ?? 0)), 0),
+                $row->cause === 'cut' => BigDecimal::max(BigDecimal::min($all, $line->toBuy()->minus($instead[$line->id])), 0),
                 default => $all,
             };
             $this->put($kept, $back, $row->for_site_id, $some, [...$of, 'is_claim' => $row->is_claim, 'cause' => $row->cause]);
@@ -288,8 +290,8 @@ class Reserves
             }
             if ($all->isGreaterThan($some)) {
                 $gone[] = [$row, $all->minus($some), $of];
-                if ($row->cause === 'cut' && $line->isDecided() && ($ordered[$line->id] ?? null)?->isPositive()) {
-                    $late[] = $line->request_id;
+                if ($row->cause === 'cut' && $line->isDecided() && $instead[$line->id]->isPositive()) {
+                    $late[] = $line->id;
                 }
             }
         }
@@ -303,6 +305,19 @@ class Reserves
         }
 
         return [$mended, $late];
+    }
+
+    /**
+     * How much of what these lines of requests still have to buy is ordered. What had been ordered beyond their need before something was cut off was not ordered instead of it.
+     *
+     * @param  Collection<int, StockReserve>  $rows  what one movement has cut off, see cut()
+     * @return array<int, BigDecimal> by line of a request
+     */
+    private function orderedInstead(Collection $rows): array
+    {
+        $ordered = $rows->isEmpty() ? [] : Supply::ordered($rows->pluck('request_line_id')->all(), withDrafts: true);
+
+        return $rows->keyBy('request_line_id')->map(fn (StockReserve $row, int $id) => BigDecimal::max(($ordered[$id] ?? BigDecimal::zero())->minus($row->spare), 0))->all();
     }
 
     /** @return Collection<string, object{for_site_id: int, quantity: BigDecimal}> what lines of requests have out of the part of their building and have not given back, by line and owner */
@@ -373,6 +388,23 @@ class Reserves
     }
 
     /**
+     * The decision of the buyer about these lines is taken back. The next one takes from the store what it needs, whatever somebody had let go of this one.
+     *
+     * @param  Collection<int, MaterialRequestLine>  $lines  of one project
+     */
+    public function decideAnew(Collection $lines, int $projectId): void
+    {
+        $rows = [];
+        foreach (DB::table('stock_reserves')->whereIntegerInRaw('request_line_id', $lines->modelKeys())->whereIn('cause', ['free', 'before'])->groupBy('request_line_id', 'owner', 'for_site_id', 'cause')->havingRaw('abs(sum(quantity)) > 0.00001')
+            ->get(['request_line_id', 'owner', 'for_site_id', 'cause', Exact::sum('quantity', 'quantity')]) as $row) {
+            $of = [...self::about($lines->find($row->request_line_id), $projectId, $row->owner), 'for_site_id' => $row->for_site_id, 'request_line_id' => $row->request_line_id, 'is_claim' => true, 'user_id' => auth()->id(), 'created_at' => now()];
+            // It is free all the same, only nobody has let go of it any more.
+            array_push($rows, [...$of, 'cause' => $row->cause, 'quantity' => (string) decimal($row->quantity)->negated()], [...$of, 'cause' => null, 'quantity' => (string) decimal($row->quantity)]);
+        }
+        StockReserve::insert($rows);
+    }
+
+    /**
      * What somebody has let go since the buyer decided. Whoever has asked for it does not get it from there any more.
      *
      * @param  array<int>  $lineIds
@@ -381,16 +413,11 @@ class Reserves
     public static function letGoOf(array $lineIds): array
     {
         $gone = [];
-        foreach (DB::table('stock_reserves')->whereIntegerInRaw('request_line_id', $lineIds)->where('is_claim', true)->whereNull('movement_id')->orderBy('id')->get(['request_line_id', 'quantity', 'cause', 'reason']) as $row) {
-            if ($row->cause === 'free') {
-                $gone[$row->request_line_id] = (object) ['quantity' => decimal($row->quantity)->negated()->plus($gone[$row->request_line_id]->quantity ?? 0), 'reason' => $row->reason];
-            } elseif (decimal($row->quantity)->isPositive()) {
-                // The buyer has decided anew.
-                unset($gone[$row->request_line_id]);
-            }
+        foreach (DB::table('stock_reserves')->whereIntegerInRaw('request_line_id', $lineIds)->where('cause', 'free')->orderBy('id')->get(['request_line_id', 'quantity', 'reason']) as $row) {
+            $gone[$row->request_line_id] = (object) ['quantity' => decimal($row->quantity)->negated()->plus($gone[$row->request_line_id]->quantity ?? 0), 'reason' => $row->reason];
         }
 
-        return $gone;
+        return array_filter($gone, fn (object $one) => $one->quantity->isPositive());
     }
 
     /** How much of what was kept for this line has been handed out already. */
@@ -414,21 +441,17 @@ class Reserves
     /**
      * What has come for requests is kept for them, as far as they lacked it. Whatever comes on top of that is free.
      *
-     * @param  list<array{StockMovement, MaterialRequestLine, ?int, BigDecimal, BigDecimal}>  $goods  what has come, for which line and which building, how much of it was used up at once, and how much of that in another building
-     * @param  array<int, object>  $before  what these lines had until then, see DirectUse::ofRequests()
+     * @param  list<array{StockMovement, MaterialRequestLine, ?int, BigDecimal}>  $goods  what has come, for which line and which building, and how much of it was not used up at once
      */
-    public function arrive(array $goods, array $before): void
+    public function arrive(array $goods): void
     {
-        [$rows, $came, $kept] = [[], [], $this->keptOnArrival(array_keys($before))];
-        foreach ($before as $id => $line) {
-            // What was too much beside another receipt is not kept for the line. Now that this other one is cancelled, it still lacks as much.
-            $came[$id] = BigDecimal::min($line->came, $line->spent->plus($kept[$id] ?? 0));
-        }
-        foreach ($goods as [$movement, $line, $site, $used, $elsewhere]) {
-            $came[$line->id] = BigDecimal::sum($came[$line->id] ?? 0, $movement->quantity, $elsewhere->negated());
-            $lacked = BigDecimal::of($line->quantity)->minus($line->stock_quantity ?? 0)->minus($came[$line->id])->plus($movement->quantity)->minus($used);
-            $some = BigDecimal::min(BigDecimal::of($movement->quantity)->minus($used), $lacked);
+        $had = $goods ? self::had(array_map(fn (array $one) => $one[1]->id, $goods)) : [];
+        // They count in what the line may have already.
+        [$lacks, $rows] = [array_map(fn (object $line) => $line->most->minus($line->has)->minus($line->free), $had), []];
+        foreach ($goods as [$movement, $line, $site, $quantity]) {
+            $some = BigDecimal::min($quantity, $lacks[$line->id]);
             if ($some->isPositive() && $line->isDecided()) {
+                $lacks[$line->id] = $lacks[$line->id]->minus($some);
                 $rows[] = [
                     ...$movement->only(['project_id', 'site_id', 'estimate_line_id', 'extra_material_id', 'owner']), 'for_site_id' => $site, 'quantity' => (string) $some,
                     'request_line_id' => $line->id, 'is_claim' => true, 'movement_id' => $movement->id, 'user_id' => auth()->id(), 'created_at' => now(),
@@ -436,45 +459,88 @@ class Reserves
             }
         }
         StockReserve::insert($rows);
-        $this->trim(collect(array_column($goods, 1))->keyBy('id'));
     }
 
-    /** @return array<int, BigDecimal> how much the receipts that still stand have brought to be kept for these lines of requests */
-    private function keptOnArrival(array $lineIds): array
+    /**
+     * How much lines of requests have had until now: what is kept for them, what they have got out of that, and what their building used up the moment it came.
+     *
+     * @param  array<int>  $lineIds
+     * @return array<int, object{parts: Collection<int, object>, wanted: BigDecimal, has: BigDecimal, most: BigDecimal, free: BigDecimal}> by line. "most": so much was taken from the store or brought for it,
+     *                                                                                                                                   but not more than it asks for. "free": so much of that somebody has let go, or it was never kept
+     */
+    public static function had(array $lineIds): array
     {
-        return DB::table('stock_reserves')->join('stock_movements', 'stock_movements.id', '=', 'stock_reserves.movement_id')->whereIntegerInRaw('request_line_id', $lineIds)->where('is_claim', true)->where('stock_movements.kind', 'receipt')->whereNull('reverses_id')
-            ->whereNotExists(fn (Builder $query) => $query->from('stock_movements as back')->whereColumn('back.reverses_id', 'stock_movements.id'))
-            ->groupBy('request_line_id')->get(['request_line_id', Exact::sum('stock_reserves.quantity', 'quantity')])->mapWithKeys(fn (object $row) => [$row->request_line_id => decimal($row->quantity)])->all();
+        $isIts = "stock_movements.kind = 'supplier_return' and cause is null and purchase_order_lines.request_line_id = material_request_lines.id";
+        $lines = DB::table('material_request_lines')->leftJoin('stock_reserves', fn (JoinClause $join) => $join->on('stock_reserves.request_line_id', '=', 'material_request_lines.id')->where('is_claim', true))
+            ->leftJoin('stock_movements', 'stock_movements.id', '=', 'stock_reserves.movement_id')->leftJoin('receipt_lines', 'receipt_lines.id', '=', 'stock_movements.receipt_line_id')
+            ->leftJoin('purchase_order_lines', 'purchase_order_lines.id', '=', 'receipt_lines.order_line_id')->whereIntegerInRaw('material_request_lines.id', $lineIds)
+            ->groupBy('material_request_lines.id', 'stock_reserves.project_id', 'stock_reserves.owner', 'stock_reserves.for_site_id')->orderBy('stock_reserves.owner')
+            ->select(['material_request_lines.*', 'stock_reserves.project_id', 'stock_reserves.owner', 'stock_reserves.for_site_id as kept_for', Exact::sum('stock_reserves.quantity', 'kept'), Exact::sum("case when stock_movements.kind = 'issue' then -stock_reserves.quantity else 0 end", 'got'),
+                Exact::sum("case when {$isIts} then -stock_reserves.quantity else 0 end", 'lost'), Exact::sum("case when cause in ('free', 'before') then -stock_reserves.quantity else 0 end", 'free')])->get()->groupBy('id');
+        $bought = DirectUse::ofRequests($lineIds);
+        $found = $bad = [];
+        foreach ($lines as $id => $parts) {
+            $sum = fn (string $name) => $parts->reduce(fn (BigDecimal $sum, object $part) => $sum->plus(decimal($part->$name)), BigDecimal::zero());
+            [$line, $own, $got] = [$parts[0], $bought[$id] ?? (object) ['came' => 0, 'spent' => 0, 'back' => 0], $sum('got')];
+            // What has gone back to the supplier was not all kept for the line. Goods that nobody waits for go first, and the line keeps its own in their place.
+            $others = BigDecimal::max(BigDecimal::of($own->back)->minus($sum('lost')), 0);
+            if ($others->isPositive() && $got->isPositive()) {
+                $bad[$id] = BigDecimal::min($others, $got);
+            }
+            $found[$id] = (object) [
+                'line' => $line, 'parts' => $parts, 'wanted' => decimal($line->quantity), 'has' => $sum('kept')->plus($got)->plus($own->spent), 'free' => $sum('free'),
+                'most' => decimal($line->stock_quantity ?? 0)->plus($own->came)->plus($others),
+            ];
+        }
+        // But if its building has given them back before, it was the bad ones, and the building is without them.
+        foreach ($bad ? self::returned(array_map(fn (int $id) => $found[$id]->line, array_keys($bad))) : [] as $id => $quantity) {
+            $some = BigDecimal::max(BigDecimal::min($bad[$id], $quantity), 0);
+            [$found[$id]->has, $found[$id]->most] = [$found[$id]->has->minus($some), $found[$id]->most->minus($some)];
+        }
+        foreach ($found as $line) {
+            $line->most = BigDecimal::min($line->wanted, $line->most);
+        }
+
+        return $found;
+    }
+
+    /**
+     * What came back from the site to the store since the line was written.
+     *
+     * @param  list<object>  $lines  of requests, as they are in the database
+     * @return array<int, BigDecimal> by line
+     */
+    private static function returned(array $lines): array
+    {
+        $refs = array_values(array_unique(array_map(Supply::ref(...), $lines)));
+        $rows = Supply::only(DB::table('stock_movements'), 'stock_movements', $refs)->where('kind', 'return')->get(['estimate_line_id', 'extra_material_id', 'for_site_id', 'to_place', 'quantity', 'created_at'])->groupBy(Supply::ref(...));
+        $found = [];
+        foreach ($lines as $line) {
+            $found[$line->id] = $rows->get(Supply::ref($line), collect())->filter(fn (object $row) => $row->created_at >= $line->created_at && ($row->for_site_id === null || $line->for_site_id === null || $row->for_site_id === $line->for_site_id))
+                ->reduce(fn (BigDecimal $sum, object $row) => $row->to_place === 'stock' ? $sum->plus(decimal($row->quantity)) : $sum->minus(decimal($row->quantity)), BigDecimal::zero());
+        }
+
+        return $found;
     }
 
     /**
      * Nobody keeps more than was taken from the store or has come for him, and what he has had already counts. Otherwise goods on the site would be kept once more when their receipt
      * is cancelled and written anew, and what comes back from there would be kept although its receipt is gone.
      *
-     * @param  Collection<int, MaterialRequestLine>  $lines
+     * @param  array<int>  $lineIds  of requests
      */
-    public function trim(Collection $lines): void
+    public function trim(array $lineIds): void
     {
-        if ($lines->isEmpty()) {
-            return;
-        }
-        $bought = DirectUse::ofRequests($lines->pluck('id')->all());
-        $parts = DB::table('stock_reserves')->leftJoin('stock_movements', 'stock_movements.id', '=', 'stock_reserves.movement_id')->whereIntegerInRaw('request_line_id', $lines->pluck('id'))->where('is_claim', true)
-            ->groupBy('stock_reserves.project_id', 'request_line_id', 'stock_reserves.owner', 'stock_reserves.for_site_id')->orderBy('stock_reserves.owner')
-            ->get(['stock_reserves.project_id', 'request_line_id', 'stock_reserves.owner', 'stock_reserves.for_site_id', Exact::sum('stock_reserves.quantity', 'kept'), Exact::sum("case when kind = 'issue' then -stock_reserves.quantity else 0 end", 'had')])->groupBy('request_line_id');
         $rows = [];
-        foreach ($lines as $line) {
-            $mine = $parts->get($line->id, collect());
-            // What went back to the supplier was not good, wherever it had lain until then.
-            $over = $mine->reduce(fn (BigDecimal $sum, object $part) => $sum->plus(decimal($part->kept))->plus(decimal($part->had)), $bought[$line->id]->spent ?? BigDecimal::zero())
-                ->minus(BigDecimal::min($line->quantity, BigDecimal::of($line->stock_quantity ?? 0)->plus($bought[$line->id]->came ?? 0)))->minus($bought[$line->id]->back ?? 0);
-            foreach ($mine as $part) {
+        foreach ($lineIds ? self::had($lineIds) : [] as $id => $line) {
+            $over = $line->has->minus($line->most);
+            foreach ($line->parts as $part) {
                 $some = BigDecimal::min($over, decimal($part->kept));
                 if ($some->isPositive()) {
                     $over = $over->minus($some);
                     $rows[] = [
-                        ...self::about($line, $part->project_id, $part->owner), 'for_site_id' => $part->for_site_id, 'quantity' => (string) $some->negated(), 'request_line_id' => $line->id, 'is_claim' => true,
-                        'reason' => 'Bu sifariş üçün artıq verilib və ya onu gətirən qəbul ləğv edilib', 'user_id' => auth()->id(), 'created_at' => now(),
+                        'project_id' => $part->project_id, 'site_id' => $part->site_id, 'estimate_line_id' => $part->estimate_line_id, 'extra_material_id' => $part->extra_material_id, 'owner' => $part->owner, 'for_site_id' => $part->kept_for,
+                        'quantity' => (string) $some->negated(), 'request_line_id' => $id, 'is_claim' => true, 'reason' => 'Bu sifariş üçün artıq verilib və ya onu gətirən qəbul ləğv edilib', 'user_id' => auth()->id(), 'created_at' => now(),
                     ];
                 }
             }
@@ -490,8 +556,10 @@ class Reserves
      */
     public function arrived(array $receiptLineIds): array
     {
+        // What was let go since then lies there free, and what is kept now has come with another receipt.
+        $isFree = "exists (select 1 from stock_reserves as later where later.request_line_id = stock_reserves.request_line_id and later.cause = 'free' and later.quantity < 0 and later.id > stock_reserves.id)";
         $rows = DB::table('stock_reserves')->join('stock_movements', 'stock_movements.id', '=', 'stock_reserves.movement_id')->whereIntegerInRaw('stock_movements.receipt_line_id', $receiptLineIds)
-            ->where('is_claim', true)->groupBy('stock_movements.receipt_line_id', 'request_line_id')->get(['stock_movements.receipt_line_id', 'request_line_id', DB::raw('sum(stock_reserves.quantity) as quantity')]);
+            ->where('is_claim', true)->groupBy('stock_movements.receipt_line_id', 'request_line_id')->get(['stock_movements.receipt_line_id', 'request_line_id', Exact::sum("case when {$isFree} then 0 else stock_reserves.quantity end", 'quantity')]);
         $found = [];
         foreach ($rows as $row) {
             $found[$row->receipt_line_id][$row->request_line_id] = BigDecimal::max(decimal($row->quantity), 0);

@@ -187,8 +187,12 @@ class Kept
         return $parts;
     }
 
-    /** "Sərbəst: 20. Ayrılıb: Bina 01 üçün 80." What only one building needs is kept for its requests: "Sərbəst: 20. Sifarişlər üçün ayrılıb: 80." */
-    public function told(Project $project, ?string $owner = null, bool $isShared = true): string
+    /**
+     * "Sərbəst: 20. Ayrılıb: Bina 01 üçün 80." What only one building needs is kept for its requests: "Sərbəst: 20. Sifarişlər üçün ayrılıb: 80."
+     *
+     * @param  BigDecimal|int  $unseen  of the free goods: what nobody would find in the store
+     */
+    public function told(Project $project, ?string $owner = null, bool $isShared = true, BigDecimal|int $unseen = 0): string
     {
         $kept = match (true) {
             ! $this->total($owner)->isPositive() => '',
@@ -196,7 +200,7 @@ class Kept
             default => ' Sifarişlər üçün ayrılıb: '.qty($this->total($owner)).'.',
         };
 
-        return 'Sərbəst: '.qty($this->free($owner)).".{$kept}";
+        return 'Sərbəst: '.qty($this->free($owner)->minus($unseen)).".{$kept}";
     }
 
     /** What the buyer may take from the store for a request of this building. */

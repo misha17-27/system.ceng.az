@@ -9,7 +9,6 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasManyThrough;
 use Illuminate\Database\Eloquent\Relations\HasOne;
-use Illuminate\Support\Collection;
 
 class ReceiptLine extends Model
 {
@@ -55,19 +54,7 @@ class ReceiptLine extends Model
     /** How much of it never lay in the store. */
     public function usedAtOnce(): BigDecimal
     {
-        return self::sum($this->uses);
-    }
-
-    /** The part of it that another building than this one has used up. Null: nobody knows who has asked for it, so nobody has taken it from anybody. */
-    public function usedElsewhere(?int $site): BigDecimal
-    {
-        return self::sum($site === null ? collect() : $this->uses->where('site_id', '!=', $site));
-    }
-
-    /** @param Collection<int, ReceiptUse> $uses */
-    private static function sum(Collection $uses): BigDecimal
-    {
-        return $uses->reduce(fn (BigDecimal $sum, ReceiptUse $use) => $sum->plus($use->quantity), BigDecimal::zero());
+        return $this->uses->reduce(fn (BigDecimal $sum, ReceiptUse $use) => $sum->plus($use->quantity), BigDecimal::zero());
     }
 
     /** "Bina 01, 60 m³; Bina 02, 30 m³" */

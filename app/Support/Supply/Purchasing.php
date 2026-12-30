@@ -17,6 +17,7 @@ use App\Support\Drawing\Gap;
 use App\Support\Notices;
 use App\Support\Role;
 use App\Support\Schedule\Schedule;
+use App\Support\Text;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Collection as Orders;
@@ -326,14 +327,15 @@ class Purchasing
     }
 
     /**
-     * A loss was a mistake. What it had cut off a decision is kept for the request again, and nobody has to buy anything instead, unless something else of the request was lost as well.
+     * What was lost, returned or given to another building is there again. What that had cut off a decision is kept for the request once more, and nobody has to buy anything instead, unless something else of the request was lost as well.
      *
      * @param  list<int>  $requestIds  requests that have it again
-     * @param  list<int>  $late  those for which the buyer has ordered something instead already, or has begun to. He may still give that up
+     * @param  list<int>  $late  lines of requests for which the buyer has ordered something instead already, or has begun to. As long as it has not come he may still give that up
      */
     public function mend(array $requestIds, array $late): void
     {
-        if (! $all = array_values(array_unique([...$requestIds, ...$late]))) {
+        $lines = $late ? MaterialRequestLine::with(MaterialRequestLine::ITEM)->findMany($late) : collect();
+        if (! $all = array_values(array_unique([...$requestIds, ...$lines->pluck('request_id')]))) {
             return;
         }
         foreach (MaterialRequest::with('user')->findMany(array_diff($all, $this->stillCut($all))) as $request) {
@@ -341,8 +343,10 @@ class Purchasing
             Notices::reword('request', "request:{$request->id}", "{$request->title()}, {$request->user->full_name}");
         }
         $this->refresh($all);
-        foreach (MaterialRequest::with('project')->findMany($late) as $request) {
-            Notices::tell('request', "request:{$request->id}", $request->project, $request->project->inCharge(Role::Buyer), "{$request->title()}: silinmə geri alınıb, material yenə anbardadır. Onun əvəzinə verdiyiniz sifarişi yoxlayın");
+        $orders = $late ? PurchaseOrder::with(['project', 'lines' => fn ($query) => $query->whereIntegerInRaw('request_line_id', $late)])->whereIn('status', ['draft', ...PurchaseOrder::OPEN])->whereIn('id', PurchaseOrderLine::whereIntegerInRaw('request_line_id', $late)->select('order_id'))->orderBy('id')->get() : [];
+        foreach ($orders as $order) {
+            $names = $order->lines->map(fn (PurchaseOrderLine $line) => $lines->find($line->request_line_id)->item()->name)->unique()->values()->all();
+            Notices::tell('order_check', "order:{$order->id}", $order->project, $order->project->inCharge(Role::Buyer), "{$order->title()}: ".Text::some($names, 2).' yenə anbardadır. Bu sifariş hələ lazımdırmı, yoxlayın');
         }
     }
 
@@ -382,6 +386,7 @@ class Purchasing
             return;
         }
         $this->free($project, $lines, 'Binalar arası köçürmə: qərar yenidən verilməlidir');
+        $this->reserves->decideAnew($lines, $project->id);
         MaterialRequestLine::whereKey($lines->modelKeys())->update(['stock_quantity' => null]);
         $this->refresh($requestIds = $lines->pluck('request_id')->unique()->values()->all());
         [$requests, $buyers] = [MaterialRequest::whereKey($requestIds)->orderBy('number')->get(), $project->inCharge(Role::Buyer)];
@@ -429,6 +434,7 @@ class Purchasing
                 }]);
             } else {
                 $this->reserves->release([$line->ref() => $kept], collect([$line]), $request->project_id, 'Qərar geri götürüldü');
+                $this->reserves->decideAnew($line->newCollection([$line]), $request->project_id);
             }
             Notices::handouts($request->project, isNew: $fromStock?->isPositive() ?? false);
             // What is kept for one building the works of the others do not have any more.
@@ -497,6 +503,8 @@ class Purchasing
             }
             if ($place) {
                 journal("{$order->title()} verildi: {$order->supplier()->value('name')}", $project);
+                // Whoever has bought all that was lacking does not have to read that it is.
+                $this->refresh($asked->pluck('request_id')->unique()->all());
             }
             $order->objections = $objections ?? [];
 
@@ -544,6 +552,7 @@ class Purchasing
             $order->status = 'cancelled';
             $order->cancel_reason = $reason;
             $order->save();
+            Notices::settle("order:{$order->id}", 'order_check');
             $this->refresh($this->requestsOf($order->lines()->get()));
             Notices::surplus($order->project);
             journal("{$order->title()} ləğv edildi: {$reason}", $order->project);
@@ -567,6 +576,8 @@ class Purchasing
             };
             $order->save();
         }
+        // What has come can only be sent back.
+        Notices::settle($orders->where('status', 'received')->map(fn (PurchaseOrder $order) => "order:{$order->id}")->values()->all(), 'order_check');
         $this->refresh($this->requestsOf($lines));
     }
 

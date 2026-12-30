@@ -8,6 +8,7 @@ use App\Support\Exact;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /** How much of the estimate is done, in sale prices. Counted from approved reports and never stored. */
@@ -93,6 +94,12 @@ class Progress
     public static function waiting(int $projectId, array $lineIds, ?int $except = null): array
     {
         return self::sum(self::sent($projectId, $lineIds, $except));
+    }
+
+    /** @return Collection<int, object{estimate_line_id: int, site_id: int, volume: string}> the same since a day, by line and by the building that the report is about, the first day first */
+    public static function sentIn(int $projectId, array $lineIds, string $since): Collection
+    {
+        return self::sent($projectId, $lineIds)->where('work_date', '>=', $since)->groupBy('estimate_line_id', 'site_id', 'work_date')->orderBy('work_date')->orderBy('site_id')->get(['estimate_line_id', 'site_id', Exact::sum('quantity + extra_quantity', 'volume')]);
     }
 
     /** A correction adds nothing: it only replaces. */
