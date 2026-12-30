@@ -555,12 +555,13 @@ class Changes
     {
         return $this->step($change, function () use ($change, $user, $said, $files) {
             [$sums, $last, $isInForce] = [new ChangeSums($change), $change->lastAnswer(), $change->status === 'approved'];
+            self::mustBe($change, $user->editsProjects() && ($isInForce || $change->isOpen()));
             $keep = fn (ChangeAnswer $sheet) => count(array_filter($files, fn (UploadedFile $file) => Attachment::keep($file, $sheet->setRelation('change', $change), $user)));
             if ($last?->isOnPaper() && [$last->answer, $last->name, $last->dated_on->format('Y-m-d'), $last->comment] === [$said['answer'], $said['name'], $said['dated_on'], $said['comment']] && ($isInForce || $sums->isSame($last))) {
                 // The same answer once more may bring another page of it.
                 return $keep($last) > 0;
             }
-            self::mustBe($change, $user->editsProjects() && $sums->needsConsent() && ($isInForce ? $said['answer'] === 'yes' : $change->isOpen() && $change->isCounted()));
+            self::mustBe($change, $sums->needsConsent() && ($isInForce ? $said['answer'] === 'yes' : $change->isCounted()));
             if (! $files) {
                 throw ValidationException::withMessages(['files' => 'Sifarişçinin cavabı yazılan sənədi əlavə edin: imzalı vərəq, məktub və ya mesajın şəkli.']);
             }
