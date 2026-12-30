@@ -54,7 +54,7 @@ class NoticesTest extends TestCase
         $this->post(route('requests.send', $line->request_id));
         $this->assertSame(['buyer' => ['request']], $this->unread());
         $this->assertSame('1', $this->bell('buyer'));
-        $this->get(route('notices'))->assertOk()->assertSeeInOrder(['Yeni material sifarişi', $line->request->title().', Foreman', 'Məktəb', '23.12.2026 10:00', 'Yeni']);
+        $this->get(route('notices'))->assertOk()->assertSeeInOrder(['Material sifarişi', $line->request->title().', Foreman', 'Məktəb', '23.12.2026 10:00', 'Yeni']);
         $this->decide($line, '0')->assertSessionHasNoErrors();
         $this->assertSame([], $this->unread());
         $this->assertSame('', $this->bell('buyer'));

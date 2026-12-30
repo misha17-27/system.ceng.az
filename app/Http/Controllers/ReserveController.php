@@ -6,7 +6,6 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\MaterialRequestLine;
 use App\Models\Project;
-use App\Models\Site;
 use App\Models\StockMovement;
 use App\Rules\Amount;
 use App\Support\Notices;
@@ -32,10 +31,17 @@ class ReserveController extends Controller
         return $item;
     }
 
-    /** What the person sees and is about to change. */
+    /** What the person sees and is about to change. A building that was added in the meantime has nothing, and nobody has changed anything by that. */
     private static function mark(Project $project, Kept $kept): string
     {
-        return seen($project->sites->map(fn (Site $site) => array_map(fn (string $owner) => (string) $kept->aside($site->id, $owner), array_keys(StockMovement::OWNERS)))->all());
+        $parts = [];
+        foreach ($project->sites as $site) {
+            foreach (array_keys(StockMovement::OWNERS) as $owner) {
+                $parts["{$site->id} {$owner}"] = $kept->aside($site->id, $owner);
+            }
+        }
+
+        return seen(array_map(strval(...), array_filter($parts, fn (BigDecimal $quantity) => $quantity->isPositive())));
     }
 
     public function form(Request $request, int $id, string $item)

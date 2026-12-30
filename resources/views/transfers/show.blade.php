@@ -6,6 +6,7 @@
 @if ($transfer->status === 'refused')<p class="note warning">Rədd edilib, material yerində qalıb. Səbəb: {{ $transfer->decide_reason }}</p>
 @elseif ($transfer->status === 'cancelled')<p class="note warning">Ləğv edilib, material əvvəlki yerinə qayıdıb. Səbəb: {{ $transfer->cancel_reason }}</p>
 @elseif ($transfer->status === 'withdrawn')<p class="note">Geri götürülüb, material yerində qalıb.</p>
+@elseif ($transfer->isWaiting() && $project->isClosed())<p class="note">Layihə bağlanıb, bu köçürmə təsdiqlənməyib. Material yerindədir.</p>
 @elseif ($transfer->isWaiting() && ! $decides)<p class="note">Layihə rəhbərinin qərarı gözlənilir. Material hələ yerindədir.</p>@endif
 <dl class="facts"><div><dt>Material</dt><dd>{{ $item->name }}</dd></div><div><dt>Miqdar</dt><dd>{{ $transfer->amount() }}@if ($transfer->owner === 'customer')<span class="hint consent">sifarişçinin materialı</span>@endif</dd></div>
 @include('transfers.ends', ['linked' => true, 'over' => ! in_array($transfer->status, $transfer::ALIVE, true)])

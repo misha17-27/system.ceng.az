@@ -139,7 +139,7 @@ class TransfersTest extends TestCase
         $this->assertSame([], $this->news('manager'));
         $this->decideAs('manager', $transfer, 'tesdiq')->assertSessionHasNoErrors()->assertSessionHas('success');
         $this->assertNumbers(['50', '50'], $this->lies($this->here, $this->there));
-        $this->assertSame(['Material köçürməsi № 1: Dam örtüyü, 50 m², Bina B01 → Bina B02 təsdiqləndi'], $this->news('storekeeper'));
+        $this->assertSame(['Material köçürməsi № 1 təsdiqləndi. Dam örtüyü, 50 m², Bina B01 → Bina B02'], $this->news('storekeeper'));
 
         // The button once more, and the other button on a page that is old by now.
         $this->decideAs('manager', $transfer, 'tesdiq')->assertSessionHasNoErrors()->assertSessionHas('warning');
@@ -159,7 +159,7 @@ class TransfersTest extends TestCase
         $this->decideAs('manager', $transfer, 'imtina', ['reason' => 'Bina 01-də iş başlayır'])->assertSessionHas('success');
         $this->assertSame(['refused', 'Bina 01-də iş başlayır', $this->people['manager']->id], [$transfer->refresh()->status, $transfer->decide_reason, $transfer->decided_by]);
         $this->assertSame([], $this->news('manager'));
-        $this->assertSame(['Material köçürməsi № 1: Dam örtüyü, 50 m², Bina B01 → Bina B02 rədd edildi. Səbəb: Bina 01-də iş başlayır'], $this->news('storekeeper'));
+        $this->assertSame(['Material köçürməsi № 1 rədd edildi. Səbəb: Bina 01-də iş başlayır. Dam örtüyü, 50 m², Bina B01 → Bina B02'], $this->news('storekeeper'));
         $this->assertSame(0, StockMovement::where('kind', 'transfer')->count());
         $this->get("/kocurme/{$transfer->id}")->assertOk()->assertSee('Rədd edilib, material yerində qalıb')->assertDontSee('Təsdiqlə və köçür');
         $this->decideAs('manager', $transfer, 'imtina', ['reason' => 'Yenə'])->assertSessionHas('warning');
@@ -449,7 +449,7 @@ class TransfersTest extends TestCase
         $transfer = $this->give($this->here, $this->there, '100');
         // For the second one nothing is bought anyway, so nobody is asked about it again.
         $this->assertSame(['part' => '?'] + $before, ['part' => $this->decisions($lines)['part']] + $this->decisions($lines));
-        $this->assertSame(["{$lines['part']->request->title()}: Dam örtüyü. Binalar arası köçürmədən sonra anbarda qalıq dəyişib, qərarı yenidən verin"], $this->news('buyer', 'request'));
+        $this->assertSame(["{$lines['part']->request->title()}: binalar arası köçürmədən sonra anbarda qalıq dəyişib, qərarı yenidən verin. Dam örtüyü"], $this->news('buyer', 'request'));
         $told = fn (): array => LogEntry::where('text', 'like', '% üzrə qərar geri götürüldü, çünki material binalar arasında köçürüldü')->orderBy('id')->pluck('text')->map(fn (string $text) => explode(' üzrə ', $text)[0])->all();
         $this->assertSame(["{$lines['part']->request->title()}: {$this->there->code()}"], $told());
         $this->assertStringContainsString('30', $this->said($this->switchTo('buyer')->get(route('purchases'))));
@@ -762,6 +762,36 @@ class TransfersTest extends TestCase
         $answer = $this->switchTo('manager')->from("/kocurme/{$transfer->id}")->followingRedirects()->post("/kocurme/{$transfer->id}/tesdiq")->assertOk()->assertSee('Anbardan ən çox 20 m² vermək olar.')->assertSee('Rədd et');
         $this->assertStringContainsString('Vermək olar 20 m²', $this->said($answer));
         $this->assertSame('waiting', $transfer->refresh()->status);
+    }
+
+    /** A notification has room for 250 characters. With names like these its end is cut off, and what has been decided must not stand there. */
+    public function test_long_names_do_not_hide_what_was_decided(): void
+    {
+        $name = 'Xarici divarların 100 mm qalınlığında mineral yun lövhələrlə istiləşdirilməsi üçün yanğına davamlı yüksək sıxlıqlı lövhə (sıxlığı 135 kq/m³, bərkidici dübellərlə birlikdə)';
+        [$here, $there] = [$this->line('20', '400', more: ['name' => $name]), $this->line('20', '400', 'B02', ['name' => $name])];
+        [$this->bring($here, '100'), $this->bring($there, '20')];
+        $this->decide($this->ask($there, '60'), '20')->assertSessionHasNoErrors();
+        $this->decideAs('manager', $this->give($here, $there, '10', who: 'storekeeper'), 'imtina', ['reason' => 'Əsas binada lazımdır'])->assertSessionHasNoErrors();
+        $this->assertStringStartsWith('Material köçürməsi № 1 rədd edildi. Səbəb: Əsas binada lazımdır. Xarici divarların', $this->news('storekeeper')[0]);
+        $this->give($here, $there, '30');
+        $this->assertStringStartsWith('Material sifarişi № 1: binalar arası köçürmədən sonra anbarda qalıq dəyişib, qərarı yenidən verin. Xarici', $this->news('buyer', 'request')[0]);
+    }
+
+    /** The store has only what the customer has given, and whoever gives it to another building has to see that. In a closed project nobody waits for a decision any more. */
+    public function test_the_pages_say_whose_material_it_is_and_what_can_still_happen(): void
+    {
+        [$here, $there] = [$this->line('20', '400'), $this->line('20', '400', 'B02')];
+        $this->bring($here, '60', source: 'customer');
+        $form = $this->switchTo('storekeeper')->get(route('transfers.create', [$this->project->id, $here->ref(), 'hara' => 'B02', 'movqe' => $there->ref()]))->assertOk();
+        $this->assertStringContainsString('Vermək olar sifarişçinin 60 m²', $this->said($form));
+        $this->decide($this->ask($here, '30'), '30')->assertSessionHasNoErrors();
+        $transfer = $this->give($here, $there, '10', ['owner' => 'customer'], 'storekeeper');
+        [$list, $page] = [route('stock', $this->project->id), "/kocurme/{$transfer->id}"];
+        $this->switchTo('storekeeper')->get($list)->assertSee('Sahəyə verilməlidir');
+        $this->get($page)->assertSee('Layihə rəhbərinin qərarı gözlənilir.');
+        $this->project->update(['status' => 'closed']);
+        $this->get($list)->assertOk()->assertDontSee('Sahəyə verilməlidir');
+        $this->get($page)->assertOk()->assertDontSee('gözlənilir')->assertSee('Layihə bağlanıb, bu köçürmə təsdiqlənməyib. Material yerindədir.');
     }
 
     public function test_nobody_reads_a_price_there(): void

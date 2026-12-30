@@ -20,8 +20,10 @@ use App\Support\Supply\Supply;
 use App\Support\Supply\Transfers;
 use App\Support\Supply\Warehouse;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class StockController extends Controller
 {
@@ -58,7 +60,7 @@ class StockController extends Controller
 
         return view('stock.index', [
             'project' => $project, 'stock' => $stock, 'items' => $this->paged($items, 'siyahi', self::ITEMS), 'kept' => $kept, 'query' => $query, 'chosen' => $site,
-            'claims' => $claims, 'toHandOut' => $claims ? MaterialRequestLine::with(['request', 'forSite', ...MaterialRequestLine::ITEM])->whereIntegerInRaw('id', array_keys($claims))->orderBy('needed_on')->orderBy('id')->limit(self::PAGE)->get() : collect(),
+            'claims' => $claims, 'toHandOut' => $claims && ! $project->isClosed() ? MaterialRequestLine::with(['request', 'forSite', ...MaterialRequestLine::ITEM])->whereIntegerInRaw('id', array_keys($claims))->orderBy('needed_on')->orderBy('id')->limit(self::PAGE)->get() : collect(),
             'sites' => $all->unique(fn ($item) => $item->site_id)->map(fn ($item) => $item->site)->sortBy('code'),
             // Not one price is known: the value is unknown too, and not zero.
             'worth' => $known->isEmpty() && $values->isNotEmpty() ? null : $known->reduce(fn (BigDecimal $sum, BigDecimal $value) => $sum->plus($value), BigDecimal::zero()),
@@ -111,27 +113,44 @@ class StockController extends Controller
             return redirect()->route('stock.item', [$id, $item])->with($kind === 'issue' && ! $found->isApproved() ? [] : ['warning' => 'Bu əməliyyat üçün material yoxdur.']);
         }
 
+        $line = $kind === 'issue' ? $this->asked($request, $project, $found) : null;
+
         return view('stock.move', [
+            'version' => $line ? self::mark($kept, $line) : null, 'served' => $line && ! isset($kept->claims()[$line->id]) ? $line->request->title() : null,
             'project' => $project, 'item' => $found, 'stock' => $stock, 'kind' => $kind, 'title' => $title, 'places' => $places,
             'owners' => array_intersect_key(StockMovement::OWNERS, array_flip($owners)),
             'sources' => $kind === 'supplier_return' ? $this->warehouse->returnable($found, $id) : collect(),
             'borrowed' => $kind === 'supplier_return' ? Transfers::borrowed($project, $found) : collect(),
-            'preset' => $kind === 'issue' ? self::wanted($kept, $this->word($request, 'sifaris'), $owners) : [],
+            'preset' => $line ? self::wanted($kept, $line, $owners) : [],
             'kept' => $kept, 'isShared' => $project->shares($found), 'parts' => $project->shares($found) && $kind !== 'supplier_return' ? self::parts($project, $found, $kept, $kind, $owners) : [],
             'people' => $project->members()->where('is_active', true)->orderBy('full_name')->pluck('full_name'),
         ]);
     }
 
-    /** What stands in the boxes already if somebody comes from the list of what has to be handed out for requests. If some of it is the customer's, that is handed out after the company's own. */
-    private static function wanted(Kept $kept, string $line, array $owners): array
+    /** The line of a request that somebody comes to hand something out for, from the list of what has to be handed out. It stands in the address. */
+    private function asked(Request $request, Project $project, EstimateLine|ExtraMaterial $item): ?MaterialRequestLine
     {
-        foreach (ctype_digit($line) ? $owners : [] as $owner) {
-            if ($left = $kept->claims('any', $owner)[(int) $line] ?? null) {
-                return ['owner' => $owner, 'quantity' => box($left), 'for_site_id' => $kept->siteOf((int) $line) ?? 'none', 'reason' => MaterialRequestLine::with('request')->find((int) $line)->request->title()];
+        $line = $this->word($request, 'sifaris');
+
+        return ctype_digit($line) ? MaterialRequestLine::ofItem($item)->with('request')->whereHas('request', fn (Builder $query) => $query->where('project_id', $project->id)->where('status', '!=', 'draft'))->find((int) $line) : null;
+    }
+
+    /** What stands in the boxes already for this request. If some of it is the customer's, that is handed out after the company's own. */
+    private static function wanted(Kept $kept, MaterialRequestLine $line, array $owners): array
+    {
+        foreach ($owners as $owner) {
+            if ($left = $kept->claims('any', $owner)[$line->id] ?? null) {
+                return ['owner' => $owner, 'quantity' => box($left), 'for_site_id' => $kept->siteOf($line->id) ?? 'none', 'reason' => $line->request->title()];
             }
         }
 
         return [];
+    }
+
+    /** How much lies there for the request. Once a colleague has handed it out, nobody hands out the same once more from a page of the morning. */
+    private static function mark(Kept $kept, MaterialRequestLine $line): string
+    {
+        return seen([$line->id, array_map(fn (string $owner) => (string) ($kept->claims('any', $owner)[$line->id] ?? 0), array_keys(StockMovement::OWNERS))]);
     }
 
     /**
@@ -216,11 +235,12 @@ class StockController extends Controller
         if ($isShared) {
             $data = [...$data, ...self::part($project, $data[$kind === 'write_off' ? 'place' : 'for_site_id'])];
         }
-        // The request that somebody has come from is in the address, see wanted().
-        if ($kind === 'issue' && ctype_digit($line = $this->word($request, 'sifaris'))) {
-            $data['request_line_id'] = (int) $line;
-        }
-        $movement = $this->warehouse->move($project, $found, $kind, $data, $request->user());
+        $line = $kind === 'issue' ? $this->asked($request, $project, $found) : null;
+        $movement = $this->warehouse->move($project, $found, $kind, [...$data, ...$line ? ['request_line_id' => $line->id] : []], $request->user(), function (Kept $kept) use ($request, $line, $found) {
+            if ($line && $request->input('version') !== self::mark($kept, $line)) {
+                throw ValidationException::withMessages(['project' => "Siz yazarkən {$line->request->title()} üçün anbarda ayrılmış miqdar dəyişib, indi ".qty($kept->claims()[$line->id] ?? 0)." {$found->unit}. Material artıq verilibsə, ikinci dəfə yazmayın."]);
+            }
+        });
 
         return redirect()->route('stock.item', [$id, $item])->with(...$movement->wasRecentlyCreated
             ? ['success', "{$title}: ".qty($data['quantity'])." {$found->unit}. Yadda saxlanıldı."]

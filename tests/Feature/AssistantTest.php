@@ -434,7 +434,7 @@ class AssistantTest extends TestCase
         $this->assertSame('“L-002” adlı layihə tapılmadı. Layihələr: L-001 Məktəb', $this->unclear('foreman', 'project', ['project' => 'L-002']));
         $line = $this->ask($this->roof, '10');
         $news = $this->asks('buyer', 'notifications');
-        $this->assertStringContainsString("Yeni bildirişlər:\n- Yeni material sifarişi: ", $news);
+        $this->assertStringContainsString("Yeni bildirişlər:\n- Material sifarişi: ", $news);
         // To hear about it is not to have dealt with it.
         $this->assertSame($news, $this->asks('buyer', 'notifications'));
         $this->switchTo('buyer')->get(route('requests.show', $line->request_id))->assertOk();

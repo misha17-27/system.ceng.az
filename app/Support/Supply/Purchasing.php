@@ -356,7 +356,7 @@ class Purchasing
         $this->refresh($requestIds = $lines->pluck('request_id')->unique()->values()->all());
         [$requests, $buyers] = [MaterialRequest::whereKey($requestIds)->orderBy('number')->get(), $project->inCharge(Role::Buyer)];
         foreach ($requests as $request) {
-            Notices::tell('request', "request:{$request->id}", $project, $buyers, "{$request->title()}: {$item->name}. Binalar arası köçürmədən sonra anbarda qalıq dəyişib, qərarı yenidən verin");
+            Notices::tell('request', "request:{$request->id}", $project, $buyers, "{$request->title()}: binalar arası köçürmədən sonra anbarda qalıq dəyişib, qərarı yenidən verin. {$item->name}");
         }
         journal($requests->map(fn (MaterialRequest $request) => $request->title())->implode(', ').": {$item->code()} üzrə qərar geri götürüldü, çünki material binalar arasında köçürüldü", $project);
     }

@@ -453,6 +453,11 @@ class ReservesTest extends TestCase
         $this->assertKept(['100', '30', '40', '30']);
         $this->setAside([$this->one->id => '60'])->assertSessionHasNoErrors();
         $this->assertKept(['100', '60', '40', '0']);
+        // It was added while the form was open. Nobody has touched the reserve.
+        $old = $this->switchTo('manager')->versionOf($page = $this->reservePage());
+        $this->switchTo('director')->post(route('sites.store', $this->project->id), ['code' => 'B03', 'name' => 'Bina 03'])->assertSessionHasNoErrors();
+        $this->switchTo('manager')->post($page, ['kept' => ['company' => [$this->one->id => '50', $this->two->id => '40']], 'reason' => 'Az lazımdır', 'version' => $old, 'form_key' => $this->key()])->assertSessionHas('success');
+        $this->assertKept(['100', '50', '40', '10']);
     }
 
     public function test_of_two_people_with_the_same_page_the_second_sees_what_has_changed(): void
@@ -560,7 +565,7 @@ class ReservesTest extends TestCase
         }
         $page = fn (MaterialRequestLine $line) => route('stock.move', [$this->project->id, $this->cement->ref(), 'ver', 'sifaris' => $line->id]);
         $give = fn (MaterialRequestLine $line, string $quantity, array $more = []) => $this->switchTo('storekeeper')->from($page($line))->post($page($line), [
-            'owner' => 'company', 'for_site_id' => $this->one->id, 'quantity' => $quantity, 'given_by' => 'A', 'taken_by' => 'B', 'happened_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more,
+            'owner' => 'company', 'for_site_id' => $this->one->id, 'quantity' => $quantity, 'given_by' => 'A', 'taken_by' => 'B', 'happened_on' => today()->format('Y-m-d'), 'version' => $this->versionOf($page($line)), 'form_key' => $this->key(), ...$more,
         ])->assertSessionHasNoErrors();
         $left = fn () => array_map($this->claimOf(...), [$old, $new, $unknown]);
         $this->switchTo('storekeeper')->get(route('stock', $this->project->id))->assertSee(e($page($new)), false);
@@ -580,6 +585,28 @@ class ReservesTest extends TestCase
         $this->assertSame(['5', '0', '8'], $left());
     }
 
+    /** Two storekeepers have the same request open. The bags have left the store once, and nobody writes them down once more without being told. */
+    public function test_nobody_hands_out_the_same_request_twice(): void
+    {
+        $this->bring($this->cement, '100');
+        $this->decide($line = $this->askFor($this->one, '20'), '20')->assertSessionHasNoErrors();
+        $page = route('stock.move', [$this->project->id, $this->cement->ref(), 'ver', 'sifaris' => $line->id]);
+        $form = fn (): array => ['owner' => 'company', 'for_site_id' => $this->one->id, 'quantity' => '20', 'given_by' => 'A', 'taken_by' => 'Usta Əli', 'happened_on' => today()->format('Y-m-d'), 'version' => $this->versionOf($page), 'form_key' => $this->key()];
+        $this->switchTo('storekeeper');
+        [$mine, $other] = [$form(), $form()];
+        $this->post($page, $other)->assertSessionHas('success');
+        $answer = $this->from($page)->followingRedirects()->post($page, $mine)->assertOk();
+        $answer->assertSee("Siz yazarkən {$line->request->title()} üçün anbarda ayrılmış miqdar dəyişib, indi 0 kisə. Material artıq verilibsə, ikinci dəfə yazmayın.")->assertSee('value="Usta Əli"', false);
+        $this->assertNumbers(['20'], [$this->stock($this->cement)->at('site')]);
+        // The page says it as well to whoever comes by the link of the morning. And 20 more may be needed after all.
+        $this->get($page)->assertOk()->assertSee("{$line->request->title()} üçün anbarda artıq heç nə ayrılmayıb: material verilib və ya sərbəst buraxılıb.");
+        $this->post($page, $form())->assertSessionHas('success');
+        $this->assertNumbers(['40'], [$this->stock($this->cement)->at('site')]);
+        // A request of something else has nothing to do with it.
+        $foreign = $this->ask($this->roof, '5');
+        $this->switchTo('storekeeper')->get(route('stock.move', [$this->project->id, $this->cement->ref(), 'ver', 'sifaris' => $foreign->id]))->assertOk()->assertDontSee('artıq heç nə ayrılmayıb')->assertDontSee('name="version"', false);
+    }
+
     /** What the customer has given and what the company has bought are never mixed. */
     public function test_the_customers_material_has_a_reserve_of_its_own(): void
     {
@@ -591,6 +618,9 @@ class ReservesTest extends TestCase
         $this->post($page, ['kept' => ['company' => [$this->one->id => '60'], 'customer' => [$this->one->id => '10', $this->two->id => '20']], 'version' => $this->versionOf($page), 'form_key' => $this->key()])->assertSessionHasNoErrors();
         $this->assertKept(['100', '60', '0', '40'], 'company');
         $this->assertKept(['40', '10', '20', '10'], 'customer');
+        $this->assertStringContainsString('Bina B01 0 → 60, Bina B01 0 → 10 (sifarişçinin materialı), Bina B02 0 → 20 (sifarişçinin materialı)', LogEntry::latest('id')->first()->text);
+        $receipt = StockMovement::where('owner', 'customer')->sole();
+        $this->turnBack($receipt)->assertSessionHasErrorsIn("back{$receipt->id}", ['reason' => 'UM-007: sifarişçinin materialı, anbardan ən çox 10 kisə götürmək olar. Sərbəst: 10. Ayrılıb: Bina B01 üçün 10, Bina B02 üçün 20. Əvvəlcə rezervi azaldın.']);
         $this->move($this->cement, 'ver', '31', ['owner' => 'customer', 'for_site_id' => $this->two->id])->assertSessionHasErrors('quantity');
         // The buyer asks for so many bags, whoever they belong to: first those that wait for this building.
         $line = $this->askFor($this->one, '90');
@@ -1024,9 +1054,9 @@ class ReservesTest extends TestCase
     public function test_the_storekeeper_is_told_what_has_to_be_handed_out(): void
     {
         $told = fn (string $who = 'storekeeper') => Notice::for($this->people[$who])->where('type', 'handout')->whereNull('read_at')->get()->map(fn (Notice $notice) => $notice->data['text'])->all();
-        $this->bring($this->cement, '100');
+        [$this->bring($this->cement, '100'), $this->bring($this->roof, '50')];
         $this->assertSame([], $told());
-        [$first, $second] = [$this->askFor($this->one, '40'), $this->askFor($this->two, '20', ['excess_reason' => 'Bir də lazımdır'])];
+        [$first, $second] = [$this->askFor($this->one, '40'), $this->ask($this->roof, '20')];
         // Nothing is taken from the store, so there is nothing to hand out.
         $this->decide($first, '0')->assertSessionHasNoErrors();
         $this->assertSame([], $told());
@@ -1045,17 +1075,26 @@ class ReservesTest extends TestCase
         $this->assertSame(['2 material sifarişlər üçün anbarda ayrılıb'], $told());
         $this->move($this->cement, 'ver', '25', ['for_site_id' => $this->one->id])->assertSessionHasNoErrors();
         $this->assertSame(['1 material sifarişlər üçün anbarda ayrılıb'], $told());
-        $this->letGo($second)->assertSessionHasNoErrors();
+        // Two requests for one material are one material.
+        $this->decide($third = $this->ask($this->roof, '5', ['excess_reason' => 'Bir də lazımdır']), '5')->assertSessionHasNoErrors();
+        $this->assertSame(['1 material sifarişlər üçün anbarda ayrılıb'], $told());
+        array_map(fn (MaterialRequestLine $line) => $this->letGo($line)->assertSessionHasNoErrors(), [$second, $third]);
         $this->assertSame([], $told());
         $this->get(route('stock', $this->project->id))->assertDontSee('id="verilecek"', false);
     }
 
-    /** Where nobody in the team keeps the store, the director answers for it. */
-    public function test_without_a_storekeeper_the_director_sees_what_has_to_be_handed_out(): void
+    /** Where the team has no storekeeper, the estimator can hand it out. Where nobody can, the director answers for it. */
+    public function test_without_a_storekeeper_somebody_else_sees_what_has_to_be_handed_out(): void
     {
         $this->bring($this->cement, '100');
         $this->project->members()->detach([$this->people['storekeeper']->id, $this->people['pricer']->id]);
-        $this->decide($this->askFor($this->one, '40'), '40')->assertSessionHasNoErrors();
+        $this->decide($line = $this->askFor($this->one, '40'), '40')->assertSessionHasNoErrors();
+        $this->assertSame($this->people['estimator']->id, Notice::where('type', 'handout')->sole()->notifiable_id);
+        $this->switchTo('estimator')->get(route('stock', $this->project->id))->assertSee(route('stock.move', [$this->project->id, $this->cement->ref(), 'ver', 'sifaris' => $line->id]));
+        $this->undecide($line)->assertSessionHasNoErrors();
+        Notice::where('type', 'handout')->delete();
+        $this->project->members()->detach($this->people['estimator']->id);
+        $this->decide($line, '40')->assertSessionHasNoErrors();
         $page = $this->switchTo('director')->get(route('notices'))->assertOk()->assertSee('Material sahəyə verilməlidir');
         $page->assertSee('1 material sifarişlər üçün anbarda ayrılıb');
         $this->followingRedirects()->get(route('notices.open', Notice::where('type', 'handout')->sole()->id))->assertOk()->assertSee('id="verilecek"', false);

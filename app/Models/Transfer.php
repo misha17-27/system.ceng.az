@@ -129,6 +129,11 @@ class Transfer extends Model
     /** In one line, for the notifications and the journal. There is no price in it. */
     public function summary(): string
     {
-        return "{$this->title()}: {$this->item()->name}, {$this->amount()}, {$this->way()}";
+        return "{$this->title()}: {$this->goods()}";
+    }
+
+    public function goods(): string
+    {
+        return "{$this->item()->name}, {$this->amount()}, {$this->way()}";
     }
 }

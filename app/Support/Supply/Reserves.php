@@ -87,7 +87,7 @@ class Reserves
             foreach ($wanted as $owner => $sites) {
                 foreach ($sites as $site => $quantity) {
                     if (! ($change = $quantity->minus($before = $kept->aside($site, $owner)))->isZero()) {
-                        $changes[] = [$owner, $site, $change, "{$names[$site]} ".qty($before).' → '.qty($quantity)];
+                        $changes[] = [$owner, $site, $change, "{$names[$site]} ".qty($before).' → '.qty($quantity).($owner === 'customer' ? ' (sifarişçinin materialı)' : '')];
                     }
                 }
             }

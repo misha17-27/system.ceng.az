@@ -438,10 +438,11 @@ class Warehouse
      *
      * @param  array{owner: string, quantity: string, place?: string, for_site_id?: ?int, kept?: bool, request_line_id?: int, receipt_line_id?: int, given_by?: string, taken_by?: string, reason?: string, happened_on: string, form_key: string}  $data
      *                                                                                                                                                                                                                                 for_site_id: which building general material is for, null: nobody knows yet. kept: what is written off was kept for this building, or for the requests without one
+     * @param  ?callable(Kept): void  $unchanged  refuses if what the page showed is not there any more
      */
-    public function move(Project $project, EstimateLine|ExtraMaterial $item, string $kind, array $data, User $user): StockMovement
+    public function move(Project $project, EstimateLine|ExtraMaterial $item, string $kind, array $data, User $user, ?callable $unchanged = null): StockMovement
     {
-        return $project->exclusively(function () use ($project, $item, $kind, $data, $user) {
+        return $project->exclusively(function () use ($project, $item, $kind, $data, $user, $unchanged) {
             if ($known = StockMovement::firstWhere('form_key', $data['form_key'])) {
                 return $known;
             }
@@ -451,6 +452,7 @@ class Warehouse
             [$from, $to] = self::ROUTES[$kind] ?? [$data['place'], null];
             $quantity = BigDecimal::of($data['quantity']);
             $kept = Kept::ofItem($item, $project->id);
+            $unchanged && $unchanged($kept);
             $this->mustHave($item, $kept->stock, $from, $data['owner'], $quantity);
             $source = $kind === 'supplier_return' ? $this->returnable($item, $project->id)->find($data['receipt_line_id']) : null;
             if ($kind === 'supplier_return' && (! $source || $quantity->isGreaterThan($source->left))) {
@@ -617,7 +619,7 @@ class Warehouse
         $arrived = $this->reserves->arrived($movements->where('kind', 'receipt')->pluck('receipt_line_id')->all());
         foreach ($movements as $movement) {
             $item = $movement->item();
-            $isShared = $project->shares($item);
+            [$isShared, $whose] = [$project->shares($item), $movement->owner === 'customer' ? 'sifarişçinin materialı, ' : ''];
             if ($movement->kind === 'receipt' && in_array($movement->receipt_line_id, $returned, true)) {
                 $refuse("{$item->code()}: bu qəbuldan təchizatçıya qaytarma var. Əvvəlcə onu geri alın.");
             }
@@ -632,12 +634,12 @@ class Warehouse
                 if (BigDecimal::of($movement->quantity)->isGreaterThan($here)) {
                     // What was used up at once has come back a moment ago and only here: nobody would find it in the store.
                     $here = $movements->where('kind', 'use')->where('receipt_line_id', $movement->receipt_line_id)->reduce(fn (BigDecimal $left, StockMovement $use) => $left->minus($use->quantity), $here);
-                    $refuse("{$item->code()}: {$for}".($movement->to_place === 'stock' ? 'anbarda' : 'sahədə').' cəmi '.qty($here)." {$item->unit} qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.");
+                    $refuse("{$item->code()}: {$for}{$whose}".($movement->to_place === 'stock' ? 'anbarda' : 'sahədə').' cəmi '.qty($here)." {$item->unit} qalıb. Əvvəlcə sonrakı əməliyyatları geri alın.");
                 }
             }
             $places = $movement->to_place === 'stock' ? Reserves::forLeaving($isShared, $movement->kind === 'receipt' ? $arrived[$movement->receipt_line_id] ?? [] : []) : [];
             if ($places && $isShared && BigDecimal::of($movement->quantity)->isGreaterThan($most = Reserves::most($kept[$item->ref()], $places, $movement->owner))) {
-                $refuse("{$item->code()}: anbardan ən çox ".qty($most)." {$item->unit} götürmək olar. {$kept[$item->ref()]->told($project, $movement->owner)} Əvvəlcə rezervi azaldın.");
+                $refuse("{$item->code()}: {$whose}anbardan ən çox ".qty($most)." {$item->unit} götürmək olar. {$kept[$item->ref()]->told($project, $movement->owner)} Əvvəlcə rezervi azaldın.");
             }
             $back = $this->oppose($movement, $reason, $user);
             if ($places) {

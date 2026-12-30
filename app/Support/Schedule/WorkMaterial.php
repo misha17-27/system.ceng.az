@@ -9,7 +9,6 @@ use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
 use App\Support\Approval\Clearance;
 use App\Support\Drawing\DrawingCheck;
-use App\Support\Supply\DirectUse;
 use App\Support\Supply\Handed;
 use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
@@ -19,10 +18,11 @@ use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * What one work still needs of one material, by which day, and whether it is there or will come in time. The work that begins first is served first:
- * from what is on hand, then from the orders in the order of their days. What of the general material is meant for one building is there for its works alone. Days are numbers here, see Workdays.
+ * from what is on hand, then from the orders in the order of their days. What of the general material is meant for one building, or on its way there, is for its works alone. Days are numbers here, see Workdays.
  */
 class WorkMaterial
 {
@@ -111,9 +111,9 @@ class WorkMaterial
         }
         $items = $all->map(fn (self $need) => $need->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref());
         $check = $refs === null ? DrawingCheck::shared($schedule->project, $items) : $check;
-        $heaps = self::heaps($check?->codes($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => [$item->ref()]])->all());
+        $heaps = self::heaps($items, $check);
         $codes = array_map(strval(...), array_keys($heaps));
-        if (($all = self::withoutPoured($all, $heaps, DirectUse::unreported($schedule->project->id, $refs === null ? null : $codes)))->isEmpty()) {
+        if (($all = self::withoutPoured($all, $heaps, Poured::uncounted($schedule->project, $heaps, $refs === null)))->isEmpty()) {
             return $all;
         }
         self::giveOut($schedule->project, $all->sortBy(fn (self $need) => $need->turn), $heaps, $check?->wanting($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => ['item' => $item]])->all());
@@ -139,13 +139,14 @@ class WorkMaterial
     /**
      * The same material may stand under several codes. Then it is one heap for all of them.
      *
-     * @param  array<string, list<string>>  $codes  see DrawingCheck::codes()
+     * @param  Collection<int, EstimateLine|ExtraMaterial>  $items
+     * @param  ?DrawingCheck  $check  what the drawings say about them, see DrawingCheck::shared()
      * @return array<string, string> heap by position
      */
-    private static function heaps(array $codes): array
+    public static function heaps(Collection $items, ?DrawingCheck $check): array
     {
         $heaps = [];
-        foreach ($codes as $ref => $same) {
+        foreach ($check?->codes($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => [$item->ref()]]) as $ref => $same) {
             $known = array_values(array_unique(array_filter(array_map(fn (string $one) => $heaps[$one] ?? null, $same))));
             $heap = $known[0] ?? (string) $ref;
             if (count($known) > 1) {
@@ -160,7 +161,8 @@ class WorkMaterial
     }
 
     /**
-     * What there is, what is on its way and what has been asked for goes to the works in this order. What of it is meant for one building goes to its works first.
+     * What there is, what is on its way and what has been asked for goes to the works in this order. What of it is meant for one building goes to its works alone, and it is the same
+     * before the goods have come and after that: otherwise the others would hear on the last day that they do not get what they were promised.
      *
      * @param  Collection<int, self>  $needs  the work that begins first stands first
      * @param  array<string, string>  $heaps  see heaps()
@@ -170,9 +172,22 @@ class WorkMaterial
     {
         $codes = array_map(strval(...), array_keys($heaps));
         $stock = Supply::amounts($project->id, $codes);
-        $meant = self::meant($project, $goods, $stock);
         // Everything is counted by building here. What is meant for nobody in particular stands under 0, and that is all of it where no building has to share.
         $here = $asked = $same = $open = [];
+        foreach ($needs as $need) {
+            $open[$heaps[$need->row->ref()]][$need->building()] = true;
+        }
+        [$shared, $named] = [array_filter($goods, fn (array $good) => $project->shares($good['item'])), null];
+        // What a building has asked for is its own as long as a work there needs it. When all these works are over, it is for whoever comes next. If the schedule has never named it there, nobody knows how much of it that building wants.
+        $whose = function (string $ref, ?int $site) use ($project, $shared, $heaps, $open, &$named): int {
+            if ($site === null || ! isset($shared[$ref])) {
+                return 0;
+            }
+            $heap = $heaps[$ref];
+
+            return isset($open[$heap][$site]) || ! isset(($named ??= self::named($project->id, $heaps))[$heap][$site]) ? $site : 0;
+        };
+        $meant = self::meant($project, array_intersect_key($stock, $shared), $whose);
         foreach ($heaps as $ref => $heap) {
             $same[$heap][] = (string) $ref;
             $here[$heap][0] = ($stock[$ref] ?? new ItemStock)->onHand()->plus($here[$heap][0] ?? 0);
@@ -181,18 +196,17 @@ class WorkMaterial
                 $here[$heap][$site] = $quantity->plus($here[$heap][$site] ?? 0);
             }
         }
-        $whose = fn (object $row) => isset($meant[Supply::ref($row)]) ? (int) $row->for_site_id : 0;
         foreach (Supply::asking($project->id, $codes) as $row) {
-            [$heap, $site] = [$heaps[Supply::ref($row)], $whose($row)];
+            [$heap, $site] = [$heaps[$ref = Supply::ref($row)], $whose($ref, $row->for_site_id)];
             $asked[$heap][$site] = $row->left->plus($asked[$heap][$site] ?? 0);
         }
         // Nobody knows when an order without a day will come. It is taken for one that comes in time, or it would be bought twice.
-        $orders = Supply::arriving($project->id, $codes)->filter(fn (object $order) => $order->left->isPositive())->each(fn (object $order) => $order->building = $whose($order))
+        $orders = Supply::arriving($project->id, $codes)->filter(fn (object $order) => $order->left->isPositive())->each(fn (object $order) => $order->building = $whose(Supply::ref($order), $order->for_site_id))
             ->sortBy(fn (object $order) => [$order->expected_on ?? '', $order->order_id])->groupBy(fn (object $order) => $heaps[Supply::ref($order)])->map(fn (Collection $orders) => $orders->values()->all())->all();
 
         foreach ($needs as $need) {
             [$heap, $site] = [$heaps[$need->row->ref()], $need->building()];
-            [$need->refs, $open[$heap][0], $open[$heap][$site]] = [$same[$heap], true, true];
+            $need->refs = $same[$heap];
             $need->own = self::take($here[$heap], $site, $need->missing);
             $need->here = $need->own->plus(self::take($here[$heap], 0, $need->missing->minus($need->own)));
             $need->missing = $need->missing->minus($need->here);
@@ -200,11 +214,11 @@ class WorkMaterial
         foreach ($needs as $need) {
             $need->spare = $here[$heaps[$need->row->ref()]][$need->building()] ?? $need->spare;
         }
-        // What has not come yet the other buildings get as well, as far as these works leave it. If no work of that building needs any, nobody knows how much of it that building wants, and it stays its own.
+        // First what was asked for by the building of the work, then what nobody has named one for.
         foreach ([true, false] as $isOwn) {
             foreach ($needs as $need) {
-                foreach ($orders[$heap = $heaps[$need->row->ref()]] ?? [] as $order) {
-                    if ($isOwn ? $order->building === $need->building() : isset($open[$heap][$order->building])) {
+                foreach ($orders[$heaps[$need->row->ref()]] ?? [] as $order) {
+                    if ($order->building === ($isOwn ? $need->building() : 0)) {
                         $need->await($order);
                     }
                 }
@@ -212,30 +226,49 @@ class WorkMaterial
         }
         foreach ([true, false] as $isOwn) {
             foreach ($needs as $need) {
-                foreach (array_keys($asked[$heap = $heaps[$need->row->ref()]] ?? []) as $site) {
-                    if ($isOwn ? $site === $need->building() : isset($open[$heap][$site])) {
-                        $need->asked = $need->asked->plus(self::take($asked[$heap], $site, $need->missing->minus($need->asked)));
-                    }
+                if (isset($asked[$heap = $heaps[$need->row->ref()]])) {
+                    $need->asked = $need->asked->plus(self::take($asked[$heap], $isOwn ? $need->building() : 0, $need->missing->minus($need->asked)));
                 }
             }
         }
     }
 
     /**
+     * For which buildings the schedule names these materials. A work that has ended or has left the schedule since counts as well. What nobody has approved yet does not.
+     *
+     * @param  array<string, string>  $heaps  see heaps()
+     * @return array<string, array<int, true>> by heap and building
+     */
+    public static function named(int $projectId, array $heaps): array
+    {
+        $refs = array_map(strval(...), array_keys($heaps));
+        $rows = Supply::only(DB::table('schedule_materials')->join('schedule_tasks', 'schedule_tasks.id', '=', 'schedule_materials.task_id')->join('estimate_lines', 'estimate_lines.id', '=', 'schedule_tasks.estimate_line_id'), 'schedule_materials', $refs)
+            ->where(aside('schedule_tasks.project_id'), $projectId)->whereNotNull('schedule_tasks.quantity')->distinct()->get(['schedule_materials.estimate_line_id', 'schedule_materials.extra_material_id', 'estimate_lines.site_id']);
+        $named = [];
+        foreach ($rows as $row) {
+            $named[$heaps[Supply::ref($row)]][$row->site_id] = true;
+        }
+
+        return $named;
+    }
+
+    /**
      * What of the general material on hand is meant for which building: kept for it in the store, or handed out for it and not used yet.
      *
-     * @param  array<string, array{item: EstimateLine|ExtraMaterial}>  $goods
-     * @param  array<string, ItemStock>  $stock  by position
-     * @return array<string, array<int, BigDecimal>> by position and building. Only positions that several buildings share
+     * @param  array<string, ItemStock>  $stock  by position, only what several buildings share
+     * @param  callable(string, ?int): int  $whose  0 if what was asked for a building is not meant for it any more
+     * @return array<string, array<int, BigDecimal>> by position and building
      */
-    private static function meant(Project $project, array $goods, array $stock): array
+    private static function meant(Project $project, array $stock, callable $whose): array
     {
-        $meant = array_map(fn () => [], array_filter($goods, fn (array $good) => $project->shares($good['item'])));
-        $stock = array_intersect_key($stock, $meant);
+        $meant = [];
         [$kept, $handed] = [Kept::of($project->id, $stock), Handed::of($project->id, array_filter($stock, fn (ItemStock $item) => $item->at('site')->isPositive()))];
         foreach (array_keys($stock) as $ref) {
             foreach ($project->sites as $site) {
-                $sum = $kept[$ref]->forSite($site->id)->plus(($handed[$ref] ?? null)?->held($site->id) ?? 0);
+                $sum = $kept[$ref]->aside($site->id)->plus(($handed[$ref] ?? null)?->held($site->id) ?? 0);
+                if (($asked = $kept[$ref]->claimed($site->id))->isPositive() && $whose((string) $ref, $site->id) !== 0) {
+                    $sum = $sum->plus($asked);
+                }
                 if ($sum->isPositive()) {
                     $meant[$ref][$site->id] = $sum;
                 }
@@ -261,21 +294,15 @@ class WorkMaterial
     }
 
     /**
-     * Concrete is used up the moment it comes, and the report that counts the work follows a day later. The work has had it all the same, or somebody would be told to buy it once more.
+     * What was poured is not needed any more, although no report has counted the work yet.
      *
      * @param  Collection<int, self>  $needs
      * @param  array<string, string>  $heaps  see heaps()
-     * @param  array<string, array<int, BigDecimal>>  $poured  see DirectUse::unreported()
+     * @param  array<string, array<int, BigDecimal>>  $had  by heap and building, see Poured
      * @return Collection<int, self> those that still need something
      */
-    private static function withoutPoured(Collection $needs, array $heaps, array $poured): Collection
+    private static function withoutPoured(Collection $needs, array $heaps, array $had): Collection
     {
-        $had = [];
-        foreach (array_intersect_key($poured, $heaps) as $ref => $sites) {
-            foreach ($sites as $site => $quantity) {
-                $had[$heaps[$ref]][$site] = $quantity->plus($had[$heaps[$ref]][$site] ?? 0);
-            }
-        }
         foreach ($had ? $needs->sortBy(fn (self $need) => [$need->work->task->line->site->isGeneral(), $need->turn]) : [] as $need) {
             [$heap, $site] = [$heaps[$need->row->ref()], $need->work->task->line->site];
             // A work of the general area is done in all the buildings, and any of their reports may count it. So it has had what their own works did not need.
