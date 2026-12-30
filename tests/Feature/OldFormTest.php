@@ -189,6 +189,13 @@ class OldFormTest extends TestCase
 
                 return ['foreman', route('changes.edit', $this->changeAsked()->id), ['what' => 'Daha 60 m² lazımdır'], ['what' => ''], ['what' => 'Daha 50 m² lazımdır']];
             },
+            // The rows of a request. The contract is there by now.
+            'changes.line' => fn () => ['estimator', route('changes.line', [$this->changeAsked()->id, 'movqe' => $this->line('71', '100')->id]), ['way' => 'more', 'quantity' => '10'], ['way' => 'more', 'quantity' => 'on'], ['way' => 'more', 'quantity' => '20']],
+            'changes.new' => function () {
+                $row = $this->changeNew($this->changeAsked(), 'Qapı', '2', '300');
+
+                return ['estimator', route('changes.line', [$row->change_id, 'setir' => $row->id]), ['quantity' => '7'], ['name' => ''], ['name' => 'Taxta qapı']];
+            },
         ];
     }
 

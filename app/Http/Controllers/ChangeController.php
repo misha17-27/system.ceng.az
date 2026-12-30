@@ -12,7 +12,9 @@ use App\Rules\Amount;
 use App\Support\Change\ChangeCheck;
 use App\Support\Change\Changes;
 use App\Support\Change\ChangeSums;
+use App\Support\Change\ChangeTable;
 use App\Support\Change\ChangeTurn;
+use App\Support\Change\Entry;
 use App\Support\Notices;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -49,10 +51,11 @@ class ChangeController extends Controller
         $change = $this->change($request, $id)->load(['site', 'user', 'decider', 'attachments.user', 'answers.user', 'answers.viewer', 'tasks']);
         Notices::seen($request->user(), $change->subject());
         $check = new ChangeCheck($change);
+        $rows = $this->paged(ChangeTable::of($check->sums))->fragment('movqeler');
 
         return view('changes.show', [
             'change' => $change, 'project' => $change->project, 'contract' => $change->project->contract, 'check' => $check, 'sums' => $check->sums, 'turn' => new ChangeTurn($check, $request->user()),
-            'rows' => $this->paged($check->sums->rows)->fragment('movqeler'),
+            'rows' => $rows, 'signed' => ChangeTable::signed(array_map(fn (Entry $entry) => $entry->row->estimateLine, $rows->items())),
         ]);
     }
 

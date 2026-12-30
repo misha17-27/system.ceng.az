@@ -4,7 +4,8 @@
 @include('partials.input', ['name' => 'note', 'label' => 'Rəy', 'optional' => true, 'textRows' => 3, 'value' => $change->note, 'extra' => ['maxlength' => 1000], 'hint' => 'Şirkət rəhbəri üçün. Sifarişçi və iş icraçısı bunu görmür.'])
 <button class="btn">Rəhbərə göndər</button></form>@endif
 <div class="actions" style="margin-top:28px">
-{{-- Engineer A, with the page: @if ($button === 'line')<a class="btn" href="{{ route('changes.line', $change->id) }}">Mövqe əlavə et</a>@endif --}}
+{{-- Once there are lines, the white one stands below them. --}}
+@if ($button === 'line' || $turn->may('line') && $rows->isEmpty())<a class="{{ $button === 'line' ? 'btn' : 'btn quiet' }}" href="{{ route('changes.line', $change->id) }}">Mövqe əlavə et</a>@endif
 @if ($button === 'ready')<form method="post" action="{{ route('changes.ready', $change->id) }}">@csrf<button class="btn">Hesab hazırdır</button></form>
 @elseif ($turn->may('ready'))<form method="post" action="{{ route('changes.ready', $change->id) }}">@csrf<button class="btn quiet">Hesab hazırdır</button></form>@endif
 @if ($button === 'approve')<form method="post" action="{{ route('changes.approve', $change->id) }}">@csrf<input type="hidden" name="version" value="{{ $check->mark() }}"><button class="btn">Təsdiqlə</button></form>@endif
