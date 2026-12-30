@@ -162,34 +162,36 @@ class Wages
     /** How much of a job was accepted in the days of its terms, and how much of that somebody has been paid for. */
     private function countJobs(): void
     {
-        $jobs = array_values(array_unique(array_filter(array_column($this->deals, 'job_id'), fn (?int $job) => $job !== null)));
-        if ($jobs === []) {
-            return;
-        }
-        $current = fn (Builder $query) => $query->where('daily_reports.status', 'approved')
-            ->whereNotExists(fn (Builder $newer) => $newer->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'));
-        // Only the days on which somebody of the job had terms. Whoever has left may have been asked about later ones before that was written down.
-        $inTerms = fn (string $job) => fn (Builder $one) => $one->from('deals as one')->whereColumn('one.job_id', $job)->whereColumn('one.starts_on', '<=', 'daily_reports.work_date')
-            ->where(fn (Builder $end) => $end->whereNull('one.ends_on')->orWhereColumn('one.ends_on', '>=', 'daily_reports.work_date'));
-        $whole = 'report_works.quantity + report_works.extra_quantity';
-        $accepted = DB::table('deals')->join('report_works', 'report_works.estimate_line_id', '=', 'deals.estimate_line_id')->join('daily_reports', 'daily_reports.id', '=', 'report_works.report_id')
-            ->whereIntegerInRaw('deals.id', $jobs)->where($current)->whereExists($inTerms('deals.id'))
-            ->groupBy('deals.id')->get(['deals.id', Exact::sum($whole, 'volume')])->pluck('volume', 'id');
-        // Whoever wrote the report has said who did the work: the rest of that volume was done by people on salary or by the supplier.
-        $said = DB::table('report_labours')->join('deals', 'deals.id', '=', 'report_labours.deal_id')->join('report_works', 'report_works.id', '=', 'report_labours.report_work_id')->join('daily_reports', 'daily_reports.id', '=', 'report_works.report_id')
-            ->whereIntegerInRaw('deals.job_id', $jobs)->where($current)->whereExists($inTerms('deals.job_id'))
-            ->groupBy('deals.job_id', 'report_works.id', 'report_works.quantity', 'report_works.extra_quantity')->select(['deals.job_id', DB::raw("{$whole} - sum(report_labours.quantity) as others")]);
-        $others = DB::query()->fromSub($said, 'said')->groupBy('job_id')->get(['job_id', Exact::sum('others', 'others')])->pluck('others', 'job_id');
-        foreach ($jobs as $job) {
-            $this->jobs[$job] = (object) ['id' => $job, 'accepted' => decimal($accepted[$job] ?? 0), 'accrued' => BigDecimal::zero(), 'settled' => BigDecimal::zero(), 'others' => decimal($others[$job] ?? 0)];
-        }
         foreach ($this->deals as $deal) {
-            if ($job = $this->jobs[$deal->job_id ?? 0] ?? null) {
+            if ($deal->job_id !== null) {
+                $job = $this->jobs[$deal->job_id] ??= (object) ['id' => $deal->job_id, 'project_id' => $deal->project_id, 'line' => $deal->estimate_line_id, 'unit' => $deal->unit, 'accrued' => BigDecimal::zero(), 'settled' => BigDecimal::zero()];
                 [$job->accrued, $job->settled] = [$job->accrued->plus($deal->done), $job->settled->plus(decimal($deal->settled_quantity))];
-                [$job->project_id, $job->line, $job->unit] = [$deal->project_id, $deal->estimate_line_id, $deal->unit];
             }
         }
-        array_walk($this->jobs, $this->leave(...));
+        if ($this->jobs === []) {
+            return;
+        }
+        $shared = fn () => DB::table('deals')->whereIntegerInRaw('deals.project_id', $this->projectIds)->whereNotNull('deals.job_id');
+        $inForce = fn (string $terms, string $day) => fn (Builder $query) => $query->whereColumn("{$terms}.starts_on", '<=', $day)->where(fn (Builder $end) => $end->whereNull("{$terms}.ends_on")->orWhereColumn("{$terms}.ends_on", '>=', $day));
+        $current = fn (Builder $query) => $query->where('daily_reports.status', 'approved')
+            ->whereNotExists(fn (Builder $newer) => $newer->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'));
+        $whole = 'report_works.quantity + report_works.extra_quantity';
+        // Terms on one line may follow each other for years, and each of them would read all the reports of the line again. So first how much of it was accepted on which day, and then whose days they were.
+        $days = DB::table('report_works')->join('daily_reports', 'daily_reports.id', '=', 'report_works.report_id')->whereIn('report_works.estimate_line_id', $shared()->select('deals.estimate_line_id'))->where($current)
+            ->groupBy('report_works.estimate_line_id', 'daily_reports.work_date')->select(['report_works.estimate_line_id', 'daily_reports.work_date', DB::raw("sum({$whole}) as volume")]);
+        // A day on which two share the job is still one day. The terms come first: looked for by the line, each day would go through all of them.
+        $theirs = $shared()->joinSub($days, 'days', 'days.estimate_line_id', '=', aside('deals.estimate_line_id'))->where($inForce('deals', 'days.work_date'))->distinct()->select(['deals.job_id', 'days.work_date', 'days.volume']);
+        $accepted = DB::query()->fromSub($theirs, 'theirs')->groupBy('job_id')->get(['job_id', Exact::sum('volume', 'volume')])->pluck('volume', 'job_id');
+        // Whoever wrote the report has said who did the work: the rest of that volume was done by people on salary or by the supplier.
+        // He may have been asked about a day that is not his any more, because somebody has written an earlier last day since. If the days of nobody else who shares the job have it, it was not accepted for them either.
+        $said = $shared()->join('report_labours', 'report_labours.deal_id', '=', 'deals.id')->join('report_works', 'report_works.id', '=', 'report_labours.report_work_id')->join('daily_reports', 'daily_reports.id', '=', 'report_works.report_id')->where($current)
+            ->where(fn (Builder $his) => $his->where($inForce('deals', 'daily_reports.work_date'))->orWhereExists(fn (Builder $one) => $one->from('deals as one')->whereColumn('one.job_id', 'deals.job_id')->where($inForce('one', 'daily_reports.work_date'))))
+            ->groupBy('deals.job_id', 'report_works.id', 'report_works.quantity', 'report_works.extra_quantity')->select(['deals.job_id', DB::raw("{$whole} - sum(report_labours.quantity) as others")]);
+        $others = DB::query()->fromSub($said, 'said')->groupBy('job_id')->get(['job_id', Exact::sum('others', 'others')])->pluck('others', 'job_id');
+        foreach ($this->jobs as $job) {
+            [$job->accepted, $job->others] = [decimal($accepted[$job->id] ?? 0), decimal($others[$job->id] ?? 0)];
+            $this->leave($job);
+        }
     }
 
     /** What is left of a job when everybody has taken his part. */
