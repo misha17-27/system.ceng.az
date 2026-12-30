@@ -9,11 +9,14 @@ use App\Models\LogEntry;
 use App\Models\Notice;
 use App\Models\Project;
 use App\Models\User;
+use App\Support\Change\ChangeCheck;
 use App\Support\Change\Changes;
+use App\Support\Change\ChangeTurn;
 use App\Support\Notices;
 use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Tests\BuildsProject;
 use Tests\ChecksChanges;
@@ -182,6 +185,43 @@ class ChangesTest extends TestCase
         $this->assertSame(Role::Director, $other->fresh()->turn());
         $this->assertSame(Role::Director, $this->changeAsked()->turn());
         $this->assertSame(['director'], $this->told('change', Change::latest('id')->first()));
+    }
+
+    /** One thing is to be done on the page, by the one whose turn it is. For everybody else no button is orange. */
+    public function test_each_step_has_one_main_button_for_one_person(): void
+    {
+        $this->signed();
+        $this->mayAgree('customer');
+        $change = $this->changeAsked();
+        $line = $this->line('2', '100');
+        // "line" and "send" lead to pages of their own.
+        $names = ['ready' => 'Hesab hazırdır', 'forward' => 'Rəhbərə göndər', 'approve' => 'Təsdiqlə', 'back' => 'Yenidən hesabla'];
+        $mains = function (string $step, array $expected) use ($change, $names) {
+            foreach (self::SEES as $who) {
+                $page = $this->switchTo($who)->get(route('changes.show', $change->id))->assertOk()->getContent();
+                preg_match_all('~<(?:a|button|summary) class="btn"[^>]*>([^<]+)<~', Str::between($page, '<main', '</main>'), $found);
+                $button = (new ChangeTurn(new ChangeCheck($change->fresh()), $this->people[$who]))->button();
+                $this->assertSame([$expected[$who] ?? null, array_filter([$names[$button] ?? null])], [$button, $found[1]], "{$step}: {$who}");
+            }
+        };
+        $mains('nothing is counted yet', ['director' => 'line', 'manager' => 'line', 'estimator' => 'line']);
+        $this->changeRow($change, $line, '40');
+        $mains('it is being counted', ['estimator' => 'ready', 'director' => 'send']);
+        $this->changeCounted($change);
+        $mains('it is counted', ['manager' => 'forward', 'director' => 'send']);
+        $this->changeForwarded($change);
+        $mains('it is with the director', ['director' => 'send']);
+        $sheet = $this->changeSent($change);
+        $mains('it is with the customer', []);
+        $this->changeAnswered($sheet, 'no', 'Qiymət bahadır');
+        $mains('the customer does not want it', ['director' => 'back']);
+        $this->changeAnswered($this->changeSent($change->refresh()));
+        $mains('the customer has agreed', ['director' => 'approve']);
+        $line->forceFill(['sale_price' => '21'])->save();
+        $mains('its line has another price now', ['director' => 'back']);
+        $line->forceFill(['sale_price' => '22'])->save();
+        $this->changeApproved($change);
+        $mains('it is in force', []);
     }
 
     public function test_the_director_is_not_told_to_count_where_there_is_no_estimator(): void

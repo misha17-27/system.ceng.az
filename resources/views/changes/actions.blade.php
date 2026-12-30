@@ -9,7 +9,7 @@
 @elseif ($turn->may('ready'))<form method="post" action="{{ route('changes.ready', $change->id) }}">@csrf<button class="btn quiet">Hesab hazırdır</button></form>@endif
 @if ($button === 'approve')<form method="post" action="{{ route('changes.approve', $change->id) }}">@csrf<input type="hidden" name="version" value="{{ $check->mark() }}"><button class="btn">Təsdiqlə</button></form>@endif
 {{-- Engineer B, with the page: @if ($button === 'send')<a class="btn" href="{{ route('changes.send', $change->id) }}">Sifarişçiyə göndər</a>@endif --}}
-@if ($turn->may('back'))@include('partials.danger', ['bag' => 'geri', 'action' => route('changes.back', $change->id), 'text' => 'Yenidən hesabla', 'question' => 'Sorğu yenidən hesablanacaq. Nəyi düzəltmək lazımdır?', 'yes' => 'Bəli, qaytar'])@endif
+@if ($turn->may('back'))@include('partials.danger', ['bag' => 'geri', 'action' => route('changes.back', $change->id), 'text' => 'Yenidən hesabla', 'isMain' => $button === 'back', 'question' => 'Sorğu yenidən hesablanacaq. Nəyi düzəltmək lazımdır?', 'yes' => 'Bəli, qaytar'])@endif
 @if ($turn->may('refuse'))@include('partials.danger', ['bag' => 'redd', 'action' => route('changes.refuse', $change->id), 'text' => 'Rədd et', 'question' => 'Müqavilədə heç nə dəyişməyəcək, sorğu tarixçədə qalacaq. Səbəbi iş icraçısı da oxuyacaq: qiymət yazmayın.', 'yes' => 'Bəli, rədd et'])@endif
 @if ($turn->may('withdraw'))@include('partials.danger', ['bag' => 'gerigotur', 'action' => route('changes.withdraw', $change->id), 'text' => 'Geri götür', 'question' => 'Sorğu tarixçədə qalacaq, amma müqavilədə heç nə dəyişməyəcək. Niyə lazım deyil? Səbəbi iş icraçısı da oxuyacaq: qiymət yazmayın.', 'yes' => 'Bəli, geri götür'])@endif
 </div>
