@@ -30,6 +30,8 @@ class OldFormTest extends TestCase
         'approvals.rules' => 'has only ticks',
         'drawings.table' => 'takes a file, and in it stands what it was made from',
         'preparations.pick' => 'see test_works_chosen_from_an_old_list',
+        'changes.amount' => 'a part of the page of a request, see ChangeRowsTest::test_the_sum_and_the_rows_are_written_by_two_people',
+        'changes.surplus' => 'a part of the same page, see ChangeRowsTest::test_the_page_asks_what_becomes_of_the_material_that_nobody_needs_then',
     ];
 
     protected function setUp(): void

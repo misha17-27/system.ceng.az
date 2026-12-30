@@ -15,6 +15,9 @@ use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
 use Tests\ChecksChanges;
 use Tests\TestCase;
@@ -402,6 +405,320 @@ class ChangeRowsTest extends TestCase
         $this->switchTo('storekeeper')->bring($extra, $quantity);
 
         return $extra;
+    }
+
+    /** What went to another building is needed there, and what is put aside is still in the store: neither of them is counted twice. */
+    public function test_what_was_given_away_and_what_is_put_aside_is_too_much_once(): void
+    {
+        $this->signed();
+        [$here, $there] = [$this->line('1', '100'), $this->line('1', '50', 'B02')];
+        $this->bring($here, '100');
+        $this->give($here, $there, '30');
+        $left = fn (Change $change) => array_map(fn (object $one) => [$one->item->code(), qty($one->quantity)], (new ChangeCheck($change->fresh()))->surplus());
+        // 70 are left of the 100, and 50 are needed. The other building has 30 for its 50, and with 20 less it has just enough.
+        $change = $this->changeRow($this->changeAsked(), $here, '-50');
+        $this->assertSame([['B01-001', '20']], $left($change));
+        $this->changeRow($change, $there, '-20');
+        $this->assertSame([['B01-001', '20']], $left($change));
+        $this->changeRow($change, $there, '-25');
+        $this->assertSame([['B01-001', '20'], ['B02-001', '5']], $left($change));
+
+        // General material, some of it put aside for one building and some of it handed out there.
+        $cement = $this->line('1', '100', 'UM', ['name' => 'Sement', 'unit' => 'kisə', 'kind' => 'material']);
+        $this->project = $this->project->fresh();
+        $this->bring($cement, '80');
+        $this->switchTo('storekeeper')->post(route('stock.reserve', [$this->project->id, $cement->ref()]), ['kept' => ['company' => [$here->site_id => '40']], 'reason' => 'Hörgü başlayır', 'form_key' => $this->key(), 'version' => $this->versionOf(route('stock.reserve', [$this->project->id, $cement->ref()]))])->assertSessionHasNoErrors();
+        $this->move($cement, 'ver', '10', ['for_site_id' => $here->site_id])->assertSessionHasNoErrors();
+        $change = $this->changeRow($this->changeAsked(), $cement, '-30');
+        $this->assertSame([['UM-001', '10']], $left($change));
+    }
+
+    // ---- the page
+
+    /** The row of this code in the table of the request, in the words of the page. */
+    private function rowOf(Change $change, string $code, string $who, array $query = []): string
+    {
+        $page = $this->switchTo($who)->get(route('changes.show', [$change->id, ...$query]))->assertOk()->getContent();
+        preg_match('~<section id="movqeler">.*?<tbody>(.*?)</tbody>~s', $page, $table);
+        preg_match_all('~<tr>(.*?)</tr>~s', $table[1] ?? '', $rows);
+        $texts = array_map(fn (string $row) => $this->said($row), $rows[1]);
+
+        return Arr::first($texts, fn (string $text) => str_starts_with($text, $code)) ?? $this->fail("{$code} is not in the table: ".implode("\n", $texts));
+    }
+
+    /** What the contract had, what there is now and what there will be, and later what it was before and after this request. */
+    public function test_a_line_stands_there_in_three_columns(): void
+    {
+        $line = $this->line('1', '100', more: ['purchase_price' => '12', 'labor_price' => '6']);
+        $this->signed(['amount' => '2200', 'difference_reason' => null]);
+        $first = $this->changeInForce($line, '40');
+        $change = $this->changeRow($this->changeAsked(), $line, '10', '25');
+        $part = 'B01, yeni Dam örtüyü B01-001 mövqeyinin davamı, başqa qiymətlə yoxdur yoxdur 10 m² 25,00 AZN +10 m² +250,00 AZN';
+        $this->assertSame("{$part} Dəyiş", $this->rowOf($change, 'B01, yeni', 'estimator'));
+        $this->changeRow($change, $line, '10');
+        $row = 'B01-001 Dam örtüyü 100 m² 22,00 AZN 140 m² 22,00 AZN 150 m² 22,00 AZN +10 m² +220,00 AZN';
+        $this->assertSame("{$row} Dəyiş", $this->rowOf($change, 'B01-001', 'estimator'));
+        // Only those who count can change it, and only the director knows what it costs.
+        $this->assertSame("{$row} maya dəyəri +180,00 AZN Dəyiş", $this->rowOf($change, 'B01-001', 'director'));
+        $this->assertSame($row, $this->rowOf($change, 'B01-001', 'finance'));
+        $this->assertSame('B01-001 Dam örtüyü 100 m² 140 m² 150 m² +10 m²', $this->rowOf($change, 'B01-001', 'foreman'));
+
+        // What is in force remembers its own two numbers, whatever comes later.
+        $this->changeApproved($change);
+        $this->changeInForce($line->refresh(), '-50');
+        $before = 'B01-001 Dam örtüyü 100 m² 22,00 AZN 100 m² 22,00 AZN 140 m² 22,00 AZN +40 m² +880,00 AZN';
+        $this->assertSame($before, $this->rowOf($first, 'B01-001', 'manager'));
+        $this->assertSame($row, $this->rowOf($change, 'B01-001', 'manager'));
+        $this->switchTo('manager')->get(route('changes.show', $change->id))->assertSeeInOrder(['Müqavilədə', 'Əvvəl', 'Oldu', 'Fərq']);
+        // Of what came to nothing only the difference is known.
+        $dropped = $this->changeRow($this->changeAsked(), $line->refresh(), '5');
+        $this->changesBy('director')->refuse($dropped, $this->people['director'], 'Lazım deyil');
+        $this->assertSame('B01-001 Dam örtüyü +5 m² +110,00 AZN', $this->rowOf($dropped, 'B01-001', 'manager'));
+    }
+
+    /** The estimate came later than the contract, and there is no version that was signed: it is what stood there before the first change. */
+    public function test_an_estimate_that_came_after_the_contract_was_agreed_to_as_it_was_before_the_first_change(): void
+    {
+        $line = $this->line('1', '100');
+        $this->signed();
+        $line->estimate->forceFill(['agreed_version' => null])->save();
+        $this->changeInForce($line, '40');
+        $this->changeInForce($line->refresh(), '5');
+        $change = $this->changeRow($this->changeAsked(), $line->refresh(), '1');
+        $this->assertStringContainsString('100 m² 22,00 AZN 145 m² 22,00 AZN 146 m²', $this->rowOf($change, 'B01-001', 'manager'));
+    }
+
+    public function test_a_long_request_is_read_page_by_page(): void
+    {
+        for ($i = 1; $i <= 53; $i++) {
+            $this->line((string) $i, '10', more: ['name' => "İş növü {$i}"]);
+        }
+        $this->signed();
+        $change = $this->changeAsked();
+        foreach (EstimateLine::with(['site', 'estimate'])->orderByDesc('position')->get() as $line) {
+            $this->changeRow($change, $line, '1');
+        }
+        // In the order of the estimate, whatever was written first.
+        $page = $this->switchTo('estimator')->get($url = route('changes.show', $change->id))->assertSee('B01-001')->assertSee('B01-050')->assertDontSee('B01-051')->assertSee("{$url}?sehife=2#movqeler");
+        $this->assertSame(50, substr_count($page->getContent(), 'aria-label="İş növü'));
+        $this->get("{$url}?sehife=2")->assertSee('B01-053')->assertDontSee('B01-050');
+        // Whoever puts a line right comes back to the page on which it stands.
+        $line = EstimateLine::where('seq', '52')->sole();
+        $form = route('changes.line', [$change->id, 'movqe' => $line->id]);
+        $this->post($form, ['way' => 'more', 'quantity' => '3', 'version' => $this->versionOf($form)])->assertSessionHasNoErrors()->assertRedirect("{$url}?sehife=2#movqeler");
+        $this->get("{$url}?sehife=2")->assertSee('B01-052 sorğuya yazıldı. Smeta yalnız təsdiqdən sonra dəyişəcək.');
+    }
+
+    // ---- the page: another sum
+
+    /** Presses the button of the form that opens under the sum. */
+    private function typeSum(Change $change, array $typed, string $who = 'manager', ?string $seen = null): TestResponse
+    {
+        return $this->switchTo($who)->from($url = route('changes.show', $change->id))->post(route('changes.amount', $change->id), ['version' => $seen ?? $this->versionOf($url), ...$typed]);
+    }
+
+    public function test_the_other_sum_is_typed_under_the_sum_of_the_contract(): void
+    {
+        $line = $this->line('1', '8000', more: ['sale_price' => '25']);
+        $this->signed(['amount' => '190000']);
+        $change = $this->changeRow($this->changeAsked(), $line, '40');
+        $url = route('changes.show', $change->id);
+        $this->switchTo('manager')->get($url)->assertSee('Məbləği dəyiş')->assertSee('Mövqelərin cəmi qədər: +'.azn('1000').' AZN')->assertSee('value="rows" required checked', false);
+
+        $this->typeSum($change, ['way' => 'more', 'amount' => '950', 'amount_reason' => 'Müqavilədə 5% endirim var'])->assertSessionHasNoErrors()->assertRedirect("{$url}#mebleg");
+        $page = $this->get($url)->assertSee('Məbləğ yazıldı.');
+        $this->assertStringContainsString('190 000,00 AZN 190 950,00 AZN +950,00 AZN', $this->said($page));
+        // Both of them stay to be seen.
+        $this->assertStringContainsString('Mövqelərin cəmi +1 000,00 AZN-dir. Fərqin səbəbi: Müqavilədə 5% endirim var', $this->said($page));
+        $page->assertSee('value="more" required checked', false)->assertSee('name="amount" value="950"', false);
+        $this->typeSum($change, ['way' => 'more', 'amount' => '950,00', 'amount_reason' => 'Müqavilədə 5% endirim var'])->assertSessionHasNoErrors()->assertSessionHas('warning', 'Bu məbləğ artıq belədir, heç nə dəyişmədi.');
+
+        // Less for the customer, and nothing at all: both are sums.
+        $this->typeSum($change, ['way' => 'less', 'amount' => '500', 'amount_reason' => 'Endirim'])->assertSessionHasNoErrors();
+        $this->assertSame('-500.00', $change->refresh()->amount);
+        $this->typeSum($change, ['way' => 'same', 'amount' => '', 'amount_reason' => 'Səhv bizdədir'])->assertSessionHasNoErrors();
+        $this->assertSame('0.00', $change->refresh()->amount);
+        $this->switchTo('manager')->get($url)->assertSee('value="same" required checked', false);
+        // Back to what the rows say. What stands in the other boxes does not matter then.
+        $this->typeSum($change, ['way' => 'rows', 'amount' => '950', 'amount_reason' => 'Endirim'])->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame([null, null], [$change->refresh()->amount, $change->amount_reason]);
+    }
+
+    public function test_the_form_of_the_sum_says_what_is_missing_and_keeps_what_was_typed(): void
+    {
+        $line = $this->line('1', '100');
+        $this->signed();
+        $change = $this->changeRow($this->changeAsked(), $line, '40');
+        $url = route('changes.show', $change->id);
+        foreach ([
+            [['amount' => '5'], ['way' => 'Müqavilənin məbləği necə dəyişir? Seçin.']],
+            [['way' => 'more'], ['amount' => 'Nə qədər? Məbləği yazın.']],
+            [['way' => 'more', 'amount' => 'min'], ['amount' => 'Rəqəm yazın. Məsələn: 12,5']],
+            [['way' => 'more', 'amount' => '1,555'], ['amount' => 'Vergüldən sonra ən çox 2 rəqəm yazın.']],
+            [['way' => 'less', 'amount' => '0'], ['amount' => 'Sıfırdan böyük rəqəm yazın.']],
+            [['way' => 'same', 'amount' => '5'], ['amount' => 'Məbləğ dəyişmirsə, bu xananı boşaldın. Dəyişirsə, “Artır” və ya “Azalır” seçin.']],
+            [['way' => 'more', 'amount' => '900'], ['amount_reason' => 'Məbləğ niyə mövqelərin cəmindən fərqlidir? Səbəbini yazın.']],
+            [['way' => 'more', 'amount' => '900', 'amount_reason' => str_repeat('a', 301)], ['amount_reason']],
+        ] as [$typed, $wrong]) {
+            $this->typeSum($change, $typed)->assertRedirect("{$url}#mebleg")->assertSessionHasErrorsIn('mebleg', $wrong);
+        }
+        // The form comes back open, with the words at the box and with everything that was typed.
+        $page = $this->typeSum($change, ['way' => 'more', 'amount' => '900', 'amount_reason' => ''])->assertRedirect();
+        $page = $this->get($url)->assertSee('name="amount" value="900"', false)->assertSee('value="more" required checked', false);
+        $this->assertMatchesRegularExpression('~<details class="more wideopen"\s+open\s*><summary class="btn quiet">Məbləği dəyiş~u', $page->getContent());
+        $this->assertNull($change->refresh()->amount);
+        // Those who do not count have no such form, and the address refuses them.
+        $this->switchTo('finance')->get($url)->assertDontSee('Məbləği dəyiş');
+        $this->post(route('changes.amount', $change->id), ['way' => 'less', 'amount' => '5'])->assertForbidden();
+        // What the director reads does not change any more.
+        $this->changeForwarded($change);
+        $this->switchTo('director')->get($url)->assertDontSee('Məbləği dəyiş');
+        $this->post(route('changes.amount', $change->id), ['way' => 'less', 'amount' => '5'])->assertRedirect($url)->assertSessionHas('warning');
+    }
+
+    /** A discount needs no line at all. */
+    public function test_a_sum_without_any_line(): void
+    {
+        $this->signed();
+        $change = $this->changeAsked();
+        $url = route('changes.show', $change->id);
+        $this->switchTo('estimator')->get($url)->assertSee('Yalnız məbləğ dəyişir')->assertDontSee('Mövqelərin cəmi qədər')->assertDontSee('<section id="mebleg"', false)->assertDontSee('value="same"', false);
+        $this->typeSum($change, ['way' => 'less', 'amount' => '1500', 'amount_reason' => ''], 'estimator')->assertRedirect("{$url}#mebleg");
+        // The mistake is shown where the address leads to.
+        $this->assertMatchesRegularExpression('~<details class="more wideopen"\s+id="mebleg"\s+open~', $this->get($url)->assertSee('Məbləğ niyə dəyişir? Səbəbini yazın.')->getContent());
+        $this->typeSum($change, ['way' => 'less', 'amount' => '1500', 'amount_reason' => 'Razılaşdırılmış endirim'], 'estimator')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('200 000,00 AZN 198 500,00 AZN -1 500,00 AZN', $this->said($page = $this->get($url)->assertSee('Mövqe əlavə et')));
+        $this->assertStringContainsString('Fərqin səbəbi: Razılaşdırılmış endirim', $this->said($page));
+        $page->assertDontSee('Mövqelərin cəmi');
+        // No discount after all.
+        $this->typeSum($change, ['way' => 'same', 'amount' => '', 'amount_reason' => ''], 'estimator')->assertSessionHasNoErrors();
+        $this->get($url)->assertSee('Məbləğ yazıldı.')->assertSee('Yalnız məbləğ dəyişir');
+        $this->assertTrue((new ChangeSums($change->refresh()))->isEmpty());
+    }
+
+    public function test_a_line_without_a_price_leads_to_the_form_of_the_sum(): void
+    {
+        $line = $this->line('1', '100', more: ['sale_price' => null]);
+        $this->signed();
+        $change = $this->changeRow($this->changeAsked(), $line, '40');
+        $url = route('changes.show', $change->id);
+        $page = $this->switchTo('estimator')->get($url)->assertSee('<a href="'.$url.'#mebleg">B01-001 Dam örtüyü. Bu mövqenin satış qiyməti məlum deyil. Müqavilənin fərqini yazın.</a>', false)->assertDontSee('Mövqelərin cəmi qədər');
+        $this->assertStringContainsString('məlum deyil natamam', $this->said($page));
+        $this->assertStringContainsString('100 m² qiymət məlum deyil 100 m² qiymət məlum deyil 140 m² qiymət məlum deyil +40 m² məbləğ məlum deyil', $this->rowOf($change, 'B01-001', 'estimator'));
+        $this->typeSum($change, ['way' => 'more', 'amount' => '900', 'amount_reason' => 'Sifarişçi ilə razılaşma'], 'estimator')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Mövqelərin cəmi 0,00 AZN-dir, amma 1 mövqenin satış qiyməti məlum deyil. Fərqin səbəbi', $this->said($this->get($url)));
+    }
+
+    /** The typed sum was about the rows that the person has seen. */
+    public function test_the_sum_and_the_rows_are_written_by_two_people(): void
+    {
+        [$line, $other] = [$this->line('1', '100'), $this->line('2', '100')];
+        $this->signed();
+        $change = $this->changeRow($this->changeAsked(), $line, '40');
+        $url = route('changes.show', $change->id);
+        $seen = $this->switchTo('manager')->versionOf($url);
+        $this->changeRow($change, $other, '10');
+        $this->typeSum($change, ['way' => 'more', 'amount' => '800', 'amount_reason' => 'Endirim'], seen: $seen)->assertRedirect("{$url}#mebleg");
+        $page = $this->get($url)->assertSee('Siz yazarkən bu sorğunun mövqeləri və ya məbləği dəyişib. Yuxarıdakı rəqəmlərə baxın və yenidən saxlayın.')->assertSee('name="amount" value="800"', false)->assertSee('value="Endirim"', false);
+        $this->assertNull($change->refresh()->amount);
+        // A mistake in a box does not make the old page new.
+        $this->typeSum($change, ['way' => 'more', 'amount' => '', 'amount_reason' => 'Endirim'], seen: $seen);
+        $this->assertSame($seen, $this->versionOf($url));
+        $this->typeSum($change, ['way' => 'more', 'amount' => '800', 'amount_reason' => 'Endirim'])->assertSessionHasNoErrors();
+
+        // Another row, and the typed sum is gone. The person who writes it is told.
+        $form = route('changes.line', [$change->id, 'movqe' => $line->id]);
+        $this->switchTo('estimator')->post($form, ['way' => 'more', 'quantity' => '41', 'version' => $this->versionOf($form)])->assertSessionHas('warning', 'Əvvəl əl ilə yazılan məbləğ ('.azn('800').' AZN) silindi: o, əvvəlki mövqelərə aid idi. Lazımdırsa, onu yenidən yazın.')->assertSessionHas('success');
+        $this->assertNull($change->refresh()->amount);
+        $this->typeSum($change, ['way' => 'more', 'amount' => '800', 'amount_reason' => 'Endirim']);
+        $this->switchTo('estimator')->delete(route('changes.line.drop', [$change->id, $change->lines()->first()->id]))->assertSessionHas(['success', 'warning']);
+    }
+
+    // ---- the page: what is bought too much
+
+    public function test_the_page_asks_what_becomes_of_the_material_that_nobody_needs_then(): void
+    {
+        $line = $this->line('1', '500');
+        $this->signed();
+        $this->bring($line, '300');
+        $this->move($line, 'ver', '150')->assertSessionHasNoErrors();
+        $this->useOnSite($line, '150');
+        $this->ordered($line, '100');
+        $change = $this->changeRow($this->changeAsked(), $line, '-300');
+        $url = route('changes.show', $change->id);
+
+        $part = function (string $who) use ($url): string {
+            preg_match('~<section id="artiq">(.*?)</section>~s', $this->switchTo($who)->get($url)->assertOk()->getContent(), $found);
+
+            return $this->said($found[1] ?? '');
+        };
+        // How much, and for those who see the costs what it is worth.
+        $this->assertStringContainsString('B01-001 Dam örtüyü Smeta S-1, Dam işləri Alış qiyməti ilə 2 400,00 AZN 200 m²', $part('director'));
+        $this->assertStringContainsString('-5 100,00 AZN', $this->said($this->get($url)));
+        foreach (['estimator', 'manager', 'foreman', 'finance'] as $who) {
+            $this->assertStringContainsString('B01-001 Dam örtüyü Smeta S-1, Dam işləri 200 m²', $said = $part($who));
+            $this->assertSame([false, in_array($who, ['estimator', 'manager'], true)], [str_contains($said, 'AZN'), str_contains($said, 'Artıq qalan material nə olacaq?')], $who);
+        }
+        $this->switchTo('estimator')->get($url)->assertSee('<a href="'.$url.'#artiq">Artıq qalan material nə olacaq? Cavabı yazın.</a>', false)->assertSee(route('stock.item', [$this->project->id, $line->ref()]));
+
+        $answer = fn (string $text, ?string $seen = null, string $who = 'estimator') => $this->switchTo($who)->from($url)->post(route('changes.surplus', $change->id), ['surplus' => $text, 'version' => $seen ?? $this->form($url, 'artiq')]);
+        $answer('')->assertRedirect("{$url}#artiq")->assertSessionHasErrorsIn('artiq', ['surplus' => 'Bu material nə olacaq? Cavabı yazın.']);
+        $seen = $this->form($url, 'artiq');
+        $answer('Təchizatçıya qaytarılacaq')->assertSessionHasNoErrors()->assertRedirect("{$url}#artiq")->assertSessionHas('success', 'Cavab yazıldı.');
+        $answer('Təchizatçıya qaytarılacaq', $seen)->assertSessionHasNoErrors()->assertSessionHas('warning', 'Bu cavab artıq yazılıb.');
+        // Somebody else answers from an old page: both answers are to be seen, and nothing is written over.
+        $answer('Anbarda qalacaq', $seen, 'manager')->assertRedirect("{$url}#artiq");
+        $this->get($url)->assertSee('Siz yazarkən başqa əməkdaş belə cavab yazıb: “Təchizatçıya qaytarılacaq”.')->assertSee('>Anbarda qalacaq</textarea>', false);
+        $this->assertSame('Təchizatçıya qaytarılacaq', $change->refresh()->surplus);
+        $this->assertStringContainsString('Nə olacaq: Təchizatçıya qaytarılacaq', $part('foreman'));
+
+        // It can be put right as long as nothing is decided, and those who do not count have nothing to say here.
+        $this->changeForwarded($change);
+        $answer('Yarısı B02-yə veriləcək', who: 'manager')->assertSessionHasNoErrors();
+        $this->switchTo('foreman')->post(route('changes.surplus', $change->id), ['surplus' => 'Mənə'])->assertForbidden();
+        $this->changeApproved($change);
+        $this->assertStringContainsString('Yarısı B02-yə veriləcək', $part('manager'));
+        $answer('Gec', who: 'manager');
+        $this->assertSame('Yarısı B02-yə veriləcək', $change->refresh()->surplus);
+    }
+
+    /** The mark in the form that stands in this part of the page. */
+    private function form(string $url, string $part): string
+    {
+        preg_match('~<section id="'.$part.'">.*?name="version" value="(\w+)"~s', $this->get($url)->getContent(), $found);
+
+        return $found[1] ?? '';
+    }
+
+    /** A page may name thousands of rows, but it asks the database no more for them. */
+    public function test_the_page_asks_no_more_of_a_long_request(): void
+    {
+        foreach (range(1, 30) as $i) {
+            $this->line((string) $i, '100', $i % 2 ? 'B01' : 'B02', ['name' => "İş növü {$i}"]);
+        }
+        $this->signed();
+        $lines = EstimateLine::with(['site', 'estimate'])->orderBy('id')->get();
+        foreach ($lines->take(26) as $line) {
+            $this->bring($line, '60');
+        }
+        $change = $this->changeAsked();
+        $add = fn (int $from, int $count) => $lines->slice($from, $count)->each(fn (EstimateLine $line) => $this->changeRow($change, $line, $line->id % 3 ? '-50' : '5', $line->id % 2 ? '30' : null));
+        $asked = function (string $who) use ($change): int {
+            $this->switchTo($who);
+            $count = 0;
+            DB::listen(function () use (&$count): void {
+                $count++;
+            });
+            $this->get(route('changes.show', $change->id))->assertOk();
+
+            return $count;
+        };
+        $add(0, 4);
+        // The first look also marks the news about it as read.
+        array_map($asked, ['director', 'foreman']);
+        $few = array_map($asked, ['director', 'foreman']);
+        $add(4, 24);
+        $this->assertSame($few, array_map($asked, ['director', 'foreman']));
     }
 
     // ---- many requests at once

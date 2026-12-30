@@ -13,6 +13,7 @@ use App\Support\Change\ChangeRows;
 use App\Support\Change\Changes;
 use App\Support\Change\ChangeSums;
 use App\Support\Change\ChangeTable;
+use App\Support\Change\Entry;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
@@ -190,13 +191,14 @@ class ChangeLineController extends Controller
         if ($request->has('whole') !== $line->isRemoved()) {
             return redirect()->route('changes.line', [$change->id, 'movqe' => $line->ref()])->with('warning', ($line->isRemoved() ? 'Bu mövqe artıq smetadan çıxarılıb.' : 'Bu mövqe artıq smetaya qaytarılıb.').' Yazdıqlarınız saxlanılmadı: həcmi yenidən yoxlayın.');
         }
+        $sum = $change->amount;
         $isWritten = $this->changes->put($change, $request->user(), $line, $this->difference($request, $line), function () use ($request, $change, $line): void {
             if ($request->input('version') !== self::mark($change, $line)) {
                 throw ValidationException::withMessages(['project' => 'Siz yazarkən başqa əməkdaş bu mövqeni dəyişib. Sizin yazdıqlarınız aşağıda qalıb: yoxlayın və yenidən saxlayın.']);
             }
         });
 
-        return $this->toRow($change, fn (ChangeLine $row) => in_array($line->id, [$row->estimate_line_id, $row->from_line_id], true))
+        return $this->toRow($change, $sum, fn (ChangeLine $row) => in_array($line->id, [$row->estimate_line_id, $row->from_line_id], true))
             ->with(...$isWritten ? ['success', "{$line->code()} sorğuya yazıldı. Smeta yalnız təsdiqdən sonra dəyişəcək."] : ['warning', "{$line->code()} haqqında bu artıq yazılıb, heç nə dəyişmədi."]);
     }
 
@@ -213,10 +215,10 @@ class ChangeLineController extends Controller
             return ['quantity' => $number($data, 'quantity'), 'price' => $number($data, 'price')];
         }
         $data = $request->validate([
-            'way' => ['required', Rule::in(['more', 'less', 'same']), Rule::when($request->filled('quantity'), Rule::notIn(['same']))],
-            'quantity' => ['nullable', 'required_unless:way,same', new Amount], 'price' => ['nullable', 'required_if:way,same', new Amount(allowZero: true)],
+            'way' => ['required', Rule::in(['more', 'less', 'same'])],
+            'quantity' => [Rule::when($request->input('way') === 'same', 'nullable|prohibited', 'required'), new Amount], 'price' => ['nullable', 'required_if:way,same', new Amount(allowZero: true)],
         ], [
-            'way.required' => 'Həcm artır, yoxsa azalır? Seçin.', 'way.not_in' => 'Fərqi yazmısınız: həcm artır, yoxsa azalır? Seçin.', 'quantity.required_unless' => 'Nə qədər? Fərqi rəqəmlə yazın.',
+            'way.required' => 'Həcm artır, yoxsa azalır? Seçin.', 'quantity.required' => 'Nə qədər? Fərqi rəqəmlə yazın.', 'quantity.prohibited' => 'Həcm dəyişmirsə, bu xananı boşaldın. Dəyişirsə, “Artır” və ya “Azalır” seçin.',
             'price.required_if' => 'Həcm dəyişmirsə, yeni qiyməti yazın.',
         ]);
         $quantity = $number($data, 'quantity');
@@ -230,7 +232,7 @@ class ChangeLineController extends Controller
         if ($row === null) {
             return redirect()->route('changes.line', [$change->id, 'yeni' => 1])->withInput($request->except('version'))->with('warning', 'Bu mövqe siz yazarkən sorğudan silinib. Yazdıqlarınız aşağıda qalıb: lazımdırsa, onu yeni mövqe kimi əlavə edin.');
         }
-        $said = $this->newLine($request, $change, $row, $row->exists ? $row->extraMaterial : $extra);
+        [$said, $sum] = [$this->newLine($request, $change, $row, $row->exists ? $row->extraMaterial : $extra), $change->amount];
         if ($row->exists) {
             // Read once more under the lock: what was found before it may be old by now.
             $isWritten = $this->changes->put($change, $request->user(), $row, $said, fn () => $this->guardVersion($request, $change->lines()->findOrFail($row->id)));
@@ -240,7 +242,7 @@ class ChangeLineController extends Controller
             $row = $change->lines()->firstWhere('form_key', $said['form_key']);
         }
 
-        return $this->toRow($change, fn (ChangeLine $one) => $one->id === $row->id)
+        return $this->toRow($change, $sum, fn (ChangeLine $one) => $one->id === $row->id)
             ->with(...$isWritten ? ['success', "“{$said['name']}” sorğuya yazıldı. Smetaya yalnız təsdiqdən sonra düşəcək."] : ['warning', "“{$said['name']}” artıq yazılıb, təkrar yazılmadı."]);
     }
 
@@ -295,34 +297,80 @@ class ChangeLineController extends Controller
         }
     }
 
-    /** To the list of the request, to the page where this row stands now. */
-    private function toRow(Change $change, callable $isIt): RedirectResponse
+    /**
+     * To the list of the request, to the page where this row stands now.
+     *
+     * @param  ?string  $sum  that was typed before instead of what the rows add up to
+     */
+    private function toRow(Change $change, ?string $sum, callable $isIt): RedirectResponse
     {
         $entries = ChangeTable::of(new ChangeSums($change->refresh()));
-        $page = intdiv((int) $entries->search(fn ($entry) => $isIt($entry->row)), self::PAGE) + 1;
+        $page = intdiv((int) $entries->search(fn (Entry $entry) => $isIt($entry->row)), self::PAGE) + 1;
 
-        return $this->toPart(route('changes.show', [$change->id, ...$page > 1 ? ['sehife' => $page] : []]), 'movqeler');
+        return $this->dropped($change, $sum, $this->toPart(route('changes.show', [$change->id, ...$page > 1 ? ['sehife' => $page] : []]), 'movqeler'));
+    }
+
+    /** A sum that was typed by hand was about the former rows, and goes with them. Nobody should find that out by chance. */
+    private function dropped(Change $change, ?string $sum, RedirectResponse $answer): RedirectResponse
+    {
+        return $sum !== null && $change->amount === null ? $answer->with('warning', 'Əvvəl əl ilə yazılan məbləğ ('.azn($sum).' AZN) silindi: o, əvvəlki mövqelərə aid idi. Lazımdırsa, onu yenidən yazın.') : $answer;
     }
 
     public function destroy(Request $request, int $id, int $line)
     {
         $change = $this->countable($request, $id);
+        $sum = $change->amount;
         // A second press finds nothing, and that is just what was asked for.
         if ($row = $change->lines()->find($line)) {
             $this->changes->drop($change, $request->user(), $row);
         }
 
-        return ($change->lines()->exists() ? $this->toPart(route('changes.show', $id), 'movqeler') : $this->back($change))->with('success', 'Mövqe sorğudan silindi. Smeta dəyişmir.');
+        return $this->dropped($change->refresh(), $sum, $change->lines()->exists() ? $this->toPart(route('changes.show', $id), 'movqeler') : $this->back($change))->with('success', 'Mövqe sorğudan silindi. Smeta dəyişmir.');
     }
 
+    /** The contract changes by another sum than the rows add up to. */
     public function amount(Request $request, int $id)
     {
-        return $this->back($this->openChange($request, $id));
+        $change = $this->countable($request, $id);
+        $isWritten = $this->inBag('mebleg', function () use ($request, $change): bool {
+            $data = $request->validate([
+                'way' => ['required', Rule::in(['rows', 'more', 'less', 'same'])],
+                // With the sum of the rows chosen, what stands in the box is only what stood there before.
+                'amount' => $request->input('way') === 'rows' ? 'nullable' : [Rule::when($request->input('way') === 'same', 'nullable|prohibited', 'required'), new Amount(scale: 2)], 'amount_reason' => 'nullable|string|max:300',
+            ], [
+                'way.required' => 'Müqavilənin məbləği necə dəyişir? Seçin.', 'amount.required' => 'Nə qədər? Məbləği yazın.', 'amount.prohibited' => 'Məbləğ dəyişmirsə, bu xananı boşaldın. Dəyişirsə, “Artır” və ya “Azalır” seçin.',
+            ]);
+            $sum = match ($data['way']) {
+                'rows' => null,
+                'same' => '0',
+                default => ($data['way'] === 'less' ? '-' : '').Amount::parse($data['amount']),
+            };
+
+            return $this->changes->setAmount($change, $request->user(), $sum, isset($data['amount_reason']) ? Text::clean($data['amount_reason']) : null, function () use ($request, $change): void {
+                if ($request->input('version') !== (new ChangeSums($change))->mark()) {
+                    throw ValidationException::withMessages(['moved' => 'Siz yazarkən bu sorğunun mövqeləri və ya məbləği dəyişib. Yuxarıdakı rəqəmlərə baxın və yenidən saxlayın.']);
+                }
+            });
+        });
+
+        return $this->toPart(route('changes.show', $id), 'mebleg')->with(...$isWritten ? ['success', 'Məbləğ yazıldı.'] : ['warning', 'Bu məbləğ artıq belədir, heç nə dəyişmədi.']);
     }
 
+    /** What becomes of the material that nobody needs then. */
     public function surplus(Request $request, int $id)
     {
-        return $this->back($this->openChange($request, $id));
+        $change = $this->openChange($request, $id);
+        $isWritten = $this->inBag('artiq', function () use ($request, $change): bool {
+            $text = $request->validate(['surplus' => 'required|string|max:300'], ['surplus.required' => 'Bu material nə olacaq? Cavabı yazın.'])['surplus'];
+
+            return $this->changes->setSurplus($change, $request->user(), $text, function () use ($request, $change): void {
+                if ($request->input('version') !== seen($change->surplus)) {
+                    throw ValidationException::withMessages(['moved' => "Siz yazarkən başqa əməkdaş belə cavab yazıb: “{$change->surplus}”. Sizin cavabınız aşağıda qalıb: yoxlayın və yenidən saxlayın."]);
+                }
+            });
+        });
+
+        return $this->toPart(route('changes.show', $id), 'artiq')->with(...$isWritten ? ['success', 'Cavab yazıldı.'] : ['warning', 'Bu cavab artıq yazılıb.']);
     }
 
     public function ready(Request $request, int $id)

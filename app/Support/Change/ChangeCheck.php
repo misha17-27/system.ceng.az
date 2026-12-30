@@ -44,7 +44,7 @@ class ChangeCheck
     /** @var ?list<object{row: ChangeLine, lines: list<int>, field: string, text: string}> see wrong() */
     private ?array $wrong = null;
 
-    /** @var ?list<object{text: string, url: string}> see touched() */
+    /** @var ?list<object{text: string, url: string, what: string}> see touched() */
     private ?array $touched = null;
 
     /** @var ?list<object{item: EstimateLine|ExtraMaterial, quantity: BigDecimal, money: ?BigDecimal}> see surplus() */
@@ -197,11 +197,16 @@ class ChangeCheck
     /**
      * What stands in the way of sending it further, and where it is put right.
      *
-     * @return list<object{text: string, url: string, right: string}> "right": the method of User that says who can do that
+     * @return list<object{text: string, url: string, right: string, what: string}> "right": the method of User that says who can do that; "what": the same for ChangeTurn::may(), which knows as well whether it can be done now
      */
     public function problems(): array
     {
-        $say = fn (string $text, string $url, string $right = 'countsChanges') => (object) ['text' => $text, 'url' => $url, 'right' => $right];
+        $say = fn (string $text, string $url, string $right = 'countsChanges') => (object) ['text' => $text, 'url' => $url, 'right' => $right, 'what' => match (true) {
+            $right === 'editsSchedule' => 'days',
+            str_ends_with($url, '#artiq') => 'surplus',
+            str_ends_with($url, '#mebleg') => 'amount',
+            default => 'line',
+        }];
         [$page, $days] = [route('changes.show', $this->change->id), route('changes.days', $this->change->id)];
         if ($this->sums->isEmpty()) {
             return [$say('Nə dəyişir? Mövqe əlavə edin və ya müddəti yazın.', route('changes.line', $this->change->id))];
@@ -255,7 +260,7 @@ class ChangeCheck
     /**
      * What is not any more as it was when the request was counted, and matters for it. Other requests, reports, purchase prices and versions of the schedule do not stand in its way as long as they leave its own lines and works alone.
      *
-     * @return list<object{text: string, url: string}>
+     * @return list<object{text: string, url: string, what: string}> "what": see problems()
      */
     public function touched(): array
     {
@@ -279,13 +284,13 @@ class ChangeCheck
                 default => null,
             };
             if ($why !== null) {
-                $this->touched[] = (object) ['text' => "{$row->title()}: {$why}", 'url' => self::urlOf($row)];
+                $this->touched[] = (object) ['text' => "{$row->title()}: {$why}", 'url' => self::urlOf($row), 'what' => 'line'];
             }
         }
         $written = $this->change->tasks->pluck('task_id');
         $gone = $written->isEmpty() ? $written : $written->diff($this->days()->schedule->tasks->filter(fn (ScheduleTask $task) => $task->isInForce())->keys());
         foreach ($gone->isEmpty() ? [] : ScheduleTask::findMany($gone, ['id', 'title']) as $task) {
-            $this->touched[] = (object) ['text' => "“{$task->title}” işi qrafikdən çıxarılıb", 'url' => route('changes.days', $this->change->id)];
+            $this->touched[] = (object) ['text' => "“{$task->title}” işi qrafikdən çıxarılıb", 'url' => route('changes.days', $this->change->id), 'what' => 'days'];
         }
 
         return $this->touched;

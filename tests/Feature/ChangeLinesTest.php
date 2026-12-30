@@ -45,6 +45,9 @@ class ChangeLinesTest extends TestCase
                 $typed += [$hidden => $found[1]];
             }
         }
+        // An empty box is sent as well.
+        preg_match_all('~<(?:input|select)(?![^>]*type="(?:radio|hidden)")[^>]* name="(\w+)"~', $form, $boxes);
+        $typed += array_fill_keys($boxes[1], '');
 
         return $this->from($url)->post($url, $typed);
     }
@@ -162,7 +165,7 @@ class ChangeLinesTest extends TestCase
         $this->write($change, $query, ['way' => 'less', 'quantity' => '-5'])->assertSessionHasErrors(['quantity' => 'Rəqəm mənfi ola bilməz.']);
         $this->write($change, $query, ['way' => 'more', 'quantity' => '0'])->assertSessionHasErrors(['quantity' => 'Sıfırdan böyük rəqəm yazın.']);
         // The volume stays as it is, and a difference of it is written all the same: nobody can guess which of the two was meant.
-        $this->write($change, $query, ['way' => 'same', 'quantity' => '5', 'price' => '25'])->assertSessionHasErrors(['way' => 'Fərqi yazmısınız: həcm artır, yoxsa azalır? Seçin.']);
+        $this->write($change, $query, ['way' => 'same', 'quantity' => '5', 'price' => '25'])->assertSessionHasErrors(['quantity' => 'Həcm dəyişmirsə, bu xananı boşaldın. Dəyişirsə, “Artır” və ya “Azalır” seçin.']);
         $this->write($change, $query, ['way' => 'same'])->assertSessionHasErrors(['price' => 'Həcm dəyişmirsə, yeni qiyməti yazın.']);
         $this->write($change, $query, ['way' => 'same', 'price' => '22,00'])->assertSessionHasErrors('quantity');
         $this->write($change, $query, ['way' => 'less', 'quantity' => '100'])->assertSessionHasErrors(['quantity' => ChangeCheck::NOTHING]);

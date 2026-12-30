@@ -133,6 +133,12 @@ class ChangeSums
         return $this->change->amount === null ? $this->sum ??= self::rows($this->rows) : BigDecimal::of($this->change->amount);
     }
 
+    /** What stands beside the sum that a person writes by hand: they have to have seen it. */
+    public function mark(): string
+    {
+        return seen([$this->change->only(['amount', 'amount_reason']), self::rows($this->rows), $this->unpriced()]);
+    }
+
     /**
      * The planned cost changes by so much.
      *
