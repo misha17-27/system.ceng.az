@@ -98,6 +98,25 @@ class ChangeApprovalTest extends TestCase
         $this->assertStringContainsString('Məbləğ ƏDV-siz +1 000,00 AZN Son gün +3 iş günü', $this->pageOf($change, 'finance'));
     }
 
+    /** Nobody buys anything for a work. That is no unknown price, before the approval and after it. */
+    public function test_a_work_without_a_purchase_price_costs_the_same_afterwards(): void
+    {
+        $work = $this->line('1', '500', more: ['kind' => 'work', 'purchase_price' => null, 'labor_price' => '10']);
+        $this->signed();
+        $change = $this->changeRow($this->changeAsked(), $work, '40');
+        $this->changeNew($change, 'Suvaq', '2', '150', ['kind' => 'work', 'labor_price' => '7']);
+        $costs = fn () => array_map(strval(...), (new ChangeSums(Change::findOrFail($change->id)))->costs());
+        $this->assertSame(['414.00', '0'], $costs());
+        $this->changeApproved($this->changeAgreed($change));
+        $this->assertSame(['414.00', '0'], $costs());
+        $this->assertStringContainsString('Plan maya dəyəri +414,00 AZN', $this->pageOf($change, 'director'));
+        // And it stays like that when somebody buys something for it later on.
+        $work->refresh()->forceFill(['kind' => 'material', 'purchase_price' => '12'])->save();
+        $this->assertSame(['414.00', '0'], $costs());
+        // The new line has no price of a purchase either: that is not known to be zero, there is none.
+        $this->assertSame(['work', null, '7.0000'], array_values(EstimateLine::where('name', 'Suvaq')->sole()->only(['kind', 'purchase_price', 'labor_price'])));
+    }
+
     /** 500 m² at 25. Two requests wait at the same time: +40 and 3 days, +30 and 2 days. */
     public function test_two_requests_about_one_line_in_either_order(): void
     {
