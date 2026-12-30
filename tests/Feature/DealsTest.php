@@ -115,7 +115,9 @@ class DealsTest extends TestCase
         }
         $this->get($create('goture'))->assertOk()->assertSee('Smetada yoxdur.')->assertSee('name="lines[3][amount]"', false);
         // Volume belongs to a line of the estimate, so that one comes first.
-        $this->get($create('hecm'))->assertRedirect(route('deals.line', [$this->project->id, 'nov' => 'hecm']));
+        foreach (['', '&movqe=yox'] as $none) {
+            $this->get($create('hecm', $none))->assertRedirect(route('deals.line', [$this->project->id, 'nov' => 'hecm']))->assertSessionMissing('warning');
+        }
         $this->get(route('deals.line', [$this->project->id, 'nov' => 'hecm', 'q' => 'suvaq']))->assertOk()->assertSee(e($create('hecm', "&movqe={$this->plaster->id}")), false)->assertSee('name="nov" value="hecm"', false);
         $this->get($create('hecm', '&movqe=999'))->assertRedirect()->assertSessionHas('warning', 'Bu mövqe smetada yoxdur və ya çıxarılıb. Başqa mövqe seçin.');
         // Whoever sees costs, but writes no wages, and the other way round.
@@ -410,6 +412,11 @@ class DealsTest extends TestCase
         $this->price($gate, '35')->assertSessionHasErrors(['project' => 'Əvvəlcə haqqın necə hesablandığını yazın.']);
         $deals->update($gate, $director, $terms('day', ['whom' => ['performer_id' => $this->performer('Tural')->id]]), fn () => null);
         $this->assertSame(['Elşən', 'day'], [$gate->refresh()->performer->name, $gate->kind]);
+        // If they are written anew for him, the days on which he was there stay his as well.
+        $came = $this->arrived('Vaqif', '2026-12-17');
+        $this->mark($came, '2026-12-18', '2026-12-19');
+        $this->assertRefused('ends_on', 'Vaqif 19.12.2026 tarixində ərazidə qeyd olunub. Bu gün razılaşmanın günləri arasında qalmalıdır.', fn () => $deals->create($this->project, $director, $terms('day', ['whom' => ['performer_id' => $came->performer_id], 'starts_on' => '2026-12-17', 'ends_on' => '2026-12-18'])));
+        $this->assertNull($came->refresh()->kind);
         // A price is only written by whoever has the right to.
         $this->switchTo('manager');
         $silent = $deals->create($this->project, $this->people['manager'], $terms('fixed', ['title' => 'Darvaza', 'price' => '900', 'stages' => [['name' => 'Dirəklər', 'amount' => '900']]]));

@@ -158,13 +158,15 @@ class DealController extends Controller
     /** The line that the terms are about. Null if there is none: only a whole sum can do without. */
     private function lineOf(Request $request, mixed $ref, Deal $deal, Project $project, string $kind): ?EstimateLine
     {
-        if (! in_array($kind, Deal::WORK, true) || $ref === 'yox') {
+        if (! in_array($kind, Deal::WORK, true) || $kind === 'fixed' && $ref === 'yox') {
             return null;
         }
         $line = $ref === null || $deal->line?->ref() === $ref ? $deal->line : (is_string($ref) && preg_match('/^[0-9]{1,15}$/', $ref) ? Items::works($project, $project->sites->modelKeys())->find((int) $ref) : null);
-        // A new version of the estimate may have left it out in the meantime.
         if ($line === null && ($ref !== null || $kind === 'volume')) {
-            throw new HttpResponseException(redirect()->to(route('deals.line', [$project->id, 'nov' => array_search($kind, self::KINDS, true), ...$deal->exists ? ['razilasma' => $deal->id] : []]))->with('warning', 'Bu mövqe smetada yoxdur və ya çıxarılıb. Başqa mövqe seçin.'));
+            $choice = redirect()->to(route('deals.line', [$project->id, 'nov' => array_search($kind, self::KINDS, true), ...$deal->exists ? ['razilasma' => $deal->id] : []]));
+
+            // A new version of the estimate may have left it out in the meantime. Whoever has chosen none yet is only asked for it.
+            throw new HttpResponseException($ref === null || $ref === 'yox' ? $choice : $choice->with('warning', 'Bu mövqe smetada yoxdur və ya çıxarılıb. Başqa mövqe seçin.'));
         }
 
         return $line;

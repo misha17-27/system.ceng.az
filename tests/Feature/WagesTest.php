@@ -276,6 +276,27 @@ class WagesTest extends TestCase
         $this->assertSame([], $this->wages()->asked);
     }
 
+    /** Two invoices with installation and two masters on one line. If all of that is the same work, the cost comes down by what stands there twice: by no more than they have earned, and by no more than the invoices have. */
+    public function test_what_may_be_counted_twice(): void
+    {
+        $line = $this->line('14', '500');
+        [$first, $second] = [$this->invoice([[$line, '100', '9']])->lines()->sole(), $this->invoice([[$line, '50', '9']])->lines()->sole()];
+        $this->split($first, '300');
+        $this->split($second, '100');
+        $deal = $this->deal('Elşən', 'volume', '3', $line, ['starts_on' => '2026-12-20']);
+        $this->accepted($line, '40', [$deal->id => '40'], daysAgo: 1);
+        $this->assertSame(['120.00', '400.00', '120.00'], $this->sums('accrued', 'montage', 'twice'));
+        $other = $this->deal('Rauf', 'volume', '5', $line, ['job' => Deals::OTHER]);
+        $this->accepted($line, '100', [$deal->id => '0', $other->id => '100']);
+        $this->assertSame(['620.00', '400.00', '400.00'], $this->sums('accrued', 'montage', 'twice'));
+        // All three hundred of the first invoice are his work, so nobody else can have done it: the hundred of the second one is left to ask about.
+        $this->answer($other, $first, 'same');
+        $this->assertSame(['320.00', '400.00', '100.00'], $this->sums('accrued', 'montage', 'twice'));
+        // Until this package is divided, nothing of what they have earned is counted, and so nothing is counted twice.
+        $this->split($this->invoice([[$line, '10', '9']])->lines()->sole(), null);
+        $this->assertSame(['0.00', '400.00', '0.00'], $this->sums('accrued', 'montage', 'twice'));
+    }
+
     /** Of the same work only what is above the sum of the invoice belongs to the master: 500 − 300. */
     public function test_of_the_same_work_only_what_is_above_the_invoice(): void
     {
@@ -389,6 +410,28 @@ class WagesTest extends TestCase
         $this->closeProject()->assertSessionHasNoErrors();
         $this->travelTo('2027-03-01 10:00');
         $this->assertFalse($this->isPart());
+    }
+
+    /** On its last day a month can be confirmed already. That says nothing about the one before, which nobody has confirmed. */
+    public function test_a_confirmed_month_does_not_hide_the_one_before(): void
+    {
+        $this->travelTo('2026-12-31 18:00');
+        $deal = $this->deal('Vaqif', 'month', '1500', more: ['starts_on' => '2026-11-01']);
+        $open = fn () => [$this->wages()->deals[$deal->id]->months, $this->isPart()];
+        $this->assertSame([1, true], $open());
+        $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
+        $this->assertSame([1, true], $open());
+        $this->confirmSalaries('2026-11-01', unmarkedWorked: true);
+        $this->assertSame([0, false], $open());
+        $this->travelTo('2027-02-01 10:00');
+        $this->assertSame([1, true], $open());
+        // He leaves on the 10th, so from the 11th on this month is open as well, and it is confirmed before the one that is.
+        $this->travelTo('2027-02-11 10:00');
+        $this->leave($deal, '2027-02-10')->assertSessionHasNoErrors();
+        $this->confirmSalaries('2027-02-01', unmarkedWorked: true);
+        $this->assertSame([1, true], $open());
+        $this->confirmSalaries('2027-01-01', unmarkedWorked: true);
+        $this->assertSame([0, false], $open());
     }
 
     /** The panel shows many projects, and the money of all of them is asked for once. */

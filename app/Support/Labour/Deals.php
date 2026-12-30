@@ -47,10 +47,13 @@ class Deals
                 return $known;
             }
             $performer = $this->performers->take($user, $data['whom']);
-            $deal = Deal::whereNull('kind')->where('project_id', $project->id)->where('performer_id', $performer->id)->whereNull('ends_on')->orderByDesc('id')->first()
-                ?? new Deal(['project_id' => $project->id, 'user_id' => $user->id, 'starts_on' => $data['starts_on']]);
+            $gate = Deal::whereNull('kind')->where('project_id', $project->id)->where('performer_id', $performer->id)->whereNull('ends_on')->orderByDesc('id')->first();
+            $deal = $gate ? clone $gate : new Deal(['project_id' => $project->id, 'user_id' => $user->id, 'starts_on' => $data['starts_on']]);
             $deal->setRelation('project', $project)->fill(['form_key' => $data['form_key']]);
             $this->write($deal, $performer, $user, [...$data, 'starts_on' => min($data['starts_on'], $deal->starts_on->format('Y-m-d'))]);
+            if ($gate) {
+                $this->mustCover($gate);
+            }
             journal("Razılaşma yazıldı: {$deal->said()}", $project);
 
             return $deal;

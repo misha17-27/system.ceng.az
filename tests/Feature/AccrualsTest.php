@@ -377,6 +377,12 @@ class AccrualsTest extends TestCase
         $this->switchTo('director');
         $this->accruing->finishStage($gate, $this->people['director'], $this->key());
         $this->assertSame(['confirmed 400.00 20.12', 'confirmed 500.00 22.12'], $this->written());
+        // The project was closed before the first day of these, and it is open again: they are in force on no day, so there is none to put it on.
+        $never = $this->deal('Rauf', 'fixed', '100', more: ['starts_on' => '2026-12-28', 'lines' => [['name' => 'Hasar', 'amount' => '100']]]);
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->travelTo('2026-12-29 10:00');
+        $this->reopenProject()->assertSessionHasNoErrors();
+        $this->assertRefused('project', 'Razılaşmanın son günü ilk günündən əvvəldir. Əvvəlcə son günü düzəldin.', fn () => $this->accruing->finishStage($never->stages()->with('deal.project')->sole(), $this->people['director'], $this->key()));
     }
 
     /** A stage without a sum waits for it, and the sum comes with the price. */

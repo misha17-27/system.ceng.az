@@ -10,7 +10,7 @@
  *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
  *        ... open <form key> (a new project), tender <form key>
  *        ... order <quantity>:<request line>, answer <question to the customer>:<answer, or "cancelled">
- *        ... terms <project>:<phone of somebody new>[:<form key>], accrue <quantity>:<terms>, stage <stage>, salary <any day of the month>, wage <amount>:<account>:<terms>[:<form key>]
+ *        ... terms <project>:<phone of somebody new>[:<form key>], hire <card of a master>, forget <card of a master>, accrue <quantity>:<terms>, stage <stage>, salary <any day of the month>, wage <amount>:<account>:<terms>[:<form key>]
  */
 
 use App\Http\Controllers\UserController;
@@ -26,6 +26,7 @@ use App\Models\ImportDraft;
 use App\Models\Invoice;
 use App\Models\MoneyOperation;
 use App\Models\Offer;
+use App\Models\Performer;
 use App\Models\Project;
 use App\Models\Receipt;
 use App\Models\ReceiptLine;
@@ -36,6 +37,7 @@ use App\Support\Estimate\EstimateChanges;
 use App\Support\Estimate\Estimates;
 use App\Support\Labour\Accruing;
 use App\Support\Labour\Deals;
+use App\Support\Labour\Performers;
 use App\Support\Labour\Salary;
 use App\Support\Money\Billing;
 use App\Support\Money\Money;
@@ -207,6 +209,14 @@ $prepare = [
         $where = Project::findOrFail($id);
 
         return fn () => app(Deals::class)->create($where, $user, ['whom' => ['name' => "x{$id} {$phone}", 'phone' => $phone], 'kind' => 'day', 'starts_on' => today()->format('Y-m-d'), 'responsible_id' => $user->id, 'form_key' => $key]);
+    },
+    'hire' => function (string $what) use ($project, $user): Closure {
+        return fn () => app(Deals::class)->create($project, $user, ['whom' => ['performer_id' => (int) $what], 'kind' => 'day', 'starts_on' => today()->format('Y-m-d'), 'responsible_id' => $user->id, 'form_key' => (string) Str::uuid()]);
+    },
+    'forget' => function (string $what): Closure {
+        $performer = Performer::findOrFail($what);
+
+        return fn () => app(Performers::class)->drop($performer);
     },
     'accrue' => function (string $what) use ($user): Closure {
         [$quantity, $id] = explode(':', $what);

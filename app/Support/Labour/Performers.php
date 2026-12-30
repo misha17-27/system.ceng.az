@@ -41,7 +41,8 @@ class Performers
     public function take(User $user, array $whom): Performer
     {
         if ($id = $whom['performer_id'] ?? null) {
-            return Performer::find($id) ?? throw ValidationException::withMessages(['performer_id' => 'Bu adam artıq siyahıda yoxdur. Yenidən seçin.']);
+            // Until the end of the operation nobody throws his card away.
+            return Performer::lockForUpdate()->find($id) ?? throw ValidationException::withMessages(['performer_id' => 'Bu adam artıq siyahıda yoxdur. Yenidən seçin.']);
         }
         self::alone();
         $known = self::find($whom['name'], $whom['phone'] ?? null);
