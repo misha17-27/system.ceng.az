@@ -3,6 +3,7 @@
 namespace App\Support\Control;
 
 use App\Models\Approval;
+use App\Models\Deal;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Expense;
@@ -10,6 +11,7 @@ use App\Models\ExtraMaterial;
 use App\Models\Invoice;
 use App\Models\MoneyOperation;
 use App\Models\PaymentAllocation;
+use App\Models\Performer;
 use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
@@ -36,7 +38,7 @@ class Panel
     /** Address => name */
     public const FIGURES = [
         'icra' => 'İcra', 'smeta' => 'Smetalar', 'maya' => 'Faktiki maya dəyəri', 'odenilib' => 'Ödənilib',
-        'borc' => 'Təchizatçılara borc', 'daxilolma' => 'Sifarişçidən gəlib', 'gecikme' => 'Gecikmələr',
+        'borc' => 'Borc', 'daxilolma' => 'Sifarişçidən gəlib', 'gecikme' => 'Gecikmələr',
     ];
 
     /** @var ?Collection<int, object> see Totals::parts() */
@@ -54,6 +56,8 @@ class Panel
 
     private readonly Overdue $overdue;
 
+    private readonly Sums $sums;
+
     /**
      * Everything is counted when it is asked for: whoever opens one figure does not wait for the other six.
      *
@@ -61,9 +65,10 @@ class Panel
      * @param  ?Sums  $sums  the same for the money
      * @param  ?array  $sources  the same for the goods, see Supply::sourcesOf()
      */
-    public function __construct(public readonly Project $project, ?Overdue $overdue = null, private readonly ?Sums $sums = null, private readonly ?array $sources = null)
+    public function __construct(public readonly Project $project, ?Overdue $overdue = null, ?Sums $sums = null, private readonly ?array $sources = null)
     {
         $this->overdue = $overdue ?? new Overdue([$project->id]);
+        $this->sums = $sums ?? new Sums([$project->id]);
     }
 
     private function parts(): Collection
@@ -95,7 +100,7 @@ class Panel
             'smeta' => Totals::sum($this->parts())->sale,
             'maya' => $this->money()->cost(),
             'odenilib' => $this->money()->paid,
-            'borc' => $this->money()->owed,
+            'borc' => $this->money()->debt,
             'daxilolma' => Debts::sum(self::incomes($this->project)->pluck('amount')),
             'gecikme' => $this->late()->count(),
         };
@@ -112,9 +117,9 @@ class Panel
         return match ($what) {
             'icra' => $this->doneWork(),
             'smeta' => $this->estimateRows(),
-            'maya' => $this->usedMaterial()->concat($this->expenses()),
+            'maya' => $this->usedMaterial()->concat($this->earned())->concat($this->montage())->concat($this->expenses()),
             'odenilib' => $this->payments(),
-            'borc' => $this->debts(),
+            'borc' => $this->unpaidInvoices()->concat($this->unpaidWages())->concat($this->unpaidExpenses()),
             'daxilolma' => self::incomes($this->project)->with('toAccount')->get()->toBase()->map(fn (MoneyOperation $income) => [
                 'title' => $income->title(), 'hint' => self::hint($income->happened_on->format('d.m.Y'), $income->toAccount->name, $income->document), 'url' => route('cash', ['hesab' => $income->to_account_id]).'#emeliyyatlar', 'value' => BigDecimal::of($income->amount),
             ]),
@@ -206,21 +211,57 @@ class Panel
         ]);
     }
 
-    private function expenses(): Collection
+    /**
+     * What masters, crews and contractors have earned, by their terms. What stands in an invoice already is taken off, and it is among the invoices.
+     */
+    private function earned(): Collection
     {
-        return Expense::with('category')->where('project_id', $this->project->id)->whereNull('cancelled_at')->orderByDesc('spent_on')->orderByDesc('id')->get()->toBase()->map(fn (Expense $expense) => [
-            'title' => "{$expense->title()}, {$expense->category->name}", 'hint' => self::hint($expense->spent_on->format('d.m.Y'), $expense->payee), 'url' => route('expenses.show', $expense->id), 'value' => BigDecimal::of($expense->amount),
+        $earned = array_filter($this->sums->wages()->deals, fn (object $deal) => $deal->project_id === $this->project->id && $deal->counted->isPositive());
+
+        return Deal::with(Deal::NAMED)->orderBy('id')->findMany(array_keys($earned))->toBase()->map(fn (Deal $deal) => [
+            'title' => $deal->said(), 'url' => route('deals.show', $deal->id), 'value' => $earned[$deal->id]->counted,
+            'hint' => self::hint($deal->kindName(), ...$earned[$deal->id]->deducted->isPositive() ? ['hesablanıb: '.azn($earned[$deal->id]->accrued), 'invoysdadır: '.azn($earned[$deal->id]->deducted)] : []),
         ]);
+    }
+
+    /** What suppliers have installed, out of their invoices. The price of the goods beside it is counted when they are used up. */
+    private function montage(): Collection
+    {
+        $rows = collect($this->sums->wages()->montage)->filter(fn (object $row) => $row->project_id === $this->project->id && $row->amount?->isPositive());
+        if ($rows->isEmpty()) {
+            return $rows;
+        }
+        [$invoices, $lines] = [Invoice::with('supplier')->findMany($rows->pluck('invoice_id')->unique()), EstimateLine::ofProject($this->project, $rows->pluck('line')->filter()->unique()->all())];
+
+        return $rows->map(function (object $row) use ($invoices, $lines) {
+            [$invoice, $line] = [$invoices->find($row->invoice_id), $lines[$row->line] ?? null];
+
+            return [
+                'title' => "{$invoice->title()}, {$invoice->supplier->name}", 'url' => route('invoices.show', $invoice->id), 'value' => $row->amount,
+                'hint' => 'montaj'.($line === null ? '' : ': '.self::hint("{$line->code()} {$line->name}", $row->volume->isPositive() ? qty($row->volume)." {$line->unit}" : null)),
+            ];
+        })->values();
+    }
+
+    /** @param ?array<int, BigDecimal> $left only these, and what is left to pay for them; null: all of them, whole */
+    private function expenses(?array $left = null): Collection
+    {
+        return Expense::with('category')->where('project_id', $this->project->id)->whereNull('cancelled_at')->when($left !== null, fn (Builder $query) => $query->whereIntegerInRaw('id', array_keys($left)))
+            ->orderByDesc('spent_on')->orderByDesc('id')->get()->toBase()->map(fn (Expense $expense) => [
+                'title' => "{$expense->title()}, {$expense->category->name}", 'hint' => self::hint($expense->spent_on->format('d.m.Y'), $expense->payee), 'url' => route('expenses.show', $expense->id), 'value' => $left[$expense->id] ?? BigDecimal::of($expense->amount),
+            ]);
     }
 
     private function payments(): Collection
     {
-        return PaymentAllocation::with(['operation.supplier', 'invoice', 'expense.category'])->where('project_id', $this->project->id)
-            // The figure above does not have what masters were paid yet, see ProjectMoney::$paid, and the rows have to add up to it.
-            ->whereHas('operation', fn ($query) => $query->where('kind', '!=', 'performer_payment')->whereDoesntHave('reversal'))
+        return PaymentAllocation::with(['operation.supplier', 'operation.performer', 'invoice', 'expense.category'])->where('project_id', $this->project->id)->whereHas('operation', fn ($query) => $query->whereDoesntHave('reversal'))
             ->get()->toBase()->sortByDesc(fn (PaymentAllocation $part) => [$part->operation->happened_on->format('Y-m-d'), $part->id])->values()->map(fn (PaymentAllocation $part) => [
-                'title' => self::hint($part->operation->title(), $part->operation->supplier?->name ?? $part->expense?->payee),
-                'hint' => self::hint($part->operation->happened_on->format('d.m.Y'), $part->invoice?->title() ?? ($part->expense ? "{$part->expense->title()}, {$part->expense->category->name}" : 'Avans')),
+                'title' => self::hint($part->operation->title(), $part->operation->supplier?->name ?? $part->operation->performer?->name ?? $part->expense?->payee),
+                'hint' => self::hint($part->operation->happened_on->format('d.m.Y'), match (true) {
+                    $part->invoice !== null => $part->invoice->title(),
+                    $part->expense !== null => "{$part->expense->title()}, {$part->expense->category->name}",
+                    default => $part->operation->performer === null ? 'Avans' : $part->operation->purposeName(),
+                }),
                 // What a supplier has given back is no payment of ours and takes off what was paid.
                 ...$part->operation->isPayment()
                     ? ['url' => route('payments.show', $part->operation_id), 'value' => BigDecimal::of($part->amount)]
@@ -239,12 +280,31 @@ class Panel
         return Invoice::with('supplier')->orderBy('dated_on')->orderBy('id')->findMany(array_keys($left))->toBase()->map(fn (Invoice $invoice) => ['invoice' => $invoice, 'left' => $left[$invoice->id]]);
     }
 
-    private function debts(): Collection
+    private function unpaidInvoices(): Collection
     {
         return $this->unpaid()->map(fn (array $row) => [
             'title' => "{$row['invoice']->title()}, {$row['invoice']->supplier->name}", 'url' => route('invoices.show', $row['invoice']->id), 'value' => $row['left'],
             'hint' => self::hint($row['invoice']->dated_on->format('d.m.Y'), $row['invoice']->due_on ? 'son ödəniş: '.$row['invoice']->due_on->format('d.m.Y') : null),
         ]);
+    }
+
+    /** Every master apart: what one of them has been paid ahead does not cover the debt to another. */
+    private function unpaidWages(): Collection
+    {
+        $debts = collect($this->sums->wages()->debts)->filter(fn (object $debt) => $debt->project === $this->project->id && $debt->debt->isPositive())->keyBy('performer');
+
+        return Performer::orderBy('name')->orderBy('id')->findMany($debts->keys())->toBase()->map(fn (Performer $performer) => [
+            'title' => $performer->name, 'url' => route('performers.show', $performer->id), 'value' => $debts[$performer->id]->debt,
+            'hint' => self::hint('hesablanıb: '.azn($debts[$performer->id]->accrued), $debts[$performer->id]->deducted->isPositive() ? 'invoysdadır: '.azn($debts[$performer->id]->deducted) : null, $debts[$performer->id]->paid->isPositive() ? 'ödənilib: '.azn($debts[$performer->id]->paid) : null),
+        ]);
+    }
+
+    private function unpaidExpenses(): Collection
+    {
+        $paid = Debts::paidExpenses([$this->project->id]);
+        $left = Expense::toBase()->where('project_id', $this->project->id)->whereNull('cancelled_at')->pluck('amount', 'id')->map(fn (string|int|float $amount, int $id) => decimal($amount)->toScale(2)->minus($paid[$id] ?? 0))->filter->isPositive()->all();
+
+        return $left === [] ? collect() : $this->expenses($left);
     }
 
     /** Debts are paid in a closed project too. The rest is over there. */

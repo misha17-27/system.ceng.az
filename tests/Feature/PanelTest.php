@@ -99,8 +99,9 @@ class PanelTest extends TestCase
         $this->assertSame('180,00', $paid);
         $this->assertSame([' 30,00', '150,00'], array_map(fn (string $row) => substr($row, -6), $rows));
         [$owed, $rows] = $this->page('borc');
-        $this->assertSame('310,00', $owed);
-        $this->assertSame([' 250,00', ' 60,00'], array_map(fn (string $row) => strrchr($row, ' '), $rows));
+        // Both invoices and the expense that nobody has paid yet.
+        $this->assertSame('335,50', $owed);
+        $this->assertSame([' 250,00', ' 60,00', ' 25,50'], array_map(fn (string $row) => strrchr($row, ' '), $rows));
         [$income, $rows] = $this->page('daxilolma');
         $this->assertSame(['1 000,00', 1], [$income, count($rows)]);
         // The invoice of the 22nd is late, the one without a date is not.
@@ -111,7 +112,7 @@ class PanelTest extends TestCase
 
         // The same figures on the panel itself, and each of them leads to its operations.
         $page = $this->get(route('panel'))->assertOk();
-        foreach (['90,7%', "2\u{00A0}701,01", '255,50', '180,00', '310,00', "1\u{00A0}000,00"] as $figure) {
+        foreach (['90,7%', "2\u{00A0}701,01", '255,50', '180,00', '335,50', "1\u{00A0}000,00"] as $figure) {
             $page->assertSee($figure);
         }
         foreach (array_keys(Panel::FIGURES) as $what) {

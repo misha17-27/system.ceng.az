@@ -133,13 +133,18 @@ class Answers
     /** @return list<?string> */
     private function spent(Project $project, ProjectMoney $money): array
     {
-        $wages = $money->debt->minus($money->owed);
+        // Whoever may not know what masters earn hears of no sum that has it in it, as on the page of the project.
+        [$isClosed, $parts] = [$money->isClosedTo($this->user), $money->partsFor($this->user)];
+        $some = fn (string $words, string $part, string $what) => ($parts[$part]->{$what} ?? null)?->isPositive() ? "{$words} ".self::money($parts[$part]->{$what}) : null;
         $sum = fn (?BigDecimal $sum, int|bool $isPartial) => $sum === null ? self::UNKNOWN : self::money($sum).($isPartial ? ' (natamam)' : '');
 
         return [
-            self::row('Maliyyə', ['invoyslar üzrə mal alınıb '.self::money($money->invoiced), 'biz ödəmişik '.self::money($money->paid), 'təchizatçılara borc '.self::money($money->owed), $wages->isPositive() ? 'ödənilməmiş əlavə xərclər '.self::money($wages) : null, $money->advance->isPositive() ? 'təchizatçılarda avans '.self::money($money->advance) : null]),
+            self::row('Maliyyə', [
+                'invoyslar üzrə mal alınıb '.self::money($money->invoiced), 'biz ödəmişik '.self::money(Debts::sum(array_column($parts, 'paid'))), 'təchizatçılara borc '.self::money($money->owed), $some('ustalara borc', 'performers', 'debt'),
+                $some('ödənilməmiş əlavə xərclər', 'expenses', 'debt'), $some('təchizatçılarda avans', 'suppliers', 'advance'), $some('ustalarda avans', 'performers', 'advance'), $isClosed ? 'bəzi məbləğlər sizə bağlıdır' : null,
+            ]),
             'Sifarişçidən gəlib: '.self::money(Debts::sum(Panel::incomes($project)->pluck('amount'))),
-            $this->user->seesCosts() ? self::row('Faktiki', ['maya dəyəri '.$sum($money->cost(), $money->usedUnknown()), 'qalan materialın dəyəri '.$sum($money->stockValue(), $money->stockUnknown())]) : null,
+            $this->user->seesCosts() ? self::row('Faktiki', [$isClosed ? 'işlədilən material '.$sum($money->used(), $money->usedUnknown()) : 'maya dəyəri '.$sum($money->cost(), $money->isPart()), 'qalan materialın dəyəri '.$sum($money->stockValue(), $money->stockUnknown())]) : null,
         ];
     }
 
