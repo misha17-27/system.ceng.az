@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Attachment;
+use App\Models\Change;
 use App\Models\DailyReport;
 use App\Models\LogEntry;
 use App\Models\Project;
@@ -12,12 +13,13 @@ use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Tests\BuildsProject;
+use Tests\ChecksChanges;
 use Tests\TestCase;
 
 /** The customer's page: own project, percent, and only the files that the manager has opened by hand. */
 class CabinetTest extends TestCase
 {
-    use BuildsProject, RefreshDatabase;
+    use BuildsProject, ChecksChanges, RefreshDatabase;
 
     /** Photos of an approved report. */
     private Attachment $photo;
@@ -370,5 +372,69 @@ class CabinetTest extends TestCase
         // Nothing else is touched, and by its length a file that is sent twice is known.
         $this->assertTrue(str_contains($seen, $rest));
         $this->assertSame([strlen($photo), 60, 40], [strlen($seen), ...array_slice(getimagesizefromstring($seen), 0, 2)]);
+    }
+
+    /**
+     * Of a change of the contract the customer gets the sheet that was sent, and nothing else: no cost, no opinion, no surplus, not what is done already, no reason of a return, no request that was not sent and no file that was not ticked.
+     * Whatever becomes of it later, that stays so.
+     */
+    public function test_of_a_change_only_the_sheet_reaches_the_customer(): void
+    {
+        $tiles = $this->line('2', '500', more: ['name' => 'Kafel', 'sale_price' => '25', 'purchase_price' => '17.35', 'labor_price' => '6.47']);
+        $this->ordered($tiles, '500', '13,57');
+        $this->signed();
+        $this->mayAgree('customer');
+        $change = $this->changeRow($this->changeAsked(['what' => 'Dəhlizdə kafel azalır', 'asked_by' => 'site', 'done_quantity' => '7,77', 'done_unit' => 'm²', 'files' => [$this->picture('Gizli olcu.jpg'), $this->upload('Gizli hesab.pdf', self::PDF), $this->upload('Metal MMC razilasma.pdf', self::PDF.'2')]]), $tiles, '-40');
+        $this->changesBy('estimator')->setSurplus($change, $this->people['estimator'], 'Gizli: qalıq Körpüyə gedir');
+        $this->changeForwarded($change, 'Gizli rəy: sərf edir');
+        [$photo, $hidden, $paper] = $change->attachments()->get()->all();
+        $sheet = $this->changeSent($change, [$photo->id, $paper->id]);
+        // Among us all of it is known.
+        $ours = $this->said($this->switchTo('director')->get(route('changes.show', $change->id))->assertOk());
+        foreach (['Gizli rəy: sərf edir', 'Gizli hesab.pdf', '-952,80'] as $text) {
+            $this->assertStringContainsString($text, $ours);
+        }
+        // Another one is still counted, and nobody of the customer knows of it.
+        $unsent = $this->changeRow($this->changeAsked(['what' => 'Gizli sorğu']), $tiles, '15');
+        $seen = '';
+        $look = function (Change $change) use (&$seen): void {
+            $this->switchTo('customer');
+            foreach ([route('home'), route('cabinet'), route('cabinet.show', $this->project->id), route('notices'), ...$change->answers()->whereNotNull('sent_at')->pluck('id')->map(fn (int $id) => route('cabinet.change', [$this->project->id, $id]))] as $url) {
+                $seen .= $this->get($url)->assertOk()->getContent();
+            }
+        };
+        $look($change);
+        $this->assertStringContainsString('-40 m² 25,00 -1 000,00', $this->said($seen));
+        // The files have no names of ours, and the one without a tick does not exist.
+        foreach ([[$photo, "foto-{$photo->id}.jpg"], [$paper, "sened-{$paper->id}.pdf"]] as [$file, $name]) {
+            $this->assertStringContainsString($name, $this->get(route('files.show', $file->id))->assertOk()->headers->get('Content-Disposition'));
+        }
+        foreach ([$hidden, ...$unsent->attachments()->get()] as $file) {
+            $this->get(route('files.show', $file->id))->assertNotFound();
+            $this->get(route('files.tile', $file->id))->assertNotFound();
+        }
+        $this->get(route('cabinet.change', [$this->project->id, $sheet->id + 1000]))->assertNotFound();
+
+        $this->changesBy('manager')->giveBack($change->refresh(), $this->people['manager'], 'Gizli səbəb: 13,57 idi');
+        $look($change);
+        $this->changeAnswered($this->changeSent($this->changeForwarded($change->refresh(), 'Gizli rəy: sərf edir')), 'no', 'Bir də baxın');
+        $look($change);
+        $this->changeOnPaper($change->refresh());
+        $look($change);
+        $this->pressApprove($change)->assertSessionHas('success');
+        $look($change);
+        // Refused by the company and taken back by it: why, is said only here.
+        foreach (['refuse' => 'director', 'withdraw' => 'manager'] as $what => $who) {
+            $other = $this->changeForwarded($this->changeRow($this->changeAsked(['what' => 'Pilləkən kafeli']), $tiles, '5'));
+            $sent = $this->changeSent($other);
+            $what === 'refuse' && $this->changeAnswered($sent);
+            $this->changesBy($who)->{$what}($other->refresh(), $this->people[$who], 'Gizli səbəb: sərf etmir');
+            $look($other);
+        }
+        // They are told what has become of it, and by whom, but not what the company thinks.
+        $this->assertStringContainsString('Şirkət bu dəyişikliyi geri götürüb. Müqavilə dəyişmir, cavab lazım deyil.', $this->said($seen));
+        foreach ([...self::SECRETS, 'Gizli', '23,82', '952,80', '542,80', '7,77', 'Artıq', 'razilasma', 'imzali.pdf', route('files.show', $hidden->id).'"', 'zəng edin'] as $secret) {
+            $this->assertStringNotContainsStringIgnoringCase($secret, $seen);
+        }
     }
 }

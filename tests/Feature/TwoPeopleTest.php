@@ -714,4 +714,44 @@ class TwoPeopleTest extends TestCase
             $this->assertSame([$first[$round] === 'passed' ? 'yes' : 'no', 'deciding'], [$sheet->refresh()->answer, $sheet->change()->sole()->status]);
         }
     }
+
+    /** Two directors have the same request open, or one of them presses twice: the customer gets one sheet, and one reminder of it. */
+    public function test_a_sheet_sent_twice_at_once_goes_out_once(): void
+    {
+        $line = $this->line('1', '100');
+        $this->signed(['amount' => '2200']);
+        $this->mayAgree('customer');
+        $this->people['second'] = $this->person('second', [Role::Director]);
+        $ready = fn () => array_map(fn () => $this->changeForwarded($this->changeRow($this->changeAsked(), $line, '10')), range(1, self::ROUNDS));
+        $sent = fn (array $changes) => array_map(fn (Change $change) => [$change->answers()->count(), $change->refresh()->status], $changes);
+
+        $changes = $ready();
+        [1 => $first, 2 => $second] = $this->together(['director', 'second'], 'send', array_map(fn (Change $change) => (string) $change->id, $changes));
+        foreach (array_keys($changes) as $round) {
+            $this->assertNotSame($first[$round], $second[$round]);
+        }
+        $this->assertSame(array_fill(0, self::ROUNDS, [1, 'asked']), $sent($changes));
+
+        File::delete(File::glob("{$this->folder}/{ready,go}-*", GLOB_BRACE));
+        $changes = $ready();
+        $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $this->together('director', 'send', array_map(fn (Change $change) => "{$change->id}:{$this->key()}", $changes)));
+        $this->assertSame(array_fill(0, self::ROUNDS, [1, 'asked']), $sent($changes));
+    }
+
+    /** The manager writes a refusal down from a paper while the representative agrees in the cabinet. Whoever is first is written into the sheet, and the paper is never lost. */
+    public function test_a_paper_and_an_answer_in_the_cabinet_at_once(): void
+    {
+        File::put("{$this->folder}/photo.jpg", $this->picture()->getContent());
+        $line = $this->line('1', '100');
+        $this->signed(['amount' => '2200']);
+        $this->mayAgree('customer');
+        $sheets = array_map(fn () => $this->changeSent($this->changeForwarded($this->changeRow($this->changeAsked(), $line, '10'))), range(1, self::ROUNDS));
+        [1 => $clicked, 2 => $written] = $this->together(['customer', 'manager'], ['sheet', 'signed'], array_map(fn (ChangeAnswer $sheet) => "{$sheet->id}:yes", $sheets), array_map(fn (ChangeAnswer $sheet) => "{$sheet->change_id}:no", $sheets));
+        $this->assertSame(array_fill(0, self::ROUNDS, 'passed'), $written);
+        foreach ($sheets as $round => $sheet) {
+            $change = $sheet->change()->sole();
+            $this->assertSame([$clicked[$round] === 'passed' ? ['yes', 'no'] : ['no'], 'deciding'], [$change->answers()->pluck('answer')->all(), $change->status]);
+            $this->assertSame([true, 1], [$change->lastAnswer()->isOnPaper(), $change->lastAnswer()->attachments()->count()]);
+        }
+    }
 }
