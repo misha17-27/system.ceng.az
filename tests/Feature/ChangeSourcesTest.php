@@ -7,6 +7,7 @@ use App\Models\ChangeLine;
 use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
+use App\Models\Notice;
 use App\Models\User;
 use App\Support\Change\Changes;
 use App\Support\Change\ChangeSums;
@@ -219,6 +220,30 @@ class ChangeSourcesTest extends TestCase
         // With 40 it is full, and then nothing more belongs there.
         $this->fill($new, [[$part, '40']]);
         $this->assertStringNotContainsString('davamı', $this->page(route('reports.show', $new->id)));
+    }
+
+    /** Until it stands in a report nobody is paid for it. But whoever has read that 5 m² are too many has them there, and must not write them once more. */
+    public function test_the_foreman_is_told_to_write_down_only_what_no_report_has(): void
+    {
+        [$line, $other] = [$this->line('1', '100'), $this->line('2', '50')];
+        $this->signed();
+        $this->approve($this->reported([[$line, '105'], [$other, '50']], daysAgo: 1))->assertSessionHasNoErrors();
+        $told = fn (Change $change) => str_replace("\u{00A0}", ' ', Notice::where('type', 'change_result')->where('subject', $change->subject())->where('notifiable_id', $this->people['foreman']->id)->sole()->data['text']);
+        $this->changeApproved($change = $this->openedFrom("line:{$line->id}"));
+        $this->assertSame('Dəyişiklik № 1: Təsdiqlənib', $told($change));
+
+        // Of 8 that are done here 3 are in a report that waits for the manager, and the other 5 in none.
+        $this->reported([[$other, '3']]);
+        $change = $this->changeRow($this->changeAsked(['done_quantity' => '8', 'done_unit' => 'm2', 'files' => [$this->picture()]]), $other, '20');
+        $this->changeApproved($change);
+        $this->assertSame('Dəyişiklik № 2: Təsdiqlənib. Artıq görülən iş (5 m2) gündəlik hesabata yazılmalıdır', $told($change));
+
+        // Two doors are not square metres.
+        $change = $this->changeAsked(['done_quantity' => '2', 'done_unit' => 'ədəd', 'files' => [$this->picture()]]);
+        $this->changeRow($change, $line, '10');
+        $this->changeNew($change, 'Qapı', '2', '150', ['unit' => 'ədəd']);
+        $this->changeApproved($change);
+        $this->assertStringContainsString('(2 ədəd)', $told($change));
     }
 
     // ---- material outside the estimate

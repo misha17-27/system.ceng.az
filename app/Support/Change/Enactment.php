@@ -18,6 +18,7 @@ use App\Support\Estimate\Totals;
 use App\Support\Notices;
 use App\Support\Role;
 use App\Support\Schedule\Planning;
+use App\Support\Text;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Carbon;
@@ -147,13 +148,26 @@ class Enactment
         [$change, $project] = [$this->change, $this->project];
         Notices::settle($change->subject(), 'change');
         $people = collect([...Changes::everybody($project, [$change->user]), ...$amount->isZero() ? [] : $project->inCharge(Role::Finance)]);
-        // It was done before anybody had agreed to it, and until it stands in a report nobody is paid for it.
-        $done = $change->done_quantity === null ? '' : '. Artıq görülən iş ('.qty($change->done_quantity)." {$change->done_unit}) gündəlik hesabata yazılmalıdır";
+        $left = $this->unreported();
+        $done = $left->isPositive() ? '. Artıq görülən iş ('.qty($left)." {$change->done_unit}) gündəlik hesabata yazılmalıdır" : '';
         Notices::tell('change_result', $change->subject(), $project, $people, "{$change->title()}: ".Change::STATUSES['approved'].$done);
         if ($version) {
             $this->tellWorkers($version, $people->pluck('id')->push($this->user->id)->all());
         }
         $this->tellSuppliers($surplus, $positions);
+    }
+
+    /** So much was done before anybody had agreed to it and stands in no report: until it does, nobody is paid for it. What went over the estimate has been written there already. */
+    private function unreported(): BigDecimal
+    {
+        $change = $this->change;
+        if ($change->done_quantity === null) {
+            return BigDecimal::zero();
+        }
+        $rows = $this->rows->filter(fn (ChangeLine $row) => Text::plain($row->unit) === Text::plain($change->done_unit))->unique('estimate_line_id');
+        $done = ChangeCheck::done($this->project, $rows->pluck('estimate_line_id')->all());
+
+        return $rows->reduce(fn (BigDecimal $left, ChangeLine $row) => $left->minus(BigDecimal::max(BigDecimal::of($done[$row->estimate_line_id] ?? 0)->minus($row->was_quantity), 0)), BigDecimal::of($change->done_quantity));
     }
 
     /** @param array<int> $told */
