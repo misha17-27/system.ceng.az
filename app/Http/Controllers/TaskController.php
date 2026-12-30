@@ -84,18 +84,17 @@ class TaskController extends Controller
 
     private function validated(Request $request, Project $project, ?Task $task = null): array
     {
-        // A day that has already passed may stay as it is, but nobody sets a new one in the past.
-        $day = $task && $request->input('due_on') === $task->due_on->format('Y-m-d') ? '' : '|after_or_equal:today';
+        [$day, $passed] = self::lastDay($request, 'due_on', $task, 'assignee_id');
 
         return $request->validate([
             'title' => 'required|string|max:200',
             'site_id' => ['required', 'integer', Rule::exists('sites', 'id')->where('project_id', $project->id)],
             'assignee_id' => ['required', 'integer', Rule::in(Tasks::people($project)->modelKeys())],
-            'due_on' => 'required|'.self::DAY.$day,
+            'due_on' => $day,
             'comment' => 'nullable|string|max:1000',
         ], [
             'title.required' => 'Nə etmək lazımdır? Yazın.', 'assignee_id.required' => 'Kim edəcək? Əməkdaşı seçin.', 'assignee_id.in' => 'Bu əməkdaş layihədə deyil. Siyahıdan başqasını seçin.',
-            'due_on.required' => 'Son tarixi yazın.', 'due_on.after_or_equal' => 'Son tarix bugündən əvvəl ola bilməz.',
+            'due_on.required' => 'Son tarixi yazın.', 'due_on.after_or_equal' => $passed,
         ]);
     }
 

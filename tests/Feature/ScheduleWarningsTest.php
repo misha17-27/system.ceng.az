@@ -458,10 +458,17 @@ class ScheduleWarningsTest extends TestCase
         $send = fn (string $route, array $data) => $this->switchTo('manager')->post(route($route, $power->id), ['version' => $this->versionOf(route('preparations.show', $power->id)), ...$data])->assertSessionHasNoErrors();
         $send('preparations.reopen', ['reason' => 'Su yoxdur']);
         $this->assertSame([[$begins('Müvəqqəti elektrik və su (Storekeeper)')], [$begins('Müvəqqəti elektrik və su (Storekeeper)')]], $told());
-        $this->put($url = route('preparations.edit', $power->id), [...$this->preparationForm('buyer', ['title' => 'Su xətti', 'area' => 'utilities', 'planned_on' => '2027-02-25']), 'version' => $this->switchTo('manager')->versionOf($url)])->assertSessionHasNoErrors();
-        $this->assertSame([$begins('Su xətti (Buyer)')], $this->told('foreman'));
+        $save = fn (string $who, string $day) => $this->put($url = route('preparations.edit', $power->id), [...$this->preparationForm($who, ['title' => 'Su xətti', 'area' => 'utilities', 'planned_on' => $day]), 'version' => $this->switchTo('manager')->versionOf($url)])->assertSessionHasNoErrors();
+        $save('storekeeper', '2027-02-24');
+        $this->assertSame([$begins('Su xətti (Storekeeper)')], $this->told('foreman'));
         $send('preparations.skip', ['reason' => 'Sifarişçi verir']);
         $this->assertSame($asPlanned, $told());
+        // Whoever takes it over gets a new day with it, so it goes by its plan again.
+        $send('preparations.reopen', ['reason' => 'Sifarişçi vermir']);
+        $this->assertSame([$begins('Su xətti (Storekeeper)')], $this->told('foreman'));
+        $save('buyer', '2027-02-27');
+        $this->assertSame($asPlanned, $told());
+        $this->finish($power->refresh())->assertSessionHasNoErrors();
 
         // The next work waits for this one, and not for the site.
         $this->travelTo('2027-03-01 08:00');

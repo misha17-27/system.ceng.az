@@ -8,7 +8,7 @@
 @foreach ($owners as $owner => $name)
 @if (count($owners) > 1 || $owner === 'customer')<h2>{{ $name }}</h2>@endif
 <dl class="sums small"><div><dt>Anbarda</dt><dd>{{ qty($kept->stock->at('stock', $owner)) }} {{ $item->unit }}</dd></div><div><dt>Binalara ayrılıb</dt><dd>{{ qty($kept->total($owner)) }} {{ $item->unit }}</dd></div><div><dt>Sərbəst</dt><dd>{{ qty($kept->free($owner)) }} {{ $item->unit }}</dd></div></dl>
-@php($claimed = $kept->claimed('any', $owner))@if ($claimed->isPositive())<p class="hint">Sifarişlər üçün {{ qty($claimed) }} {{ $item->unit }} ayrılıb. Binalara cəmi {{ qty($kept->stock->at('stock', $owner)->minus($claimed)) }} {{ $item->unit }} ayırmaq olar.</p>@endif @endforeach
+@php($claimed = $kept->claimed('any', $owner))@if ($claimed->isPositive())<p class="hint">Sifarişlər üçün {{ qty($claimed) }} {{ $item->unit }} ayrılıb. Binalara cəmi {{ qty($kept->stock->at('stock', $owner)->minus($claimed)) }} {{ $item->unit }} ayırmaq olar. <a href="{{ route('stock.item', [$project->id, $item->ref()]) }}#rezerv">Sifarişlərə bax</a></p>@endif @endforeach
 @if ($wanted)<p class="note">Xanalar iş qrafikinə görə dolduruldu: sərbəst material əvvəl işi tez başlayan binaya verilir. Yoxlayın və saxlayın.</p>@endif
 @if ($fills)<p><a class="btn quiet" href="{{ route('stock.reserve', [$project->id, $item->ref(), 'qrafik' => 1]) }}">Qrafikə görə doldur</a></p>@endif
 <form method="post" action="{{ route('stock.reserve', [$project->id, $item->ref()]) }}">@csrf @include('partials.once') @include('partials.mark')

@@ -84,7 +84,7 @@ class StockController extends Controller
             'kept' => $kept, 'isShared' => $project->shares($found), 'handed' => $project->shares($found) ? Handed::of($id, [$found->ref() => $stock])[$found->ref()] : null,
             'claims' => $kept->claims(), 'asked' => MaterialRequestLine::with('request')->findMany(array_keys($kept->claims()))->keyBy('id'),
             'movements' => StockMovement::with(['user', 'reversal', 'receiptLine' => fn ($line) => $line->withExists('usesOfReceipt'), 'reportMaterial', 'forSite', 'transfer.site', 'transfer.toSite'])->where('project_id', $id)->where($column, $found->id)->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->fragment('hereketler'),
-            'moved' => Transfers::sums($found), 'offered' => Transfer::about($found)->where('status', 'waiting')->with(Transfer::PLACES)->orderBy('number')->get(),
+            'moved' => Transfers::sums($found), 'offered' => $project->isClosed() ? collect() : Transfer::about($found)->where('status', 'waiting')->with(Transfer::PLACES)->orderBy('number')->get(),
             'gives' => $request->user()->reservesStock() && ! $project->isClosed() && $found->isApproved() && $stock->at('stock')->isPositive(),
             'actions' => $request->user()->keepsStock() && ! $project->isClosed() ? array_filter(self::ACTIONS, fn (string $slug) => $this->owners($found, $stock, $slug) !== [], ARRAY_FILTER_USE_KEY) : [],
         ]);

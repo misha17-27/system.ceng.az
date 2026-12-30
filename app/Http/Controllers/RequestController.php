@@ -16,6 +16,7 @@ use App\Support\Drawing\Gap;
 use App\Support\Notices;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\WorkMaterial;
+use App\Support\Supply\DirectUse;
 use App\Support\Supply\Items;
 use App\Support\Supply\Kept;
 use App\Support\Supply\Purchasing;
@@ -64,8 +65,8 @@ class RequestController extends Controller
         return view('requests.show', [
             'found' => $found, 'project' => $found->project, 'clearance' => $clearance = Clearance::in($found->project, $found->lines->toBase()->whereNotIn('status', ['cancelled', 'done'])->map(fn (MaterialRequestLine $line) => $line->item())), 'use' => $clearance->left($found->project),
             'ordered' => Supply::ordered($ids, withDrafts: false, withSurplus: false), 'reserved' => Supply::ordered($ids, withDrafts: true),
-            'arrived' => $this->purchasing->provided($ids), 'here' => $found->lines->mapWithKeys(fn (MaterialRequestLine $line) => [$line->id => ($kept[$line->ref()] ?? null)?->claims()[$line->id] ?? null])->filter(),
-            'handed' => $decided ? array_filter($this->reserves->handedOutOf($ids), fn (BigDecimal $quantity) => $quantity->isPositive()) : [],
+            'arrived' => $this->purchasing->provided($ids), 'elsewhere' => DirectUse::elsewhere($ids), 'here' => $found->lines->mapWithKeys(fn (MaterialRequestLine $line) => [$line->id => ($kept[$line->ref()] ?? null)?->claims()[$line->id] ?? null])->filter(),
+            'freed' => $decided ? Reserves::letGoOf($ids) : [], 'handed' => $decided ? array_filter($this->reserves->handedOutOf($ids), fn (BigDecimal $quantity) => $quantity->isPositive()) : [],
         ]);
     }
 

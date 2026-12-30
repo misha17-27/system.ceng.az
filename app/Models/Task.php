@@ -75,11 +75,6 @@ class Task extends Model
         return $this->isOpen() && $this->day('due_on') < today()->format('Y-m-d') ? 'late' : $this->status;
     }
 
-    public function isDoneInTime(): bool
-    {
-        return $this->status === 'done' && $this->day('done_at') <= $this->day('due_on');
-    }
-
     /** The one who has to do it says how it goes, and so does whoever gives out tasks. */
     public function canBeMovedBy(User $user): bool
     {

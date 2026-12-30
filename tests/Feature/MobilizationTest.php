@@ -267,6 +267,55 @@ class MobilizationTest extends TestCase
         $this->put($url, [...$this->preparationForm(), 'version' => $version])->assertSessionHasErrors('project');
     }
 
+    /** The one who had it is late with it, whoever gets it now is not. */
+    public function test_whoever_takes_over_a_late_preparation_gets_a_new_day(): void
+    {
+        $work = $this->preparation('foreman', ['planned_on' => '2026-12-21']);
+        $page = route('preparations.edit', $work->id);
+        $form = fn (string $who, string $day, array $more = []) => [...$this->preparationForm($who, ['planned_on' => $day, ...$more]), 'version' => $this->switchTo('manager')->versionOf($page)];
+        $now = fn () => [$work->refresh()->responsible_id, $work->planned_on->format('Y-m-d')];
+        // With the same person the day stays, whatever else is put right. But nobody plans it anew for a day that is over.
+        $this->put($page, $form('foreman', '2026-12-21', ['title' => 'Hasar və darvaza']))->assertSessionHasNoErrors();
+        [$said, $over] = ['Son tarix keçib. Yeni əməkdaş üçün yeni tarix yazın.', 'Son tarix bugündən əvvəl ola bilməz.'];
+        $this->put($page, $form('foreman', '2026-12-22'))->assertSessionHasErrors(['planned_on' => $over]);
+        $this->put($page, $form('buyer', '2026-12-21'))->assertSessionHasErrors(['planned_on' => $said]);
+        $this->put($page, $form('buyer', '2026-12-22'))->assertSessionHasErrors(['planned_on' => $over]);
+        $this->assertSame([$this->people['foreman']->id, '2026-12-21'], $now());
+        // It is said at the day, and what was typed stays.
+        $typed = $form('buyer', '2026-12-21', ['title' => 'Hasar', 'resource' => '60 m hasar']);
+        $html = $this->followingRedirects()->from($page)->put($page, $typed)->assertOk()->getContent();
+        $this->assertStringContainsString($said, str($html)->after('name="planned_on"')->before('</div>'));
+        foreach (['value="Hasar"', 'value="2026-12-21"', 'value="60 m hasar"', "<option value=\"{$this->people['buyer']->id}\" selected"] as $kept) {
+            $this->assertStringContainsString($kept, $html);
+        }
+        $this->put($page, [...$typed, 'planned_on' => '2026-12-23'])->assertSessionHasNoErrors();
+        $this->assertSame([$this->people['buyer']->id, '2026-12-23'], $now());
+    }
+
+    /** Like a task: whoever gets it could not have done it in time. */
+    public function test_a_preparation_is_not_written_for_a_day_that_is_over(): void
+    {
+        $over = 'Son tarix bugündən əvvəl ola bilməz.';
+        $url = route('preparations.create', $this->project->id);
+        $this->switchTo('manager')->post($url, $this->preparationForm(more: ['planned_on' => '2026-12-22']))->assertSessionHasErrors(['planned_on' => $over]);
+        // Out of a ready list come several at once, for every area a person and a day.
+        $url = route('preparations.pick', $this->project->id);
+        $template = PreparationTemplate::sole();
+        $first = array_map(fn (string $area) => (string) array_search($area, array_column($template->rows(), 'area'), true), ['site', 'crew', 'start']);
+        $line = fn (string $who, string $day) => ['responsible_id' => (string) $this->people[$who]->id, 'planned_on' => $day];
+        $form = $this->take($template, $first, ['site' => $line('foreman', '2026-12-22'), 'crew' => $line('buyer', '2026-12-23'), 'start' => $line('storekeeper', '2025-12-30')]);
+        $this->post($url, $form)->assertSessionHasErrors(['lines.site.planned_on' => $over, 'lines.start.planned_on' => $over])->assertSessionDoesntHaveErrors('lines.crew.planned_on');
+        $this->assertSame(0, Preparation::count());
+        $html = $this->followingRedirects()->from($url)->post($url, $form)->assertOk()->getContent();
+        foreach (['site' => ['2026-12-22', true], 'crew' => ['2026-12-23', false], 'start' => ['2025-12-30', true]] as $area => [$day, $isOver]) {
+            $field = (string) str($html)->after("name=\"lines[{$area}][planned_on]\"")->before('</section>');
+            $this->assertSame([true, $isOver], [str_contains($field, "value=\"{$day}\""), str_contains($field, $over)], $area);
+        }
+        $this->assertSame(3, substr_count($html, ' selected') - substr_count($html, 'value="" selected'));
+        $this->post($url, array_replace_recursive($form, ['lines' => ['site' => ['planned_on' => '2026-12-23'], 'start' => ['planned_on' => '2026-12-30']]]))->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame(3, Preparation::count());
+    }
+
     public function test_all_that_somebody_has_to_prepare_is_one_notification(): void
     {
         $this->preparation('foreman', ['title' => 'Hasar', 'planned_on' => '2026-12-28']);

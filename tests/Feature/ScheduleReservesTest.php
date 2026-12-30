@@ -170,7 +170,7 @@ class ScheduleReservesTest extends TestCase
         $this->assertNumbers(['0', '55'], [$this->need($earlier)->own, $this->need($later)->own]);
     }
 
-    /** With one building nobody has to share. What is written down for it is only its own once there is another one. */
+    /** With one building nobody has to share, and nobody is asked for whom something is. So the second one changes nothing in what is there already. */
     public function test_one_building_shares_with_nobody(): void
     {
         [$later, $earlier] = [$this->needing('B01', '60', '2027-03-22'), $this->needing('UM', '60', '2027-03-15', '9')];
@@ -179,7 +179,7 @@ class ScheduleReservesTest extends TestCase
         $this->ordered($this->cement, '20', more: ['excess_reason' => 'Ehtiyat']);
         $this->assertSame([['60', '0', '0', '0'], ['40', '20', '0', '0']], [$this->given($earlier), $this->given($later)]);
         $this->line('3', '10', 'B02');
-        $this->assertSame([['40', '20', '0', '0'], ['60', '0', '0', '0']], [$this->given($earlier), $this->given($later)]);
+        $this->assertSame([['60', '0', '0', '0'], ['40', '20', '0', '0']], [$this->given($earlier), $this->given($later)]);
     }
 
     /**

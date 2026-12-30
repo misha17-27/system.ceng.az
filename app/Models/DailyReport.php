@@ -27,7 +27,7 @@ class DailyReport extends Model
 
     protected function casts(): array
     {
-        return ['work_date' => 'date', 'lost_hours' => 'decimal:2', 'sent_at' => 'datetime', 'approved_at' => 'datetime'];
+        return ['work_date' => 'date', 'lost_hours' => 'decimal:2', 'sent_at' => 'datetime', 'first_sent_at' => 'datetime', 'approved_at' => 'datetime'];
     }
 
     public function project(): BelongsTo

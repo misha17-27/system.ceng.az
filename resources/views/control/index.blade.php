@@ -34,9 +34,10 @@
 @include('partials.input', ['name' => 'son', 'label' => 'Hansı tarixə qədər', 'type' => 'date', 'value' => $period['son']])
 <button class="btn">Göstər</button></form>
 @if ($rows?->isEmpty())<p class="empty">Hələ əməkdaş yoxdur.</p>@elseif ($rows)
-<table class="grid"><thead><tr><th>Əməkdaş</th><th class="n">Hesabat verib</th><th class="n">Vaxtında görülən tapşırıq</th><th class="n">Gecikən tapşırıq</th><th class="n">Geri qaytarılan hesabat</th></tr></thead><tbody>
-@foreach ($rows as $row)<tr><td class="what"><strong><a href="{{ route('control.show', [$row->person->id, ...$period]) }}">{{ $row->person->full_name }}</a></strong><span class="hint">{{ $row->person->roleNames() }}@unless ($row->person->is_active), deaktiv @endunless</span></td>
-<td class="n" data-l="Hesabat verib">@if ($row->expected)<strong>{{ $row->expected - count($row->missing) }} / {{ $row->expected }}</strong>@else<span class="hint">gözlənilmir</span>@endif</td>
-<td class="n" data-l="Vaxtında görülən tapşırıq">{{ $row->inTime->count() }}</td><td class="n" data-l="Gecikən tapşırıq"><span class="{{ $row->late->isNotEmpty() ? 'loss' : '' }}">{{ $row->late->count() }}</span></td><td class="n" data-l="Geri qaytarılan hesabat">{{ $row->returned->count() }}</td></tr>@endforeach</tbody></table>
-<p class="hint">Hesabat hər iş günü gözlənilir: bazar ertəsindən şənbəyə qədər. Bu gün hələ sayılmır.</p>@endif</section>
+<table class="grid"><thead><tr><th>Əməkdaş</th><th class="n">Bal</th><th class="n">Hesabat verib</th><th class="n">Vaxtında görülən iş</th><th class="n">Gecikən iş</th><th class="n">Geri qaytarılan hesabat</th></tr></thead><tbody>
+@foreach ($rows as $row)@php([$points, $numbers] = [$row->score->points(), $row->score->numbers()])<tr><td class="what"><strong><a href="{{ route('control.show', [$row->person->id, ...$period]) }}">{{ $row->person->full_name }}</a></strong><span class="hint">{{ $row->person->roleNames() }}@unless ($row->person->is_active), deaktiv @endunless</span></td>
+<td class="n" data-l="Bal">@if ($points === null)<span class="hint">məlumat azdır</span>@else<strong>{{ $points }}</strong>@endif</td>
+<td class="n" data-l="Hesabat verib"><span class="{{ $numbers['days'] ? '' : 'hint' }}">{{ $row->score->reported() }}</span></td>
+<td class="n" data-l="Vaxtında görülən iş">{{ $numbers['inTime'] }}</td><td class="n" data-l="Gecikən iş"><span class="{{ $numbers['late'] ? 'loss' : '' }}">{{ $numbers['late'] }}</span></td><td class="n" data-l="Geri qaytarılan hesabat">{{ $numbers['returned'] }}</td></tr>@endforeach</tbody></table>
+<p class="hint">Hesabat hər iş günü gözlənilir: bazar ertəsindən şənbəyə qədər. Onu növbəti iş gününün sonuna qədər göndərmək olar, ona görə son iş gününün göndərilməmiş hesabatı hələ sayılmır.</p>@endif</section>
 @endsection

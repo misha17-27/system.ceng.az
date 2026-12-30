@@ -234,24 +234,26 @@ class Supply
 
     /**
      * What orders cover of every request line. A supplier may bring more than was ordered: the surplus counts too,
-     * or it would be bought once more. Of a cancelled order only what has arrived counts.
+     * or it would be bought once more. Of a cancelled order only what has arrived counts, and what another building has used up the moment it came does not count: it is still to be bought.
      *
+     * @param  bool  $withSurplus  false: what the orders say
      * @return array<int, BigDecimal>
      */
     public static function ordered(array $requestLineIds, bool $withDrafts, ?int $exceptOrder = null, bool $withSurplus = true): array
     {
-        $rows = DB::table('purchase_order_lines')->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_lines.order_id')
+        $rows = DB::table('purchase_order_lines')->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_lines.order_id')->join('material_request_lines', 'material_request_lines.id', '=', 'purchase_order_lines.request_line_id')
             ->whereIntegerInRaw('request_line_id', $requestLineIds)
-            ->when(! $withDrafts, fn (Builder $query) => $query->where('status', '!=', 'draft'))
+            ->when(! $withDrafts, fn (Builder $query) => $query->where('purchase_orders.status', '!=', 'draft'))
             ->when($exceptOrder, fn (Builder $query) => $query->where('order_id', '!=', $exceptOrder))
-            ->select('request_line_id', 'quantity', 'status')
+            ->select('request_line_id', 'purchase_order_lines.quantity', 'purchase_orders.status')
             // Asked in one go: the panel needs this of every project on the page.
-            ->selectSub(self::come()->whereColumn('receipt_lines.order_line_id', 'purchase_order_lines.id')->select(Exact::sum('stock_movements.quantity', 'quantity')), 'came')->get();
+            ->selectSub(self::come()->whereColumn('receipt_lines.order_line_id', 'purchase_order_lines.id')->select(Exact::sum('stock_movements.quantity', 'quantity')), 'came')
+            ->selectSub(DirectUse::ofOthers()->whereColumn('receipt_lines.order_line_id', 'purchase_order_lines.id')->select(Exact::sum('receipt_uses.quantity', 'quantity')), 'elsewhere')->get();
         $sums = [];
         foreach ($rows as $row) {
             $came = decimal($row->came);
             $quantity = $row->status === 'cancelled' ? $came : BigDecimal::max(decimal($row->quantity), $withSurplus ? $came : 0);
-            $sums[$row->request_line_id] = ($sums[$row->request_line_id] ?? BigDecimal::zero())->plus($quantity);
+            $sums[$row->request_line_id] = ($sums[$row->request_line_id] ?? BigDecimal::zero())->plus($quantity)->minus($withSurplus ? decimal($row->elsewhere) : 0);
         }
 
         return $sums;
@@ -283,12 +285,12 @@ class Supply
             ->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_lines.order_id')
             ->join('material_request_lines', 'material_request_lines.id', '=', 'purchase_order_lines.request_line_id')
             ->where(aside('purchase_orders.project_id', $refs !== null), $projectId)->whereIn('purchase_orders.status', PurchaseOrder::OPEN)
-            ->select('purchase_order_lines.id', 'purchase_order_lines.quantity', 'purchase_order_lines.price', 'purchase_order_lines.approval_id', 'estimate_line_id', 'extra_material_id', 'material_request_lines.for_site_id', 'order_id', 'supplier_id', 'expected_on');
-        $rows = self::only($query, 'material_request_lines', $refs)->get();
-        $received = self::received($rows->pluck('id')->all());
+            ->select('purchase_order_lines.id', 'purchase_order_lines.quantity', 'purchase_order_lines.price', 'purchase_order_lines.approval_id', 'estimate_line_id', 'extra_material_id', 'material_request_lines.for_site_id', 'order_id', 'supplier_id', 'expected_on', 'request_line_id', 'purchase_order_lines.excess_reason', 'material_request_lines.quantity as wanted', 'stock_quantity', 'material_request_lines.created_at as asked_at')
+            // Asked in one go, as in ordered().
+            ->selectSub(self::come()->whereColumn('receipt_lines.order_line_id', 'purchase_order_lines.id')->select(Exact::sum('stock_movements.quantity', 'quantity')), 'came');
 
-        return $rows->each(function (object $row) use ($received) {
-            $row->left = decimal($row->quantity)->minus($received[$row->id] ?? 0);
+        return self::only($query, 'material_request_lines', $refs)->get()->each(function (object $row) {
+            $row->left = decimal($row->quantity)->minus(decimal($row->came));
             $row->expected_on = $row->expected_on === null ? null : substr($row->expected_on, 0, 10);
         });
     }
@@ -306,7 +308,7 @@ class Supply
             ->join('material_requests', 'material_requests.id', '=', 'material_request_lines.request_id')
             ->where(aside('material_requests.project_id'), $projectId)->whereIn('material_requests.status', MaterialRequest::OPEN)
             ->where('material_request_lines.status', '!=', 'cancelled')
-            ->select('material_request_lines.id', 'quantity', 'stock_quantity', 'estimate_line_id', 'extra_material_id', 'for_site_id');
+            ->select('material_request_lines.id', 'quantity', 'stock_quantity', 'estimate_line_id', 'extra_material_id', 'for_site_id', 'material_request_lines.created_at as asked_at');
         $rows = self::only($query, 'material_request_lines', $refs)->get();
         $ordered = self::ordered($rows->pluck('id')->all(), withDrafts: false);
 
