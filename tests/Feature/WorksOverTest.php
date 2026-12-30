@@ -10,6 +10,7 @@ use App\Support\Supply\Kept;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\TestWith;
+use Tests\ChecksChanges;
 use Tests\MakesWorkbook;
 use Tests\SharesMaterial;
 use Tests\TestCase;
@@ -17,7 +18,7 @@ use Tests\TestCase;
 /** When the works of a building are over, what it had asked for them is there for the others. What it asks for after that is its own: nobody knows for what. */
 class WorksOverTest extends TestCase
 {
-    use MakesWorkbook, RefreshDatabase, SharesMaterial;
+    use ChecksChanges, MakesWorkbook, RefreshDatabase, SharesMaterial;
 
     /** A new version of the estimate that does not have this line any more. */
     private function leaveOut(EstimateLine $gone): void
@@ -138,6 +139,24 @@ class WorksOverTest extends TestCase
         $this->assertSame([['20', '20', '0', '0'], ['20', '0', '0', '20']], [$this->given($dropped), $this->given($wall)]);
         $this->travel(1)->days();
         $this->leaveOut($dropped->line()->sole());
+        $this->assertTrue($dropped->line()->sole()->isRemoved());
+        $this->assertNull($this->given($dropped));
+        $this->assertSame(['20', '20', '0', '0'], $this->given($wall));
+        $this->assertCount(1, $this->unread('storekeeper', 'reserve'));
+    }
+
+    /** The same, and it is the contract that changes: the customer does not want this wall any more. */
+    public function test_what_was_asked_for_a_work_that_has_left_the_contract_is_there_for_the_others(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        $dropped = $this->needing('B01', '20', '2027-03-08');
+        $wall = $this->needing('B02', '20', '2027-03-15');
+        $this->bring($this->cement, '20');
+        $this->travel(1)->hours();
+        $this->decide($this->ask($this->cement, '20', $this->forSite('B01')), '20')->assertSessionHasNoErrors();
+        $this->assertSame([['20', '20', '0', '0'], ['20', '0', '0', '20']], [$this->given($dropped), $this->given($wall)]);
+        $this->travel(1)->days();
+        $this->changeInForce($dropped->line()->sole(), isOut: true);
         $this->assertTrue($dropped->line()->sole()->isRemoved());
         $this->assertNull($this->given($dropped));
         $this->assertSame(['20', '20', '0', '0'], $this->given($wall));

@@ -549,8 +549,9 @@ class Planning
             $number = self::nextNumber($project);
             $said = $tasks->map(function (ScheduleTask $task) use ($schedule, $new, $settled, $changes, $number) {
                 $wanted = $task->isChanged() && ! array_key_exists($task->id, $changes) ? [$task->is_leaving, ...array_map($task->wanted(...), ScheduleTask::PLAN), $task->length()] : null;
+                $wasDone = $schedule->works->get($task->id)?->isDone() ?? false;
                 $new[$task->id] === null ? $task->forceFill(['is_leaving' => true]) : $task->forceFill(['is_leaving' => false])->want(...$new[$task->id]);
-                $change = $this->enforce($task, $settled[$task->estimate_line_id][$task->id] ?? BigDecimal::zero(), $schedule->line($task->estimate_line_id)->goesOn, $number);
+                $change = $this->enforce($task, $settled[$task->estimate_line_id][$task->id] ?? BigDecimal::zero(), $schedule->line($task->estimate_line_id)->goesOn, $number, $wasDone);
                 if ($wanted) {
                     [$isLeaving, $quantity, $starts, $ends, $length] = $wanted;
                     $first = max(Workdays::from($starts), Workdays::from($task->starts_on));

@@ -135,6 +135,26 @@ class ChangeDaysTest extends TestCase
         $this->assertSame(['working', 0], [$going->state(), $going->daysBehind()]);
     }
 
+    /** Since when a work is over is asked when the material is shared out, see WorkMaterial: a request can end a work and can open it again. */
+    public function test_a_request_ends_a_work_and_opens_it_again(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        $task = $this->inForce($line = $this->line('1', '100'), '100', '2027-03-01', '2027-03-11');
+        $this->travelTo('2027-03-03 18:00');
+        $this->approve($this->reported([[$line, '30']]))->assertSessionHasNoErrors();
+        $over = fn (): ?string => ScheduleTask::findOrFail($task->id)->over_at?->format('d.m H:i');
+        $this->travelTo('2027-03-04 09:00');
+        $this->changeInForce($line, '-20');
+        $this->assertNull($over());
+        // Nobody wants more of it than is done already.
+        $this->travelTo('2027-03-05 09:00');
+        $this->changeInForce($line, '-50');
+        $this->assertSame('05.03 09:00', $over());
+        $this->travelTo('2027-03-06 09:00');
+        $this->changeInForce($line, '20');
+        $this->assertNull($over());
+    }
+
     public function test_two_requests_about_one_work_in_either_order(): void
     {
         foreach ([[0, 1], [1, 0]] as $try => $order) {
