@@ -16,6 +16,9 @@ class ChangeAnswer extends Model
     /** What the customer may say, and what stands on the button. */
     public const ANSWERS = ['yes' => 'Razıyam', 'no' => 'Razı deyiləm'];
 
+    /** Of a sheet in a list. Its rows are left out: there may be thousands of them. */
+    public const SHORT = ['id', 'change_id', 'what', 'amount', 'days', 'answer_by', 'sent_at', 'seen_by', 'seen_at', 'answer', 'user_id', 'answered_at', 'name', 'dated_on'];
+
     protected $fillable = ['what', 'lines', 'amount', 'amount_reason', 'days', 'days_reason', 'answer_by', 'form_key'];
 
     protected function casts(): array

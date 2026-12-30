@@ -527,6 +527,74 @@ class ChangeCustomerTest extends TestCase
         $this->assertStringNotContainsString('cavab gözləyir', $this->said($this->switchTo('customer')->get(route('home'))));
     }
 
+    // ---- when the answer does not come
+
+    /** Whoever comes in the morning finds the bell, however it was read before: 7, 3 and 1 days before the day, on it and then daily. The day after it the manager and the director hear of it as well. */
+    public function test_the_customer_is_reminded_until_there_is_an_answer(): void
+    {
+        $this->mayAgree('customer');
+        $sheet = $this->changeSent($change = $this->changeForwarded($this->fortyMore()), answerBy: '2027-01-04');
+        $rung = array_fill_keys(['customer', 'manager', 'director', 'foreman', 'estimator', 'finance'], []);
+        for ($day = today(); $day->format('Y-m-d') <= '2027-01-06'; $day = $day->copy()->addDay()) {
+            $this->travelTo($day->format('Y-m-d').' 09:00');
+            // Reminders are counted by the first page of the day, whoever opens it.
+            $this->flushSession()->switchTo('customer')->get(route('cabinet'))->assertOk();
+            foreach (array_keys($rung) as $who) {
+                if ($new = array_intersect($this->unread($who), ['change_ask', 'change_due'])) {
+                    $rung[$who][] = $day->format('d.m').' '.implode($new);
+                }
+                Notice::where('notifiable_id', $this->people[$who]->id)->update(['read_at' => now()]);
+            }
+        }
+        $late = ['05.01 change_due', '06.01 change_due'];
+        $this->assertSame([
+            'customer' => ['23.12 change_ask', '28.12 change_ask', '01.01 change_ask', '03.01 change_ask', '04.01 change_ask', '05.01 change_ask', '06.01 change_ask'],
+            'manager' => $late, 'director' => $late, 'foreman' => [], 'estimator' => [], 'finance' => [],
+        ], $rung);
+        // No reminder names a sum: whoever stands beside the phone may read it.
+        $this->assertSame([], Notice::whereIn('type', ['change_ask', 'change_due'])->get()->filter(fn (Notice $notice) => str_contains($notice->data['text'], '000'))->all());
+        $this->travelTo('2027-01-07 09:00');
+        $this->flushSession()->switchTo('customer')->get(route('cabinet'));
+        $this->assertSame([['change_ask'], ['change_due']], [$this->unread('customer'), $this->unread('manager')]);
+        // The answer settles all of it, and the turn is the director's.
+        $this->pressAnswer($sheet, 'yes')->assertSessionHas('success');
+        $this->assertSame([[], 0, ['change']], [$this->unread('customer'), Notice::whereIn('type', ['change_ask', 'change_due'])->count(), array_values(array_unique($this->unread('director')))]);
+    }
+
+    /** What the customer should have said by now stands among the delays of the panel and on the page of control, until there is an answer or it is counted anew. */
+    public function test_a_missed_day_stands_where_the_director_and_the_manager_look(): void
+    {
+        $this->mayAgree('customer');
+        $first = $this->changeSent($change = $this->changeForwarded($this->fortyMore()));
+        $panel = fn () => $this->said($this->switchTo('director')->get(route('panel.show', [$this->project->id, 'gecikme']))->assertOk());
+        $control = fn (User|string $who = 'manager') => $this->said($this->switchTo($who)->get(route('control'))->assertOk());
+        $this->travelTo('2026-12-30 09:00');
+        $this->assertStringNotContainsString('Dəyişiklik № 1', $panel().$control());
+
+        $this->travelTo('2027-01-02 09:00');
+        $this->assertStringContainsString('Dəyişiklik № 1: Sifarişçi ikinci mərtəbədə daha 40 m² istəyir Sifarişçi cavab verməli idi: 30.12.2026', $panel());
+        $this->assertStringContainsString('Sifarişçidən gecikən cavablar Sifarişçi ikinci mərtəbədə daha 40 m² istəyir Dəyişiklik № 1, L-001 Məktəb. Cavab 30.12.2026 tarixinə qədər lazım idi, sifarişçi vərəqi hələ açmayıb 3 gün gecikir', $control());
+        $this->openSheet($first);
+        $this->assertStringContainsString('lazım idi, vərəqə baxıb: Customer 3 gün gecikir', $control('director'));
+        $page = $this->said($this->switchTo('manager')->get(route('changes.show', $change->id)));
+        $this->assertStringContainsString('Sifarişçi vaxtında cavab verməyib. Cavab 30.12.2026 tarixinə qədər gözlənilirdi. Ona zəng edin: cavabı kağız üzərində və ya mesajla da almaq olar.', $page);
+        $this->assertStringNotContainsString('zəng edin', $this->said($this->switchTo('foreman')->get(route('changes.show', $change->id))));
+        $this->assertStringContainsString('Cavabınız 30.12.2026 tarixinə qədər lazım idi. Vərəqi oxuyun və cavab verin', $this->said($this->openSheet($first)));
+        // Whoever manages another project hears nothing of it.
+        $stranger = $this->person('elvin', [Role::Manager]);
+        $this->assertStringNotContainsString('Sifarişçidən gecikən cavablar', $control($stranger));
+
+        // It is counted anew and goes out once more. The old sheet is not waited for any longer, and the new one not yet.
+        $this->changesBy('manager')->giveBack($change->refresh(), $this->people['manager'], 'Səhv');
+        $this->assertStringNotContainsString('Dəyişiklik № 1', $panel().$control());
+        $second = $this->changeSent($this->changeForwarded($change->refresh()), answerBy: '2027-01-05');
+        $this->assertStringNotContainsString('Dəyişiklik № 1', $panel().$control());
+        $this->travelTo('2027-01-06 09:00');
+        $this->assertStringContainsString('Sifarişçi cavab verməli idi: 05.01.2027', $panel());
+        $this->pressAnswer($second, 'yes')->assertSessionHas('success');
+        $this->assertStringNotContainsString('Dəyişiklik № 1', $panel().$control());
+    }
+
     // ---- on paper
 
     /** The form on the page of the request, as the manager fills it in. @param list<UploadedFile>|null $files @param string|null $page one that was opened before */

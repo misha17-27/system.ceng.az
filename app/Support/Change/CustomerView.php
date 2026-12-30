@@ -19,9 +19,6 @@ class CustomerView
         'approved' => ['active', 'Qüvvədədir'], 'refused' => ['loss', 'İmtina edilib'], 'withdrawn' => ['loss', 'Geri götürülüb'],
     ];
 
-    /** Of a sheet in a list. Its rows are left out: there may be thousands of them. */
-    private const SHORT = ['id', 'change_id', 'what', 'amount', 'days', 'answer_by', 'sent_at', 'answer', 'user_id', 'answered_at', 'name', 'dated_on'];
-
     /** One of STATES */
     public readonly string $state;
 
@@ -41,7 +38,7 @@ class CustomerView
     public static function sent(Project $project): Builder
     {
         return Change::where('project_id', $project->id)->whereHas('answers', fn (Builder $sheets) => $sheets->whereNotNull('sent_at'))
-            ->with(['answers' => fn (HasMany $sheets) => $sheets->select(self::SHORT), 'answers.user'])->orderByRaw("case when status = 'asked' then 0 else 1 end")->orderByDesc('number');
+            ->with(['answers' => fn (HasMany $sheets) => $sheets->select(ChangeAnswer::SHORT), 'answers.user'])->orderByRaw("case when status = 'asked' then 0 else 1 end")->orderByDesc('number');
     }
 
     /** By how much the contract changes: of what is in force, of what was agreed to, or else of what was sent last. */

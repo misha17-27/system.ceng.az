@@ -95,6 +95,13 @@ class Change extends Model
         $query->whereIn('status', self::OPEN);
     }
 
+    /** The customer should have answered by now. Only the sheet that they have got last is waited for. It comes with whoever has opened it. */
+    public function scopeUnanswered(Builder $query): void
+    {
+        $day = ChangeAnswer::select('answer_by')->whereColumn('change_id', 'changes.id')->whereNotNull('sent_at')->latest('id')->limit(1);
+        $query->where('status', 'asked')->where($day, '<', today())->orderBy(clone $day)->with(['answers' => fn (HasMany $sheets) => $sheets->select(ChangeAnswer::SHORT), 'answers.viewer']);
+    }
+
     /** What waits for somebody first, and then the newest. */
     public function scopeInOrder(Builder $query): void
     {

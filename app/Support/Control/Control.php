@@ -3,6 +3,7 @@
 namespace App\Support\Control;
 
 use App\Models\Approval;
+use App\Models\Change;
 use App\Models\DailyReport;
 use App\Models\MaterialRequest;
 use App\Models\Preparation;
@@ -94,6 +95,12 @@ class Control
     {
         return Approval::visibleTo($viewer)->with(['project', 'options', 'viewer'])->where('status', 'sent')->where('decide_by', '<', today())->whereHas('project', fn (Builder $query) => $query->where('status', '!=', 'closed'))
             ->orderBy('decide_by')->orderBy('id')->get()->toBase();
+    }
+
+    /** @return Collection<int, Change> of which the customer should have said already whether the contract may change */
+    public static function lateChanges(User $viewer): Collection
+    {
+        return Change::visibleTo($viewer)->unanswered()->with('project')->whereHas('project', fn (Builder $query) => $query->where('status', '!=', 'closed'))->orderBy('id')->get()->toBase();
     }
 
     /** @return Collection<int, MaterialRequest> sent more than two days ago, and the buyer has not decided about all of it */

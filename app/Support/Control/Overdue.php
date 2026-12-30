@@ -3,6 +3,7 @@
 namespace App\Support\Control;
 
 use App\Models\Approval;
+use App\Models\Change;
 use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
@@ -35,6 +36,12 @@ class Overdue
     public function approvals(Project $project): Collection
     {
         return $this->of($project, 'approvals', fn () => Approval::where('status', 'sent')->where('decide_by', '<', today())->with('options')->orderBy('decide_by'));
+    }
+
+    /** @return Collection<int, Change> of which the customer should have said whether the contract may change */
+    public function changes(Project $project): Collection
+    {
+        return $this->of($project, 'changes', fn () => Change::unanswered());
     }
 
     /** @return Collection<int, PurchaseOrder> what the supplier should have brought */
