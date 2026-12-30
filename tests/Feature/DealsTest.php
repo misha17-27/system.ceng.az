@@ -269,11 +269,13 @@ class DealsTest extends TestCase
         $typed = $form();
         $this->from($page)->followingRedirects()->post(route('deals.price', $deal->id), $typed)->assertOk()->assertSee($why)->assertSee('name="reason"', false)->assertSee('name="price" type="text"  value="8"', false);
         $this->assertSame('14400.00', $this->owed($deal)[0]);
-        $this->post(route('deals.price', $deal->id), $form(['reason' => 'Vergül unudulub']))->assertSessionHasNoErrors()->assertSessionHas('success', 'Qiymət yazıldı. Yeni qiymətlə yenidən yazılan hesablamalar: 1.');
-        $this->assertSame([['cancelled', '14400.00', 'Vergül unudulub'], ['confirmed', '1440.00', null]], Accrual::orderBy('id')->get()->map(fn (Accrual $accrual) => [$accrual->status, $accrual->amount, $accrual->cancel_reason])->all());
+        $this->post(route('deals.price', $deal->id), $form(['reason' => '80 yox, 8 olmalı idi']))->assertSessionHasNoErrors()->assertSessionHas('success', 'Qiymət yazıldı. Yeni qiymətlə yenidən yazılan hesablamalar: 1.');
+        $this->assertSame([['cancelled', '14400.00', 'Qiymət düzəldilib'], ['confirmed', '1440.00', null]], Accrual::orderBy('id')->get()->map(fn (Accrual $accrual) => [$accrual->status, $accrual->amount, $accrual->cancel_reason])->all());
         $this->assertSame([['1440.00', '0.00', '1440.00', '0.00'], ['20.12 8,00'], 2], [$this->owed($deal), $this->prices($deal), $deal->history()->count()]);
-        $this->get($page)->assertSee('Ləğv edilib')->assertSee('Səbəb: Vergül unudulub');
-        $this->assertStringNotContainsString('440', LogEntry::latest('id')->value('text'));
+        $this->get($page)->assertSee('Ləğv edilib')->assertSee('Səbəb: 80 yox, 8 olmalı idi');
+        // Whoever writes why a price was wrong writes down prices, so the reason stands beside the price and nowhere else.
+        $this->switchTo('foreman')->get($page)->assertSee('Səbəb: Qiymət düzəldilib')->assertDontSee('80 yox');
+        $this->assertSame('Qiymət yazıldı: Elşən, Suvaq (B01-001), 20.12.2026 tarixindən. Yenidən yazılan hesablamalar: 1', LogEntry::latest('id')->value('text'));
     }
 
     /** 40 m² of the 18th were accrued at 8. On the 20th somebody writes that it is 9 from the 15th on: 360. */

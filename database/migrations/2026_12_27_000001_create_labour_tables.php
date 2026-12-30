@@ -13,7 +13,9 @@ return new class extends Migration
         'performers_crew_id_index' => 'performers (crew_id) where crew_id is not null',
         'deals_estimate_line_id_index' => 'deals (estimate_line_id) where estimate_line_id is not null',
         'deals_job_id_index' => 'deals (job_id) where job_id is not null',
+        // Unlike the live ones below these find the cancelled ones, too: a report or a stage that goes is looked for here.
         'accruals_report_id_index' => 'accruals (report_id) where report_id is not null',
+        'accruals_stage_id_index' => 'accruals (stage_id) where stage_id is not null',
         'attendances_accrual_id_index' => 'attendances (accrual_id) where accrual_id is not null',
         'accrual_shares_estimate_line_id_index' => 'accrual_shares (estimate_line_id) where estimate_line_id is not null',
         'accrual_shares_site_id_index' => 'accrual_shares (site_id) where site_id is not null',

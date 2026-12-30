@@ -31,6 +31,9 @@ class Accruing
 
     private const TOO_MUCH = 'Məbləğ həddən artıq böyük alınır. Həcmi və qiyməti yoxlayın.';
 
+    /** Why the price was changed stands beside the price: whoever writes it writes down sums, and here everybody reads it who sees the volumes. */
+    private const REPRICED = 'Qiymət düzəldilib';
+
     /**
      * Approving a report writes what its people have earned, at the price of its day. A correction takes the place of what the old report wrote. It happens inside the approval, and nothing here ever stands in its way.
      *
@@ -344,12 +347,12 @@ class Accruing
      * @param  Collection<int, Accrual>  $waiting  see touched()
      * @param  Collection<int, Accrual>  $wrong
      */
-    public static function reprice(Collection $waiting, Collection $wrong, Collection $rates, User $user, ?string $reason): void
+    public static function reprice(Collection $waiting, Collection $wrong, Collection $rates, User $user): void
     {
         // Of a whole sum there is no quantity: it is worth its price.
         $worth = fn (Accrual $accrual) => self::sum(BigDecimal::of($accrual->quantity ?? 1), ($price = self::priceOf($rates, $accrual->to_on)) === null ? null : BigDecimal::of($price));
         rewrite('accruals', $waiting->map(fn (Accrual $accrual) => [...$accrual->getAttributes(), ...$worth($accrual), 'updated_at' => now()->format('Y-m-d H:i:s')])->values()->all());
-        self::end(DB::table('accruals')->whereIntegerInRaw('id', $wrong->modelKeys()), (string) $reason, $user);
+        self::end(DB::table('accruals')->whereIntegerInRaw('id', $wrong->modelKeys()), self::REPRICED, $user);
         self::write($wrong->map(fn (Accrual $accrual) => [
             ...array_diff_key($accrual->getAttributes(), ['id' => 1, 'form_key' => 1, 'created_at' => 1, 'updated_at' => 1]), ...$worth($accrual), 'posted_on' => today()->format('Y-m-d 00:00:00'),
             'user_id' => $user->id, ...$accrual->status === 'waiting' ? [] : ['decided_by' => $user->id, 'decided_at' => now()],

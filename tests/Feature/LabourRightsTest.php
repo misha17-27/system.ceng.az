@@ -1,0 +1,244 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Accrual;
+use App\Models\Deal;
+use App\Models\LogEntry;
+use App\Models\MoneyOperation;
+use App\Models\Performer;
+use App\Support\Money\Money;
+use App\Support\Role;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\AsksAssistant;
+use Tests\BuildsProject;
+use Tests\TestCase;
+
+/** Who sees the people who work on the site, who writes about them, and who finds out what they earn. */
+class LabourRightsTest extends TestCase
+{
+    use AsksAssistant, BuildsProject, RefreshDatabase;
+
+    private const ROLES = ['director', 'admin', 'manager', 'estimator', 'foreman', 'buyer', 'storekeeper', 'finance', 'customer'];
+
+    private const SEES = ['director', 'manager', 'estimator', 'foreman', 'finance'];
+
+    private const MARKS = ['director', 'manager', 'foreman'];
+
+    private const LEADS = ['director', 'manager'];
+
+    private const PRICES = ['director', 'finance'];
+
+    private Deal $deal;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->travelTo('2026-12-31 18:00');
+        $this->buildProject();
+        $this->deal = $this->deal('Elşən', 'volume', '8.37', $this->line('1', '500', more: ['name' => 'Suvaq', 'kind' => 'work']), ['quantity' => '500', 'starts_on' => '2026-12-01']);
+    }
+
+    public function test_pages_open_only_for_the_roles_in_the_table(): void
+    {
+        [$id, $deal, $who] = [$this->project->id, $this->deal->id, $this->deal->performer_id];
+        $pages = [
+            [route('performers'), self::SEES], [route('performers.show', $who), self::SEES], [route('deals', $id), self::SEES], [route('deals.show', $deal), self::SEES], [route('performers.edit', $who), self::MARKS],
+            [route('deals.create', $id), self::LEADS], [route('deals.create', [$id, 'nov' => 'gunluk']), self::LEADS], [route('deals.create', [$id, 'kimi' => $deal]), self::LEADS], [route('deals.line', $id), self::LEADS], [route('deals.edit', $deal), self::LEADS],
+        ];
+        foreach (self::ROLES as $role) {
+            $this->switchTo($role);
+            foreach ($pages as [$url, $allowed]) {
+                $this->assertSame(in_array($role, $allowed, true) ? 200 : 403, $this->get($url)->getStatusCode(), "{$url} for {$role}");
+            }
+            // The link stands exactly where the page opens.
+            if ($role !== 'admin' && $role !== 'customer') {
+                $this->assertSame(in_array($role, self::SEES, true), str_contains($this->get(route('projects.show', $id))->assertOk()->getContent(), 'href="'.route('deals', $id).'"'), $role);
+            }
+        }
+        foreach (['director', 'manager', 'finance'] as $role) {
+            $this->switchTo($role)->get(route('payments'))->assertSee('Ustalar və podratçılar');
+        }
+        $this->switchTo('buyer')->get(route('payments'))->assertDontSee('Ustalar və podratçılar');
+    }
+
+    public function test_actions_are_open_only_to_the_roles_in_the_table(): void
+    {
+        [$id, $deal, $who] = [$this->project->id, $this->deal->id, $this->deal->performer_id];
+        $actions = [
+            ['put', route('performers.edit', $who), self::MARKS], ['post', route('deals.leave', $deal), self::MARKS], ['post', route('deals.create', $id), self::LEADS], ['put', route('deals.edit', $deal), self::LEADS], ['post', route('deals.price', $deal), self::PRICES],
+            ['delete', route('deals.drop', [$id, 999]), self::LEADS], ['delete', route('performers.drop', 999), self::MARKS],
+        ];
+        foreach (self::ROLES as $role) {
+            $this->switchTo($role);
+            foreach ($actions as [$method, $url, $allowed]) {
+                $this->assertSame(! in_array($role, $allowed, true), $this->{$method}($url)->getStatusCode() === 403, "{$method} {$url} for {$role}");
+            }
+        }
+        $this->assertSame([1, 1, null], [Performer::count(), Deal::count(), $this->deal->refresh()->ends_on]);
+        // A manager writes prices as soon as he may see them.
+        $this->people['manager']->forceFill(['can_view_costs' => true])->save();
+        $this->price($this->deal, '9', '2026-12-31', who: 'manager')->assertSessionHasNoErrors()->assertSessionHas('success');
+        // A foreman who sees prices sees them here as well, and still writes none.
+        $this->people['foreman']->forceFill(['can_view_costs' => true])->save();
+        $this->switchTo('foreman')->get(route('deals.show', $this->deal->id))->assertSee('id="qiymet"', false)->assertDontSee('name="price"', false);
+        $this->post(route('deals.price', $this->deal->id), ['price' => '10'])->assertForbidden();
+    }
+
+    /** Everything that finance and the director know about the money of masters, looked for on every page that any other role opens. */
+    public function test_nobody_else_finds_a_price_or_a_sum(): void
+    {
+        $bank = $this->account();
+        $report = $this->accepted($this->deal->line, '180', [$this->deal->id => '180']);
+        $whole = $this->deal('Beton Servis', 'fixed', '435.07', more: ['performer_kind' => 'company', 'lines' => [['name' => 'Dirəklər', 'amount' => '217.53'], ['name' => 'Qapı', 'amount' => '217.54']]]);
+        $salary = $this->deal('Vaqif', 'month', '1331.13', more: ['starts_on' => '2026-12-01']);
+        $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
+        $payment = $this->payPerformer($this->deal, $bank, '431.17', ['document' => 'Qəbz Q-777']);
+        $this->reverse($this->payPerformer($salary, $bank, '619.41', ['document' => 'Qəbz Q-778']), 'Rəhim səhv edib')->assertSessionHasNoErrors();
+        $this->price($this->deal, '9.43', '2026-12-31', ['reason' => '8,37 azdır'])->assertSessionHasNoErrors();
+
+        // Of the price, what was agreed, accrued, paid, given back and owed; of the whole sum and its stages; of the salary.
+        $secrets = ['8,37', '8.37', '9,43', '9.43', '1 506,60', '1 697,40', '1697.4', '4 715,00', '1 266,23', '1266.23', '3 028,53', '2 597,36', '435,07', '435.07', '217,53', '217.53', '217,54', '1 331,13', '1331.13', 'Rəhim səhv edib', 'Q-777', 'Q-778'];
+        $paid = ['431,17', '431.17', '619,41', '619.41'];
+        [$id, $who] = [$this->project->id, $this->deal->performer_id];
+        $pages = [
+            route('performers'), route('performers', ['q' => 'Elşən']), route('performers.show', $who), route('performers.show', $salary->performer_id), route('performers.edit', $who), route('deals', $id), ...array_map(fn (Deal $deal) => route('deals.show', $deal->id), [$this->deal, $whole, $salary]),
+            route('deals.edit', $this->deal->id), route('deals.edit', $whole->id), route('deals.create', $id), route('deals.create', [$id, 'kimi' => $this->deal->id]), route('deals.create', [$id, 'kimi' => $whole->id]), route('deals.create', [$id, 'nov' => 'hecm', 'movqe' => $this->deal->line->ref()]),
+            route('projects.show', $id), route('home'), route('panel'), ...array_map(fn (string $figure) => route('panel.show', [$id, $figure]), ['maya', 'odenilib', 'borc']), route('reports', $id), route('reports.show', $report->id), route('estimates.show', $this->deal->line->estimate_id),
+            route('payments'), route('payments', ['q' => 'Elşən']), route('payments.show', $payment->id), route('expenses'), route('suppliers'), ...array_map(fn (string $words) => route('search', ['q' => $words]), ['Elşən', 'Q-777', '431,17', 'borc Elşən', 'Beton']), route('notices'), route('tasks'), route('control'), route('journal'),
+            route('cabinet.show', $id),
+        ];
+        $money = [route('cash'), route('cash', ['hesab' => $bank->id]), route('cash.report'), route('cash.report', ['nov' => 'ay'])];
+        foreach (self::ROLES as $role) {
+            $this->switchTo($role);
+            $sees = in_array($role, self::PRICES, true);
+            $all = '';
+            foreach ([...$pages, ...$money] as $url) {
+                $answer = $this->get($url);
+                // The words that somebody looks for stand in the box where he has typed them.
+                parse_str((string) parse_url($url, PHP_URL_QUERY), $typed);
+                $page = str_replace(["\u{00A0}", $typed['q'] ?? '-'], [' ', '-'], self::withoutMarks((string) $answer->getContent()));
+                $all .= $page;
+                foreach ($sees ? [] : [...$secrets, ...in_array($url, $money, true) ? [] : $paid] as $secret) {
+                    $this->assertStringNotContainsString($secret, $page, "{$url} for {$role}");
+                }
+                if (! $sees && $answer->isOk() && in_array($url, $money, true)) {
+                    // The balance has to add up, so the sum stands there, and nothing else.
+                    foreach (['Elşən', 'Vaqif', 'Ustaya ödəniş', route('payments.show', $payment->id)] as $secret) {
+                        $this->assertStringNotContainsString($secret, $page, "{$url} for {$role}");
+                    }
+                }
+            }
+            // The words that were looked for are really what the pages say to those who may know.
+            foreach ($sees ? [...$secrets, ...$paid] : [] as $secret) {
+                if (! str_contains($secret, '.') && $secret !== '8,37') {
+                    $this->assertStringContainsString($secret, $all, "{$secret} for {$role}");
+                }
+            }
+        }
+        $this->assertSame([], array_filter(LogEntry::pluck('text')->all(), fn (string $text) => preg_match('/431|506|1331|435|217|619/', $text) === 1));
+    }
+
+    /** Whoever may see the cash box but no wages reads there that somebody was paid. */
+    public function test_the_cash_box_says_no_names(): void
+    {
+        $bank = $this->account();
+        $this->accepted($this->deal->line, '180', [$this->deal->id => '180']);
+        $payment = $this->payPerformer($this->deal, $bank, '431.17', ['document' => 'Qəbz Q-777']);
+        $this->allow('buyer', 'finance');
+        $this->assertStringContainsString('İş haqqı', $this->said($this->switchTo('buyer')->get(route('cash'))->assertOk()));
+        $this->get(route('payments'))->assertOk()->assertDontSee($payment->title());
+        $this->get(route('payments.show', $payment->id))->assertNotFound();
+        $told = $this->asks('buyer', 'cash');
+        $this->assertStringContainsString('İş haqqı', $told);
+        $this->assertStringNotContainsString('Elşən', $told);
+        $this->assertStringNotContainsString('Q-777', $told);
+        $this->switchTo('finance')->get(route('payments.show', $payment->id))->assertOk()->assertSee('Elşən')->assertSee('Qismən')->assertSee('Qəbz Q-777')->assertSee(azn('431.17'));
+        $this->get(route('payments'))->assertSee($payment->title());
+        $this->get(route('cash'))->assertSee('Ustaya ödəniş')->assertSee('Elşən');
+    }
+
+    /** The paper of a payment says what somebody earns. */
+    public function test_the_paper_of_a_payment(): void
+    {
+        $bank = $this->account();
+        $payment = MoneyOperation::findOrFail(app(Money::class)->payPerformer($this->deal->performer, $this->project, $this->people['finance'], ['from_account_id' => $bank->id, 'amount' => '50', 'happened_on' => '2026-12-31', 'document' => null, 'form_key' => $this->key()], true, $this->picture('qebz.jpg'))->id);
+        $file = route('files.show', $payment->attachments()->sole()->id);
+        foreach (['director' => 200, 'finance' => 200, 'manager' => 404, 'foreman' => 404, 'buyer' => 404, 'customer' => 404] as $role => $status) {
+            $this->assertSame($status, $this->switchTo($role)->get($file)->getStatusCode(), $role);
+        }
+        $this->people['manager']->forceFill(['can_view_costs' => true])->save();
+        $this->switchTo('manager')->get($file)->assertOk();
+        $this->project->members()->detach($this->people['manager']->id);
+        $this->switchTo('manager')->get($file)->assertNotFound();
+    }
+
+    /** Whoever does not see the prices confirms what was done, and reads no sum while doing so. */
+    public function test_a_manager_without_prices_confirms_the_volume(): void
+    {
+        $this->accepted($this->deal->line, '180');
+        $accrual = $this->accrue($this->deal, '180');
+        $this->assertSame(['confirmed', '1506.60', $this->people['manager']->id], [$accrual->status, $accrual->amount, $accrual->decided_by]);
+        $page = $this->switchTo('manager')->get(route('deals.show', $this->deal->id))->assertOk()->assertSee('180 m²')->assertSee('Təsdiqlənib');
+        $this->assertStringNotContainsString('506', $this->said($page));
+        $this->assertStringContainsString('1 506,60', $this->said($this->switchTo('finance')->get(route('deals.show', $this->deal->id))));
+    }
+
+    public function test_other_project_does_not_exist(): void
+    {
+        $stranger = $this->person('stranger', array_filter(Role::cases(), fn (Role $role) => $role !== Role::Director), costs: true);
+        [$id, $deal] = [$this->project->id, $this->deal->id];
+        $this->switchTo($stranger);
+        foreach ([
+            ['get', route('deals', $id)], ['get', route('deals.show', $deal)], ['get', route('deals.create', $id)], ['post', route('deals.create', $id)], ['get', route('deals.line', $id)], ['get', route('deals.edit', $deal)], ['put', route('deals.edit', $deal)],
+            ['delete', route('deals.drop', [$id, $deal])], ['post', route('deals.price', $deal)], ['post', route('deals.leave', $deal)],
+        ] as [$method, $url]) {
+            $this->assertSame(404, $this->{$method}($url)->getStatusCode(), "{$method} {$url}");
+        }
+        // The card belongs to the whole company: it says that he works somewhere else, and not where.
+        $this->get(route('performers.show', $this->deal->performer_id))->assertOk()->assertSee('başqa layihədə')->assertDontSee('Məktəb')->assertDontSee('Suvaq')->assertDontSee('8,37');
+        $bridge = $this->makeProject('Körpü');
+        $bridge->members()->attach($stranger->id);
+        $this->switchTo('director');
+        $second = $this->deal($this->deal->performer, 'fixed', '900', more: ['responsible_id' => $stranger->id], project: $bridge);
+        $this->switchTo($stranger)->get(route('performers.show', $this->deal->performer_id))->assertOk()->assertSee('Körpü')->assertSee('Onun başqa layihədə də razılaşması var.')->assertDontSee('Məktəb')->assertDontSee('Suvaq');
+        // The terms of one project cannot be taken over into another.
+        $this->get(route('deals.create', [$bridge->id, 'kimi' => $deal]))->assertNotFound();
+        $this->delete(route('deals.drop', [$bridge->id, $deal]))->assertRedirect(route('deals', $bridge->id));
+        $this->assertSame([2, null], [Deal::whereKey([$deal, $second->id])->count(), $this->deal->refresh()->ends_on]);
+    }
+
+    /** What is closed is read and not written. */
+    public function test_a_closed_project_is_only_read(): void
+    {
+        [$id, $deal] = [$this->project->id, $this->deal->id];
+        $gate = $this->arrived('Rauf');
+        $this->closeProject()->assertSessionHasNoErrors();
+        foreach (['director', 'manager'] as $role) {
+            $this->switchTo($role);
+            $page = $this->get(route('deals', $id))->assertOk()->assertDontSee(route('deals.create', $id));
+            foreach ([route('deals.show', $deal), route('deals.show', $gate->id)] as $url) {
+                $page = $this->get($url)->assertOk();
+                foreach (['Düzəliş et', 'Şərtləri yaz<', 'Eyni şərtlərlə', 'Qiyməti dəyiş', 'İşdən çıxıb', 'Razılaşmanı sil'] as $button) {
+                    $page->assertDontSee($button, false);
+                }
+            }
+            foreach ([['get', route('deals.create', $id)], ['post', route('deals.create', $id)], ['get', route('deals.line', $id)], ['get', route('deals.edit', $deal)], ['put', route('deals.edit', $deal)], ['delete', route('deals.drop', [$id, $deal])], ['post', route('deals.leave', $deal)]] as [$method, $url]) {
+                $this->{$method}($url)->assertRedirect(route('projects.show', $id));
+            }
+        }
+        $this->switchTo('finance')->post(route('deals.price', $deal), ['price' => '9'])->assertRedirect(route('projects.show', $id));
+        $this->assertSame([2, 0, '2026-12-31'], [Deal::count(), Accrual::count(), $this->deal->refresh()->ends_on->format('Y-m-d')]);
+    }
+
+    public function test_what_people_type_is_shown_as_text(): void
+    {
+        $evil = '<script>alert(1)</script>';
+        $deal = $this->deal("Usta {$evil}", 'fixed', '900', more: ['title' => "Qapı {$evil}", 'lines' => [['name' => "Birinci {$evil}", 'amount' => '900']]]);
+        $deal->performer->update(['note' => $evil, 'speciality' => $evil]);
+        $this->deal($deal->performer, 'fixed', '10', more: ['title' => $evil]);
+        foreach ([route('performers'), route('performers.show', $deal->performer_id), route('performers.edit', $deal->performer_id), route('deals', $this->project->id), route('deals.show', $deal->id), route('deals.edit', $deal->id), route('deals.create', [$this->project->id, 'nov' => 'gunluk']), route('deals.create', [$this->project->id, 'kimi' => $deal->id])] as $url) {
+            $this->switchTo('director')->get($url)->assertOk()->assertDontSee($evil, false)->assertSee($evil);
+        }
+    }
+}

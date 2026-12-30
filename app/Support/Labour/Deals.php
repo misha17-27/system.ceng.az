@@ -369,9 +369,9 @@ class Deals
                 $this->mustSayWhy($deal, $user, $wrong, $reason);
             }
             $this->enter($deal, $user, $from, $price, $reason);
-            Accruing::reprice($waiting, $wrong, $next, $user, $reason);
+            Accruing::reprice($waiting, $wrong, $next, $user);
             $deal->unsetRelation('rates');
-            journal("Qiymət yazıldı: {$deal->loadMissing(Deal::NAMED)->said()}, {$from->format('d.m.Y')} tarixindən".($wrong->isEmpty() ? '' : ". Yenidən yazılan hesablamalar: {$wrong->count()}").($reason === null ? '' : ". Səbəb: {$reason}"), $deal->project);
+            journal("Qiymət yazıldı: {$deal->loadMissing(Deal::NAMED)->said()}, {$from->format('d.m.Y')} tarixindən".($wrong->isEmpty() ? '' : ". Yenidən yazılan hesablamalar: {$wrong->count()}"), $deal->project);
 
             return $wrong->count();
         });
