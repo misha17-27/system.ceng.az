@@ -8,6 +8,8 @@ use App\Models\Deal;
 use App\Models\Expense;
 use App\Models\InvoiceLine;
 use App\Models\InvoiceLineLabour;
+use App\Models\LogEntry;
+use App\Models\MoneyOperation;
 use App\Models\MontageAnswer;
 use App\Models\Project;
 use App\Support\Labour\Accruing;
@@ -123,6 +125,50 @@ class WagesTest extends TestCase
         $this->assertSame(['0.00', '0.00', '0.00', '0.00'], $this->owed($other->performer, $bridge));
     }
 
+    /** A payment says itself what it is. More than the debt is an advance, and somebody has to have seen how much of it is one. */
+    public function test_what_a_payment_to_a_master_is(): void
+    {
+        $deal = $this->deal('Rauf', 'fixed', '900');
+        $this->accrue($deal, who: 'director');
+        $first = $this->pay($deal, '400');
+        $this->assertSame(['part', 'Qismən', $deal->performer_id], [$first->purpose, $first->purposeName(), $first->performer_id]);
+        $this->assertRefused('advance', 'Ona borc '.azn('500').' AZN-dir: '.azn('50').' AZN avans olacaq. Avans verirsinizsə, bunu təsdiqləyin.', fn () => $this->payPerformer($deal, $this->bank, '550'));
+        // All of it, but he is still at work.
+        $this->assertSame('part', $this->payPerformer($deal, $this->bank, '500')->purpose);
+        $this->assertRefused('advance', 'Ona borc yoxdur: '.azn('30').' AZN avans olacaq. Avans verirsinizsə, bunu təsdiqləyin.', fn () => $this->payPerformer($deal, $this->bank, '30'));
+        $advance = $this->pay($deal, '30');
+        $this->assertSame(['advance', 'Avans', ['900.00', '930.00', '0.00', '30.00']], [$advance->purpose, $advance->purposeName(), $this->owed($deal)]);
+        // The money comes back as what it was, and to the debt of the same man.
+        $this->reverse($advance)->assertSessionHasNoErrors();
+        $this->reverse($first)->assertSessionHasNoErrors();
+        $this->assertSame([['performer_payment', $deal->performer_id, 'part', '400.00'], ['900.00', '500.00', '400.00', '0.00']], [array_values($first->reversal()->sole()->only(['kind', 'performer_id', 'purpose', 'amount'])), $this->owed($deal)]);
+        // Today is his last day, and nothing is owed to him any more.
+        $this->leave($deal)->assertSessionHasNoErrors();
+        $this->assertSame('part', $this->payPerformer($deal, $this->bank, '399.99')->purpose);
+        $last = $this->payPerformer($deal, $this->bank, '0.01');
+        $this->assertSame(['last', 'Son ödəniş', "{$last->title()} yazıldı: Rauf"], [$last->purpose, $last->purposeName(), LogEntry::latest('id')->value('text')]);
+    }
+
+    public function test_when_a_master_cannot_be_paid(): void
+    {
+        $deal = $this->deal('Rauf', 'fixed', '440');
+        $this->accrue($deal, who: 'director');
+        // Somebody of the list, but not of this project.
+        $this->assertRefused('project', 'Bu layihədə onunla razılaşma yoxdur: Vaqif. Əvvəlcə razılaşma yazılmalıdır.', fn () => $this->payPerformer($this->performer('Vaqif'), $this->bank, '10', isConfirmed: true));
+        $cash = $this->account('Kassa', '100', 'cash');
+        $this->assertRefused('amount', '«Kassa» hesabında cəmi '.azn('100').' AZN var. Bundan çox çıxmaq olmaz.', fn () => $this->payPerformer($deal, $cash, '100.01'));
+        // Pressed twice, it is one payment.
+        $key = ['form_key' => $this->key()];
+        $this->assertTrue($this->payPerformer($deal, $cash, '100', $key)->is($this->payPerformer($deal, $cash, '100', $key)));
+        $this->assertSame([1, '0.00', '340.00'], [MoneyOperation::count(), $this->balance($cash), $this->owed($deal)[2]]);
+        // In a closed project a debt is still paid, and nothing but the debt.
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->assertRefused('amount', 'Layihə bağlanıb: yalnız borcu ödəmək olar, '.azn('340').' AZN.', fn () => $this->payPerformer($deal, $this->bank, '340.01', isConfirmed: true));
+        $this->assertSame('last', $this->payPerformer($deal, $this->bank, '340')->purpose);
+        $this->assertRefused('amount', 'Layihə bağlanıb və ona borc yoxdur.', fn () => $this->payPerformer($deal, $this->bank, '1', isConfirmed: true));
+        $this->assertSame([2, ['440.00', '440.00', '0.00', '0.00']], [MoneyOperation::count(), $this->owed($deal)]);
+    }
+
     /** 100 m² bought at 12, 60 used: 720, and nobody was paid for the work. The work at 5 is 300: 1 020. 200 of it are paid. */
     public function test_material_and_work_are_the_cost(): void
     {
@@ -192,6 +238,8 @@ class WagesTest extends TestCase
         $deal = $this->deal('Elşən', 'volume', '3', $line);
         $this->accepted($line, '100', [$deal->id => '100']);
         $held = fn () => (string) $this->wages()->deals[$deal->id]->held;
+        // Nor how many metres the supplier has installed, so none are taken off.
+        $this->assertSame(['0', '0', '0'], $this->job($deal));
         $this->assertSame([['0.00', '0.00', '0.00', '0.00', true], '300.00'], [$this->sums('accrued', 'montage', 'debt', 'twice', 'isPart'), $held()]);
         // The same work, but of how much? Money that he gets now is an advance.
         $this->answer($deal, $row, 'same');
@@ -205,6 +253,48 @@ class WagesTest extends TestCase
         $this->answer($deal, $row, 'same');
         $this->split($row, '0');
         $this->assertSame([['300.00', '0.00', '250.00', false], []], [$this->sums('accrued', 'montage', 'debt', 'isPart'), $this->wages()->montage]);
+    }
+
+    /** The installation in the invoice costs 300, and of the same work he has earned 120 by now. No more than that may stand there twice, and no more than that is taken off. */
+    public function test_an_invoice_takes_off_no_more_than_he_has_earned(): void
+    {
+        $line = $this->line('14', '100');
+        $row = $this->invoice([[$line, '100', '9']])->lines()->sole();
+        $this->split($row, '300', '40');
+        $deal = $this->deal('Elşən', 'volume', '3', $line, ['starts_on' => '2026-12-20']);
+        $this->accepted($line, '40', [$deal->id => '40'], daysAgo: 1);
+        $this->assertSame(['120.00', '300.00', '120.00', '120.00'], $this->sums('accrued', 'montage', 'debt', 'twice'));
+        $this->answer($deal, $row, 'same');
+        $this->assertSame([['0.00', '300.00', '0.00', '0.00'], '120.00'], [$this->sums('accrued', 'montage', 'debt', 'twice'), (string) $this->wages()->deals[$deal->id]->deducted]);
+        // What he earns later is taken off, too, until the three hundred are used up.
+        $this->accepted($line, '80', [$deal->id => '80']);
+        $this->assertSame(['60.00', '300.00', '60.00', '0.00'], $this->sums('accrued', 'montage', 'debt', 'twice'));
+        // Whoever is going to work there is asked about beforehand. If the project is closed before his first day, there is nothing to ask.
+        $later = $this->deal('Rauf', 'volume', '3', $line, ['starts_on' => '2027-01-05', 'job' => Deals::OTHER]);
+        $this->assertSame(["{$later->id}.{$row->id}"], array_keys($this->wages()->asked));
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->assertSame([], $this->wages()->asked);
+    }
+
+    /** Two invoices with installation and two masters on one line. If all of that is the same work, the cost comes down by what stands there twice: by no more than they have earned, and by no more than the invoices have. */
+    public function test_what_may_be_counted_twice(): void
+    {
+        $line = $this->line('14', '500');
+        [$first, $second] = [$this->invoice([[$line, '100', '9']])->lines()->sole(), $this->invoice([[$line, '50', '9']])->lines()->sole()];
+        $this->split($first, '300');
+        $this->split($second, '100');
+        $deal = $this->deal('Elşən', 'volume', '3', $line, ['starts_on' => '2026-12-20']);
+        $this->accepted($line, '40', [$deal->id => '40'], daysAgo: 1);
+        $this->assertSame(['120.00', '400.00', '120.00'], $this->sums('accrued', 'montage', 'twice'));
+        $other = $this->deal('Rauf', 'volume', '5', $line, ['job' => Deals::OTHER]);
+        $this->accepted($line, '100', [$deal->id => '0', $other->id => '100']);
+        $this->assertSame(['620.00', '400.00', '400.00'], $this->sums('accrued', 'montage', 'twice'));
+        // All three hundred of the first invoice are his work, so nobody else can have done it: the hundred of the second one is left to ask about.
+        $this->answer($other, $first, 'same');
+        $this->assertSame(['320.00', '400.00', '100.00'], $this->sums('accrued', 'montage', 'twice'));
+        // Until this package is divided, nothing of what they have earned is counted, and so nothing is counted twice.
+        $this->split($this->invoice([[$line, '10', '9']])->lines()->sole(), null);
+        $this->assertSame(['0.00', '400.00', '0.00'], $this->sums('accrued', 'montage', 'twice'));
     }
 
     /** Of the same work only what is above the sum of the invoice belongs to the master: 500 − 300. */
@@ -320,6 +410,28 @@ class WagesTest extends TestCase
         $this->closeProject()->assertSessionHasNoErrors();
         $this->travelTo('2027-03-01 10:00');
         $this->assertFalse($this->isPart());
+    }
+
+    /** On its last day a month can be confirmed already. That says nothing about the one before, which nobody has confirmed. */
+    public function test_a_confirmed_month_does_not_hide_the_one_before(): void
+    {
+        $this->travelTo('2026-12-31 18:00');
+        $deal = $this->deal('Vaqif', 'month', '1500', more: ['starts_on' => '2026-11-01']);
+        $open = fn () => [$this->wages()->deals[$deal->id]->months, $this->isPart()];
+        $this->assertSame([1, true], $open());
+        $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
+        $this->assertSame([1, true], $open());
+        $this->confirmSalaries('2026-11-01', unmarkedWorked: true);
+        $this->assertSame([0, false], $open());
+        $this->travelTo('2027-02-01 10:00');
+        $this->assertSame([1, true], $open());
+        // He leaves on the 10th, so from the 11th on this month is open as well, and it is confirmed before the one that is.
+        $this->travelTo('2027-02-11 10:00');
+        $this->leave($deal, '2027-02-10')->assertSessionHasNoErrors();
+        $this->confirmSalaries('2027-02-01', unmarkedWorked: true);
+        $this->assertSame([1, true], $open());
+        $this->confirmSalaries('2027-01-01', unmarkedWorked: true);
+        $this->assertSame([0, false], $open());
     }
 
     /** The panel shows many projects, and the money of all of them is asked for once. */

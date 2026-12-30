@@ -17,8 +17,7 @@
 @foreach ($projects as $project)<tr><td class="what"><strong><a href="{{ route('deals', $project->id) }}">{{ $project->title() }}</a></strong></td>
 @include('deals.terms', ['terms' => $deals[$project->id], 'sums' => $wages?->debt($performer->id, $project->id)])</tr>@endforeach</tbody></table>
 @if ($isElsewhere)<p class="hint">Onun başqa layihədə də razılaşması var.</p>@endif
-@if ($wages)@php($all = fn (string $what) => App\Support\Money\Debts::sum(array_column($wages->debts, $what)))
-@php($owed = $projects->map(fn ($project) => $wages->debt($performer->id, $project->id)))
+@if ($wages)@php($owed = $projects->map(fn ($project) => $wages->debt($performer->id, $project->id)))
 <dl class="sums"><div><dt>Ona borc, bütün layihələr üzrə</dt><dd>{{ azn(App\Support\Money\Debts::sum($owed->pluck('debt'))) }} AZN</dd></div><div><dt>Artıq avans, bütün layihələr üzrə</dt><dd>{{ azn(App\Support\Money\Debts::sum($owed->pluck('advance'))) }} AZN</dd></div></dl>
 <p class="hint">Bir layihənin avansı başqa layihənin borcunu bağlamır, ona görə bu iki məbləğ bir-birindən çıxılmır.</p>@endif
 @endif</section>

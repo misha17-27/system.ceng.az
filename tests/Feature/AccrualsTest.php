@@ -13,8 +13,10 @@ use App\Models\Project;
 use App\Models\ReportLabour;
 use App\Support\Labour\Accruing;
 use App\Support\Labour\Deals;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use Tests\BuildsProject;
 use Tests\TestCase;
 
@@ -75,15 +77,16 @@ class AccrualsTest extends TestCase
     public function test_a_report_writes_what_was_earned_and_its_correction_writes_it_anew(): void
     {
         $deal = $this->deal('Elşən', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-01']);
-        $report = $this->accepted($this->plaster, '60', [$deal->id => '40'], daysAgo: 2);
+        $partner = $this->deal('Rauf', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-01', 'job' => (string) $deal->id]);
+        $report = $this->accepted($this->plaster, '60', [$deal->id => '40', $partner->id => '0'], daysAgo: 2);
         $this->assertSame([['confirmed 40 320.00 18.12'], ['320.00', '0.00', '320.00', '0.00']], [$this->written(), $this->owed($deal)]);
         // The other twenty were done by our own people, so nobody waits for a pay for them.
         $this->assertSame([['20', '0', '0'], '20'], [$this->job($deal), (string) $this->wages()->jobs[$deal->id]->others->strippedOfTrailingZeros()]);
         $this->assertSame([$report->id, $this->people['manager']->id, '2026-12-18'], [Accrual::sole()->report_id, Accrual::sole()->decided_by, Accrual::sole()->to_on->format('Y-m-d')]);
         $this->assertSame("{$report->title()} üzrə hesablandı: Elşən, Suvaq (B01-001), 40 m²", LogEntry::latest('id')->value('text'));
         $copy = $this->correction($report);
-        // Nothing has changed until it is approved.
-        $this->assertSame(['40.0000', 1], [ReportLabour::where('report_id', $copy->id)->sole()->quantity, count($this->written())]);
+        // Nothing has changed until it is approved. Of Rauf it was said that he did none of it, and nobody is asked that again.
+        $this->assertSame([[$deal->id => '40.0000', $partner->id => '0.0000'], 1], [ReportLabour::where('report_id', $copy->id)->orderBy('deal_id')->pluck('quantity', 'deal_id')->all(), count($this->written())]);
         $this->workedBy($copy, [$deal->id => '30']);
         $this->approveCorrection($copy);
         $this->assertSame([['cancelled 40 320.00 18.12', 'confirmed 30 240.00 20.12'], ['240.00', '0.00', '240.00', '0.00']], [$this->written(), $this->owed($deal)]);
@@ -99,7 +102,7 @@ class AccrualsTest extends TestCase
         $copy = $this->correction($report);
         $this->assertSame(0, ReportLabour::where('report_id', $copy->id)->count());
         $this->approveCorrection($copy);
-        $this->assertSame([1, ['60', '60', '0']], [count($this->written()), $this->job($deal)]);
+        $this->assertSame([1, ['60', '60', '0'], 'Bunu başqası görüb'], [count($this->written()), $this->job($deal), Accrual::sole()->cancel_reason]);
     }
 
     /** The approval of a report must not stand still because of a price that nobody can mean. */
@@ -168,6 +171,8 @@ class AccrualsTest extends TestCase
         $this->assertSame(['27', '27', '0'], $this->job($second));
         $report = $this->reported([[$line, '60']]);
         $report->works()->sole()->forceFill(['quantity' => '43', 'extra_quantity' => '17'])->save();
+        // It was only sent, and nobody has accepted it yet.
+        $this->assertSame(['sent', ['27', '27', '0']], [$report->status, $this->job($second)]);
         $this->approve($report)->assertSessionHasNoErrors();
         $this->assertSame(['87', '87', '0'], $this->job($second));
     }
@@ -207,6 +212,9 @@ class AccrualsTest extends TestCase
         $this->assertRefused('quantity', 'Razılaşılıb: 120 nöqtə, hesablanıb: 120 nöqtə. Qalır: 0 nöqtə. Bundan çox hesablamaq olmaz.', fn () => $this->accrue($deal, '1', who: 'director'));
         $this->accruing->decide($first, $this->people['director'], true);
         $this->assertSame(['600.00', '0.00', '600.00', '0.00'], $this->owed($deal));
+        // Twenty points were paid for before there were terms, so a hundred are left.
+        $second = $this->deal('Rauf', 'volume', '5', $wiring, ['unit' => 'nöqtə', 'quantity' => '120', 'settled_quantity' => '20']);
+        $this->assertRefused('quantity', 'Razılaşılıb: 120 nöqtə, əvvəl hesablaşılıb: 20 nöqtə. Qalır: 100 nöqtə. Bundan çox hesablamaq olmaz.', fn () => $this->accrue($second, '101'));
         // Fewer than that cannot be agreed any more.
         $this->assertRefused('quantity', 'Artıq 120 nöqtə hesablanıb. Həcm bundan az ola bilməz.', fn () => app(Deals::class)->update($deal, $this->people['director'], ['responsible_id' => null, 'quantity' => '119', 'settled_quantity' => '0'], fn () => null));
     }
@@ -256,11 +264,34 @@ class AccrualsTest extends TestCase
         $this->switchTo('manager');
         $this->assertRefused('quantity', 'Hesabatlarda qəbul edilib: 180 m², hesablanıb: Elşən 100 m². Qalır: 80 m².', fn () => $this->accruing->settle($deal, decimal('81'), fn () => null));
         $this->assertTrue($this->wages()->of($this->project->id)->isPart);
-        $this->accruing->settle($deal, decimal('80'), fn () => null);
+        $this->assertRefused('version', 'Köhnə səhifə', fn () => $this->accruing->settle($deal, decimal('30'), fn () => throw ValidationException::withMessages(['version' => 'Köhnə səhifə'])));
+        $this->assertSame('0.0000', $deal->refresh()->settled_quantity);
+        $this->accruing->settle($deal, decimal('30'), fn () => null);
+        $this->accruing->settle($deal, decimal('50'), fn () => null);
         $this->assertSame([['0', '0', '0'], '80.0000', false, '800.00'], [$this->job($deal), $deal->refresh()->settled_quantity, $this->wages()->of($this->project->id)->isPart, $this->owed($deal)[0]]);
-        $this->assertSame('Elşən, Suvaq (B01-001): 80 m² öz işçilərimiz görüb', LogEntry::latest('id')->value('text'));
+        $this->assertSame('Elşən, Suvaq (B01-001): 50 m² öz işçilərimiz görüb', LogEntry::latest('id')->value('text'));
         $gate = $this->deal('Rauf', 'fixed', '900');
         $this->assertRefused('project', 'Bu razılaşma hesabatlarla tutuşdurulmur.', fn () => $this->accruing->settle($gate, decimal('1'), fn () => null));
+    }
+
+    /** 50 were agreed with him, and of 130 that were accepted our own people did 80. That is no mistake in his terms, so whoever writes his last day is not asked about it. */
+    public function test_our_own_people_did_more_than_was_agreed_with_him(): void
+    {
+        $deal = $this->deal('Elşən', 'volume', '8', $this->plaster, ['quantity' => '50']);
+        $this->accepted($this->plaster, '130');
+        $this->switchTo('manager');
+        $this->accruing->settle($deal, decimal('80'), fn () => null);
+        $page = fn () => $this->switchTo('foreman')->get(route('deals.show', $deal->id))->assertOk();
+        // Nothing was accrued yet, so nothing can be more than was agreed.
+        $page()->assertSee('Əvvəl hesablaşılıb')->assertDontSee('razılaşmadan çox');
+        $this->accrue($deal, '50');
+        $page()->assertSee('razılaşmadan çox: 50 m²', false);
+        $change = fn (array $typed) => app(Deals::class)->update($deal, $this->people['manager'], ['responsible_id' => null, 'quantity' => '50', 'settled_quantity' => '80', ...$typed], fn () => null);
+        $change(['ends_on' => '2026-12-20']);
+        $this->assertSame(['2026-12-20', '80.0000'], [$deal->refresh()->ends_on->format('Y-m-d'), $deal->settled_quantity]);
+        foreach ([['quantity' => '60'], ['settled_quantity' => '81']] as $typed) {
+            $this->assertRefused('settled_quantity', 'Əvvəl hesablaşılan həcm razılaşılan həcmdən çoxdur: '.($typed['quantity'] ?? '50').' m².', fn () => $change($typed));
+        }
     }
 
     /** A whole sum counts once. The manager writes it, the director confirms it. */
@@ -269,7 +300,7 @@ class AccrualsTest extends TestCase
         $deal = $this->deal('Beton Servis', 'fixed', '900', more: ['performer_kind' => 'company']);
         $accrual = $this->accrue($deal);
         $this->assertSame(['waiting', '900.00', null], [$accrual->status, $accrual->amount, $accrual->quantity]);
-        $this->assertSame([false, true], [$accrual->canBeDecidedBy($this->people['manager']), $accrual->canBeDecidedBy($this->people['director'])]);
+        $this->assertSame(['director' => true, 'manager' => false, 'foreman' => false, 'finance' => false], array_map(fn (string $who) => $accrual->canBeDecidedBy($this->people[$who]), array_combine($roles = ['director', 'manager', 'foreman', 'finance'], $roles)));
         $this->assertRefused('project', "Bütün iş artıq hesablanıb: {$accrual->title()}.", fn () => $this->accrue($deal, who: 'director'));
         $this->switchTo('director');
         $this->assertRefused('reason', 'Səbəbi yazın.', fn () => $this->accruing->decide($accrual, $this->people['director'], false, ' '));
@@ -333,14 +364,36 @@ class AccrualsTest extends TestCase
         $this->assertRefused('project', 'Razılaşma dəyişdirilib, bu mərhələ artıq yoxdur: Rəng. Səhifəni yeniləyin.', fn () => $this->accruing->finishStage($paint, $this->people['foreman'], $this->key()));
     }
 
+    /** Somebody has left and is paid afterwards for what he had finished: it stands on his last day, or on today while he is still at work. */
+    public function test_a_stage_of_somebody_who_has_left(): void
+    {
+        $deal = $this->deal('Beton Servis', 'fixed', '900', more: ['starts_on' => '2026-12-01', 'lines' => [['name' => 'Dirəklər', 'amount' => '400'], ['name' => 'Qapı', 'amount' => '500']]]);
+        [$posts, $gate] = $deal->stages()->with('deal.project')->get();
+        $this->switchTo('director');
+        app(Deals::class)->update($deal, $this->people['director'], ['kind' => 'fixed', 'title' => 'Darvaza', 'starts_on' => '2026-12-01', 'ends_on' => '2026-12-31', 'responsible_id' => null, 'price' => '900', 'stages' => [['name' => 'Dirəklər', 'amount' => '400'], ['name' => 'Qapı', 'amount' => '500']]], fn () => null);
+        $this->accruing->finishStage($posts, $this->people['director'], $this->key());
+        $this->travelTo('2026-12-24 10:00');
+        $this->leave($deal, '2026-12-22')->assertSessionHasNoErrors();
+        $this->switchTo('director');
+        $this->accruing->finishStage($gate, $this->people['director'], $this->key());
+        $this->assertSame(['confirmed 400.00 20.12', 'confirmed 500.00 22.12'], $this->written());
+        // The project was closed before the first day of these, and it is open again: they are in force on no day, so there is none to put it on.
+        $never = $this->deal('Rauf', 'fixed', '100', more: ['starts_on' => '2026-12-28', 'lines' => [['name' => 'Hasar', 'amount' => '100']]]);
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->travelTo('2026-12-29 10:00');
+        $this->reopenProject()->assertSessionHasNoErrors();
+        $this->assertRefused('project', 'Razılaşmanın son günü ilk günündən əvvəldir. Əvvəlcə son günü düzəldin.', fn () => $this->accruing->finishStage($never->stages()->with('deal.project')->sole(), $this->people['director'], $this->key()));
+    }
+
     /** A stage without a sum waits for it, and the sum comes with the price. */
     public function test_a_stage_that_waits_for_its_sum(): void
     {
         $deal = $this->deal('Beton Servis', 'fixed', more: ['lines' => [['name' => 'Dirəklər'], ['name' => 'Qapı']]], who: 'manager');
         [$posts, $gate] = $deal->stages()->with('deal.project')->get();
         $this->switchTo('director');
-        $this->accruing->finishStage($posts, $this->people['director'], $this->key());
+        $unknown = $this->accruing->finishStage($posts, $this->people['director'], $this->key());
         $this->assertSame(['confirmed unknown 20.12'], $this->written());
+        $this->assertRefused('project', 'Məbləğ hələ məlum deyil. Əvvəlcə qiyməti yazın.', fn () => $this->accruing->divide($unknown, $this->people['director'], [['estimate_line_id' => $this->plaster->id, 'amount' => '1']], Accruing::version($unknown)));
         $this->price($deal, '900', more: ['lines' => [$posts->id => ['amount' => '400'], $gate->id => ['amount' => '500']]], who: 'finance')->assertSessionHasNoErrors();
         $this->assertSame([['confirmed 400.00 20.12'], ['400.00', '0.00', '400.00', '0.00']], [$this->written(), $this->owed($deal)]);
     }
@@ -356,6 +409,9 @@ class AccrualsTest extends TestCase
         $this->switchTo('manager');
         $this->accruing->cancel($accrual, $this->people['manager'], 'Başqası görüb');
         $this->assertSame([['0.00', '1000.00', '0.00', '1000.00'], ['180', '180', '0']], [$this->owed($deal), $this->job($deal)]);
+        // Whoever is not in the project finds none of them.
+        $this->project->members()->detach($this->people['foreman']);
+        $this->assertSame([1, 0], [Accrual::visibleTo($this->people['manager'])->count(), Accrual::visibleTo($this->people['foreman'])->count()]);
         $this->assertSame(['cancelled', 'Başqası görüb', $this->people['manager']->id, true], [$accrual->status, $accrual->cancel_reason, $accrual->cancelled_by, $accrual->cancelled_at !== null]);
         $this->assertRefused('project', "{$accrual->title()}: “Ləğv edilib” vəziyyətindədir, onu ləğv etmək olmaz.", fn () => $this->accruing->cancel($accrual, $this->people['manager'], 'Yenə'));
     }
@@ -378,6 +434,18 @@ class AccrualsTest extends TestCase
         $this->closeProject()->assertSessionHasNoErrors();
         $this->assertRefused('project', Project::CLOSED, fn () => $this->accrue($deal, '10'));
         $this->assertRefused('project', Project::CLOSED, fn () => $this->accruing->cancel(Accrual::sole(), $this->people['director'], 'Səhv'));
+    }
+
+    /** From the 15th on it is 9. What was done on the 12th is written down later, at the price of that day. */
+    public function test_by_hand_the_price_is_that_of_the_day(): void
+    {
+        $deal = $this->deal('Elşən', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-01']);
+        $this->price($deal, '9', '2026-12-15')->assertSessionHasNoErrors();
+        $this->accepted($this->plaster, '30');
+        $first = $this->accrue($deal, '10', ['day' => '2026-12-12', 'note' => 'Hesabatda yazılmayıb']);
+        $this->accrue($deal, '20', ['day' => '2026-12-15']);
+        $this->assertSame(['confirmed 10 80.00 12.12', 'confirmed 20 180.00 15.12'], $this->written());
+        $this->assertSame(['8.0000', 'Hesabatda yazılmayıb', '12.12.2026'], [$first->refresh()->price, $first->note, $first->about()]);
     }
 
     /** 1 500 of a salary: 900 and 400 belong to two works, 200 stand as not divided. 900 and 601 are more than there is. */
@@ -411,6 +479,11 @@ class AccrualsTest extends TestCase
         $this->confirmSalaries('2027-01-01', unmarkedWorked: true);
         $next = Accrual::latest('id')->first();
         $this->assertSame([[$this->plaster->id, '900.00'], [null, '600.00']], Accruing::former($next)->map(fn (AccrualShare $share) => [$share->estimate_line_id, $share->amount])->all());
+        // What was cancelled is divided no more, and nobody copies how it was.
+        $this->switchTo('director');
+        $this->accruing->cancel($accrual, $this->people['director'], 'Səhv');
+        $this->assertRefused('project', "{$accrual->title()}: “Ləğv edilib” vəziyyətindədir, onu bölmək olmaz.", fn () => $divide([$line($paint, '1')]));
+        $this->assertSame([], Accruing::former($next)->all());
         // What belongs to a line already is not divided.
         $volume = $this->deal('Elşən', 'volume', '8', $this->plaster, ['starts_on' => '2027-01-01']);
         $this->accepted($this->plaster, '10');
@@ -433,6 +506,31 @@ class AccrualsTest extends TestCase
         $this->assertSame([['0.00', '0.00', '0.00', '0.00'], '0.00', false], [$this->owed($free), Accrual::latest('id')->value('amount'), $this->wages()->of($this->project->id)->isPart]);
     }
 
+    /** Two people at once are stopped by a lock. Whatever goes past it, the database itself keeps no second live accrual of the same report, stage or month, and no second price of the same day. */
+    public function test_the_database_keeps_no_second_one_of_the_same(): void
+    {
+        $volume = $this->deal('Elşən', 'volume', '8', $this->plaster);
+        $this->accepted($this->plaster, '10', [$volume->id => '10']);
+        $stages = $this->deal('Beton Servis', 'fixed', '900', more: ['lines' => [['name' => 'Dirəklər', 'amount' => '900']]]);
+        $this->accruing->finishStage($stages->stages()->sole(), $this->people['director'], $this->key());
+        $this->travelTo('2026-12-31 18:00');
+        $this->deal('Vaqif', 'month', '1500', more: ['starts_on' => '2026-12-01']);
+        $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
+        $again = fn (string $table, object $row) => DB::transaction(fn () => DB::table($table)->insert([...array_diff_key((array) $row, ['id' => 1]), ...$table === 'accruals' ? ['form_key' => $this->key()] : []]));
+        $rows = [...DB::table('accruals')->orderBy('id')->get()->map(fn (object $row) => ['accruals', $row]), ['deal_rates', DB::table('deal_rates')->where('deal_id', $volume->id)->sole()]];
+        $this->assertCount(4, $rows);
+        foreach ($rows as [$table, $row]) {
+            try {
+                $again($table, $row);
+                $this->fail("{$table}: written twice");
+            } catch (UniqueConstraintViolationException) {
+                // What was cancelled or corrected is in nobody's way.
+                DB::table($table)->where('id', $row->id)->update($table === 'accruals' ? ['status' => 'cancelled'] : ['replaced_at' => now()]);
+                $this->assertTrue($again($table, $row));
+            }
+        }
+    }
+
     /** A report with many masters and a price for many days ask the database a few times. */
     public function test_many_at_once_ask_the_database_a_few_times(): void
     {
@@ -452,8 +550,8 @@ class AccrualsTest extends TestCase
         $more = array_map(fn (int $day) => ['project_id' => $this->project->id, 'deal_id' => $first->id, 'from_on' => $on = sprintf('2026-12-%02d 00:00:00', $day), 'to_on' => $on, 'posted_on' => $on, 'quantity' => "{$day}.3333", 'price' => '8', 'amount' => '1', 'status' => 'confirmed', 'user_id' => $this->people['manager']->id, 'created_at' => now(), 'updated_at' => now()], range(1, 19));
         DB::table('accruals')->insert($more);
         $this->switchTo('director');
-        $this->assertLessThan(40, $count(fn () => $this->assertSame(20, app(Deals::class)->price($first, $this->people['director'], $first->starts_on, decimal('8.1111'), [], 'Səhv yazılıb', fn () => null))));
-        // 1.3333 x 8.1111 = 10.8145…, 19.3333 x 8.1111 = 156.8143…
-        $this->assertSame(['10.81', '156.81'], [Accrual::live()->where('quantity', '1.3333')->sole()->amount, Accrual::live()->where('quantity', '19.3333')->sole()->amount]);
+        $this->assertLessThan(40, $count(fn () => $this->assertSame(20, app(Deals::class)->price($first, $this->people['director'], $first->starts_on, decimal('8.1112'), [], 'Səhv yazılıb', fn () => null))));
+        // 1.3333 x 8.1112 = 10.8146…, 19.3333 x 8.1112 = 156.8162…
+        $this->assertSame(['10.81', '156.82'], [Accrual::live()->where('quantity', '1.3333')->sole()->amount, Accrual::live()->where('quantity', '19.3333')->sole()->amount]);
     }
 }

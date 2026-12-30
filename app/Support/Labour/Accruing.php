@@ -155,6 +155,9 @@ class Accruing
             if ($deal->refresh()->starts_on->isFuture()) {
                 $this->refuse('project', "Bu razılaşma hələ başlamayıb: {$deal->days()}.");
             }
+            if ($deal->ends_on?->isBefore($deal->starts_on)) {
+                $this->refuse('project', 'Razılaşmanın son günü ilk günündən əvvəldir. Əvvəlcə son günü düzəldin.');
+            }
             $day = $deal->ends_on === null || $deal->ends_on->isFuture() ? today() : $deal->ends_on;
             $amount = $stage->amount === null ? null : (string) $stage->amount;
 

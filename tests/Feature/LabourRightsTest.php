@@ -153,6 +153,11 @@ class LabourRightsTest extends TestCase
         $this->assertStringContainsString('İş haqqı', $told);
         $this->assertStringNotContainsString('Elşən', $told);
         $this->assertStringNotContainsString('Q-777', $told);
+        // Nor does it help him to see what goods cost: who the masters are is not his business at all.
+        $this->people['buyer']->forceFill(['can_view_costs' => true])->save();
+        $this->switchTo('buyer')->get(route('payments.show', $payment->id))->assertNotFound();
+        $this->get(route('cash'))->assertOk()->assertSee('İş haqqı')->assertDontSee('Elşən');
+        $this->get(route('performers.show', $this->deal->performer_id))->assertForbidden();
         $this->switchTo('finance')->get(route('payments.show', $payment->id))->assertOk()->assertSee('Elşən')->assertSee('Qismən')->assertSee('Qəbz Q-777')->assertSee(azn('431.17'));
         $this->get(route('payments'))->assertSee($payment->title());
         $this->get(route('cash'))->assertSee('Ustaya ödəniş')->assertSee('Elşən');

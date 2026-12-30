@@ -681,6 +681,17 @@ class TwoPeopleTest extends TestCase
         $this->assertSame([self::ROUNDS, 2 * self::ROUNDS], [Performer::count(), Deal::count()]);
     }
 
+    /** Somebody throws a card away at the moment when another one writes terms with it: either there are terms now, or there is no such card any more. */
+    public function test_a_card_is_not_dropped_under_new_terms(): void
+    {
+        $cards = array_map(fn (int $round) => $this->performer("Usta {$round}")->id, range(1, self::ROUNDS));
+        [1 => $hired, 2 => $dropped] = $this->together('manager', ['hire', 'forget'], $cards);
+        foreach ($cards as $round => $id) {
+            $isHired = $hired[$round] === 'passed';
+            $this->assertSame([$isHired ? 'refused' : 'passed', $isHired, $isHired], [$dropped[$round], Performer::whereKey($id)->exists(), Deal::where('performer_id', $id)->exists()]);
+        }
+    }
+
     public function test_terms_pressed_twice_at_once_are_written_once(): void
     {
         $passed = array_fill(0, self::ROUNDS, 'passed');

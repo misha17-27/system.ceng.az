@@ -14,7 +14,7 @@
  *        ... order <quantity>:<request line>, answer <question to the customer>:<answer, or "cancelled">
  *        ... give <quantity>:<from line>:<to line>[:<form key>], confirm <transfer>, withdraw <transfer>, undo <transfer>
  *        ... reserve <quantity>:<position>:<building>[:<form key>], provide <quantity>:<line of a request> (what the buyer takes from the store)
- *        ... terms <project>:<phone of somebody new>[:<form key>], accrue <quantity>:<terms>, stage <stage>, salary <any day of the month>, wage <amount>:<account>:<terms>[:<form key>]
+ *        ... terms <project>:<phone of somebody new>[:<form key>], hire <card of a master>, forget <card of a master>, accrue <quantity>:<terms>, stage <stage>, salary <any day of the month>, wage <amount>:<account>:<terms>[:<form key>]
  */
 
 use App\Http\Controllers\UserController;
@@ -31,6 +31,7 @@ use App\Models\Invoice;
 use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Offer;
+use App\Models\Performer;
 use App\Models\PreparationTemplate;
 use App\Models\Project;
 use App\Models\Receipt;
@@ -43,6 +44,7 @@ use App\Support\Estimate\EstimateChanges;
 use App\Support\Estimate\Estimates;
 use App\Support\Labour\Accruing;
 use App\Support\Labour\Deals;
+use App\Support\Labour\Performers;
 use App\Support\Labour\Salary;
 use App\Support\Mobilization\Preparations;
 use App\Support\Money\Billing;
@@ -274,6 +276,14 @@ $prepare = [
         $where = Project::findOrFail($id);
 
         return fn () => app(Deals::class)->create($where, $user, ['whom' => ['name' => "x{$id} {$phone}", 'phone' => $phone], 'kind' => 'day', 'starts_on' => today()->format('Y-m-d'), 'responsible_id' => $user->id, 'form_key' => $key]);
+    },
+    'hire' => function (string $what) use ($project, $user): Closure {
+        return fn () => app(Deals::class)->create($project, $user, ['whom' => ['performer_id' => (int) $what], 'kind' => 'day', 'starts_on' => today()->format('Y-m-d'), 'responsible_id' => $user->id, 'form_key' => (string) Str::uuid()]);
+    },
+    'forget' => function (string $what): Closure {
+        $performer = Performer::findOrFail($what);
+
+        return fn () => app(Performers::class)->drop($performer);
     },
     'accrue' => function (string $what) use ($user): Closure {
         [$quantity, $id] = explode(':', $what);
