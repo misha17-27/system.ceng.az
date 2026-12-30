@@ -66,8 +66,8 @@ class DealController extends Controller
         $wages = new Wages([$id]);
         $mine = array_column($wages->debts, null, 'performer');
         $names = Performer::whereIntegerInRaw('id', array_keys($mine))->pluck('name', 'id')->map(Text::fold(...))->sort();
-        // Whoever has left stands at the bottom, first those who are still owed something.
-        [$ended, $present] = $names->keys()->partition(fn (int $who) => array_filter($mine[$who]->deals, fn (object $deal) => ! $deal->never && ($deal->ends_on === null || $deal->ends_on >= today()->format('Y-m-d'))) === []);
+        // Whoever has left stands at the bottom, first those who are still owed something. In a closed project nobody works, not even today.
+        [$ended, $present] = $names->keys()->partition(fn (int $who) => $project->isClosed() || array_filter($mine[$who]->deals, fn (object $deal) => ! $deal->never && ($deal->ends_on === null || $deal->ends_on >= today()->format('Y-m-d'))) === []);
         $lists = ['present' => $this->paged($present), 'ended' => $this->paged($ended->sortBy(fn (int $who) => $mine[$who]->debt->isZero())->values(), 'bitib')];
         $shown = [...$lists['present']->items(), ...$lists['ended']->items()];
 

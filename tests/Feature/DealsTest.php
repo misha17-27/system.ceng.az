@@ -447,7 +447,12 @@ class DealsTest extends TestCase
         $this->leave($salary, '2026-12-19')->assertSessionHas('warning', 'Vaqif artıq işdən çıxıb.');
         // On the list he stands among those who have left. He comes back with new terms.
         $this->get(route('deals', $this->project->id))->assertSee('İşi bitənlər')->assertSee('İndi heç kim işləmir.');
-        $this->deal('Vaqif', 'month', '1800', more: ['starts_on' => '2026-12-20']);
+        $back = $this->deal('Vaqif', 'month', '1800', more: ['starts_on' => '2026-12-20']);
+        $this->get(route('deals', $this->project->id))->assertDontSee('İşi bitənlər');
+        $this->get(route('deals.show', $back->id))->assertSee('İşləyir');
+        // Today he is still here, and the page says that it is his last day.
+        $this->leave($back)->assertSessionHasNoErrors();
+        $this->get(route('deals.show', $back->id))->assertSee('Bu gün son iş günüdür')->assertDontSee('İşləyir');
         $this->get(route('deals', $this->project->id))->assertDontSee('İşi bitənlər');
     }
 
@@ -461,9 +466,9 @@ class DealsTest extends TestCase
         $this->closeProject()->assertSessionHasNoErrors();
         $this->assertSame(['2026-12-20', '2026-12-20', '2026-12-05'], Deal::orderBy('id')->get()->map(fn (Deal $deal) => $deal->ends_on->format('Y-m-d'))->all());
         $this->assertSame(['işə başlamayıb', true, false], [$later->refresh()->days(), $later->hasEnded(), $this->wages()->of($this->project->id)->isPart]);
-        // What is closed can be read, and nothing in it changes.
-        $this->switchTo('director')->get(route('deals', $this->project->id))->assertOk()->assertDontSee('Razılaşma yaz');
-        $this->get(route('deals.show', $now->id))->assertOk()->assertDontSee('Düzəliş et')->assertDontSee('Qiyməti dəyiş')->assertDontSee('İşdən çıxıb');
+        // What is closed can be read, and nothing in it changes. Nobody works there any more, not even on the day on which it was closed.
+        $this->switchTo('director')->get(route('deals', $this->project->id))->assertOk()->assertDontSee('Razılaşma yaz')->assertSee('İndi heç kim işləmir.')->assertSeeInOrder(['İşi bitənlər', 'Elşən', 'Rauf', 'Tural']);
+        $this->get(route('deals.show', $now->id))->assertOk()->assertSee('Bitib')->assertDontSee('İşləyir')->assertDontSee('Düzəliş et')->assertDontSee('Qiyməti dəyiş')->assertDontSee('İşdən çıxıb');
         $home = route('projects.show', $this->project->id);
         foreach ([['get', route('deals.create', $this->project->id)], ['post', route('deals.create', $this->project->id)], ['get', route('deals.line', $this->project->id)], ['get', route('deals.edit', $now->id)], ['put', route('deals.edit', $now->id)], ['post', route('deals.price', $now->id)], ['post', route('deals.leave', $now->id)], ['delete', route('deals.drop', [$this->project->id, $now->id])]] as [$how, $url]) {
             $this->{$how}($url)->assertRedirect($home)->assertSessionHas('warning');
