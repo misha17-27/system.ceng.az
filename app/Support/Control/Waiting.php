@@ -2,6 +2,7 @@
 
 namespace App\Support\Control;
 
+use App\Models\Accrual;
 use App\Models\Approval;
 use App\Models\Change;
 use App\Models\DailyReport;
@@ -47,6 +48,7 @@ class Waiting
 
         return collect([
             'Gündəlik hesabatlar' => $user->approvesReports() ? $waiting->reports() : null,
+            'Ustaların haqqı' => $user->approvesReports() ? $waiting->accruals() : null,
             'Maaşlar' => $user->approvesReports() ? $waiting->months() : null,
             'Sifarişçiyə göndəriləcək sorğular' => $user->sendsApprovals() ? $waiting->questions() : null,
             'Binalar arası köçürmələr' => $user->decidesTransfers() ? $waiting->transfers() : null,
@@ -63,6 +65,14 @@ class Waiting
         $reports = $this->inCharge(DailyReport::where('status', 'sent'), Role::Manager, 'daily_reports.user_id')->with(['site', 'user'])->orderBy('sent_at');
 
         return $this->listed($reports, fn (DailyReport $report) => [$report->title(), "{$report->user->full_name}, göndərib: {$report->sent_at->format('d.m.Y H:i')}", route('reports.show', $report->id)]);
+    }
+
+    /** Nobody confirms what they have written themselves, see Accrual::canBeDecidedBy(). There is no sum here: not everybody who decides may know it. */
+    private function accruals(): object
+    {
+        $accruals = $this->inCharge(Accrual::where('status', 'waiting'), Role::Manager, 'accruals.user_id')->with(['stage', 'user', ...array_map(fn (string $name) => "deal.{$name}", Deal::NAMED)]);
+
+        return $this->listed($accruals, fn (Accrual $accrual) => ["{$accrual->deal->said()}, {$accrual->what()}", "{$accrual->title()}, {$accrual->user->full_name}, yazıb: {$accrual->created_at->format('d.m.Y H:i')}", route('accruals.show', $accrual->id)]);
     }
 
     /**

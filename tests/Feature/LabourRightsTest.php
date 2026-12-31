@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Accrual;
+use App\Models\DailyReport;
 use App\Models\Deal;
 use App\Models\LogEntry;
 use App\Models\MoneyOperation;
@@ -39,10 +40,23 @@ class LabourRightsTest extends TestCase
         $this->deal = $this->deal('Elşən', 'volume', '8.37', $this->line('1', '500', more: ['name' => 'Suvaq', 'kind' => 'work']), ['quantity' => '500', 'starts_on' => '2026-12-01']);
     }
 
+    /** 100 m² wait to be accrued for Elşən, a whole sum is accrued, and the foreman has marked a stage. @return array{Accrual, Accrual} the last two */
+    private function finished(): array
+    {
+        $this->accepted($this->deal->line, '100', daysAgo: 3);
+        $gate = $this->deal('Rauf', 'fixed', '435.07', more: ['title' => 'Darvaza', 'starts_on' => '2026-12-01']);
+        $fence = $this->deal('Beton Servis', 'fixed', '900', more: ['performer_kind' => 'company', 'title' => 'Hasar', 'starts_on' => '2026-12-01', 'lines' => [['name' => 'Dirəklər', 'amount' => '217.53'], ['name' => 'Qapı', 'amount' => '682.47']]]);
+        $this->switchTo('foreman')->post(route('deals.stage', [$fence->id, $fence->stages[0]->id]), ['form_key' => $this->key()])->assertSessionHas('success');
+
+        return [$this->accrue($gate, who: 'director'), Accrual::where('deal_id', $fence->id)->sole()];
+    }
+
     public function test_pages_open_only_for_the_roles_in_the_table(): void
     {
         [$id, $deal, $who] = [$this->project->id, $this->deal->id, $this->deal->performer_id];
+        [$whole, $marked] = $this->finished();
         $pages = [
+            [route('accruals.show', $whole->id), self::SEES], [route('accruals.show', $marked->id), self::SEES], [route('accruals.create', $deal), self::LEADS], [route('deals.settle', $deal), self::LEADS], [route('accruals.divide', $whole->id), self::PRICES], [route('accruals.divide', [$whole->id, 'sec' => 'is']), self::PRICES],
             [route('performers'), self::SEES], [route('performers.show', $who), self::SEES], [route('deals', $id), self::SEES], [route('deals.show', $deal), self::SEES], [route('performers.edit', $who), self::MARKS],
             [route('deals.create', $id), self::LEADS], [route('deals.create', [$id, 'nov' => 'gunluk']), self::LEADS], [route('deals.create', [$id, 'kimi' => $deal]), self::LEADS], [route('deals.line', $id), self::LEADS], [route('deals.edit', $deal), self::LEADS],
             // Who came, days off, salaries
@@ -70,6 +84,7 @@ class LabourRightsTest extends TestCase
     public function test_actions_are_open_only_to_the_roles_in_the_table(): void
     {
         [$id, $deal, $who] = [$this->project->id, $this->deal->id, $this->deal->performer_id];
+        [$whole, $marked] = $this->finished();
         $actions = [
             ['put', route('performers.edit', $who), self::MARKS], ['post', route('deals.leave', $deal), self::MARKS], ['post', route('deals.create', $id), self::LEADS], ['put', route('deals.edit', $deal), self::LEADS], ['post', route('deals.price', $deal), self::PRICES],
             ['delete', route('deals.drop', [$id, 999]), self::LEADS], ['delete', route('performers.drop', 999), self::MARKS],
@@ -78,6 +93,9 @@ class LabourRightsTest extends TestCase
             ['post', route('salaries', [$id, 'ay' => '2026-12']), self::LEADS],
             // Payments and expenses
             ['post', route('payments.create'), self::PRICES], ['post', route('payments.list', $id), self::PRICES], ['post', route('expenses.create'), self::PRICES], ['put', route('expenses.covers'), ['director']], ['post', route('expenses.category'), ['director']],
+            ['post', route('accruals.create', $deal), self::LEADS], ['post', route('deals.settle', $deal), self::LEADS], ['post', route('deals.stage', [$deal, 999]), self::MARKS], ['post', route('accruals.confirm', $marked->id), self::LEADS], ['post', route('accruals.refuse', $marked->id), self::LEADS], ['post', route('accruals.cancel', $marked->id), self::LEADS], ['post', route('accruals.divide', $whole->id), self::PRICES],
+            // The one who has written it.
+            ['post', route('accruals.withdraw', $whole->id), ['director']],
         ];
         foreach (self::ROLES as $role) {
             $this->switchTo($role);
@@ -85,7 +103,7 @@ class LabourRightsTest extends TestCase
                 $this->assertSame(! in_array($role, $allowed, true), $this->{$method}($url)->getStatusCode() === 403, "{$method} {$url} for {$role}");
             }
         }
-        $this->assertSame([1, 1, null], [Performer::count(), Deal::count(), $this->deal->refresh()->ends_on]);
+        $this->assertSame([3, 3, null, 'confirmed', 'waiting', 2], [Performer::count(), Deal::count(), $this->deal->refresh()->ends_on, $whole->refresh()->status, $marked->refresh()->status, Accrual::count()]);
         // A manager writes prices as soon as he may see them.
         $this->people['manager']->forceFill(['can_view_costs' => true])->save();
         $this->price($this->deal, '9', '2026-12-31', who: 'manager')->assertSessionHasNoErrors()->assertSessionHas('success');
@@ -104,6 +122,9 @@ class LabourRightsTest extends TestCase
         $salary = $this->deal('Vaqif', 'month', '1331.13', more: ['starts_on' => '2026-12-01']);
         $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
         $payment = $this->payPerformer($this->deal, $bank, '431.17', ['document' => 'Qəbz Q-777']);
+        $this->accepted($this->deal->line, '20', daysAgo: 1);
+        $draft = $this->report(more: ['work_date' => '2026-12-29']);
+        $this->post(route('deals.stage', [$whole->id, $whole->stages[0]->id]), ['form_key' => $this->key()])->assertSessionHas('success');
         $this->reverse($this->payPerformer($salary, $bank, '619.41', ['document' => 'Qəbz Q-778']), 'Rəhim səhv edib')->assertSessionHasNoErrors();
         $this->price($this->deal, '9.43', '2026-12-31', ['reason' => '8,37 azdır'])->assertSessionHasNoErrors();
 
@@ -114,6 +135,7 @@ class LabourRightsTest extends TestCase
         $pages = [
             route('performers'), route('performers', ['q' => 'Elşən']), route('performers.show', $who), route('performers.show', $salary->performer_id), route('performers.edit', $who), route('deals', $id), ...array_map(fn (Deal $deal) => route('deals.show', $deal->id), [$this->deal, $whole, $salary]),
             route('deals.edit', $this->deal->id), route('deals.edit', $whole->id), route('deals.create', $id), route('deals.create', [$id, 'kimi' => $this->deal->id]), route('deals.create', [$id, 'kimi' => $whole->id]), route('deals.create', [$id, 'nov' => 'hecm', 'movqe' => $this->deal->line->ref()]),
+            ...Accrual::pluck('id')->map(fn (int $accrual) => route('accruals.show', $accrual)), route('accruals.create', $this->deal->id), route('deals.settle', $this->deal->id), route('reports.work', $draft->id).'?movqe='.$this->deal->line->ref(),
             route('projects.show', $id), route('home'), route('panel'), ...array_map(fn (string $figure) => route('panel.show', [$id, $figure]), ['maya', 'odenilib', 'borc']), route('reports', $id), route('reports.show', $report->id), route('estimates.show', $this->deal->line->estimate_id),
             route('payments'), route('payments', ['q' => 'Elşən']), route('payments.show', $payment->id), route('expenses'), route('suppliers'), ...array_map(fn (string $words) => route('search', ['q' => $words]), ['Elşən', 'Q-777', '431,17', 'borc Elşən', 'Beton']), route('notices'), route('tasks'), route('control'), route('journal'),
             route('cabinet.show', $id),
@@ -206,6 +228,7 @@ class LabourRightsTest extends TestCase
 
     public function test_other_project_does_not_exist(): void
     {
+        [$whole, $marked] = $this->finished();
         $stranger = $this->person('stranger', array_filter(Role::cases(), fn (Role $role) => $role !== Role::Director), costs: true);
         [$id, $deal] = [$this->project->id, $this->deal->id];
         $this->switchTo($stranger);
@@ -216,6 +239,8 @@ class LabourRightsTest extends TestCase
             ['get', route('attendance', $id)], ['post', route('attendance', [$id, 'gun' => '2026-12-30'])], ['get', route('salaries', $id)], ['post', route('salaries', [$id, 'ay' => '2026-12'])],
             // Payments and expenses
             ['get', route('payments.list', $id)], ['post', route('payments.list', $id)], ['get', route('payments.create', ['usta' => $this->deal->performer_id, 'layihe' => $id])], ['get', route('expenses.create', ['layihe' => $id])],
+            ['get', route('accruals.show', $whole->id)], ['get', route('accruals.create', $deal)], ['post', route('accruals.create', $deal)], ['get', route('deals.settle', $deal)], ['post', route('deals.settle', $deal)], ['post', route('deals.stage', [$marked->deal_id, $marked->stage_id])],
+            ['post', route('accruals.confirm', $marked->id)], ['post', route('accruals.refuse', $marked->id)], ['post', route('accruals.withdraw', $marked->id)], ['post', route('accruals.cancel', $whole->id)], ['get', route('accruals.divide', $whole->id)], ['post', route('accruals.divide', $whole->id)],
         ] as [$method, $url]) {
             $this->assertSame(404, $this->{$method}($url)->getStatusCode(), "{$method} {$url}");
         }
@@ -236,19 +261,23 @@ class LabourRightsTest extends TestCase
     public function test_a_closed_project_is_only_read(): void
     {
         [$id, $deal] = [$this->project->id, $this->deal->id];
-        $gate = $this->arrived('Rauf');
+        [$whole, $marked] = $this->finished();
+        $gate = $this->arrived('Tural');
         $this->deal('Vaqif', 'month', '1500', more: ['starts_on' => '2026-12-01']);
         $this->closeProject()->assertSessionHasNoErrors();
         foreach (['director', 'manager'] as $role) {
             $this->switchTo($role);
             $page = $this->get(route('deals', $id))->assertOk()->assertDontSee(route('deals.create', $id));
-            foreach ([route('deals.show', $deal), route('deals.show', $gate->id)] as $url) {
+            foreach ([route('deals.show', $deal), route('deals.show', $gate->id), route('deals.show', $marked->deal_id), route('accruals.show', $whole->id), route('accruals.show', $marked->id)] as $url) {
                 $page = $this->get($url)->assertOk();
-                foreach (['Düzəliş et', 'Şərtləri yaz<', 'Eyni şərtlərlə', 'Qiyməti dəyiş', 'İşdən çıxıb', 'Razılaşmanı sil'] as $button) {
+                foreach (['Hesabla<', 'Öz işçilərimiz görüb<', 'Bitib</button>', 'Təsdiqlə<', 'Rədd et<', 'Geri götür<', 'Hesablamanı ləğv et<', 'Smeta sətirlərinə böl<', 'Düzəliş et', 'Şərtləri yaz<', 'Eyni şərtlərlə', 'Qiyməti dəyiş', 'İşdən çıxıb', 'Razılaşmanı sil'] as $button) {
                     $page->assertDontSee($button, false);
                 }
             }
-            foreach ([['get', route('deals.create', $id)], ['post', route('deals.create', $id)], ['get', route('deals.line', $id)], ['get', route('deals.edit', $deal)], ['put', route('deals.edit', $deal)], ['delete', route('deals.drop', [$id, $deal])], ['post', route('deals.leave', $deal)]] as [$method, $url]) {
+            foreach ([['get', route('deals.create', $id)], ['post', route('deals.create', $id)], ['get', route('deals.line', $id)], ['get', route('deals.edit', $deal)], ['put', route('deals.edit', $deal)], ['delete', route('deals.drop', [$id, $deal])], ['post', route('deals.leave', $deal)],
+                ['get', route('accruals.create', $deal)], ['post', route('accruals.create', $deal)], ['get', route('deals.settle', $deal)], ['post', route('deals.settle', $deal)], ['post', route('deals.stage', [$marked->deal_id, $marked->stage_id])],
+                ['post', route('accruals.confirm', $marked->id)], ['post', route('accruals.refuse', $marked->id)], ['post', route('accruals.withdraw', $marked->id)], ['post', route('accruals.cancel', $whole->id)],
+            ] as [$method, $url]) {
                 $this->{$method}($url)->assertRedirect(route('projects.show', $id));
             }
             // Who came, salaries
@@ -258,7 +287,10 @@ class LabourRightsTest extends TestCase
             }
         }
         $this->switchTo('finance')->post(route('deals.price', $deal), ['price' => '9'])->assertRedirect(route('projects.show', $id));
-        $this->assertSame([3, 0, '2026-12-31'], [Deal::count(), Accrual::count(), $this->deal->refresh()->ends_on->format('Y-m-d')]);
+        foreach (['get', 'post'] as $method) {
+            $this->{$method}(route('accruals.divide', $whole->id))->assertRedirect(route('projects.show', $id));
+        }
+        $this->assertSame([5, 2, '2026-12-31', 'confirmed', 'waiting'], [Deal::count(), Accrual::count(), $this->deal->refresh()->ends_on->format('Y-m-d'), $whole->refresh()->status, $marked->refresh()->status]);
     }
 
     public function test_what_people_type_is_shown_as_text(): void
@@ -266,10 +298,18 @@ class LabourRightsTest extends TestCase
         $evil = '<script>alert(1)</script>';
         $deal = $this->deal("Usta {$evil}", 'fixed', '900', more: ['title' => "Qapı {$evil}", 'lines' => [['name' => "Birinci {$evil}", 'amount' => '900']]]);
         $deal->performer->update(['note' => $evil, 'speciality' => $evil]);
-        $this->deal($deal->performer, 'fixed', '10', more: ['title' => $evil]);
+        $second = $this->deal($deal->performer, 'fixed', '10', more: ['title' => $evil]);
         $this->deal($deal->performer, 'day', '10');
-        foreach ([route('performers'), route('performers.show', $deal->performer_id), route('performers.edit', $deal->performer_id), route('deals', $this->project->id), route('deals.show', $deal->id), route('deals.edit', $deal->id), route('deals.create', [$this->project->id, 'nov' => 'gunluk']), route('deals.create', [$this->project->id, 'kimi' => $deal->id]), route('attendance', $this->project->id), route('salaries', $this->project->id)] as $url) {
+        $this->switchTo('foreman')->post(route('deals.stage', [$deal->id, $deal->stages()->sole()->id]), ['form_key' => $this->key()])->assertSessionHas('success');
+        $whole = $this->accrue($second, more: ['note' => $evil], who: 'director');
+        $partner = $this->deal($deal->performer, 'volume', '7', $this->deal->line, ['starts_on' => '2026-12-01', 'job' => (string) $this->deal->id]);
+        $this->accepted($this->deal->line, '180', [$partner->id => '100', $this->deal->id => '70']);
+        $draft = $this->report(more: ['work_date' => '2026-12-30']);
+        foreach ([route('accruals.show', Accrual::first()->id), route('accruals.show', $whole->id), route('accruals.create', $partner->id), route('accruals.divide', $whole->id), route('reports.show', DailyReport::first()->id), route('performers'), route('performers.show', $deal->performer_id), route('performers.edit', $deal->performer_id), route('deals', $this->project->id), route('deals.show', $deal->id), route('deals.edit', $deal->id), route('deals.create', [$this->project->id, 'nov' => 'gunluk']), route('deals.create', [$this->project->id, 'kimi' => $deal->id]), route('attendance', $this->project->id), route('salaries', $this->project->id)] as $url) {
             $this->switchTo('director')->get($url)->assertOk()->assertDontSee($evil, false)->assertSee($evil);
         }
+        // The stage waits for the manager, and only the author of a report writes in it.
+        $this->switchTo('manager')->get(route('tasks'))->assertOk()->assertDontSee($evil, false)->assertSee($evil);
+        $this->switchTo('foreman')->get(route('reports.work', $draft->id).'?movqe='.$this->deal->line->ref())->assertOk()->assertDontSee($evil, false)->assertSee($evil);
     }
 }

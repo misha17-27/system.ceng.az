@@ -4,6 +4,7 @@ namespace App\Support\Report;
 
 use App\Models\Attachment;
 use App\Models\DailyReport;
+use App\Models\Deal;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
@@ -18,6 +19,9 @@ use App\Support\Role;
 use App\Support\Supply\Supply;
 use App\Support\Supply\Warehouse;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -51,14 +55,42 @@ class Reporting
         return DailyReport::current()->where('user_id', $userId)->where('site_id', $siteId)->whereDate('work_date', $date)->whereKeyNot($except)->first();
     }
 
-    public function saveHead(DailyReport $report, array $data): void
+    /** @return list<string> the works that somebody has to say anew who has done them, because the report has got another day, see Doers::move() */
+    public function saveHead(DailyReport $report, array $data): array
     {
-        $this->change($report, function () use ($report, $data) {
+        return $this->change($report, function () use ($report, $data) {
             if ($this->sameDay($report->user_id, $report->site_id, $data['work_date'], array_filter([$report->id, $report->corrects_id]))) {
                 throw ValidationException::withMessages(['work_date' => 'Bu tarix üçün hesabatınız artıq var. Başqa tarix seçin.']);
             }
             $report->update($data);
+
+            return $report->wasChanged('work_date') ? Doers::move($report) : [];
         });
+    }
+
+    /** The last day of these terms on which their line was accepted: most often that is the day somebody is still to be paid for. */
+    public static function lastDayOf(Deal $deal): ?Carbon
+    {
+        $day = $deal->estimate_line_id === null ? null : DailyReport::where('project_id', $deal->project_id)->where('status', 'approved')->whereDoesntHave('corrections', fn (Builder $newer) => $newer->where('status', 'approved'))
+            ->whereHas('works', fn (Builder $works) => $works->where('estimate_line_id', $deal->estimate_line_id))->where('work_date', '>=', $deal->starts_on->format('Y-m-d'))
+            ->when($deal->ends_on, fn (Builder $query) => $query->where('work_date', '<', day_after($deal->ends_on->format('Y-m-d'))))->max('work_date');
+
+        return $day === null ? null : Carbon::parse($day);
+    }
+
+    /** How many people the attendance has on this day; null as long as nobody has marked anyone. A crew has as many as have come. */
+    public static function present(int $projectId, Carbon $day): ?int
+    {
+        $marks = DB::table('attendances')->where('project_id', $projectId)->where('work_date', '>=', $day->format('Y-m-d'))->where('work_date', '<', day_after($day->format('Y-m-d')))->get(['share', 'people']);
+
+        return $marks->isEmpty() ? null : (int) $marks->sum(fn (object $mark) => decimal($mark->share)->isPositive() ? $mark->people ?? 1 : 0);
+    }
+
+    /** How many of them other reports of the day have counted already. A correction counts nobody until it takes the place of the old report. */
+    public static function counted(int $projectId, Carbon $day): int
+    {
+        return (int) DailyReport::current()->where('project_id', $projectId)->where('work_date', '>=', $day->format('Y-m-d'))->where('work_date', '<', day_after($day->format('Y-m-d')))
+            ->where(fn (Builder $query) => $query->whereNull('corrects_id')->orWhere('status', 'approved'))->sum('workers');
     }
 
     /** A report can be changed until it is sent, and again after it has been returned. */
@@ -73,10 +105,18 @@ class Reporting
         }, warns: false);
     }
 
-    /** The same work written again replaces its volume. */
-    public function putWork(DailyReport $report, EstimateLine $line, string $quantity): void
+    /**
+     * The same work written again replaces its volume, and whoever is said to have done it.
+     *
+     * @param  array<int|string, ?string>  $rows  "Bu işi kim görüb?", see Doers::read()
+     * @param  array<int|string, string>  $ticked
+     */
+    public function putWork(DailyReport $report, EstimateLine $line, string $quantity, array $rows = [], array $ticked = []): void
     {
-        $this->change($report, fn () => $report->works()->updateOrCreate(['estimate_line_id' => $line->id], ['quantity' => $quantity]));
+        $this->change($report, function () use ($report, $line, $quantity, $rows, $ticked) {
+            $said = Doers::read($report, $line, BigDecimal::of($quantity), $rows, $ticked);
+            Doers::write($report->works()->updateOrCreate(['estimate_line_id' => $line->id], ['quantity' => $quantity]), $said);
+        });
     }
 
     public function putMaterial(DailyReport $report, EstimateLine|ExtraMaterial $item, string $owner, string $quantity): void
@@ -155,7 +195,7 @@ class Reporting
     }
 
     /**
-     * Counts the work, splits off what went over the estimate and takes the used material from the site.
+     * Counts the work, splits off what went over the estimate, takes the used material from the site and writes down what the masters have earned.
      *
      * @param  ?callable  $unchanged  refuses if the report is no longer what the person saw
      */
@@ -238,9 +278,11 @@ class Reporting
                 ...$report->only(['project_id', 'site_id', 'work_date', 'weather', 'workers', 'idle_reason', 'lost_hours', 'plan_tomorrow']),
                 'user_id' => $user->id, 'corrects_id' => $report->id, 'correction_reason' => $reason, 'form_key' => (string) Str::uuid(),
             ]);
+            $works = [];
             foreach ($report->works as $work) {
-                $new->works()->create(['estimate_line_id' => $work->estimate_line_id, 'quantity' => (string) $work->whole()]);
+                $works[$work->id] = $new->works()->create(['estimate_line_id' => $work->estimate_line_id, 'quantity' => (string) $work->whole()])->id;
             }
+            Accruing::carry($report->id, $new->id, $works);
             foreach ($report->materials()->with(ReportMaterial::ITEM)->get() as $line) {
                 (new ReportMaterial(['report_id' => $new->id, 'owner' => $line->owner, 'quantity' => $line->quantity]))->setItem($line->item())->save();
             }

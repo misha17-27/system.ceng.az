@@ -11,7 +11,7 @@
 @foreach ($report->corrections->where('status', '!=', 'draft') as $new)<p class="note {{ $new->status === 'approved' ? 'warning' : '' }}">{{ $new->status === 'approved' ? 'Bu hesabat düzəldilib və artıq hesaba alınmır.' : 'Bu hesabata düzəliş yazılıb.' }} <a href="{{ route('reports.show', $new->id) }}">Düzəlişə bax</a></p>@endforeach
 
 <dl class="sums small"><div><dt>Hava</dt><dd>{{ $report::WEATHER[$report->weather] }}</dd></div><div><dt>İşçi sayı</dt><dd>{{ $report->workers }}</dd></div>
-<div><dt>{{ $came === null ? 'Davamiyyət' : 'Davamiyyətdə' }}</dt><dd><a href="{{ route('attendance', [$project->id, 'gun' => $report->work_date->format('Y-m-d')]) }}">{{ $came === null ? 'hələ yazılmayıb' : "{$came} nəfər" }}</a></dd>@if ($came !== null && $came !== $report->workers)<span class="hint">bütün layihə üzrə</span>@endif</div>
+@if ($isKept)<div><dt>{{ $came === null ? 'Davamiyyət' : 'Davamiyyətdə' }}</dt><dd><a href="{{ route('attendance', [$project->id, 'gun' => $report->work_date->format('Y-m-d')]) }}">{{ $came === null ? 'hələ yazılmayıb' : "{$came} nəfər" }}</a></dd>@if ($came !== null && $came !== $report->workers)<span class="hint">bütün layihə üzrə</span>@endif</div> @endif
 @if ($report->lost_hours)<div><dt>İtirilən saat</dt><dd>{{ qty($report->lost_hours) }}</dd></div>@endif</dl>
 @if ($report->idle_reason)<p><strong>İş dayanıb:</strong> {{ $report->idle_reason }}</p>@endif
 @if ($report->plan_tomorrow)<p class="lines"><strong>Sabah üçün plan:</strong> {{ $report->plan_tomorrow }}</p>@endif
@@ -30,7 +30,8 @@
 <span class="hint">{{ $beyond === null || $loose || $report->isReplaced() ? 'Artıq hissə ayrıca saxlanır, icra faizinə daxil olmur.' : 'Bu hissə indi smetanın həcminə sığır və icra faizinə daxildir.' }}</span>
 @if ($next && $loose)<span>Hesabatı düzəldin: artıq hissəni <span class="code">{{ $next->code() }}</span> mövqeyinə yazın.</span>
 @elseif ($next)<span>Bu mövqenin həcmi bitib, davamı @if ($edits)<a class="code" href="{{ route('reports.work', [$report->id, 'movqe' => $next->ref()]) }}">{{ $next->code() }}</a>@else<span class="code">{{ $next->code() }}</span>@endif. Artıq hissəni oraya yazın.</span>
-@elseif ($loose)@include('changes.from', ['source' => $loose->source, 'change' => $loose->change, 'mayAsk' => $asks])@endif @endif</td>
+@elseif ($loose)@include('changes.from', ['source' => $loose->source, 'change' => $loose->change, 'mayAsk' => $asks])@endif @endif
+@foreach ($doers[$work->id] ?? [] as $about)@include('reports.done')@endforeach</td>
 <td class="n" data-l="Görülüb"><strong>{{ qty($work->whole()) }} {{ $line->unit }}</strong></td>
 @if ($before !== null)<td class="n" data-l="Smetada">{{ qty($line->plan()) }} {{ $line->unit }}</td><td class="n" data-l="Əvvəl görülüb">{{ qty($before[$line->id] ?? 0) }} {{ $line->unit }}</td><td class="n" data-l="Qalır">{{ qty(Brick\Math\BigDecimal::max($left, 0)) }} {{ $line->unit }}</td>@endif
 @if ($edits)<td><div class="actions"><a class="btn quiet" href="{{ route('reports.work', [$report->id, 'movqe' => $line->ref()]) }}">Dəyiş</a><form method="post" action="{{ route('reports.remove', [$report->id, 'is', $work->id]) }}">@csrf @method('delete')<button class="btn quiet">Sil</button></form></div></td>@endif
@@ -55,6 +56,7 @@
 @if ($edits && $report->corrects?->attachments()->exists())<p>Köhnə hesabatın fotoları orada qalır. Lazım olsa, yenilərini əlavə edin.</p>@endif
 @include('partials.photos', ['photos' => $report->attachments, 'most' => $report::PHOTOS, 'add' => route('reports.photos', $report->id), 'remove' => fn ($photo) => route('reports.remove', [$report->id, 'foto', $photo->id])])</section>@endif
 
+@if ($approves && collect($doers)->flatten()->contains(fn ($about) => $about->done !== []))<p class="hint">Təsdiqlədikdə ustaların haqqı da hesablanacaq.</p>@endif
 @if ($edits || $approves || $corrects)<div class="actions" style="margin-top:28px">
 @if ($edits && $ready)<form method="post" action="{{ route('reports.send', $report->id) }}">@csrf<button class="btn">Hesabatı göndər</button></form>@endif
 @if ($edits && $report->status === 'draft')@include('partials.danger', ['bag' => 'sil', 'action' => route('reports.drop', [$project->id, $report->id]), 'text' => 'Qaralamanı sil', 'question' => 'Yazdıqlarınız və fotolar silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])@endif

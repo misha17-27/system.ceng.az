@@ -13,7 +13,9 @@ use App\Models\StockMovement;
 use App\Rules\Amount;
 use App\Support\Change\Unagreed;
 use App\Support\Labour\Attendance;
+use App\Support\Money\Wages;
 use App\Support\Notices;
+use App\Support\Report\Doers;
 use App\Support\Report\Progress;
 use App\Support\Report\Reporting;
 use App\Support\Supply\DirectUse;
@@ -56,7 +58,7 @@ class ReportController extends Controller
     /** With everything the page shows, always the same: the mark of what the person saw is made of it. */
     private function full(DailyReport $report): DailyReport
     {
-        return $report->load(['user', 'approver', 'works.line.site', 'works.line.estimate', 'attachments', 'corrects.site', 'corrections.user', ...array_map(fn ($name) => "materials.{$name}", ReportMaterial::ITEM)]);
+        return $report->load(['user', 'approver', 'works.line.site', 'works.line.estimate', 'works.labours', 'attachments', 'corrects.site', 'corrections.user', ...array_map(fn ($name) => "materials.{$name}", ReportMaterial::ITEM)]);
     }
 
     /** Only its author changes a report, and only until it is sent. */
@@ -92,6 +94,10 @@ class ReportController extends Controller
         $before = $isApproved ? null : Progress::volumes($report->project_id, $lines, except: $report->corrects_id);
         // What went over the estimate has to be agreed to, or it belongs to a line that goes on with this one. What a correction has taken the place of says nothing about that any more.
         $over = $report->isReplaced() ? [] : $report->works->filter(fn (ReportWork $work) => $work->over($isApproved ? null : $before[$work->estimate_line_id] ?? 0)->isPositive())->pluck('estimate_line_id')->all();
+        $doers = Doers::in($report);
+        $came = Attendance::present($report->project_id, $report->work_date);
+        // Whose work it was may have been decided by hand since: then the report asks for nothing any more.
+        $unsaid = $open && $isApproved && ! $report->isReplaced() && $user->editsTerms() && collect($doers)->flatten()->contains(fn (object $about) => $about->unsaid !== null);
 
         return view('reports.show', [
             'report' => $report, 'project' => $report->project, 'version' => self::version($report),
@@ -103,7 +109,8 @@ class ReportController extends Controller
             'following' => Unagreed::following($report->project, $over, $isApproved ? null : $report),
             'onSite' => $isApproved ? null : Reporting::onSite($report, $report->materials->map->ref()->all()),
             'direct' => DirectUse::in($report),
-            'came' => Attendance::present($report->project_id, $report->work_date),
+            'came' => $came, 'isKept' => Attendance::isKept($report->project_id, $report->work_date, $came), 'doers' => $doers,
+            'waits' => $unsaid ? array_filter((new Wages([$report->project_id]))->jobs, fn (object $job) => $job->left->isPositive()) : [],
         ]);
     }
 
@@ -165,9 +172,9 @@ class ReportController extends Controller
     public function update(Request $request, int $id)
     {
         $report = $this->editable($request, $id);
-        $this->reporting->saveHead($report, $this->head($request));
+        $again = $this->reporting->saveHead($report, $this->head($request));
 
-        return redirect()->route('reports.show', $id)->with('success', 'Yadda saxlanıldı.');
+        return redirect()->route('reports.show', $id)->with(...$again ? ['warning', 'Yadda saxlanıldı. Bu tarixdə razılaşması olmayan usta var, ona görə işi kimin gördüyünü yenidən yazın: '.implode(', ', $again).'.'] : ['success', 'Yadda saxlanıldı.']);
     }
 
     /** The report's own building and what belongs to the whole project. */
@@ -206,7 +213,7 @@ class ReportController extends Controller
         $page = $this->picking($request, $report);
         if ($ref = $this->word($request, 'movqe')) {
             $line = $this->workLine($report, $ref);
-            $known = $report->works()->firstWhere('estimate_line_id', $line->id);
+            $known = $report->works()->with('labours')->firstWhere('estimate_line_id', $line->id);
             $before = Progress::volumes($report->project_id, [$line->id], except: $report->corrects_id)[$line->id] ?? BigDecimal::zero();
             $waiting = Progress::waiting($report->project_id, [$line->id], except: $report->id)[$line->id] ?? null;
 
@@ -218,6 +225,7 @@ class ReportController extends Controller
                     'Təsdiq gözləyir' => $waiting,
                     'Qalıb' => BigDecimal::max($line->plan()->minus($before), 0),
                 ], fn ($figure) => $figure !== null),
+                'questions' => Doers::questions($report, $line), 'said' => $known?->labours->pluck('quantity', 'deal_id')->all() ?? [],
             ]);
         }
         $text = $this->word($request, 'q');
@@ -233,8 +241,9 @@ class ReportController extends Controller
     {
         $report = $this->editable($request, $id);
         $line = $this->workLine($report, $request->input('movqe'));
-        $quantity = (string) Amount::parse($request->validate(['quantity' => ['required', new Amount]])['quantity']);
-        $this->reporting->putWork($report, $line, $quantity);
+        $data = $request->validate(['quantity' => ['required', new Amount], 'rows' => 'nullable|array', 'rows.*' => ['nullable', new Amount(allowZero: true)], 'ticked' => 'nullable|array', 'ticked.*' => 'in:0,1']);
+        $quantity = (string) Amount::parse($data['quantity']);
+        $this->reporting->putWork($report, $line, $quantity, $data['rows'] ?? [], $data['ticked'] ?? []);
 
         return $this->toPart(route('reports.show', $id), 'isler')->with('success', "{$line->code()} yazıldı: ".qty($quantity)." {$line->unit}.");
     }

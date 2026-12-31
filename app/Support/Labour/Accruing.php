@@ -63,17 +63,20 @@ class Accruing
     }
 
     /**
-     * The copy of a report says the same about who did the work. Only where somebody has cancelled what was accrued it asks again.
+     * The copy of a report says the same about who did the work. Only of somebody whose accrual was cancelled by hand it does not know any more what he has done: he is asked about again, and until then his volume waits.
      *
      * @param  array<int, int>  $works  the works of the copy by those of the old report
      */
     public static function carry(int $from, int $to, array $works): void
     {
-        $rows = DB::table('report_labours')->join('deals', 'deals.id', '=', 'report_labours.deal_id')->where('report_labours.report_id', $from)
-            ->where(fn (Builder $said) => $said->where('report_labours.quantity', 0)->orWhereNull('deals.performer_id')
-                ->orWhereExists(fn (Builder $live) => $live->from('accruals')->whereColumn('accruals.report_id', 'report_labours.report_id')->whereColumn('accruals.deal_id', 'report_labours.deal_id')->whereIn('accruals.status', Accrual::LIVE)))
-            ->orderBy('report_labours.id')->get(['report_labours.report_work_id', 'report_labours.deal_id', 'report_labours.quantity']);
-        ReportLabour::insert($rows->map(fn (object $row) => ['report_id' => $to, 'report_work_id' => $row->report_work_id === null ? null : $works[$row->report_work_id], 'deal_id' => $row->deal_id, 'quantity' => (string) decimal($row->quantity), 'created_at' => now(), 'updated_at' => now()])->all());
+        $stands = DB::table('accruals')->where('report_id', $from)->whereIn('status', Accrual::LIVE)->pluck('deal_id')->flip();
+        $rows = DB::table('report_labours')->join('deals', 'deals.id', '=', 'report_labours.deal_id')->where('report_labours.report_id', $from)->orderBy('report_labours.id')
+            ->get(['report_labours.report_work_id', 'report_labours.deal_id', 'report_labours.quantity', 'deals.performer_id']);
+        // Nothing is accrued for a zero, and nothing for our own machines.
+        $isLost = fn (object $row) => $row->quantity === null || $row->performer_id !== null && ! isset($stands[$row->deal_id]) && decimal($row->quantity)->isPositive();
+        ReportLabour::insert($rows->map(fn (object $row) => [
+            'report_id' => $to, 'report_work_id' => $row->report_work_id === null ? null : $works[$row->report_work_id], 'deal_id' => $row->deal_id, 'quantity' => $isLost($row) ? null : (string) decimal($row->quantity), 'created_at' => now(), 'updated_at' => now(),
+        ])->all());
     }
 
     /**
@@ -109,6 +112,25 @@ class Accruing
         return (object) ['free' => $free, 'over' => $over, 'text' => implode(', ', array_filter($parts)).'. '.($over->isPositive() ? 'Qəbul ediləndən çox hesablanıb: '.$amount($over) : 'Qalır: '.$amount($free)).'.'];
     }
 
+    /** Why nothing can be written by hand for these terms, in words; null if it can. @param ?object $room see room() */
+    public static function obstacle(Deal $deal, ?object $room): ?string
+    {
+        return match (true) {
+            $deal->isUnknown() => 'Əvvəlcə haqqın necə hesablandığını yazın.',
+            in_array($deal->kind, Deal::TIME, true) => 'Aylıq maaş və günlük haqq “Maaşlar” səhifəsində təsdiqlənir.',
+            $deal->starts_on->isFuture() => "Bu razılaşma hələ başlamayıb: {$deal->days()}.",
+            $room !== null => $room->free->isPositive() ? null : self::tooMuch($room),
+            $deal->stages()->exists() => 'Bu iş mərhələlərlə ödənilir. Bitən mərhələnin yanındakı “Bitib” düyməsini basın.',
+            default => ($known = $deal->accruals()->live()->first()) ? "Bütün iş artıq hesablanıb: {$known->title()}." : null,
+        };
+    }
+
+    /** @param object $room see room() */
+    private static function tooMuch(object $room): string
+    {
+        return $room->text.($room->over->isPositive() ? ' Əvvəlcə artıq hesablamanı ləğv edin və ya “Əvvəl hesablaşılıb” həcmini azaldın.' : ' Bundan çox hesablamaq olmaz.');
+    }
+
     /**
      * What nobody has written in a report, or what the reports know nothing of: volume in another unit, a whole sum. Accepted volume counts at once if the manager writes it, the rest waits for the director.
      *
@@ -122,23 +144,16 @@ class Accruing
             }
             $deal->refresh()->load('rates');
             $day = Carbon::parse($data['day']);
+            $isCounted = in_array($deal->kind, Deal::COUNTED, true);
             match (true) {
-                $deal->isUnknown() => $this->refuse('project', 'Əvvəlcə haqqın necə hesablandığını yazın.'),
-                in_array($deal->kind, Deal::TIME, true) => $this->refuse('project', 'Aylıq maaş və günlük haqq “Maaşlar” səhifəsində təsdiqlənir.'),
+                ! $isCounted && ($why = self::obstacle($deal, null)) !== null => $this->refuse('project', $why),
                 $day->isAfter(today()) => $this->refuse('day', 'Bu gün hələ gəlməyib. İşin görüldüyü günü yazın.'),
                 ! $deal->isInForce($day) => $this->refuse('day', "Razılaşma bu gün qüvvədə deyil: {$deal->days()}."),
                 default => null,
             };
-            $quantity = null;
-            if (in_array($deal->kind, Deal::COUNTED, true)) {
-                [$quantity, $room] = [BigDecimal::of($data['quantity']), self::room($deal)];
-                if ($room !== null && $quantity->isGreaterThan($room->free)) {
-                    $this->refuse('quantity', $room->text.($room->over->isPositive() ? ' Əvvəlcə artıq hesablamanı ləğv edin və ya “Əvvəl hesablaşılıb” həcmini azaldın.' : ' Bundan çox hesablamaq olmaz.'));
-                }
-            } elseif ($deal->stages()->exists()) {
-                $this->refuse('project', 'Bu iş mərhələlərlə ödənilir. Bitən mərhələnin yanındakı “Bitib” düyməsini basın.');
-            } elseif ($known = $deal->accruals()->live()->first()) {
-                $this->refuse('project', "Bütün iş artıq hesablanıb: {$known->title()}.");
+            $quantity = $isCounted ? BigDecimal::of($data['quantity']) : null;
+            if ($isCounted && ($room = self::room($deal)) !== null && $quantity->isGreaterThan($room->free)) {
+                $this->refuse('quantity', self::tooMuch($room));
             }
 
             return $this->enter($deal, $user, $day, ['quantity' => $quantity === null ? null : (string) $quantity, ...$this->sum($quantity ?? BigDecimal::one(), $deal->priceOn($day)), 'note' => $data['note'] ?? null, 'form_key' => $data['form_key']], isAccepted: $deal->isCompared());
@@ -284,6 +299,17 @@ class Accruing
         return $last === null ? collect() : AccrualShare::with(['line.site', 'site'])->where('accrual_id', $last)->whereNull('replaced_at')->orderBy('id')->get()->toBase();
     }
 
+    /** Why a pay cannot be divided, in words; null if it can. */
+    public static function undividable(Accrual $accrual): ?string
+    {
+        return match (true) {
+            ! $accrual->isLive() => "{$accrual->title()}: “".Accrual::STATUSES[$accrual->status].'” vəziyyətindədir, onu bölmək olmaz.',
+            $accrual->deal->estimate_line_id !== null => "Bu hesablama bütövlükdə bir işə aiddir: {$accrual->deal->work()}.",
+            $accrual->amount === null => 'Məbləğ hələ məlum deyil. Əvvəlcə qiyməti yazın.',
+            default => null,
+        };
+    }
+
     /**
      * Which works and buildings a pay belongs to. Nobody has to say it, and what is left stands as not divided. The same again writes nothing.
      *
@@ -301,12 +327,9 @@ class Accruing
             if (self::version($accrual) !== $version) {
                 $this->refuse('project', 'Siz yazarkən başqa əməkdaş bu hesablamanı dəyişib. Aşağıda yoxlayın və yenidən saxlayın.');
             }
-            match (true) {
-                ! $accrual->isLive() => $this->refuse('project', "{$accrual->title()}: “".Accrual::STATUSES[$accrual->status].'” vəziyyətindədir, onu bölmək olmaz.'),
-                $accrual->deal->estimate_line_id !== null => $this->refuse('project', "Bu hesablama bütövlükdə bir işə aiddir: {$accrual->deal->work()}."),
-                $accrual->amount === null => $this->refuse('project', 'Məbləğ hələ məlum deyil. Əvvəlcə qiyməti yazın.'),
-                default => null,
-            };
+            if ($why = self::undividable($accrual)) {
+                $this->refuse('project', $why);
+            }
             $this->mustBeOurs($accrual, $rows);
             [$sum, $amount] = [Debts::sum(array_column($rows, 'amount')), BigDecimal::of($accrual->amount)];
             if ($sum->isGreaterThan($amount)) {

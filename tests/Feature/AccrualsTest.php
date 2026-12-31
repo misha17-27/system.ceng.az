@@ -52,25 +52,18 @@ class AccrualsTest extends TestCase
         return array_map(fn ($volume) => (string) $volume->strippedOfTrailingZeros(), [$job->free, $job->left, $job->over]);
     }
 
-    /** The foreman corrects an approved report. The copy says the same about who did the work: as long as the correction does not see to that itself, it is done here, and so are the accruals of its approval. */
+    /** The foreman corrects an approved report. */
     private function correction(DailyReport $report): DailyReport
     {
         $this->switchTo('foreman')->post(route('reports.correct', $report->id), ['reason' => 'Səhv yazılıb'])->assertSessionHasNoErrors();
-        $copy = DailyReport::where('corrects_id', $report->id)->latest('id')->first();
-        if (! ReportLabour::where('report_id', $copy->id)->exists()) {
-            Accruing::carry($report->id, $copy->id, array_combine($report->works()->orderBy('id')->pluck('id')->all(), $copy->works()->orderBy('id')->pluck('id')->all()));
-        }
 
-        return $copy;
+        return DailyReport::where('corrects_id', $report->id)->latest('id')->first();
     }
 
     private function approveCorrection(DailyReport $copy): void
     {
         $this->switchTo('foreman')->post(route('reports.send', $copy->id))->assertSessionHasNoErrors();
         $this->approve($copy->refresh())->assertSessionHasNoErrors();
-        if (! Accrual::where('report_id', $copy->id)->exists()) {
-            Accruing::ofReport($copy->refresh(), DailyReport::find($copy->corrects_id), $this->people['manager']);
-        }
     }
 
     /** 40 of the 60 m² are Elşən's: 320. The correction says 30: 240, and the former one is cancelled. */
@@ -100,7 +93,7 @@ class AccrualsTest extends TestCase
         $this->accruing->cancel(Accrual::sole(), $this->people['manager'], 'Bunu başqası görüb');
         $this->assertSame([['60', '40', '0'], ['0.00', '0.00', '0.00', '0.00']], [$this->job($deal), $this->owed($deal)]);
         $copy = $this->correction($report);
-        $this->assertSame(0, ReportLabour::where('report_id', $copy->id)->count());
+        $this->assertSame([null], ReportLabour::where('report_id', $copy->id)->pluck('quantity')->all());
         $this->approveCorrection($copy);
         $this->assertSame([1, ['60', '60', '0'], 'Bunu başqası görüb'], [count($this->written()), $this->job($deal), Accrual::sole()->cancel_reason]);
     }
@@ -123,11 +116,19 @@ class AccrualsTest extends TestCase
         $deal = $this->deal('Elşən', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-10']);
         $partner = $this->deal('Rauf', 'volume', '7', $this->plaster, ['starts_on' => '2026-12-01', 'job' => (string) $deal->id]);
         $this->leave($deal, '2026-12-16')->assertSessionHasNoErrors();
+        // No page writes such an answer, but whatever is there must not become money.
+        $reported = function (string $quantity, array $volumes, int $daysAgo) use ($deal): DailyReport {
+            $report = $this->reported([[$this->plaster, $quantity, ...$volumes ? [$volumes] : []]], daysAgo: $daysAgo);
+            ReportLabour::create(['report_id' => $report->id, 'report_work_id' => $report->works()->sole()->id, 'deal_id' => $deal->id, 'quantity' => $volumes ? '40' : $quantity]);
+            $this->approve($report)->assertSessionHasNoErrors();
+
+            return $report->refresh();
+        };
         foreach ([11, 3] as $daysAgo) {
-            $this->accepted($this->plaster, '60', [$deal->id => '40', $partner->id => '20'], $daysAgo);
+            $reported('60', [$partner->id => '20'], $daysAgo);
         }
         $this->assertSame([['confirmed 20 140.00 09.12', 'confirmed 20 140.00 17.12'], ['80', '80', '0'], 0], [$this->written(), $this->job($deal), $this->wages()->deals[$deal->id]->unpriced]);
-        $report = $this->accepted($this->plaster, '5', [$deal->id => '5'], daysAgo: 2);
+        $report = $reported('5', [], 2);
         $this->assertSame([2, "{$report->title()} təsdiqləndi"], [Accrual::count(), LogEntry::latest('id')->value('text')]);
     }
 
