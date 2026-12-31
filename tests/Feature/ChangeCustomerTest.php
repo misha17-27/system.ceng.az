@@ -631,7 +631,6 @@ class ChangeCustomerTest extends TestCase
         $this->assertNull($sheet->refresh()->answer);
     }
 
-    /** The section of the cabinet: nothing before the first sheet, then what waits for an answer, then the newest, five on a page. */
     /** An address that somebody has typed is a page or none at all, and a text that fits into its box is never too long: the browser sends two letters for a line break. */
     public function test_addresses_and_texts_of_any_kind(): void
     {
@@ -641,8 +640,10 @@ class ChangeCustomerTest extends TestCase
         $url = route('cabinet.change', [$this->project->id, $sheet->id]);
         $this->switchTo('customer');
         foreach (['x', '0', '-1', '1e9', '99999999999999999999'] as $typed) {
-            $this->get("{$url}?page={$typed}")->assertOk();
-            $this->get(route('cabinet.show', [$this->project->id, 'deyisiklik' => $typed]))->assertOk();
+            $this->get("{$url}?sehife={$typed}")->assertOk()->assertSee('+40 m²');
+            $cabinet = $this->get(route('cabinet.show', [$this->project->id, 'deyisiklik' => $typed]));
+            // Behind its end the list begins again.
+            strlen($typed) > 2 ? $cabinet->assertRedirect(route('cabinet.show', $this->project->id)) : $cabinet->assertOk()->assertSee('ikinci mərtəbədə');
             $this->get(route('changes.print', [$change->id, 'vereq' => $typed]))->assertForbidden();
         }
         $this->pressAnswer($sheet, 'no', $long.'ə')->assertSessionHas('success');
@@ -658,6 +659,7 @@ class ChangeCustomerTest extends TestCase
         $this->switchTo('director')->followingRedirects()->from(route('changes.send', $change->id))->post(route('changes.send', $change->id), ['form_key' => $this->key(), 'answer_by' => '2026-12-99', 'ticked' => ['x']])->assertOk()->assertSee('class="wrong"', false);
     }
 
+    /** The section of the cabinet: nothing before the first sheet, then what waits for an answer, then the newest, five on a page. */
     public function test_the_cabinet_lists_all_that_was_sent(): void
     {
         $this->mayAgree('customer');
