@@ -30,5 +30,5 @@
 @includeWhen($button !== 'back' && $turn->may('back'), 'partials.danger', $again)
 @if ($turn->may('refuse'))@include('partials.danger', ['mark' => $stands, 'bag' => 'redd', 'action' => route('changes.refuse', $change->id), 'text' => 'Rədd et', 'question' => 'Müqavilədə heç nə dəyişməyəcək, sorğu tarixçədə qalacaq. Səbəbi iş icraçısı da oxuyacaq: qiymət yazmayın.', 'yes' => 'Bəli, rədd et'])@endif
 {{-- Two buttons that end it would only puzzle whoever may refuse it. --}}
-@if ($turn->may('withdraw') && ! $turn->may('refuse'))@include('partials.danger', ['mark' => $stands, 'bag' => 'gerigotur', 'action' => route('changes.withdraw', $change->id), 'text' => 'Geri götür', 'question' => 'Sorğu tarixçədə qalacaq, amma müqavilədə heç nə dəyişməyəcək. Niyə lazım deyil? Səbəbi iş icraçısı da oxuyacaq: qiymət yazmayın.', 'yes' => 'Bəli, geri götür'])@endif
+@if ($turn->may('withdraw') && ! $turn->may('refuse'))@include('partials.danger', ['mark' => $stands, 'bag' => 'gerigotur', 'action' => route('changes.withdraw', $change->id), 'text' => 'Geri götür', 'question' => 'Sorğu tarixçədə qalacaq, amma müqavilədə heç nə dəyişməyəcək. Niyə lazım deyil?'.($change->user_id === auth()->id() ? '' : ' Səbəbi iş icraçısı da oxuyacaq: qiymət yazmayın.'), 'yes' => 'Bəli, geri götür'])@endif
 </div>

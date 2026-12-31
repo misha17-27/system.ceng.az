@@ -15,6 +15,10 @@
 
 В копии с GitHub нет папки `vendor`. Перед первым запуском выполните в папке проекта `composer install`.
 
+## Бумаги для людей
+
+В папке `docs/tehvil`: памятка для каждой роли (`telimat`), таблица прав, протокол испытаний, установка с восстановлением и схема базы. Их можно напечатать и раздать.
+
 ## Где лежат данные
 
 - База: `database/database.sqlite`
@@ -24,7 +28,11 @@
 
 **Копии.** При каждом запуске `start.bat` сам кладёт копию базы в `database/copies`: за последние два дня остаются все, за двенадцать дней до них по одной. Это тот же диск, поэтому раз в неделю копируйте всё на другой: закройте чёрное окно и скопируйте базу, файлы и `.env`. Пока система работает, `database.sqlite` не копируйте, такая копия может не открыться: возьмите последний файл из `database/copies`. Папку `tiles` копировать не нужно, это лёгкие копии фото, они появляются сами.
 
-Вернуть копию: закройте чёрное окно, удалите из папки `database` файл `database.sqlite` и, если он там есть, `database.sqlite-journal` (с чужим журналом копия не откроется), положите туда копию под именем `database.sqlite` и запустите `start.bat`. Все ли файлы на месте, скажет команда. Откройте папку проекта, вверху окна вместо адреса папки напишите `cmd`, нажмите Enter и введите: `"%USERPROFILE%\.config\herd\bin\php83\php.exe" -d auto_prepend_file=none -d display_startup_errors=0 artisan files:check`. Она ничего не удаляет.
+Вернуть копию: закройте чёрное окно, удалите из папки `database` файл `database.sqlite` и, если он там есть, `database.sqlite-journal` (с чужим журналом копия не откроется), положите туда копию под именем `database.sqlite` и запустите `start.bat`. Все ли файлы на месте, скажет команда. Откройте папку проекта, вверху окна вместо адреса папки напишите `cmd`, нажмите Enter и введите: `"%USERPROFILE%\.config\herd\bin\php83\php.exe" -d auto_prepend_file=none -d display_startup_errors=0 artisan files:check`. Она ничего не удаляет. Если папки `php83` нет, напишите `php84` или `php85`.
+
+Если сама база повреждена, `start.bat` скажет об этом и остановится: верните самую новую копию из `database/copies`, её имя кончается на `.sqlite`.
+
+**Руководитель забыл пароль.** Новый даёт другой руководитель, поэтому лучше, когда их двое. Если он один, откройте такое же окно `cmd` и введите: `"%USERPROFILE%\.config\herd\bin\php83\php.exe" -d auto_prepend_file=none -d display_startup_errors=0 artisan director:password логин`. Команда покажет временный пароль.
 
 **Фото.** На этом компьютере отправляйте их по пять: пять фото по 4 МБ принимаются 12 секунд, двадцать почти две минуты, и другие в это время ждут. На сервере с Nginx такого нет.
 
@@ -35,7 +43,7 @@
 1. `composer install --no-dev --optimize-autoloader`
 2. Файл `.env` из `.env.example`: `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://…`, `SESSION_SECURE_COOKIE=true`, `DB_CONNECTION=pgsql` и доступ к базе. Потом `php artisan key:generate`.
 3. `php artisan migrate --force`, потом `php artisan optimize`
-4. Первый руководитель: `php artisan director логин "Имя Фамилия"`. Команда покажет пароль для первого входа.
+4. Первый руководитель: `php artisan director логин "Имя Фамилия"`. Команда покажет пароль для первого входа. Если он забудет пароль: `php artisan director:password логин`.
 
 - PHP: `memory_limit=512M` (смета на 5 000 строк не помещается в обычные 128M), `upload_max_filesize=50M`, `post_max_size=210M`, `max_file_uploads=60` (двадцать фото сразу и большие чертежи), `max_input_vars=20000`, `opcache.memory_consumption=128`, `opcache.interned_strings_buffer=16`, `expose_php=Off`. В `start.bat` нужное уже задано.
 - `.env`: `LOG_LEVEL=warning`, порт PostgreSQL 5432.

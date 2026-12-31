@@ -168,6 +168,22 @@ class HousekeepingTest extends TestCase
         });
     }
 
+    /** An unfinished copy would be the newest file, and whoever puts it in the place of the database starts with nothing. start.bat stops at the 2. */
+    public function test_a_damaged_database_is_named_and_leaves_no_unfinished_copy(): void
+    {
+        $this->withCopies(function (string $folder, callable $copy) {
+            $whole = $copy('2026-12-24 08:00');
+            foreach (['Bu baza deyil. ', 'SQLite format 3'.chr(0)] as $rubbish) {
+                DB::purge('own');
+                File::put(dirname($folder).'/database.sqlite', str_repeat($rubbish, 600));
+                $this->assertSame(2, Artisan::call('backup'));
+                $this->assertStringContainsString('The file database\\database.sqlite is damaged.', Artisan::output());
+                $this->assertSame($whole, array_map(basename(...), File::glob("{$folder}/*")));
+            }
+        });
+        $this->assertStringContainsString("artisan backup\r\n  if errorlevel 2 if not errorlevel 3 (\r\n    pause\r\n    exit /b 1\r\n", str_replace(["\r\n", "\n"], ["\n", "\r\n"], File::get(base_path('start.bat'))));
+    }
+
     public function test_what_a_person_keeps_beside_the_copies_stays(): void
     {
         $this->withCopies(function (string $folder, callable $copy) {

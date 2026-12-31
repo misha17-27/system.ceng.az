@@ -2,11 +2,13 @@
 
 use App\Models\User;
 use App\Support\Role;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Str;
 
 /** On a server the page for the first account is closed, or a stranger could be the first to open it. */
 Artisan::command('director {username} {full_name}', function (string $username, string $full_name) {
@@ -27,6 +29,23 @@ Artisan::command('director {username} {full_name}', function (string $username, 
     $this->line("Password for the first sign-in: {$code}");
 })->purpose('Make the first account on a server, the director');
 
+/** The only director has forgotten the password: nobody on the site may give them a new one. Whoever sits at this computer could open the database as well. */
+Artisan::command('director:password {username}', function (string $username) {
+    $person = User::where('username', mb_strtolower(trim($username)))->where('is_active', true)->first();
+    if (! $person?->isDirector()) {
+        $this->error('There is no director with this username. Passwords of other people are renewed on the site.');
+
+        return 1;
+    }
+    $code = $person->giveTemporaryPassword();
+    DB::transaction(function () use ($person) {
+        $person->save();
+        $person->dropAssistantKeys();
+        journal("Parol yeniləndi: {$person->username}");
+    });
+    $this->line("Password for the next sign-in: {$code}");
+})->purpose('Give a director who has forgotten the password a new one');
+
 /** A whole copy of the database next to it, made while people work: a file copied by hand at such a moment may be damaged. start.bat calls it before anything is changed. */
 Artisan::command('backup {--days=14 : how many days with a copy are kept}', function () {
     if (DB::getDriverName() !== 'sqlite') {
@@ -41,7 +60,18 @@ Artisan::command('backup {--days=14 : how many days with a copy are kept}', func
     $remove = fn (array $names) => File::delete(array_map(fn (string $name) => "{$folder}/{$name}", $names));
     // What is left of a copy whose window was closed. One that is being made now cannot be deleted in Windows.
     $remove($made('\.\d+\.part(-journal)?'));
-    DB::statement('vacuum into ?', [$part = "{$folder}/{$file}.".getmypid().'.part']);
+    try {
+        DB::statement('vacuum into ?', [$part = "{$folder}/{$file}.".getmypid().'.part']);
+    } catch (QueryException $problem) {
+        // It would be the newest file here, and the system would start empty with it.
+        File::delete([$part, "{$part}-journal"]);
+        if (! Str::contains($problem->getMessage(), ['not a database', 'malformed'])) {
+            throw $problem;
+        }
+        $this->error('The file database\\database.sqlite is damaged. Close this window and put the newest copy from database\\copies in its place, see README.md.');
+
+        return 2;
+    }
     // It gets its name when it is whole.
     File::move($part, "{$folder}/{$file}");
     // Everything of the last two days stays, and of each day before them the last copy: whoever starts the system again and again

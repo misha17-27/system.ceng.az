@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="az"><meta charset="utf-8"><title>Quraşdırma və bərpa</title><link rel="stylesheet" href="kagiz.css">
+<style>code{display:block;margin:3px 0;padding:6px 10px;border:1px solid var(--line);border-radius:4px;background:#f3f5f9;color:var(--navy);font:9pt/1.5 Consolas,"Courier New",monospace;overflow-wrap:anywhere}th:first-child{width:44%}td code{margin:4px 0 0}h3+code,p+code{margin-top:0}section table{margin:2mm 0}.task{margin-bottom:3.5mm;padding-top:4mm}.long{break-inside:auto}tr{break-inside:avoid}.server{break-before:page}ol>li{margin-bottom:6px}li,p{break-inside:avoid}</style>
+<header><img src="../../../public/img/logo.png" alt=""><span>Təhvil sənədləri</span></header>
+<h1>Quraşdırma və bərpa</h1>
+<p class="lead">Sistemi quran və onun nüsxələrinə cavabdeh olan şəxs üçün. Başlatma, nüsxə və bərpa 01.01.2027 tarixində sınaq nüsxəsində yoxlanılıb.</p>
+
+<section class="task plain">
+<h2>1. Windows kompüterində quraşdırma</h2>
+<ol>
+<li>«Laravel Herd» proqramını quraşdırın. Pulsuz versiya kifayətdir. <code>https://herd.laravel.com/windows</code></li>
+<li>Sistemin arxivini boş qovluğa açın, məsələn: <code>C:\tikinti</code></li>
+<li>Qovluqda <b>start.bat</b> faylını iki dəfə klikləyin. Qara pəncərə açılır, sonra brauzerdə sistem özü açılır: <code>http://127.0.0.1:8000</code></li>
+<li>İlk dəfə <b>«İlk quraşdırma»</b> səhifəsi açılır. <b>«Ad və soyad»</b>, <b>«İstifadəçi adı»</b> və <b>«Parol»</b> yazın, <b>«Hesabı yarat»</b> düyməsini basın. Bu, şirkət rəhbərinin hesabıdır.</li>
+</ol>
+<div class="note"><p>Sistem yalnız bu kompüterdə açılır. Qara pəncərə açıq qaldıqca işləyir. Fotoları beş-beş göndərin: iyirmi foto birdən göndəriləndə digərləri iki dəqiqəyə yaxın gözləyir. Dayandırmaq üçün pəncərəni bağlayın.</p></div>
+<div class="note stop"><p>Sistemdə ən azı iki şirkət rəhbəri olsun: ikinci hesabı <b>«Əməkdaşlar»</b> bölməsində yaradın. Biri parolunu unutsa, yeni parolu o birisi verir. Rəhbər təkdirsə, yeni parol bu kompüterdə yaradılır: 6-cı bölmənin sonuna baxın.</p></div>
+</section>
+
+<section class="task plain long">
+<h2>2. Qara pəncərədə nə yazılır</h2>
+<table><thead><tr><th>Yazı</th><th>Nə etmək lazımdır</th></tr></thead><tbody>
+<tr><td><b>Open in the browser: http://127.0.0.1:8000</b></td><td>Sistem işləyir. Pəncərəni bağlamayın.</td></tr>
+<tr><td><b>Copy of the database: …</b></td><td>Bazanın nüsxəsi yazılıb. Heç nə etmək lazım deyil.</td></tr>
+<tr><td><b>PHP was not found.</b></td><td>«Laravel Herd» tapılmadı. Onu quraşdırın, pəncərəni bağlayın, <b>start.bat</b> faylını yenidən açın.</td></tr>
+<tr><td><b>The packages are missing.</b></td><td><b>vendor</b> qovluğu yoxdur. Sistemin qovluğunda bu əmri yazın (əmrin necə yazıldığı 6-cı bölmədədir): <code>composer install</code></td></tr>
+<tr><td><b>The database was NOT copied, the reason is above.</b></td><td>Nüsxə alınmadı, səbəbi yuxarıda yazılıb. Diskdə yer azdırsa, yer açın.</td></tr>
+<tr><td><b>The file database\database.sqlite is damaged.</b></td><td>Baza zədələnib, sistem açılmır. Ən yeni nüsxəni qaytarın (6-cı bölmə).</td></tr>
+<tr><td><b>PHP Warning: …</b></td><td>Baxmayın: sistemin işinə mane olmur.</td></tr>
+<tr><td><b>PHP 8.3 or newer is needed.</b><br><b>PHP extensions are missing: …</b></td><td>Kompüterdəki PHP uyğun deyil. «Laravel Herd» proqramını quraşdırın və ya yeniləyin, <b>start.bat</b> faylını yenidən açın.</td></tr>
+</tbody></table>
+</section>
+
+<section class="task plain">
+<h2>3. Yeni versiyaya keçmək</h2>
+<p class="why">Yeni versiyanı həmişə boş qovluğa açın. Köhnə faylların üstünə açmayın.</p>
+<ol>
+<li>Qara pəncərəni bağlayın.</li>
+<li>Yeni versiyanın arxivini boş qovluğa açın.</li>
+<li>Köhnə qovluqdan üç şeyi yeni qovluğa, eyni yerə köçürün: <code>database\database.sqlite<br>storage\app\private<br>.env</code></li>
+<li>Yeni qovluqda <b>start.bat</b> faylını açın. Baza özü yenilənir.</li>
+<li>Sistemə girin, bir layihəyə və bir fotoya baxın. Köhnə qovluğu iki həftə saxlayın, sonra silin: bazanın əvvəlki nüsxələri oradadır.</li>
+</ol>
+</section>
+
+<section class="task plain">
+<h2>4. Məlumatlar harada saxlanılır</h2>
+<table><thead><tr><th>Nə</th><th>Sistemin qovluğunda yeri</th></tr></thead><tbody>
+<tr><td>Bütün yazılar (baza)</td><td><b>database\database.sqlite</b></td></tr>
+<tr><td>Fotolar, sənədlər, smeta faylları</td><td><b>storage\app\private</b></td></tr>
+<tr><td>Tənzimləmələr və sistemin açarı</td><td><b>.env</b></td></tr>
+<tr><td>Bazanın avtomatik nüsxələri</td><td><b>database\copies</b></td></tr>
+<tr><td>Səhvlərin jurnalı, 30 gün saxlanır</td><td><b>storage\logs</b></td></tr>
+</tbody></table>
+</section>
+
+<section class="task plain">
+<h2>5. Nüsxələr</h2>
+<p class="why"><b>start.bat</b> hər açılanda bazanın nüsxəsini özü yazır. Son iki günün bütün nüsxələri, ondan əvvəlki on iki günün hər birindən bir nüsxə qalır. Amma onlar həmin diskdədir və fotolar orada yoxdur. Buna görə həftədə bir dəfə hər şeyi əl ilə başqa diskə köçürün.</p>
+<ol>
+<li>Qara pəncərəni bağlayın.</li>
+<li>Başqa diskdə qovluq açın, adına günü yazın, məsələn: <code>2027-01-01</code></li>
+<li>Ora üç şeyi köçürün: <code>database\database.sqlite<br>storage\app\private<br>.env</code> <b>private</b> qovluğunun içindəki <b>tiles</b> qovluğu lazım deyil: orada fotoların kiçik nüsxələridir, onlar özləri yaranır.</li>
+<li><b>start.bat</b> faylını yenidən açın.</li>
+</ol>
+<div class="note stop"><p>Sistem işləyərkən <b>database.sqlite</b> faylını köçürməyin: belə nüsxə açılmaya bilər. Pəncərəni bağlamaq olmursa, <b>database\copies</b> qovluğundan adı <b>.sqlite</b> ilə bitən ən yeni faylı götürün.</p></div>
+</section>
+
+<section class="task plain">
+<h2>6. Nüsxəni qaytarmaq</h2>
+<p class="why">Baza zədələnəndə və ya kompüter dəyişəndə.</p>
+<ol>
+<li>Qara pəncərəni bağlayın.</li>
+<li><b>database</b> qovluğundan <b>database.sqlite</b> faylını başqa yerə aparın. Yanında <b>database.sqlite-journal</b> faylı varsa, onu da aparın: onunla nüsxə açılmaya bilər.</li>
+<li>Nüsxəni <b>database</b> qovluğuna qoyun və adını <b>database.sqlite</b> yazın. Nüsxəni <b>database\copies</b> qovluğundan götürürsünüzsə, adı <b>.sqlite</b> ilə bitən ən yeni faylı seçin. Adı <b>.part</b> ilə bitən fayl yarımçıqdır: onunla sistem boş açılır.</li>
+<li>Fotolar da itibsə, nüsxədəki <b>private</b> qovluğunu <b>storage\app</b> qovluğuna köçürün.</li>
+<li><b>start.bat</b> faylını açın. Sistemə girin, bir layihəyə və bir fotoya baxın.</li>
+<li>Bütün faylların yerində olduğunu yoxlayın. Sistemin qovluğunu açın, yuxarıda qovluğun ünvanının yerinə <b>cmd</b> yazın və <b>Enter</b> düyməsini basın. Açılan pəncərədə bu əmri yazın: <code>"%USERPROFILE%\.config\herd\bin\php83\php.exe" -d auto_prepend_file=none -d display_startup_errors=0 artisan files:check</code> <b>php83</b> qovluğu yoxdursa, əmrdə <b>php84</b> və ya <b>php85</b> yazın.</li>
+</ol>
+<p>Hər şey yerindədirsə, son sətir belədir: <code>Files on the disk: 12. Missing: 0. Unknown to the database: 0.</code></p>
+<ul>
+<li><b>Missing</b> sıfır deyilsə, bu fayllar diskdə yoxdur. Onları başqa diskdəki nüsxədən qaytarın.</li>
+<li><b>Unknown</b> sıfır deyilsə, fayl var, amma baza onu tanımır. Nüsxədən sonra yüklənən fayllar belə görünür. Əmr heç nə silmir.</li>
+<li>Yuxarıda <b>PHP Warning</b> yazılsa, ona baxmayın.</li>
+</ul>
+<div class="note stop"><p>Nüsxədən sonra yazılanlar qayıtmır, onları yenidən yazmaq lazımdır. Ona görə ən yeni nüsxəni götürün.</p></div>
+<div class="note"><p><b>Yeganə şirkət rəhbəri parolunu unudub.</b> Eyni pəncərədə bu əmri yazın, sonda <b>login</b> əvəzinə onun istifadəçi adı olsun: <code>"%USERPROFILE%\.config\herd\bin\php83\php.exe" -d auto_prepend_file=none -d display_startup_errors=0 artisan director:password login</code> Əmr müvəqqəti parolu göstərir. Rəhbər onunla girir və öz parolunu yazır.</p></div>
+<div class="note"><p><b>Yeni kompüter.</b> 1-ci bölmənin ilk iki addımını edin, üç şeyi (baza, <b>private</b>, <b>.env</b>) yerinə qoyun, sonra <b>start.bat</b> faylını açın. <b>.env</b> itibsə, o, yenidən yaranır, istifadəçi adları və parollar dəyişmir.</p></div>
+</section>
+
+<section class="task plain">
+<h2>7. Heç kimə göndərməyin</h2>
+<div class="note stop"><p><b>.env</b> faylı. Orada sistemin açarı, serverdə həm də bazanın parolu var.</p>
+<p>Bazanın nüsxəsi və <b>private</b> qovluğu. Orada bütün qiymətlər, müqavilələr və fotolar var.</p></div>
+</section>
+
+<section class="task plain server">
+<h2>8. Server: nə lazımdır</h2>
+<p class="why">Serveri bu işi bilən mütəxəssis qurur. 8–10-cu bölmələrin addımları PostgreSQL 16 ilə sınaq nüsxəsində yoxlanılıb. Əsl server, HTTPS, gecə cədvəli və <b>rsync</b> əmri hələ yoxlanılmayıb.</p>
+<ul>
+<li>PHP 8.3 və ya daha yeni, PostgreSQL 16, Nginx və HTTPS. Nginx üçün hazır tənzimləmə <b>README.md</b> faylındadır.</li>
+<li>PHP tənzimləmələri: <code>memory_limit=512M<br>upload_max_filesize=50M<br>post_max_size=210M<br>max_file_uploads=60<br>max_input_vars=20000<br>opcache.memory_consumption=128<br>opcache.interned_strings_buffer=16<br>expose_php=Off</code></li>
+<li>Disk SSD-dirsə, PostgreSQL üçün: <code>random_page_cost = 1.1</code></li>
+</ul>
+</section>
+
+<section class="task plain long">
+<h2>9. Serverdə quraşdırma və yeniləmə</h2>
+<ol>
+<li>Paketləri quraşdırın: <code>composer install --no-dev --optimize-autoloader</code></li>
+<li><b>.env.example</b> faylından <b>.env</b> yaradın və bu sətirləri yazın: <code>APP_ENV=production<br>APP_DEBUG=false<br>APP_URL=https://…<br>SESSION_SECURE_COOKIE=true<br>LOG_LEVEL=warning<br>DB_CONNECTION=pgsql<br>DB_HOST=…<br>DB_PORT=5432<br>DB_DATABASE=…<br>DB_USERNAME=…<br>DB_PASSWORD=…</code></li>
+<li>Sistemin açarını yaradın: <code>php artisan key:generate</code></li>
+<li>Cədvəlləri yaradın: <code>php artisan migrate --force</code></li>
+<li>Saytı sürətləndirin: <code>php artisan optimize</code></li>
+<li>İlk şirkət rəhbərini yaradın: <code>php artisan director rehber "Ad Soyad"</code> Əmr ilk giriş üçün parolu göstərir. Rəhbər girəndə öz parolunu yazır. Yeganə rəhbər parolunu unutsa, yenisi belə yaradılır: <code>php artisan director:password rehber</code> Qalan əməkdaşları o, saytda əlavə edir.</li>
+</ol>
+<p><b>Yeni versiya.</b> Əvvəlcə saytı dayandırın: <code>php artisan down<br>php artisan optimize:clear</code></p>
+<p>Kodu dəyişin, <b>storage</b> qovluğu və <b>.env</b> faylı yerində qalsın. 1, 4 və 5-ci addımları təkrar edin, sonra saytı açın: <code>php artisan up</code></p>
+<div class="note stop"><p><b>php artisan optimize</b> yalnız server üçündür. Onu öz kompüterinizdə işlətməyin.</p></div>
+</section>
+
+<section class="task plain">
+<h2>10. Serverdə nüsxə və bərpa</h2>
+<p class="why">Nüsxə hər gecə cədvəl üzrə (cron) yazılır: əvvəl baza, sonra fayllar. Onda bazanın tanıdığı hər fayl nüsxəyə düşür.</p>
+<code>pg_dump -Fc -f tikinti.dump tikinti<br>rsync -a --exclude=tiles --exclude=ses storage/app/private/ /nusxe/private/</code>
+<p>Hər iki nüsxəni şifrələyib başqa yerə göndərin. Bərpa:</p>
+<ol>
+<li>Saytı dayandırın: <code>php artisan down</code></li>
+<li>Boş baza yaradın və nüsxəni ora qaytarın: <code>createdb tikinti<br>pg_restore -d tikinti tikinti.dump</code></li>
+<li>Faylları <b>storage/app/private</b> qovluğuna qaytarın və yoxlayın: <code>php artisan files:check</code></li>
+<li>Saytı açın: <code>php artisan up</code></li>
+</ol>
+</section>
+</html>

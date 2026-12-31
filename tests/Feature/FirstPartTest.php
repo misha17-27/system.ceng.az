@@ -14,6 +14,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\MakesWorkbook;
 use Tests\TestCase;
 
@@ -224,6 +225,14 @@ class FirstPartTest extends TestCase
         $this->upload($this->workbook(self::GOOD));
         $this->switchTo($this->person('smeta', [Role::Estimator], costs: true, member: true));
         $this->get(route('estimates.preview', ImportDraft::sole()->id))->assertNotFound();
+    }
+
+    /** Nobody is sent a file: it is loaded on the site, with the button that the project really has. */
+    public function test_the_empty_table_says_where_it_goes(): void
+    {
+        $says = IOFactory::load(resource_path('templates/Smeta_sablonu.xlsx'))->getSheetByName('Təlimat')->getCell('B5')->getValue();
+        $this->assertStringEndsWith('Sonra faylı saytda, layihənin səhifəsində “Smeta yüklə” düyməsi ilə yükləyin.', $says);
+        $this->get(route('projects.show', $this->project->id))->assertOk()->assertSee('Smeta yüklə');
     }
 
     public function test_customer_and_admin_do_not_see_the_estimate(): void

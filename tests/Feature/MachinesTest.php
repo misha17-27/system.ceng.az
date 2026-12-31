@@ -329,11 +329,11 @@ class MachinesTest extends TestCase
     {
         // Whoever has no such button reads who has it.
         $unused = $this->machine('Buldozer', 'BD-1');
-        foreach (['foreman' => 'Layihədə “Texnika gəldi” düyməsini basın.', 'finance' => 'Texnika gələndə onu prorab yazır.'] as $who => $begin) {
+        foreach (['foreman' => 'Layihədə “Texnika gəldi” düyməsini basın.', 'finance' => 'Texnika gələndə onu iş icraçısı yazır.'] as $who => $begin) {
             $this->switchTo($who)->get(route('machines.show', $unused->id))->assertOk()->assertSee("Hələ heç bir layihədə yazılmayıb. {$begin}");
         }
         $unused->delete();
-        foreach (['foreman' => 'Layihədə “Texnika gəldi” düyməsini basın.', 'finance' => 'Texnika gələndə onu prorab yazır.'] as $who => $begin) {
+        foreach (['foreman' => 'Layihədə “Texnika gəldi” düyməsini basın.', 'finance' => 'Texnika gələndə onu iş icraçısı yazır.'] as $who => $begin) {
             $this->switchTo($who)->get(route('machines'))->assertOk()->assertSee("Hələ texnika yoxdur. {$begin}");
         }
         $bridge = $this->bridge();

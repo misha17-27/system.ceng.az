@@ -175,6 +175,9 @@ class UserController extends Controller
             if ($wasDirector && User::where('is_active', true)->whereHas('roles', fn ($query) => $query->where('role', Role::Director->value))->doesntExist()) {
                 throw ValidationException::withMessages(['roles' => 'Sistemdə ən azı bir aktiv şirkət rəhbəri qalmalıdır.']);
             }
+            if ($wasActive && ! $user->is_active && $user->is($request->user())) {
+                throw ValidationException::withMessages(['is_active' => 'Öz hesabınızı söndürə bilməzsiniz: dərhal sistemdən çıxarılarsınız. Bunu '.($wasDirector ? 'başqa ' : '').'şirkət rəhbəri edə bilər.']);
+            }
             if (! $user->is_active || ! $user->usesAssistant()) {
                 $user->dropAssistantKeys();
             }

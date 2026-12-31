@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\User as Authenticatable;
+use Illuminate\Support\Facades\RateLimiter;
 
 class User extends Authenticatable
 {
@@ -47,12 +48,19 @@ class User extends Authenticatable
         return $this->roles->pluck('role')->intersect(array_column($roles, 'value'))->isNotEmpty();
     }
 
-    /** The password is handed over once, and the person has to replace it at the first sign-in. */
+    /** Under what the wrong attempts to sign in with this name are counted. */
+    public static function attempts(string $username): string
+    {
+        return 'login:'.sha1($username);
+    }
+
+    /** The password is handed over once, and the person has to replace it at the first sign-in. It opens at once: whoever has forgotten the old one has usually tried it too often before. */
     public function giveTemporaryPassword(): string
     {
         $alphabet = 'abcdefghjkmnpqrstuvwxyz23456789';
         $part = fn () => implode('', array_map(fn () => $alphabet[random_int(0, strlen($alphabet) - 1)], range(1, 4)));
         $this->must_change_password = true;
+        RateLimiter::clear(self::attempts((string) $this->username));
 
         return $this->password = "{$part()}-{$part()}-{$part()}";
     }

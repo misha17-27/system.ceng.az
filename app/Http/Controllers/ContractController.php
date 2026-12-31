@@ -65,7 +65,7 @@ class ContractController extends Controller
         $contract = new Contract([
             'amount' => $expected?->__toString(), 'vat' => $project->estimates()->value('vat'), 'starts_on' => $project->starts_on, 'ends_on' => $project->ends_on,
             'customer_name' => $customer->name, 'customer_voen' => $customer->voen, 'customer_address' => $customer->address, 'representative' => $project->tender?->representative ?? $customer->contact,
-            'manager_id' => (Contracts::managers()->whereIn('id', $project->members()->pluck('users.id'))->first(fn (User $person) => $person->hasRole(Role::Manager)) ?? $request->user())->id,
+            'manager_id' => ($request->user()->hasRole(Role::Manager) ? $request->user() : Contracts::managers()->whereIn('id', $project->members()->pluck('users.id'))->first(fn (User $person) => $person->hasRole(Role::Manager)) ?? $request->user())->id,
         ]);
 
         return $this->form($project, $contract, $expected?->__toString());

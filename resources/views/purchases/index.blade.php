@@ -39,9 +39,9 @@
 <section id="sifarisler"><h2>Təchizatçıya sifarişlər</h2>
 @forelse ($orders as $order)<a class="row" href="{{ route('orders.show', $order->id) }}"><strong>Sifariş № {{ $order->number }}, {{ $order->supplier->name }}</strong><span class="hint">{{ implode(', ', array_filter([
   $order->project->title(),
-  $order->expected_on ? 'gözlənilir: '.$order->expected_on->format('d.m.Y') : null,
   auth()->user()->can('see-order-prices') ? $order->totalText() : null,
-])) }}</span>@include('partials.status', ['status' => $order->status, 'names' => $order::STATUSES])</a>
+  $order->isOpen() && $order->expected_on ? 'gözlənilir: '.$order->expected_on->format('d.m.Y') : null,
+])) }}@if ($order->isOpen() && $order->expected_on?->isBefore(today()))<span class="loss">, gecikir</span>@endif</span>@include('partials.status', ['status' => $order->status, 'names' => $order::STATUSES])</a>
 @empty<p class="empty">Hələ təchizatçıya sifariş verilməyib.</p>@endforelse
 @include('partials.pages', ['list' => $orders])</section>
 @endsection

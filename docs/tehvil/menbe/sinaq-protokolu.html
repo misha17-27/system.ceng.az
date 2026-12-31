@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="az"><meta charset="utf-8"><title>Sınaq protokolu</title><link rel="stylesheet" href="kagiz.css">
+<style>table{table-layout:fixed}.q td{padding:5px 7px;height:11mm}.q th:nth-child(1){width:5%}.q th:nth-child(2){width:26%}.q th:nth-child(3){width:30%}.q th:nth-child(4){width:15%}
+tr.part td{height:auto!important;background:#e9ecf2!important;color:var(--navy);font-weight:700;break-after:avoid}tr.part{break-after:avoid}.no{color:var(--orange-ink);font-size:8pt}
+.end{break-inside:avoid;margin-top:8mm}.pick{display:flex;gap:12mm;margin:0 0 5mm}.pick i{display:inline-block;width:14px;height:14px;margin-right:7px;border:1.5px solid var(--navy);vertical-align:-2px}
+.lines i{display:block;height:8mm;border-bottom:1px solid #838da1}.sign{margin-top:7mm}.sign td{height:13mm}.sign th:nth-child(1),.sign th:nth-child(2){width:32%}.sign th:nth-child(3){width:14%}.fill{margin:3mm 0 5mm}</style>
+<!-- Written by a script: "keçdi" is taken from the results of tests/Feature/AcceptanceTest.php, never typed by hand. -->
+<header><img src="../../../public/img/logo.png" alt=""><span>Təhvil sənədləri</span></header>
+<h1>Sınaq protokolu</h1>
+<p class="lead">Sifarişçinin 38 qəbul sınağı: sistem özü nəyi yoxlayıb, nəyi siz əl ilə yoxlayırsınız.</p>
+<h2>Nə yoxlanılıb</h2>
+<ul>
+<li>Sistemin <b>da02548a</b> versiyası <b>01.01.2027</b> tarixində avtomatik yoxlanılıb. <b>2404</b> yoxlamanın hamısı keçib: həm SQLite, həm də PostgreSQL 16 bazasında.</li>
+<li>38 sınaqdan <b>33</b>-ü avtomatik yoxlanılır, hamısı keçib. Q10, Q11 və Q12 «Forma 2»nin nümunəsini gözləyir. Q23 və Q24 razılaşma ilə çıxarılıb.</li>
+<li>Avtomatik yoxlama uydurma məlumatla gedir. O, əsl smetanı, əsl fotoları, əsl sifarişçini və əsl serveri əvəz etmir.</li>
+</ul>
+<h2>Siz nə edirsiniz</h2>
+<p>Hər sınağı iki əsl layihədə özünüz keçirin: biri dövlət, biri özəl. Son iki sütuna «keçdi» və ya nəyin səhv olduğunu yazın.</p>
+<div class="fill"><span>Dövlət layihəsinin adı</span><i></i><span>Özəl layihənin adı</span><i></i></div>
+<table class="q"><thead><tr><th class="mid">№</th><th>Nə sınanır</th><th>Nə alınmalıdır</th><th>Avtomatik yoxlama</th><th>Dövlət layihəsi: nəticə</th><th>Özəl layihə: nəticə</th></tr></thead><tbody>
+<tr class="part"><td colspan="6">Əsas sınaqlar</td></tr>
+<tr><td class="mid"><b>Q01</b></td><td>Dövlət tenderi: smeta yüklənir, qiymət təklifinin iki versiyası hazırlanır.</td><td>Yüklənən fayl dəyişmir. Qəbul edilən versiya müqaviləyə keçir. Təklifdə daxili qiymətlər yoxdur.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q02</b></td><td>Tender nömrəsi olmayan özəl sifariş və eyni adlı ikinci layihə.</td><td>Hər layihənin öz kodu var. Xərclər və sənədlər qarışmır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q03</b></td><td>Cizgi həcmlərinə smetada olmayan material və 40 m² artıq iş yazılır.</td><td>İki fərq görünür. Hər birinə mənbə və qərar yazmaq olur.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q04</b></td><td>Əraziyə baxışdan qalan tapşırıq açıqdır, əvvəlki iş gecikir.</td><td>Məsul şəxs, bitməmiş hazırlıq işi və gecikmənin toxunduğu işlər görünür.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q05</b></td><td>100 kisə alınır, sifarişçi 20 kisə verir, 70 kisə istifadə olunur.</td><td>Qalıq 50 kisədir. Sifarişçinin 20 kisəsi alış sayılmır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q06</b></td><td>Ustaya 180 m² üçün 8 AZN/m² hesablanır, 1 000 AZN ödənilir.</td><td>Hesablanıb 1 440 AZN, borc 440 AZN. Ödəniş xərci artırmır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q07</b></td><td>Tam ayın maaşı 1 500 AZN, avans 600 AZN.</td><td>Ödəniləcək 900 AZN qalır. Başqa layihənin hesabı dəyişmir.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q08</b></td><td>Texnika 6 saat işləyir, saatı 50 AZN. 100 AZN ödənilir.</td><td>Xərc 300 AZN, ödənilib 100 AZN, borc 200 AZN.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q09</b></td><td>Müqaviləyə 1 000 AZN və 3 gün əlavə edən dəyişiklik sorğusu.</td><td>Məbləğ və son gün yalnız təsdiqdən sonra dəyişir. İlk versiya açılır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q10</b></td><td>Görülən iş əvvəl 10 %, sonra 10,01 % olur.</td><td>10 % olanda akt yaranmır. 10,01 % olanda yalnız bir qaralama yaranır.</td><td><span class="no">Yoxlanılmayıb. «Forma 2»nin nümunəsi gözlənilir.</span></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q11</b></td><td>180 m² görülüb, 120 m² akta yazılıb, yeni akt açılır.</td><td>Ən çox 60 m² seçmək olur. Geri qaytarılan hissə ayrıca görünür.</td><td><span class="no">Yoxlanılmayıb. «Forma 2»nin nümunəsi gözlənilir.</span></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q12</b></td><td>Aktlar üzrə ödənişlər və avansın bölünməsi.</td><td>Qalıq 165 000 AZN, akt üzrə borc 25 000 AZN, sərbəst avans 10 000 AZN.</td><td><span class="no">Yoxlanılmayıb. «Forma 2»nin nümunəsi gözlənilir.</span></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q13</b></td><td>Sifarişçi başqa layihənin sənədini və daxili xərcləri açmağa çalışır.</td><td>İkisi də açılmır. Ona açılan fayl açılır, icazə götürüləndən sonra açılmır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q14</b></td><td>Gündəlik hesabat əvvəl qaralamadır, sonra təsdiqlənir.</td><td>Görülən iş yalnız təsdiqdən sonra dəyişir. Sifarişçi yalnız ona açılanı görür.</td><td><b>keçdi</b><br><span class="no">Sifarişçinin gördüklərindən yalnız fotolar yoxlanılır. Əl ilə baxın: kabinetdə «Gündəlik hesabatlar».</span></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q15</b></td><td>Obyekt təhvil verilir, borc isə hələ qalır.</td><td>Təhvil günü yazılır. Borc hesabatlarda qalır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr class="part"><td colspan="6">Əlavə sınaqlar</td></tr>
+<tr><td class="mid"><b>Q16</b></td><td>Smetada dam örtüyü var, taxta və şrup yoxdur. Üçü də qəbul edilir.</td><td>Dam örtüyü öz smeta sətrinə yazılır. Taxta və şrup üçün əsas material və iş seçilməlidir, onlar smetadan kənar tamamlayıcı material kimi görünür.</td><td><b>keçdi</b><br><span class="no">Əsas material soruşulur, əsas iş ayrıca soruşulmur. Əl ilə baxın: bu sizə kifayətdirmi.</span></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q17</b></td><td>Smetada olmayan material qəbul edilir, sonra mühəndis onu təsdiqləyir.</td><td>Ayrıca qeyd yaranır. Təsdiqdən əvvəl material sahəyə verilmir. Müqavilə məbləği dəyişmir.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q18</b></td><td>Material işin gününə görə istənilir, çatdırılma müddəti yazılır, sifariş gecikir.</td><td>Alışın son günü hesablanır. Materialın və işin məsul şəxslərinə xəbərdarlıq gəlir.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q19</b></td><td>İki layihə üzrə 4 000 AZN alış və 1 500 AZN ödəniş.</td><td>Borc: A üzrə 1 400 AZN, B üzrə 1 100 AZN, təchizatçı üzrə 2 500 AZN. İnvoyslar və ödənişlər açılır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q20</b></td><td>Sifarişçinin təsdiqi lazım olan material sorğusuz və cavab gözlənilərkən sifariş edilir.</td><td>Sifariş təsdiqlənmir. Sifarişçi kabinetdə foto və spesifikasiyanı görür.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q21</b></td><td>Sifarişçi modeli təsdiqləyir, sonra model dəyişir.</td><td>Təsdiqlənmiş modeli almaq olur. Yeni model yenidən təsdiqlənməlidir. Köhnə qərar qalır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q22</b></td><td>Bir sifarişçinin iki nümayəndəsi və iki layihəsi var.</td><td>Sifarişçinin kartında iki layihə də görünür. Hər nümayəndənin baxış və təsdiq icazəsi ayrıdır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q23</b></td><td>SMS kodu ilə giriş: səhv, vaxtı keçmiş və düzgün kod.</td><td>Yalnız düzgün kodla girmək olur. Kod ikinci dəfə işləmir.</td><td><span class="no">Yoxlanılmayıb. Razılaşmaya görə SMS yoxdur, giriş istifadəçi adı və parolladır.</span></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q24</b></td><td>SMS getmir. Sonra telefon nömrəsi dəyişir.</td><td>Kodsuz girmək olmur. Köhnə nömrənin girişləri bağlanır.</td><td><span class="no">Yoxlanılmayıb. Razılaşmaya görə SMS yoxdur, giriş istifadəçi adı və parolladır.</span></td><td></td><td></td></tr>
+<tr class="part"><td colspan="6">Bina, sifariş və material qalığı</td></tr>
+<tr><td class="mid"><b>Q25</b></td><td>10 bina, hər birində eyni 014 nömrəli material sətri.</td><td>Hər sətrin binaya aid öz kodu var. Miqdarlar və əməliyyatlar qarışmır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q26</b></td><td>Bina 01 və B01-014 kodu seçilir.</td><td>Ad, vahid, spesifikasiya, smeta sətri, plan miqdarı və materialın vəziyyəti özü görünür.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q27</b></td><td>Plan 500 m², istifadə olunub 150 m², hazırdır 50 m², yoldadır 200 m².</td><td>Hələ 350 m² lazımdır, 100 m² almaq lazımdır. Yoldakı miqdar iki dəfə sayılmır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q28</b></td><td>Smetada olmayan məhsul tamamlayıcı hissə kimi sifariş edilir.</td><td>Məhsulun öz kodu var, əsas materiala və binaya bağlıdır. Smeta məbləği dəyişmir.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q29</b></td><td>Bina 01 üçün 100 ədəd sifariş edilir, 60 ədəd gəlir. Qaimədə Bina 02-nin də materialı var.</td><td>Hər sətir öz binasına yazılır. Bina 01 sifarişinin 40 ədədi açıq qalır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q30</b></td><td>İki bina üçün 100 m³ beton sifariş edilir, 90 m³ dərhal istifadə olunur.</td><td>Binaların xərci 4 800 və 2 400 AZN, alış 7 200 AZN, gəlməyən 10 m³. Alış iki dəfə sayılmır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q31</b></td><td>Ümumi qalıqdan Bina 01 üçün 30 ədəd ayrılır, həmin 30 ədəd Bina 02 üçün istənilir.</td><td>Bina 02 onu götürə bilmir. Əvvəlcə ayrılan miqdarı düzəltmək və ya köçürmə yazmaq lazımdır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q32</b></td><td>Qrafikdə Bina 01 Bina 02-dən əvvələ keçirilir, sonra tarixlər dəyişir.</td><td>Alış növbəsi təsdiqlənmiş qrafikə və çatdırılma müddətinə görə dəyişir. Verilmiş sifarişlərin riski görünür.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr class="part"><td colspan="6">Material qiyməti və işçilik</td></tr>
+<tr><td class="mid"><b>Q33</b></td><td>100 m² material: alış 12 AZN, işçilik 5 AZN, üstünə 5 AZN qazanc.</td><td>Vahidin maya dəyəri 17 AZN, satışı 22 AZN. Cəmi maya dəyəri 1 700 AZN, satış 2 200 AZN, mənfəət 500 AZN.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q34</b></td><td>100 m² alınır, 60 m² istifadə olunur və quraşdırılır, ustaya 200 AZN ödənilir.</td><td>Alış 1 200 AZN, anbarda 480 AZN, istifadə 720 AZN, işçilik 300 AZN, maya dəyəri 1 020 AZN, ustaya borc 100 AZN. Xərc iki dəfə sayılmır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q35</b></td><td>Sifarişçi 10 ədəd material verir, montajın ədədi 4 AZN.</td><td>Material alışı 0 AZN, montaj 40 AZN.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q36</b></td><td>900 AZN-lik paket: material 600 AZN, montaj 300 AZN. Montaj usta ilə razılaşmaya bağlanır.</td><td>Maya dəyəri və təchizatçıya borc 900 AZN. 300 AZN ikinci dəfə sayılmır.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q37</b></td><td>Üç materialın işçiliyi: 0 AZN, yazılmayıb, 5 AZN. Sonra alış qiyməti dəyişir.</td><td>Sıfır və yazılmayan qiymət ayrı görünür. Maya dəyərinin natamam olduğu yazılır. Tarixçə qalır, müqavilə qiyməti dəyişmir.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+<tr><td class="mid"><b>Q38</b></td><td>Sifarişçi alış və işçilik qiymətini, maya dəyərini və mənfəəti açmağa çalışır.</td><td>Heç biri açılmır. Yalnız ona göstərilən satış qiyməti görünür.</td><td><b>keçdi</b></td><td></td><td></td></tr>
+</tbody></table>
+<section class="end">
+<h2>Nəticə</h2>
+<p>Birini işarələyin. Q10, Q11 və Q12 «Forma 2» hazır olandan sonra ayrıca sınanır.</p>
+<div class="pick"><span><i></i>Sistem qəbul edilir</span><span><i></i>Qeydlər düzəldiləndən sonra qəbul edilir</span><span><i></i>Qəbul edilmir</span></div>
+<p>Qeydlər</p>
+<div class="lines"><i></i><i></i><i></i></div>
+<table class="sign"><thead><tr><th>Ad və soyad</th><th>Vəzifə</th><th>Tarix</th><th>İmza</th></tr></thead><tbody><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr><tr><td></td><td></td><td></td><td></td></tr></tbody></table>
+</section>
+</html>

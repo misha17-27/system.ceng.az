@@ -17,7 +17,7 @@
 @if ($deal->operator)<div><dt>Operator</dt><dd>{{ $deal->operator }}</dd></div>@endif
 <div><dt>Bizdən cavab verir</dt><dd>{{ $deal->responsible?->full_name ?? 'yazılmayıb' }}</dd></div>
 @if ($owner && $deal->included() !== '')<div><dt>Qiymətə daxildir</dt><dd>{{ $deal->included() }}</dd></div>@endif</dl>
-@if ($open && $time->done->isZero() && $time->waiting->isZero())<p class="hint">Neçə {{ $deal->unit }} işlədiyini prorab hər gün gündəlik hesabatda, “Texnika” bölməsində yazır.</p>@endif
+@if ($open && $time->done->isZero() && $time->waiting->isZero())<p class="hint">Neçə {{ $deal->unit }} işlədiyini iş icraçısı hər gün gündəlik hesabatda, “Texnika” bölməsində yazır.</p>@endif
 @includeWhen($owner !== null, 'machines.earn')
 @if ($edits)<div class="actions"><a class="btn quiet" href="{{ route('deals.edit', $deal->id) }}">Düzəliş et</a></div>@endif
 

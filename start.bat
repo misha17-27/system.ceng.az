@@ -40,6 +40,10 @@ if not exist .env (
 )
 if exist database\database.sqlite (
   call "%PHP%" %OPTIONS% artisan backup
+  if errorlevel 2 if not errorlevel 3 (
+    pause
+    exit /b 1
+  )
   if errorlevel 1 (
     echo.
     echo The database was NOT copied, the reason is above. Is there space left on the disk?

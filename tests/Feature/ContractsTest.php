@@ -165,6 +165,15 @@ class ContractsTest extends TestCase
         $this->assertSame([null, '0.00', null], [$empty->contract->estimate_amount, $empty->contract->budget, $empty->contract->difference()]);
     }
 
+    public function test_the_manager_who_writes_the_contract_stands_in_it_already(): void
+    {
+        $this->people['second'] = $this->person('zaur', [Role::Manager]);
+        $this->project->members()->attach($this->people['second']);
+        foreach (['manager' => 'manager', 'second' => 'second', 'director' => 'manager'] as $who => $chosen) {
+            $this->assertSame($this->people[$chosen]->id, $this->switchTo($who)->get(route('contracts.create', $this->project->id))->assertOk()->viewData('contract')->manager_id, $who);
+        }
+    }
+
     public function test_a_project_has_one_contract_however_often_the_button_is_pressed(): void
     {
         $this->line('1', '100');

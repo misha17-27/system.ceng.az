@@ -23,7 +23,7 @@
 <td class="n" data-l="Açıq qalıb"><span>{{ $order->status === 'cancelled' ? '0' : qty($left) }} {{ $item->unit }}@if ($priced && $order->isOpen() && $left->isPositive() && $line->price !== null)<br><span class="hint">{{ azn($line->total($left)) }} AZN</span>@endif</span></td>
 @if ($priced)<td class="n" data-l="Qiymət">@if ($line->price === null)<span class="unknown">məlum deyil</span>@else{{ price($line->price) }}@endif</td><td class="n" data-l="Məbləğ">@if ($line->price === null)<span class="unknown">məlum deyil</span>@else{{ azn($line->total()) }}@endif</td>@endif
 </tr>@endforeach</tbody></table>
-@if ($open && $order->isOpen())@cannot('keep-stock')<p class="hint">Gələn materialı anbardar qəbul edir. Anbardar yoxdursa, şirkət rəhbəri “Əməkdaşlar” bölməsində bu rolu verir.</p>@endcannot
+@if ($open && $order->isOpen())@cannot('keep-stock')<p class="hint">Gələn materialı anbardar qəbul edir.{{ $order->project->hasPerson(App\Support\Role::Storekeeper) ? '' : ' Layihədə anbardar yoxdur: şirkət rəhbəri və ya administrator “Əməkdaşlar” bölməsində bu rolu verir.' }}</p>@endcannot
 @can('edit-purchases')<form class="narrow left" style="margin:20px 0" method="post" action="{{ route('orders.expect', $order->id) }}">@csrf @include('partials.mark')
 @include('partials.input', ['name' => 'expected_on', 'label' => $order->expected_on ? 'Təchizatçı başqa tarix deyib?' : 'Nə vaxt gələcək?', 'type' => 'date', 'value' => $order->expected_on?->format('Y-m-d'), 'extra' => ['min' => today()->format('Y-m-d')]])
 <button class="btn quiet">Yeni tarixi saxla</button></form>@endcan

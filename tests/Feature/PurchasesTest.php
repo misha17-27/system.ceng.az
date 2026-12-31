@@ -34,6 +34,24 @@ class PurchasesTest extends TestCase
         $this->buildProject();
     }
 
+    public function test_a_late_order_stands_out_in_the_list_until_it_has_come(): void
+    {
+        $order = $this->ordered($this->line('14', '100'), '100');
+        $order->forceFill(['expected_on' => $day = today()->format('Y-m-d')])->save();
+        $row = fn () => explode('</a>', explode('Təchizatçıya sifarişlər</h2>', $this->switchTo('buyer')->get(route('purchases'))->assertOk()->getContent())[1])[0];
+        $said = 'gözlənilir: '.today()->format('d.m.Y').'<span class="loss">, gecikir</span></span>';
+        $this->assertStringNotContainsString('gecikir', $row());
+        $this->travel(1)->days();
+        $this->assertStringContainsString($said, $row());
+        $this->receive($order, '60');
+        $this->assertStringContainsString($said, $row());
+        // What has come, or will not come any more, is not waited for.
+        $this->receive($order, '40');
+        $this->assertStringNotContainsString('gözlənilir', $row());
+        $order->forceFill(['status' => 'cancelled'])->save();
+        $this->assertStringNotContainsString('gözlənilir', $row());
+    }
+
     public function test_ordered_100_received_60_leaves_40_open(): void
     {
         $item = $this->line('14', '100');
@@ -405,10 +423,16 @@ class PurchasesTest extends TestCase
     {
         $order = $this->ordered($this->line('14', '100'), '100');
         $url = route('orders.show', $order->id);
-        [$text, $button] = ['Gələn materialı anbardar qəbul edir. Anbardar yoxdursa, şirkət rəhbəri “Əməkdaşlar” bölməsində bu rolu verir.', 'Material gəlib, qəbul et'];
+        [$text, $nobody, $button] = ['Gələn materialı anbardar qəbul edir.', 'Layihədə anbardar yoxdur: şirkət rəhbəri və ya administrator “Əməkdaşlar” bölməsində bu rolu verir.', 'Material gəlib, qəbul et'];
         foreach (['director', 'manager', 'buyer', 'finance'] as $role) {
-            $this->switchTo($role)->get($url)->assertOk()->assertSee($text)->assertDontSee($button);
+            $this->switchTo($role)->get($url)->assertOk()->assertSee($text)->assertDontSee($nobody)->assertDontSee($button);
         }
+        $keepers = [$this->people['storekeeper']->id, $this->people['pricer']->id];
+        $this->project->members()->detach($keepers);
+        foreach (['director', 'manager', 'buyer', 'finance'] as $role) {
+            $this->switchTo($role)->get($url)->assertOk()->assertSee("{$text} {$nobody}");
+        }
+        $this->project->members()->attach($keepers);
         $this->switchTo('storekeeper')->get($url)->assertOk()->assertSee($button)->assertDontSee($text);
         $this->receive($order, '100');
         $this->switchTo('director')->get($url)->assertOk()->assertDontSee($text);

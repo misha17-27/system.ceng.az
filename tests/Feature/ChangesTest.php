@@ -221,6 +221,9 @@ class ChangesTest extends TestCase
         };
         // The foreman has written it.
         $this->assertSame([['Rədd et'], ['Geri götür'], [], ['Geri götür'], []], array_map($ends, self::SEES));
+        // Whoever takes back their own request needs no warning of who will read why.
+        $this->switchTo('manager')->get(route('changes.show', $change->id))->assertSee('Niyə lazım deyil? Səbəbi iş icraçısı da oxuyacaq: qiymət yazmayın.');
+        $this->switchTo('foreman')->get(route('changes.show', $change->id))->assertSee('Niyə lazım deyil?')->assertDontSee('iş icraçısı da oxuyacaq');
         $this->changeSent($this->changeForwarded($change));
         // While the customer reads it, it can only be taken back from them.
         $this->assertSame([['Geri götür'], ['Geri götür'], [], [], []], array_map($ends, self::SEES));

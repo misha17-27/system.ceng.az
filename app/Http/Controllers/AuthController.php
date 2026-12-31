@@ -62,7 +62,7 @@ class AuthController extends Controller
     {
         $data = $request->validate(['username' => 'required|string|max:100', 'password' => 'required|string|max:200']);
         $username = mb_strtolower(trim($data['username']));
-        $key = 'login:'.sha1($username);
+        $key = User::attempts($username);
         $error = 'İstifadəçi adı və ya parol yanlışdır.';
         if (RateLimiter::tooManyAttempts($key, self::ATTEMPTS)) {
             $error = 'Çox sayda səhv cəhd oldu. 15 dəqiqə sonra yenidən yoxlayın.';
