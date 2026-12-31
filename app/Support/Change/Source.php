@@ -100,7 +100,7 @@ class Source
             return null;
         }
         $ref = $extra->ref();
-        $gaps = ($check = DrawingCheck::needed($project, collect([$extra])))?->wanting(collect([$extra]))[$ref]['gaps'] ?? [];
+        $gaps = ($check = Unagreed::drawn($project, collect([$extra])))?->wanting(collect([$extra]))[$ref]['gaps'] ?? [];
         // Where the drawings ask for it, the request is about what was decided there.
         if ($gap = Arr::first($gaps, fn (Gap $gap) => ! Unagreed::isAgreed($gap))) {
             return self::gap($check, $gap);

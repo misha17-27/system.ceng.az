@@ -78,7 +78,7 @@ class Unagreed
         $extras = ExtraMaterial::with('site')->where('project_id', $this->project->id)->whereNull('line_id')->whereNull('parent_line_id')->orderBy('id')->get()->toBase()->keyBy(fn (ExtraMaterial $extra) => $extra->ref());
         $bought = $extras->isEmpty() ? [] : array_filter(Supply::bought($this->project->id, $extras->keys()->all()), fn (BigDecimal $quantity) => $quantity->isPositive());
         $extras = $extras->intersectByKeys($bought);
-        $check = DrawingCheck::needed($this->project, $extras->values());
+        $check = self::drawn($this->project, $extras->values());
         $purposes = $check?->wanting($extras->values()) ?? [];
         $stock = $extras->isEmpty() ? [] : Supply::stock($this->project->id, $extras->keys()->all());
         $rows = [];
@@ -101,6 +101,16 @@ class Unagreed
         }
 
         return $rows;
+    }
+
+    /**
+     * What the drawings say about materials outside the estimate, null if nothing. How much is needed they say only once somebody has decided, see DrawingCheck::needed(). Here a question that is still open counts too: it comes first.
+     *
+     * @param  Collection<int, ExtraMaterial>  $extras
+     */
+    public static function drawn(Project $project, Collection $extras): ?DrawingCheck
+    {
+        return $extras->isEmpty() ? null : DrawingCheck::of($project) ?? DrawingCheck::needed($project, $extras);
     }
 
     /** The estimate has it now, or somebody has decided that the customer pays nothing for it. If the numbers have changed since, that is asked on the page of the difference. */

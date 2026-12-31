@@ -192,11 +192,16 @@ class ChangeSourcesTest extends TestCase
         $this->approve($report)->assertSessionHasNoErrors();
         foreach ([$url, route('changes', $this->project->id)] as $address) {
             $page = $this->page($address);
-            $this->assertStringContainsString("Hesabatı düzəldin: artıq hissəni {$code} mövqeyinə yazın.", $page);
+            $this->assertMatchesRegularExpression("/Hesabatı düzəldin ?: artıq hissəni {$code} mövqeyinə yazın\\./u", $page);
             $this->assertStringNotContainsString(self::BUTTON, $page);
             $this->assertStringNotContainsString('Sorğu aç', $page);
         }
-        $this->get($this->form("line:{$line->id}"))->assertRedirect(route('changes', $this->project->id))->assertSessionHas('warning', Source::GONE);
+        // From the list it is one press to that report, for whoever may read reports.
+        $link = '<a href="'.$url.'">Hesabatı düzəldin</a>';
+        foreach (['foreman' => 1, 'finance' => 0] as $who => $links) {
+            $this->assertSame($links, substr_count($this->switchTo($who)->get(route('changes', $this->project->id))->getContent(), $link), $who);
+        }
+        $this->switchTo('foreman')->get($this->form("line:{$line->id}"))->assertRedirect(route('changes', $this->project->id))->assertSessionHas('warning', Source::GONE);
 
         // As soon as the other line is full as well, the customer has to be asked.
         $this->approve($this->reported([[$part, '40']]))->assertSessionHasNoErrors();

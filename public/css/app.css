@@ -73,7 +73,9 @@ td .fits{margin:12px 0 0}.fits .misfit{margin:0 0 4px 36px}@supports selector(:h
 /* Nine columns do not fit on a tablet: there the figures stand under the name of the project, two in a row. */
 @media screen and (min-width:761px) and (max-width:1100px){.panel thead{display:none}.panel,.panel tbody{display:block}.panel tr{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 40px;padding:14px;border-bottom:4px solid var(--paper)}.panel td{border:0;padding:3px 0}.panel .what{grid-column:1/-1}.panel td.n{display:flex;justify-content:space-between;align-items:center;gap:12px}.panel td.n::before{content:attr(data-l);color:var(--soft);text-align:left;white-space:normal}}
 /* The state of a request beside its number goes to the next line as a whole. */
-.btn+.tag{display:inline-block}
+.btn+.tag{display:inline-block}.grid .btn+.tag{margin-top:6px}.what .hint+.btn{margin-top:8px}
+/* On a phone a whole sentence takes the width of the row, and its state stands below. */
+@media screen and (max-width:760px){.row.long{grid-template-columns:minmax(0,1fr)}.row.long .tag{justify-self:start}}
 
 .filter .check{grid-column:1/-1}
 /* What the customer gets: on paper and in a PDF there is nothing but the offer. */

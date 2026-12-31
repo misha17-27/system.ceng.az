@@ -90,9 +90,11 @@ class UnagreedTest extends TestCase
         }
         $this->assertSame(['B01-001 Dam örtüyü 5 m² 125.00'], $this->rows());
         $this->assertSame([azn('125'), azn('125')], [azn((new Progress($this->project))->beyond), azn((new Unagreed($this->project))->sale())]);
-        // It is the first thing on the page.
+        // It is the first thing on the page. On a phone the table of the contract has no head, so its heading says what the sums are.
         $list = $this->listOf('manager');
-        $this->assertLessThan(strpos($list, 'İlkin'), strpos($list, 'Razılaşdırılmamış iş'));
+        $this->assertLessThan(strpos($list, 'Müqavilənin məbləği və müddəti'), strpos($list, 'Razılaşdırılmamış iş'));
+        $this->assertStringContainsString('Müqavilənin müddəti', $list = $this->listOf('foreman'));
+        $this->assertStringNotContainsString('məbləği', $list);
 
         // The way to the request, which is known there from then on. Once it is in force, the row goes by itself.
         $source = "line:{$line->id}";
@@ -199,6 +201,32 @@ class UnagreedTest extends TestCase
         }
         $this->changeApproved($change);
         $this->assertSame([], $this->rows());
+    }
+
+    /** The drawings ask for it as well: first somebody decides who pays for it. Whoever may do that is led there, and the others read whose turn it is. */
+    public function test_a_material_that_the_drawings_ask_for_waits_for_a_decision(): void
+    {
+        $this->line('1', '100');
+        $this->signed();
+        $extra = $this->extra('Boru', '7', '2');
+        $volume = $this->volume($this->drawing(), 'Boru', '9', ['unit' => 'ədəd']);
+        $gap = $this->gap($volume);
+        $item = fn () => $this->said($this->switchTo('manager')->get(route('stock.item', [$this->project->id, $extra->ref()]))->assertOk());
+        $leads = fn (string $who) => str_contains($this->switchTo($who)->get(route('changes', $this->project->id))->getContent(), 'href="'.route('gaps.show', [$this->project->id, $gap->ref]).'"');
+        foreach (['director' => true, 'manager' => true, 'estimator' => true, 'foreman' => false, 'finance' => false] as $who => $decides) {
+            $this->assertStringContainsString($decides ? 'Əvvəlcə cizgi ilə fərq üzrə qərar verin. Fərqə baxın' : 'Əvvəlcə layihə rəhbəri və ya smeta mühəndisi cizgi ilə fərq üzrə qərar verməlidir.', $block = $this->block($who), $who);
+            $this->assertStringNotContainsString('Sorğu aç', $block, $who);
+            $this->assertSame($decides, $leads($who), $who);
+        }
+        $this->assertStringNotContainsString('Dəyişiklik sorğusu aç', $item());
+        // Additional work: the customer is asked for all nine at once. What is included in the price is nobody's question any more.
+        $this->decideGap($gap, 'extra')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Sorğu aç', $this->block('foreman'));
+        $this->assertStringContainsString('Dəyişiklik sorğusu aç', $item());
+        $form = $this->said($this->get(route('changes.create', [$this->project->id, 'menbe' => "extra:{$extra->id}"]))->assertOk());
+        $this->assertStringContainsString('Sorğuya bu özü yazılacaq: yeni mövqe: Boru, 9 ədəd.', $form);
+        $this->decideGap($this->gap($volume), 'included')->assertSessionHasNoErrors();
+        $this->assertSame('', $this->block());
     }
 
     // ---- requests
