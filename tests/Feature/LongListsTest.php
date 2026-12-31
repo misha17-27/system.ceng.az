@@ -97,6 +97,17 @@ class LongListsTest extends TestCase
             ->assertSee(route('suppliers.show', [$this->supplier->id, 'invoys' => 1]).'#invoyslar');
     }
 
+    public function test_an_address_behind_the_end_of_a_list_leads_to_its_beginning(): void
+    {
+        $this->invoices(3);
+        $this->switchTo('finance')->get(route('invoices', ['q' => 'K-', 'sehife' => 2]))->assertRedirect(route('invoices', ['q' => 'K-']));
+        $this->followingRedirects()->get(route('invoices', ['q' => 'K-', 'sehife' => 9]))->assertOk()->assertSee('K-3');
+        // Another list of the same page stays where it was.
+        $this->switchTo('director')->get(route('stock.item', [$this->project->id, $this->line->id, 'sehife' => 4, 'basqa' => 1]))->assertRedirect(route('stock.item', [$this->project->id, $this->line->id, 'basqa' => 1]));
+        // There is nothing at all yet: that is what the page says.
+        $this->get(route('transfers', $this->project->id))->assertOk();
+    }
+
     public function test_expenses(): void
     {
         $first = $this->spend('100', ['payee' => 'Usta 1']);
@@ -142,7 +153,7 @@ class LongListsTest extends TestCase
         $this->assertSame(['T-70', ...$names(11, 58)], $list('payments.create'));
         $this->assertSame($names(59, 69), $list('payments.create', ['sehife' => 2]));
         $this->assertSame(['T-65'], $list('payments.create', ['q' => 't-65']));
-        $this->get(route('suppliers', ['sehife' => 3]))->assertDontSee('Hələ təchizatçı yoxdur')->assertSee(route('suppliers', ['sehife' => 2]));
+        $this->get(route('suppliers', ['q' => 'sifer', 'sehife' => 3]))->assertRedirect(route('suppliers', ['q' => 'sifer']));
         // An old address, and the list has become shorter since: the last page that is left.
         $this->assertSame($names(59, 69), $list('payments.create', ['sehife' => 3]));
     }
@@ -156,7 +167,7 @@ class LongListsTest extends TestCase
         $this->assertSame(array_map(fn (int $number) => "Obyekt {$number}", range(60, 11)), $this->shown(route('home'), '/Obyekt \d+|Məktəb/u'));
         $this->assertSame(['Məktəb'], $this->shown(route('home', ['sehife' => 2]), '/Obyekt \d+|Məktəb/u'));
         // The last page may lose its only project while somebody looks at it. The others are still there.
-        $this->get(route('home', ['sehife' => 3]))->assertDontSee('Hələ layihə yoxdur')->assertSee(route('home', ['sehife' => 2]));
+        $this->get(route('home', ['sehife' => 3]))->assertRedirect(route('home'));
     }
 
     public function test_the_journal(): void
@@ -199,7 +210,7 @@ class LongListsTest extends TestCase
         $this->assertSame(['Obyekt 12', 'Obyekt 11', 'Obyekt 10'], $names(['hal' => 'bagli']));
         $this->assertCount(9, $names());
         // Somebody comes back to a page that has no project any more.
-        $this->get(route('panel', ['sehife' => 2]))->assertDontSee('Açıq layihə yoxdur')->assertSee(route('panel', ['sehife' => 1]));
+        $this->get(route('panel', ['sehife' => 2]))->assertRedirect(route('panel'));
         Project::query()->update(['status' => 'closed']);
         $this->get(route('panel', ['hal' => 'bagli']))->assertSee(route('panel', ['hal' => 'bagli', 'sehife' => 2]));
     }

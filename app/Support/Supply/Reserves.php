@@ -459,6 +459,8 @@ class Reserves
             }
         }
         StockReserve::insert($rows);
+        // What a building has used up the moment it came may be more than it still lacked. Then it does not need all that lies there for it from before.
+        $this->trim(array_keys(array_filter($lacks, fn (BigDecimal $some) => $some->isNegative())));
     }
 
     /**

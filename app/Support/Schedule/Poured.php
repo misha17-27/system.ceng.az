@@ -61,6 +61,7 @@ class Poured
 
     /**
      * What the approved reports say of the works that need these materials, whether something of them is still to be done or not.
+     * What still waits for the manager is told() to the works that stand in the schedule. A work that has left it is not among them, so its reports count here from the moment they are sent.
      *
      * @param  array<string, string>  $heaps  by position
      * @return Collection<int, object{heap: string, day: string, sites: list<int>, quantity: BigDecimal}> how much of a material the work of a day needs, and where it may have been poured. The first day first
@@ -71,7 +72,9 @@ class Poured
         $rows = ScheduleMaterial::query()->tap(fn ($query) => Supply::only($query->getQuery(), 'schedule_materials', $refs))->join('schedule_tasks', 'schedule_tasks.id', '=', 'schedule_materials.task_id')
             ->join('estimate_lines', 'estimate_lines.id', '=', 'schedule_tasks.estimate_line_id')->join('report_works', 'report_works.estimate_line_id', '=', 'schedule_tasks.estimate_line_id')
             ->join('daily_reports', 'daily_reports.id', '=', 'report_works.report_id')->where(aside('schedule_tasks.project_id'), $project->id)->whereNotNull('schedule_tasks.quantity')
-            ->where('daily_reports.status', 'approved')->where('work_date', '>=', $since)
+            ->where('work_date', '>=', $since)
+            ->where(fn ($query) => $query->where('daily_reports.status', 'approved')->orWhere(fn ($query) => $query->where('daily_reports.status', 'sent')->whereNull('daily_reports.corrects_id')->whereNotExists(
+                fn (Builder $query) => $query->from('schedule_tasks as present')->whereColumn('present.estimate_line_id', 'schedule_tasks.estimate_line_id')->whereNull('present.removed_in')->whereNotNull('present.quantity'))))
             ->whereNotExists(fn (Builder $query) => $query->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'))
             ->groupBy('schedule_materials.id', 'schedule_tasks.estimate_line_id', 'schedule_tasks.removed_in', 'estimate_lines.site_id', 'daily_reports.site_id', 'work_date')
             ->orderByRaw('case when schedule_tasks.removed_in is null then 0 else 1 end')->orderBy('task_id')->orderBy('schedule_materials.id')

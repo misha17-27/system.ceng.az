@@ -855,9 +855,10 @@ class PurchasesTest extends TestCase
             $this->assertGreaterThan(1, $turns, $url);
         }
         $this->get(route('purchases', ['sehife' => 2]))->assertSee('Yenilər');
-        foreach (['0', '-1', 'x', '999999999999999999999'] as $odd) {
+        foreach (['0', '-1', 'x'] as $odd) {
             $this->get(route('purchases', ['sehife' => $odd]))->assertOk();
         }
+        $this->get(route('purchases', ['sehife' => '999999999999999999999']))->assertRedirect(route('purchases'));
     }
 
     public function test_posted_receipt_does_not_change(): void
