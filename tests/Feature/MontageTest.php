@@ -266,7 +266,7 @@ class MontageTest extends TestCase
         $this->assertSame([2, 0], [InvoiceLineLabour::count(), LogEntry::where('text', 'like', '%montaj%')->count()]);
         // The price is corrected afterwards, and then the installation is more than all of it.
         $page = $this->from(route('invoices.show', $invoice->id))->followingRedirects()->post(route('invoices.save', $invoice->id), ['action' => 'post', 'lines' => [$row->id => ['quantity' => '100', 'price' => '2,5']]]);
-        $this->assertStringContainsString('Bu qiymətdə 250,00 AZN montaj yazılıb, sətrin məbləği isə 250,00 AZN-dir. Qiyməti düzəldin və ya “Montajı dəyiş” düyməsini basın.', $this->said($page));
+        $this->assertStringContainsString('Bu qiymətdə 250,00 AZN montaj yazılıb, sətrin məbləği isə 250,00 AZN-dir. Qiyməti və ya montajı düzəldin.', $this->said($page));
         $this->assertSame(['draft', 'draft'], [$invoice->refresh()->status, $row->invoice->refresh()->status]);
         $this->post(route('invoices.save', $invoice->id), ['action' => 'keep', 'lines' => [$row->id => ['quantity' => '100', 'price' => '2,5']]])->assertSessionHasNoErrors();
         $this->assertStringContainsString('montaj sətrin məbləğindən az olmalıdır', $this->said($this->get(route('invoices.show', $invoice->id))));
@@ -306,9 +306,17 @@ class MontageTest extends TestCase
         }
         $this->assertSame(3, InvoiceLineLabour::count());
         $this->divide($row, '250', '100', ['reason' => 'Akt üzrə 250'])->assertSessionHasNoErrors();
-        $this->assertSame('İnvoys № A-1, Dam örtüyü: qiymətin montaj hissəsi dəyişdirildi. Səbəb: Akt üzrə 250', str_replace($row->invoice->title(), 'İnvoys № A-1', $entries()[3]));
-        // Prices are not for everybody who reads the journal.
-        $this->assertSame([], preg_grep('/300|900/', $entries()));
+        $this->assertSame('İnvoys № A-1, Dam örtüyü: qiymətin montaj hissəsi dəyişdirildi', str_replace($row->invoice->title(), 'İnvoys № A-1', $entries()[3]));
+        // Prices are not for everybody who reads the journal, and a reason usually says one. It stands next to the sums, for whoever sees them.
+        $this->assertSame([], preg_grep('/250|300|900|Akt/', $entries()));
+        $why = fn (string $who) => $this->said($this->switchTo($who)->get(route('invoices.show', $row->invoice_id))->assertOk());
+        $signed = $this->people['finance']->full_name.', '.now()->format('d.m.Y');
+        foreach (['finance', 'buyer', 'director'] as $who) {
+            $this->assertStringContainsString("Montaj 250,00 AZN, material 650,00 AZN Dəyişdirdi: {$signed}. Əvvəl: montaj 300,00 AZN. Səbəb: Akt üzrə 250", $why($who));
+        }
+        $this->assertStringContainsString('Qiymətə montaj da daxildir', $why('manager'));
+        $this->assertStringNotContainsString('Səbəb', $why('manager'));
+        $this->switchTo('finance');
         // The same again writes nothing.
         $this->divide($row, '250,00', '100')->assertSessionHasNoErrors();
         $this->assertSame(4, InvoiceLineLabour::count());
@@ -319,6 +327,11 @@ class MontageTest extends TestCase
         $unsplit(['reason' => 'Səhvən yazılıb'])->assertSessionHasNoErrors();
         $this->assertSame([5, 5], [InvoiceLineLabour::count(), count($entries())]);
         $this->get(route('invoices.show', $row->invoice_id))->assertOk()->assertSee('Paketi böl')->assertDontSee('Qiymətə montaj da daxildir');
+        $this->assertStringContainsString("Qiymətdə montaj yoxdur. Dəyişdirdi: {$signed}. Əvvəl: montaj 250,00 AZN, 100 m². Səbəb: Səhvən yazılıb", $why('finance'));
+        $this->assertStringNotContainsString('montaj yoxdur', $why('manager'));
+        $this->switchTo('finance');
+        $this->divide($row, '200', '100', ['reason' => 'Yenə var.'])->assertSessionHasNoErrors();
+        $this->assertStringContainsString("material 700,00 AZN Dəyişdirdi: {$signed}. Əvvəl: montaj yoxdur. Səbəb: Yenə var. ", $why('finance'));
         // The invoice itself, its debt and its paper are what they were.
         $this->assertSame(['900.00', '900.00', 1], [(string) $this->debt()->debt(), $row->invoice->refresh()->total, $row->invoice->attachments()->count()]);
     }
@@ -359,6 +372,11 @@ class MontageTest extends TestCase
         $this->divide($row, '300', '100')->assertSessionHasNoErrors();
         $this->divide($row, '300', '80', ['reason' => 'Akt üzrə 80'])->assertSessionHasNoErrors();
         $this->assertSame([$hang->id, '80.0000', 'Akt üzrə 80'], array_values(InvoiceLineLabour::orderByDesc('id')->first()->only(['estimate_line_id', 'quantity', 'reason'])));
+        // The page of the invoice says what is different now, and nothing else, of every line that was changed.
+        $page = fn () => $this->said($this->switchTo('finance')->get(route('invoices.show', $row->invoice_id))->assertOk());
+        $this->assertStringContainsString('. Əvvəl: 100 m². Səbəb: Akt üzrə 80', $page());
+        $this->divide($row, '300', '80', ['movqe' => $this->line->ref(), 'reason' => 'Paneli usta asıb'])->assertSessionHasNoErrors();
+        $this->assertStringContainsString('. Əvvəl: B01-016 Panellərin quraşdırılması. Səbəb: Paneli usta asıb', $page());
     }
 
     /** A colleague has divided it meanwhile. The page from before does not write over that, and says so once. */
@@ -603,6 +621,56 @@ class MontageTest extends TestCase
         foreach ([['get', route('invoices.montage', $draft->id)], ['get', route('invoices.split', [$draft->id, $draft->lines()->sole()->id])], ['post', route('invoices.split', [$draft->id, $draft->lines()->sole()->id])]] as [$method, $url]) {
             $this->assertSame(404, $this->switchTo('director')->{$method}($url)->getStatusCode(), $url);
         }
+    }
+
+    /** How much of the price is installation, what the goods cost without it, why that was changed, and what the master earns: looked for on every page that any role opens. */
+    public function test_nobody_else_finds_a_sum_of_it(): void
+    {
+        $door = $this->line('15', '40', more: ['name' => 'Metal qapı', 'unit' => 'ədəd']);
+        $order = $this->ordered($this->line, '7', '55.13');
+        $receipt = $this->receive($order, '7');
+        $this->move($this->line, 'ver', '7')->assertSessionHasNoErrors();
+        $deal = $this->deal('Elşən', 'volume', '5.83', $this->line, ['starts_on' => '2026-12-01']);
+        $this->worked('7', [$deal->id => '7']);
+        $invoice = $this->invoice([[$this->line, '7', '61.37'], [$door, '3', '71.11']], ['total' => '694.79'], post: false);
+        $this->addMontage($invoice, $door, '3', '17.29');
+        $this->postInvoice($invoice)->assertSessionHasNoErrors();
+        [$tiles, $doors] = $invoice->lines()->orderBy('id')->get()->all();
+        foreach ([[$tiles, '123.45', '133.77', '7'], [$doors, '19.31', '21.17', '3']] as [$row, $first, $then, $quantity]) {
+            $this->divide($row, $first, $quantity)->assertSessionHasNoErrors();
+            $this->divide($row, $then, $quantity, ['reason' => "Aktda {$then} yazılıb"])->assertSessionHasNoErrors();
+        }
+        $this->sameWork($deal, $tiles, 'same')->assertSessionHasNoErrors();
+
+        // On the invoice: its prices, how each of them is divided, and why; to the buyer and to finance, too.
+        $bill = ['61,37', '429,59', '71,11', '213,33', '17,29', '51,87', '123,45', '133,77', '133.77', '295,82', '19,31', '21,17', '21.17', '192,16'];
+        // On the pages of the stock: 295,82 ÷ 7 is what a piece has cost without its installation.
+        [$goods, $wages] = [['42,26', '42.26', '295,82', '55,13'], ['5,83', '40,81', '133,77']];
+        $may = ['director' => [...$bill, ...$goods, ...$wages], 'finance' => [...$bill, ...$wages, '55,13'], 'buyer' => [...$bill, '55,13'], 'pricer' => $goods];
+        [$id, $ref] = [$this->project->id, $this->line->ref()];
+        $pages = [
+            route('invoices'), route('invoices.show', $invoice->id), route('invoices.split', [$invoice->id, $tiles->id]), route('suppliers.show', $this->supplier->id), route('payments'), route('deals', $id), route('deals.show', $deal->id), route('performers.show', $deal->performer_id),
+            route('stock', $id), route('stock.item', [$id, $ref]), route('stock.item', [$id, $door->ref()]), route('receipts.show', $receipt->id), route('orders.show', $order->id), route('reports', $id), route('projects.show', $id), route('home'), route('panel'),
+            ...array_map(fn (string $figure) => route('panel.show', [$id, $figure]), ['maya', 'odenilib', 'borc']), route('tasks'), route('notices'), route('journal'), route('estimates.show', $this->line->estimate_id), ...array_map(fn (string $words) => route('search', ['q' => $words]), ['INV', 'qalıq B01-014', 'montaj', 'borc Metal']), route('cabinet.show', $id),
+        ];
+        foreach (['director', 'admin', 'manager', 'estimator', 'foreman', 'buyer', 'storekeeper', 'pricer', 'finance', 'customer'] as $role) {
+            $this->switchTo($role);
+            [$all, $mine] = ['', $may[$role] ?? []];
+            foreach ($pages as $url) {
+                $page = str_replace("\u{00A0}", ' ', self::withoutMarks((string) $this->get($url)->getContent()));
+                $all .= $page;
+                foreach (array_diff([...$bill, ...$goods, ...$wages], $mine) as $secret) {
+                    $this->assertStringNotContainsString($secret, $page, "{$url} for {$role}");
+                }
+            }
+            // The words that were looked for are really what the pages say to those who may know.
+            foreach ($mine as $secret) {
+                if (! str_contains($secret, '.')) {
+                    $this->assertStringContainsString($secret, $all, "{$secret} for {$role}");
+                }
+            }
+        }
+        $this->assertSame([], preg_grep('/\b(123|133|295|19|21|192|42|40|5)[.,](45|77|82|31|17|16|26|81|83)\b/', LogEntry::pluck('text')->all()));
     }
 
     public function test_what_belongs_to_others_does_not_exist(): void

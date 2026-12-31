@@ -58,7 +58,8 @@ class Mounting
             $row->labours()->create([...$data, 'user_id' => $user->id, 'form_key' => Labour::key([...$data, 'last' => $last?->id])]);
             if ($isPosted) {
                 $said = $data['amount'] === self::NONE ? 'qiymətdə montaj yoxdur' : ($last ? 'qiymətin montaj hissəsi dəyişdirildi' : 'qiymətə montaj da daxildir');
-                journal("{$row->invoice->title()}, {$row->item()->name}: {$said}".($data['reason'] === null ? '' : ". Səbəb: {$data['reason']}"), $row->project);
+                // Without the reason: it usually says a sum, so it stands next to the sums, see before().
+                journal("{$row->invoice->title()}, {$row->item()->name}: {$said}", $row->project);
                 self::tell([$row->project_id]);
             }
 
@@ -88,6 +89,23 @@ class Mounting
     public static function leavesGoods(InvoiceLine $row, ?string $amount): bool
     {
         return $amount === null || BigDecimal::of($amount)->isZero() || BigDecimal::of($amount)->isLessThan($row->total() ?? 0);
+    }
+
+    /** What stood there before the last change, and only what is different now. The line needs all its labours with their lines. */
+    public static function before(InvoiceLine $row): string
+    {
+        [$was, $now, $item] = [$row->labours->slice(-2, 1)->first(), $row->labours->last(), $row->item()];
+        if ($was->is($now)) {
+            return '';
+        }
+
+        return implode(', ', array_filter([
+            $was->amount === $now->amount ? null : match ($was->amount) {
+                null => 'montajın məbləği yazılmayıb', '0.00' => 'montaj yoxdur', default => 'montaj '.azn($was->amount).' AZN'
+            },
+            $was->quantity === $now->quantity || $was->quantity === null ? null : qty($was->quantity).' '.($was->line ?? $item)->unit,
+            $was->estimate_line_id === $now->estimate_line_id ? null : ($was->line ?? $item)->code().' '.($was->line ?? $item)->name,
+        ]));
     }
 
     /** A mark of what stood in the form: the sum of the line, and what was known of the installation in it. */

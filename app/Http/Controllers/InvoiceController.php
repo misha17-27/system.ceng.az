@@ -146,6 +146,8 @@ class InvoiceController extends Controller
             ->map(fn ($debt) => ['project' => $debt->projectId, 'amount' => $debt->amounts[$id], 'returned' => $debt->credits[$id] ?? Debts::sum([]), 'left' => $debt->left[$id]]);
         [$amount, $left] = [Debts::sum($parts->pluck('amount')), Debts::sum($parts->pluck('left'))];
         [$whole, $open] = [$invoice->isWholeFor($user), $invoice->lines->every(fn (InvoiceLine $line) => ! $line->project->isClosed())];
+        // Who has changed what was written about installation, and why. It is seldom, so nothing is asked without need.
+        $invoice->lines->filter(fn (InvoiceLine $line) => $line->labour?->reason !== null)->load(['labours.line.site', 'labours.user']);
         $cancels = $invoice->status === 'posted' && $user->editsMoney() && $whole && $open;
 
         return view('invoices.show', [...$page,
