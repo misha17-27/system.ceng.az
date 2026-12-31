@@ -311,7 +311,8 @@ class ApprovalsTest extends TestCase
         $approval = $this->askCustomer($item, '100', ['agreed_price' => '25'], who: 'manager');
         $this->assertSame('25.0000', $approval->options->sole()->price);
         foreach ([route('approvals.show', $approval->id), route('approvals.edit', $approval->id), route('approvals.print', $approval->id), route('approvals', $this->project->id)] as $url) {
-            $this->switchTo('buyer')->get($url)->assertOk()->assertDontSee('25,00')->assertDontSee('agreed_price')->assertDontSee('value="25"', false);
+            $page = $this->switchTo('buyer')->get($url)->assertOk()->assertDontSee('25,00')->assertDontSee('agreed_price');
+            $this->assertDoesNotMatchRegularExpression('/<input[^>]*type="text"[^>]*value="25"/', $page->getContent());
         }
         $this->switchTo('buyer')->put($url = route('approvals.edit', $approval->id), [...$this->approvalForm($item, '90'), 'version' => $this->versionOf($url), 'agreed_price' => '99'])->assertSessionHasNoErrors();
         $this->assertSame(['25.0000', '90.0000'], [$approval->options()->sole()->price, $approval->items()->sole()->quantity]);

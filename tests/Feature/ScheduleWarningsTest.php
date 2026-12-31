@@ -139,7 +139,7 @@ class ScheduleWarningsTest extends TestCase
         $page = $this->switchTo('foreman')->get($this->needs($task)->askUrl($this->project))->assertOk();
         $page->assertSee('value="675"', false)->assertSee('value="2027-03-16"', false)->assertSee('İş qrafiki: Dam örtüyü, 15.03.2027');
         foreach (['abc', '0', '99999999999999999999', (string) ($row->id + 100000)] as $wrong) {
-            $this->get(route('requests.create', [$this->project->id, 'qrafik' => $wrong, 'movqe' => $mix->ref()]))->assertOk()->assertDontSee('value="675"', false);
+            $this->assertMatchesRegularExpression('/<input[^>]*name="quantity"[^>]*value=""/', $this->get(route('requests.create', [$this->project->id, 'qrafik' => $wrong, 'movqe' => $mix->ref()]))->assertOk()->getContent());
         }
         $this->dropMaterial($task, $row)->assertSessionHas('success', 'Material bu işdən çıxarıldı.');
         $this->delete(route('schedule.material.drop', [$task->id, $row->id]))->assertSessionHasNoErrors();
