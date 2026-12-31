@@ -781,7 +781,9 @@ class ChangeDaysTest extends TestCase
         };
         $mine = ['Növbə sizdədir: müqavilənin müddəti neçə iş günü dəyişməlidir? Yazın.', ['Müddət və işlər']];
         $theirs = ["Layihə rəhbəri müddəti yazır: {$this->people['manager']->full_name}.", []];
-        $this->assertSame([$mine, $mine, $theirs, $theirs, $theirs], array_map($turn, ['manager', 'director', 'estimator', 'foreman', 'finance']));
+        // The director may write them as well.
+        $both = ["{$theirs[0]} Siz də yaza bilərsiniz.", $mine[1]];
+        $this->assertSame([$mine, $both, $theirs, $theirs, $theirs], array_map($turn, ['manager', 'director', 'estimator', 'foreman', 'finance']));
         $this->assertSame(['longer', '2', ''], $this->boxes($change));
         $this->typeDays($change, ['days_reason' => 'Qrafik uzanır'])->assertSessionHasNoErrors();
         // Now there is something to count: do these days cost anything?

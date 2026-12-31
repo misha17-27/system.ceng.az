@@ -158,6 +158,62 @@ class ChangesTest extends TestCase
 
     // ---- whose turn it is
 
+    /** The manager may count, and the director need not wait for anybody. Both of them still read who is at work on it. */
+    public function test_whoever_may_do_it_as_well_reads_who_has_the_turn(): void
+    {
+        $this->signed();
+        $change = $this->changeAsked();
+        $line = $this->line('2', '100');
+        $reads = function (string ...$expected) use (&$change): void {
+            foreach ($expected as $who => $text) {
+                $this->assertSame($text, (new ChangeTurn(new ChangeCheck($change->fresh()), $this->people[$who]->unsetRelations()))->text(), $who);
+                $this->assertStringContainsString($text, $this->pageOf($change, $who));
+            }
+        };
+        $counts = 'Smeta mühəndisi hesablayır: Estimator.';
+        $first = 'Müqavilənin məbləği və ya müddəti dəyişir, ona görə əvvəlcə sifarişçi razı olmalıdır.';
+        $reads(estimator: 'Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın.', manager: "{$counts} Siz də mövqe əlavə edə bilərsiniz.", director: "{$counts} Siz də mövqe əlavə edə bilərsiniz.", foreman: $counts, finance: $counts);
+        $this->changeRow($change, $line, '40');
+        $reads(estimator: 'Növbə sizdədir: hesabı yoxlayın, sonra “Hesab hazırdır” düyməsini basın.', manager: $counts, director: "{$counts} Gözləmədən qərar verə bilərsiniz. {$first}", foreman: $counts);
+        $this->changeCounted($change);
+        $checks = 'Layihə rəhbəri yoxlayır: Manager.';
+        $reads(manager: 'Növbə sizdədir: hesabı yoxlayın və şirkət rəhbərinə göndərin.', estimator: $checks, director: "{$checks} Gözləmədən qərar verə bilərsiniz. {$first}", finance: $checks);
+        $this->changeForwarded($change);
+        $reads(director: "Qərar sizindir. {$first}", manager: 'Şirkət rəhbərinin qərarı gözlənilir.');
+        // What the customer thinks of it is known to everybody, his words only to those who see the prices.
+        $this->mayAgree('customer');
+        $this->changeAnswered($this->changeSent($change->refresh()), 'no', 'Qiymət bahadır');
+        $reads(director: 'Sifarişçi razı deyil. Yenidən hesablayın və ya rədd edin.', foreman: 'Sifarişçi razı deyil. Şirkət rəhbərinin qərarı gözlənilir.');
+        $this->assertStringNotContainsString('bahadır', $this->pageOf($change, 'foreman'));
+        $this->changeAnswered($this->changeSent($change->refresh()));
+        $reads(manager: 'Sifarişçi razıdır. Şirkət rəhbərinin qərarı gözlənilir.', foreman: 'Sifarişçi razıdır. Şirkət rəhbərinin qərarı gözlənilir.');
+
+        // Where nobody else counts, the manager does.
+        $this->project->members()->detach($this->people['estimator']->id);
+        $change = $this->changeAsked();
+        $reads(manager: 'Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın.', foreman: 'Layihə rəhbəri hesablayır: Manager.', director: 'Layihə rəhbəri hesablayır: Manager. Siz də mövqe əlavə edə bilərsiniz.');
+        $change->forceFill(['source' => 'schedule'])->save();
+        $reads(manager: 'Növbə sizdədir: müqavilənin müddəti neçə iş günü dəyişməlidir? Yazın.', director: 'Layihə rəhbəri müddəti yazır: Manager. Siz də yaza bilərsiniz.');
+    }
+
+    /** The director refuses it, and everybody else takes it back: nobody has to choose between two buttons that do the same. */
+    public function test_there_is_one_button_that_ends_it(): void
+    {
+        $this->signed();
+        $this->mayAgree('customer');
+        $change = $this->changeRow($this->changeAsked(), $this->line('2', '100'), '40');
+        $ends = function (string $who) use ($change): array {
+            preg_match_all('~<summary[^>]*>(Rədd et|Geri götür)</summary>~', $this->switchTo($who)->get(route('changes.show', $change->id))->assertOk()->getContent(), $found);
+
+            return $found[1];
+        };
+        // The foreman has written it.
+        $this->assertSame([['Rədd et'], ['Geri götür'], [], ['Geri götür'], []], array_map($ends, self::SEES));
+        $this->changeSent($this->changeForwarded($change));
+        // While the customer reads it, it can only be taken back from them.
+        $this->assertSame([['Geri götür'], ['Geri götür'], [], [], []], array_map($ends, self::SEES));
+    }
+
     public function test_the_page_says_whose_turn_it_is(): void
     {
         $this->signed();

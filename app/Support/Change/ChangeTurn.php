@@ -85,21 +85,26 @@ class ChangeTurn
         return $this->user->isDirector() && in_array($this->change->status, ['counting', 'deciding'], true) && ! $this->sums->isEmpty();
     }
 
-    /** What is waited for, in one sentence: to whoever has to do it, and to everybody else. */
+    /** What is waited for, in a sentence or two: to whoever has to do it, and to everybody else. Whoever may do it although somebody else has the turn reads both. */
     public function text(): string
     {
+        $button = $this->button();
+        // Only one role has the turn, but some may do its work as well.
+        $isMine = $this->role !== null && $this->user->hasRole($this->role);
+        $decides = $isMine ? 'Qərar sizindir.' : 'Gözləmədən qərar verə bilərsiniz.';
+
         return match (true) {
             ! $this->change->isOpen() => $this->ending(),
             $this->change->status === 'asked' => $this->asked($this->change->lastSheet()),
-            $this->button() === null => $this->others(),
-            default => match ($this->button()) {
-                'line' => 'Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın.',
-                'days' => 'Növbə sizdədir: müqavilənin müddəti neçə iş günü dəyişməlidir? Yazın.',
+            $button === null => $this->others(),
+            $button === 'line' => $isMine ? 'Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın.' : "{$this->others()} Siz də mövqe əlavə edə bilərsiniz.",
+            $button === 'days' => $isMine ? 'Növbə sizdədir: müqavilənin müddəti neçə iş günü dəyişməlidir? Yazın.' : "{$this->others()} Siz də yaza bilərsiniz.",
+            default => ($isMine ? '' : "{$this->others()} ").match ($button) {
                 'ready' => 'Növbə sizdədir: hesabı yoxlayın, sonra “Hesab hazırdır” düyməsini basın.',
                 'forward' => 'Növbə sizdədir: hesabı yoxlayın və şirkət rəhbərinə göndərin.',
-                'send' => 'Qərar sizindir. Müqavilənin məbləği və ya müddəti dəyişir, ona görə əvvəlcə sifarişçi razı olmalıdır.',
+                'send' => "{$decides} Müqavilənin məbləği və ya müddəti dəyişir, ona görə əvvəlcə sifarişçi razı olmalıdır.",
                 'back' => $this->sums->isRefused() ? 'Sifarişçi razı deyil. Yenidən hesablayın və ya rədd edin.' : 'Qərar sizindir, amma sorğu hesablanandan sonra smeta dəyişib. Əvvəlcə onu yenidən hesablayın.',
-                'approve' => ($this->sums->needsConsent() ? "Sifarişçi razıdır: {$this->sums->answer()->answeredText()}." : 'Müqavilənin məbləği və müddəti dəyişmir, ona görə sifarişçidən soruşulmur.').' Qərar sizindir.',
+                'approve' => ($this->sums->needsConsent() ? "Sifarişçi razıdır: {$this->sums->answer()->answeredText()}." : 'Müqavilənin məbləği və müddəti dəyişmir, ona görə sifarişçidən soruşulmur.')." {$decides}",
             },
         };
     }
@@ -107,13 +112,22 @@ class ChangeTurn
     private function others(): string
     {
         if ($this->role === Role::Director) {
-            return 'Şirkət rəhbərinin qərarı gözlənilir.';
+            // What the customer has said about it may name a price, that they have agreed or not does not.
+            $answer = match (true) {
+                $this->sums->isRefused() => 'Sifarişçi razı deyil. ',
+                $this->sums->needsConsent() && $this->sums->isAgreed() => 'Sifarişçi razıdır. ',
+                default => '',
+            };
+
+            return "{$answer}Şirkət rəhbərinin qərarı gözlənilir.";
         }
         $names = $this->change->project->loadMissing('members.roles')->members->filter(fn (User $person) => $person->is_active && $person->hasRole($this->role))->pluck('full_name')->implode(', ');
 
         return match (true) {
             $this->role === Role::Estimator => "Smeta mühəndisi hesablayır: {$names}.",
             $this->change->wantsDays() => "Layihə rəhbəri müddəti yazır: {$names}.",
+            // Without an estimator the manager counts it as well.
+            $this->change->counted_at === null => "Layihə rəhbəri hesablayır: {$names}.",
             default => "Layihə rəhbəri yoxlayır: {$names}.",
         };
     }
