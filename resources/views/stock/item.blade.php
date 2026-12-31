@@ -4,7 +4,7 @@
 @php($costs = auth()->user()->seesCosts())
 @php($keeps = auth()->user()->keepsStock() && ! $project->isClosed())
 <p class="crumb"><a href="{{ route('stock', $project->id) }}">{{ $project->title() }}, anbar</a></p>
-<h1>{{ $item->name }}</h1><p class="hint"><span class="code">{{ $item->code() }}</span> {{ $item->hint() }}</p>
+<h1>{{ $item->name }}</h1><p class="hint"><span class="code">{{ $item->code() }}</span> {{ $item->chosenHint() }}</p>
 @if ($item instanceof App\Models\ExtraMaterial)@include('items.extra', ['extra' => $item])@endif
 @unless ($item->isApproved())<p class="note warning">Bu material smetada yoxdur. Smeta mühəndisi təsdiq edənə qədər sahəyə verilmir.</p>
 @include('items.nobody', ['role' => 'estimator'])

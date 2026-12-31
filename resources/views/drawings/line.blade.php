@@ -9,7 +9,7 @@
 <div class="narrow"><p class="crumb"><a href="{{ $new && ! $found ? route('drawings.line', $drawing->id) : $drawing->url() }}">{{ $new && ! $found ? 'Başqa mövqe seç' : $drawing->title() }}</a></p>
 <h1>{{ $work?->name ?? ($new ? $what[1] : $line->name) }}</h1>
 @if ($found && $new)<p>Smetada nəzərdə tutulmayan, amma obyektdə görülməli olan işi yazın. O, smeta yoxlamasına sual kimi düşəcək.</p>@endif
-@if ($work)<p class="hint"><span class="code">{{ $work->code() }}</span> {{ $work->hint() }}. Smetada: {{ qty($work->plan()) }} {{ $work->unit }}</p>@endif
+@if ($work)<p class="hint"><span class="code">{{ $work->code() }}</span> {{ $work->chosenHint() }}. Smetada: {{ qty($work->plan()) }} {{ $work->unit }}</p>@endif
 @if ($known->isNotEmpty())<div class="note warning">Bu mövqe artıq yazılıb. Yazdığınız həcm onun üzərinə əlavə olunacaq.<ul>@foreach ($known->take(5) as $other)<li>{{ $other->source() }}: {{ $other->said() }}</li>@endforeach @if ($known->count() > 5)<li>və daha {{ $known->count() - 5 }}</li>@endif</ul></div>@endif
 <form method="post" action="{{ $new ? route('drawings.line', $drawing->id) : route('drawings.line.edit', [$drawing->id, $line->id]) }}">@csrf
 @if ($new)@include('partials.once')@else @method('put')@include('partials.mark')@endif

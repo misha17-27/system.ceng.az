@@ -1,5 +1,6 @@
 @php($buy = $need->toBuy())
 <dl class="sums small">
+@if ($atFirst)<div><dt>İlkin smetada</dt><dd>{{ $atFirst }}</dd></div>@endif
 @if ($need->plan)<div><dt>Smeta üzrə</dt><dd>{{ qty($need->plan) }} {{ $unit }}</dd></div>@endif
 @if ($need->beyond)<div><dt>{{ $need->plan ? 'Cizgi üzrə əlavə' : 'Cizgi üzrə' }}</dt><dd>{{ qty($need->beyond) }} {{ $unit }}</dd></div>@endif
 <div><dt>İstifadə olunub</dt><dd>{{ qty($need->used) }} {{ $unit }}</dd></div>

@@ -166,6 +166,44 @@ class EstimateUpdateTest extends TestCase
         $this->assertSame([0, []], [ImportDraft::count(), Storage::allFiles('drafts')]);
     }
 
+    /** Whoever has chosen one line reads by which version of the estimate its quantity goes, and what the first one had. The lists stay as short as they were. */
+    public function test_where_a_line_is_chosen_the_version_is_named_and_what_the_first_one_had(): void
+    {
+        [$roof, $brick, $paint] = [$this->line('14', '500'), $this->line('15', '4000', more: ['name' => 'Kərpic']), $this->line('16', '300', more: ['name' => 'Boya'])];
+        $this->ask($paint, '10');
+        $form = fn (EstimateLine $line) => route('requests.create', [$this->project->id, 'movqe' => $line->ref()]);
+        // As long as there is one version there is nothing to tell apart.
+        $this->assertStringContainsString('B01-014 Smeta S-1, Dam işləri Smeta üzrə 500 m²', $this->said($this->switchTo('foreman')->get($form($roof))->assertDontSee('ersiya')));
+
+        $this->renewed([$this->row('14', '450'), $this->row('15', '4000', ['name' => 'Kərpic']), $this->row('17', '30', ['name' => 'Novça'])]);
+        $new = $this->estimate->lines()->where('seq', '17')->sole();
+        $chosen = ['movqe' => $roof->ref()];
+        [$receipt, $report, $drawing] = [$this->startReceipt(null), $this->report(), $this->drawing()];
+        foreach ([
+            'foreman' => [$form($roof), route('reports.work', [$report->id, ...$chosen]), route('stock.item', [$this->project->id, $roof->ref()])], 'storekeeper' => [route('receipts.line', [$receipt->id, ...$chosen])],
+            'manager' => [route('approvals.create', [$this->project->id, ...$chosen]), route('approvals.rule', [$this->project->id, ...$chosen]), route('drawings.line', [$drawing->id, ...$chosen]), route('schedule.create', [$this->project->id, ...$chosen])],
+        ] as $who => $urls) {
+            foreach ($urls as $url) {
+                $this->assertStringContainsString('Smeta S-1, versiya 2, Dam işləri', $this->said($this->switchTo($who)->get($url)->assertOk()), "{$who}, {$url}");
+            }
+        }
+        $this->switchTo('foreman')->get(route('requests.create', $this->project->id))->assertOk()->assertSee('Smeta S-1, Dam işləri')->assertDontSee('ersiya');
+
+        foreach ([['foreman', $form($roof)], ['storekeeper', route('receipts.line', [$receipt->id, ...$chosen])], ['director', route('stock.item', [$this->project->id, $roof->ref()])]] as [$who, $url]) {
+            $this->assertStringContainsString('İlkin smetada 500 m² Smeta üzrə 450 m²', $this->said($this->switchTo($who)->get($url)->assertOk()), $url);
+        }
+        $this->assertStringContainsString('İlkin smetada yox idi Smeta üzrə 30 m²', $this->said($this->switchTo('foreman')->get($form($new))));
+        $this->assertStringContainsString('Smeta S-1, versiya 2, Dam işləri Smeta üzrə 4 000 m²', $this->said($this->get($form($brick))->assertDontSee('İlkin smetada')));
+        $gone = $this->said($this->get(route('stock.item', [$this->project->id, $paint->ref()]))->assertOk());
+        $this->assertStringContainsString('Smeta S-1, versiya 2, Dam işləri, smetadan çıxarılıb', $gone);
+        $this->assertStringContainsString('İlkin smetada 300 m² Smeta üzrə 0 m²', $gone);
+
+        // As much as at first again: there is nothing to say about it, whatever stood in between. What came with the second version was not there at first in the third one either.
+        $this->renewed([$this->row('14', '500'), $this->row('15', '4000', ['name' => 'Kərpic']), $this->row('17', '40', ['name' => 'Novça'])]);
+        $this->assertStringContainsString('Smeta S-1, versiya 3, Dam işləri Smeta üzrə 500 m²', $this->said($this->switchTo('foreman')->get($form($roof))->assertDontSee('İlkin smetada')));
+        $this->assertStringContainsString('İlkin smetada yox idi Smeta üzrə 40 m²', $this->said($this->get($form($new))));
+    }
+
     public function test_the_same_line_is_recognised_however_it_is_written(): void
     {
         [$roof, $tile, $far] = [$this->line('014', '10'), $this->line('15', '20', more: ['name' => 'Kirəmit', 'unit' => 'ədəd']), $this->line('14', '30', 'B02')];
