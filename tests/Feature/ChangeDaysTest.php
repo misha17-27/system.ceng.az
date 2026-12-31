@@ -879,16 +879,56 @@ class ChangeDaysTest extends TestCase
         $this->assertStringContainsString('Görülüb: 105 m²', $page);
         $this->assertStringNotContainsString('gecdir', $page);
         // Of 40 more 30 are done, and one of them waits for the manager still: what is left takes a day, and that is today.
+        $this->travelTo('2027-03-17 17:00');
         $this->approve($this->reported([[$tiles, '24']]))->assertSessionHasNoErrors();
+        $this->travelTo('2027-03-18 09:00');
         $this->reported([[$tiles, '1']]);
         $this->changeRow($change, $tiles, '40');
         $this->assertSame('140 01.03–18.03', $this->foreseen($change)['Kafel']);
-        $this->assertStringContainsString('Görülüb: 130 m²', $this->said($this->get(route('changes.days', $change->id))));
+        $this->assertStringContainsString('Görülüb: 130 m²', $this->said($this->switchTo('manager')->get(route('changes.days', $change->id))));
         // In force: the work has its volume and its days, and the painter begins when it was planned.
         $this->changeRow($change, $tiles, '30');
         $this->changeApproved($change);
         $this->assertSame(['130 01.03–11.03', '60 12.03–15.03'], [$this->plan($first), $this->plan($second)]);
         $this->assertTrue($this->going($first)->isReported());
+    }
+
+    /** 10 m² a day, and a week later only 20 of 100 are laid. One m² more does not make up for that: only whoever writes other days himself lets the work begin anew. */
+    public function test_a_change_does_not_make_up_for_what_a_work_is_behind(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        [$tiles, $paint] = [$this->line('1', '100', more: ['name' => 'Kafel', 'kind' => 'work']), $this->line('2', '100', more: ['name' => 'Boya', 'kind' => 'work'])];
+        [$first, $second] = [$this->inForce($tiles, '100', '2027-03-01', '2027-03-11'), $this->inForce($paint, '100', '2027-03-01', '2027-03-11')];
+        $this->travelTo('2027-03-02 17:00');
+        $this->approve($this->reported([[$tiles, '20'], [$paint, '20']]))->assertSessionHasNoErrors();
+        $this->travelTo('2027-03-09 09:00');
+        $look = fn (ScheduleTask $task) => [($work = $this->going($task))->state(), $work->daysBehind(), $work->endsOn()->format('d.m')];
+        $this->assertSame([['behind', 5, '17.03'], ['behind', 5, '17.03']], [$look($first), $look($second)]);
+        $change = $this->changeRow($this->changeRow($this->changeAsked(), $tiles, '1'), $paint, '1');
+        // The manager writes that the paint will be ready on the 13th all the same.
+        $this->changeDays($change, 0, [$second->id => ['101', '01.03.2027', '13.03.2027']]);
+        $this->changeApproved($change);
+        $this->assertSame(['101 01.03–12.03', '101 01.03–13.03'], [$this->plan($first), $this->plan($second)]);
+        $this->assertSame([['behind', 5, '18.03'], ['working', 0, '13.03']], [$look($first), $look($second)]);
+        $this->assertStringContainsString('Plandan geri qalan iş 1', $this->said($this->switchTo('manager')->get(route('schedule', $this->project->id))));
+        $this->assertWarningsAreTrue();
+    }
+
+    /** The plan has ended on the 11th, 60 of 100 m² are laid by the 17th, and 40 m² more are agreed on: at 10 m² a day the 80 that are left take eight days from the 18th. */
+    public function test_a_late_work_goes_no_faster_after_a_change(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        $task = $this->inForce($line = $this->line('1', '100', more: ['kind' => 'work']), '100', '2027-03-01', '2027-03-11');
+        $this->travelTo('2027-03-17 17:00');
+        $this->approve($this->reported([[$line, '60']]))->assertSessionHasNoErrors();
+        $this->travelTo('2027-03-18 09:00');
+        $look = fn () => [($work = $this->going($task))->state(), qty($work->lag()), $work->endsOn()->format('d.m')];
+        $this->assertSame(['late', '40', '22.03'], $look());
+        $this->changeApproved($this->changeRow($this->changeAsked(), $line, '40'));
+        $this->assertSame(['140 01.03–22.03', ['behind', '40', '26.03']], [$this->plan($task), $look()]);
+        // Less is agreed on, and nothing is left but what is missing.
+        $this->changeApproved($this->changeRow($this->changeAsked(), $line, '-60'));
+        $this->assertSame(['80 01.03–12.03', ['late', '20', '20.03']], [$this->plan($task), $look()]);
     }
 
     /** A line was taken out before the contract was signed, and its work still stands in the schedule. A request brings the line back, and its work with it. */

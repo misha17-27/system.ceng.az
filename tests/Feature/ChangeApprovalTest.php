@@ -469,9 +469,9 @@ class ChangeApprovalTest extends TestCase
         {
             public bool $fails = true;
 
-            public function enact(Project $project, User $user, string $reason, string $formKey, array $changes): ?ScheduleVersion
+            public function enact(Project $project, User $user, string $reason, string $formKey, array $changes, array $written): ?ScheduleVersion
             {
-                $version = parent::enact($project, $user, $reason, $formKey, $changes);
+                $version = parent::enact($project, $user, $reason, $formKey, $changes, $written);
 
                 return $this->fails ? throw ValidationException::withMessages(['project' => 'Qrafik yazılmadı.']) : $version;
             }

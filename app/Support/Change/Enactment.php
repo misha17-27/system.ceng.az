@@ -53,7 +53,7 @@ class Enactment
         $this->tie();
         Drawings::follow($this->project);
         $this->mustFit(Totals::of($this->project));
-        $version = $this->planning->enact($this->project, $this->user, $this->change->title(), $this->change->form_key, $works);
+        $version = $this->planning->enact($this->project, $this->user, $this->change->title(), $this->change->form_key, $works, $this->change->tasks->pluck('task_id')->all());
         // From now on the sum is what was agreed to, whatever a row may be rounded to later.
         $this->change->forceFill([
             'status' => 'approved', 'amount' => (string) $amount, 'counted_at' => $this->change->counted_at ?? now(), 'return_reason' => null, 'decided_by' => $this->user->id, 'decided_at' => now(), 'schedule_version_id' => $version?->id,
