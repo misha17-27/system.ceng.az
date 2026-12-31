@@ -118,7 +118,7 @@ class Mounting
     /**
      * What the page of the terms asks and shows: the installation in posted invoices on the same line of the estimate.
      *
-     * @return Collection<int, object{row: InvoiceLine, volume: BigDecimal, amount: ?BigDecimal, answer: ?MontageAnswer, version: string}> the oldest invoice first; amount: null while nobody has divided the price
+     * @return Collection<int, object{row: InvoiceLine, volume: BigDecimal, amount: ?BigDecimal, back: BigDecimal, answer: ?MontageAnswer, version: string}> the oldest invoice first; amount: null while nobody has divided the price; back: see Wages::$montage
      */
     public static function of(Deal $deal, Wages $wages): Collection
     {
@@ -130,7 +130,7 @@ class Mounting
         $answers = MontageAnswer::with('user')->where('deal_id', $deal->id)->whereIntegerInRaw('invoice_line_id', array_keys($found))->orderBy('id')->get()->keyBy('invoice_line_id');
 
         return collect($found)->map(fn (object $montage) => (object) [
-            'row' => $rows[$montage->id], 'volume' => $montage->volume, 'amount' => $montage->amount, 'answer' => $answers->get($montage->id), 'version' => self::seenAnswer($answers->get($montage->id)),
+            'row' => $rows[$montage->id], 'volume' => $montage->volume, 'amount' => $montage->amount, 'back' => $montage->back, 'answer' => $answers->get($montage->id), 'version' => self::seenAnswer($answers->get($montage->id)),
         ])->values();
     }
 
@@ -163,7 +163,11 @@ class Mounting
      */
     public static function linked(Invoice $invoice): Collection
     {
-        $lines = DB::table('invoice_lines')->where('invoice_id', $invoice->id)->pluck('project_id', 'id');
+        $lines = DB::table('invoice_lines')->where('invoice_id', $invoice->id)
+            ->where(fn (Query $montage) => $montage->where('is_labour', true)->orWhereExists(fn (Query $part) => $part->selectRaw('1')->from('invoice_line_labours')->whereColumn('invoice_line_labours.invoice_line_id', 'invoice_lines.id')))->pluck('project_id', 'id');
+        if ($lines->isEmpty()) {
+            return collect();
+        }
         $wages = new Wages($lines->unique()->values()->all());
         $found = [];
         foreach ($wages->met as $pair => $answer) {

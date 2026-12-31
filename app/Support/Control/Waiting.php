@@ -42,7 +42,7 @@ class Waiting
             'Gündəlik hesabatlar' => $user->approvesReports() ? $waiting->reports() : null,
             'Sifarişçiyə göndəriləcək sorğular' => $user->sendsApprovals() ? $waiting->questions() : null,
             'Binalar arası köçürmələr' => $user->decidesTransfers() ? $waiting->transfers() : null,
-            'Montaj: '.MontageAnswer::QUESTION => $user->approvesReports() ? $waiting->montage() : null,
+            'Təchizatçının montajı' => $user->approvesReports() ? $waiting->montage() : null,
             'Qiymət təklifləri' => $user->isDirector() ? $waiting->offers() : null,
             'Smetadan kənar materiallar' => $user->approvesExtras() ? $waiting->extras() : null,
         ])->filter(fn (?object $kind) => $kind?->total > 0);
@@ -76,7 +76,7 @@ class Waiting
     {
         $deals = $this->inCharge(Mounting::unanswered(), Role::Manager)->with(Deal::NAMED);
 
-        return $this->listed($deals, fn (Deal $deal) => [$deal->said(), 'montaj təchizatçının invoysunda da var', route('deals.show', $deal->id).'#montaj']);
+        return $this->listed($deals, fn (Deal $deal) => [$deal->said(), MontageAnswer::QUESTION.' Bu işin montajı təchizatçının invoysunda da var', route('deals.show', $deal->id).'#montaj']);
     }
 
     /** Every director may approve one, as long as the customer has not decided about the tender. */

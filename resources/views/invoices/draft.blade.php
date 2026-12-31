@@ -13,7 +13,7 @@
 @if ($errors->has('lines.*'))<p class="note error" role="alert">Qırmızı xanaları düzəldin.</p>@endif
 <form method="post" action="{{ route('invoices.save', $invoice->id) }}">@csrf
 <button class="first" name="action" value="keep" tabindex="-1" aria-hidden="true">Hesabla</button>
-@if ($bare)<p class="empty">Hələ material yoxdur. İnvoysda yazılan materialları əlavə edin.</p>
+@if ($bare)<p class="empty">Hələ material yoxdur. İnvoysda yazılan materialları əlavə edin. Montaj ayrıca sətirlə yazılıbsa, onu da əlavə edin.</p>
 @else<table class="grid"><thead><tr><th>Kod</th><th>{{ $mounted ? 'Material və montaj' : 'Material' }}</th><th>Miqdar</th><th>Qiymət, AZN</th><th class="n">Məbləğ, AZN</th><th></th></tr></thead><tbody>
 @foreach ($invoice->lines as $line)@php($item = $line->item())<tr>
 <td class="code">{{ $item->code() }}</td><td class="what">@include('partials.item')<span class="hint">{{ $line->project->title() }}</span>@if ($line->is_labour)<span class="tag plain">Montaj</span>@else @include('invoices.compare', ['priced' => true]) @include('invoices.labour', ['priced' => true])<button class="link" name="action" value="split-{{ $line->id }}">{{ $line->hasLabour() ? 'Montajı dəyiş' : 'Qiymətə montaj da daxildir' }}</button>@endif</td>
