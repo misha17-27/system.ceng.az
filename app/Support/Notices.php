@@ -351,8 +351,9 @@ class Notices
     /** What is left to do about the masters, alone: neither the schedule nor the stock follows from what is written about them. */
     public static function labour(Project $project): void
     {
-        self::remind(Notice::where('project_id', $project->id)->whereIn('type', self::LABOUR), self::worded($project, self::undone($project, self::inCharge($project))));
-        self::wagesPaid($project->id);
+        $wages = new Wages([$project->id]);
+        self::remind(Notice::where('project_id', $project->id)->whereIn('type', self::LABOUR), self::worded($project, self::undone($project, self::inCharge($project), $wages)));
+        self::wagesPaid($project->id, $wages);
     }
 
     /**
@@ -452,11 +453,12 @@ class Notices
      * What nobody has written or decided yet about the masters, see Undone: the same stands on their page. Accepted work that nobody is paid for only stands there.
      *
      * @param  callable(Role, ?int=): list<User>  $inCharge
+     * @param  ?Wages  $wages  if they have been counted already
      * @return iterable<array{string, string, Warning, list<User>}> as warned()
      */
-    private static function undone(Project $project, callable $inCharge): iterable
+    private static function undone(Project $project, callable $inCharge, ?Wages $wages = null): iterable
     {
-        foreach (Undone::of($project) as $one) {
+        foreach (Undone::of($project, $wages) as $one) {
             $people = match ($one->kind) {
                 'terms', 'salary', 'montage', 'wage_over' => $inCharge(Role::Manager),
                 // Nobody decides about what he has written himself.
@@ -480,12 +482,12 @@ class Notices
     }
 
     /** That is dealt with once nobody who is paid by the day or by the month is owed anything here, whether he was paid or what he had earned was cancelled. */
-    public static function wagesPaid(int $projectId): void
+    public static function wagesPaid(int $projectId, ?Wages $wages = null): void
     {
         if (Notice::where('type', 'wages')->where('subject', "wages:{$projectId}")->whereNull('read_at')->doesntExist()) {
             return;
         }
-        $wages = new Wages([$projectId]);
+        $wages ??= new Wages([$projectId]);
         foreach ($wages->deals as $deal) {
             if (in_array($deal->kind, Deal::TIME, true) && $wages->debt($deal->performer_id, $projectId)->debt->isPositive()) {
                 return;

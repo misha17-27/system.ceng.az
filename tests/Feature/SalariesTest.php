@@ -370,7 +370,8 @@ class SalariesTest extends TestCase
         $this->assertLessThan(10, $count(fn () => Salary::of($this->project->id, Carbon::parse('2026-12-01'))));
         $rows = Salary::version(Salary::of($this->project->id, Carbon::parse('2026-12-01')));
         $this->switchTo('manager');
-        $this->assertLessThan(20, $count(fn () => app(Salary::class)->confirm($this->project, $this->people['manager'], Carbon::parse('2026-12-01'), [], false, $rows)));
+        // The reminders about the masters are counted again with it.
+        $this->assertLessThan(26, $count(fn () => app(Salary::class)->confirm($this->project, $this->people['manager'], Carbon::parse('2026-12-01'), [], false, $rows)));
         $this->assertSame([12, 0], [Accrual::count(), Attendance::whereNull('accrual_id')->whereIn('performer_id', Deal::where('kind', 'day')->select('performer_id'))->count()]);
     }
 
