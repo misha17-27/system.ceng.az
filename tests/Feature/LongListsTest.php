@@ -2,8 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\Change;
 use App\Models\EstimateLine;
 use App\Models\Expense;
+use App\Models\ImportDraft;
 use App\Models\Invoice;
 use App\Models\LogEntry;
 use App\Models\MaterialRequest;
@@ -11,15 +13,17 @@ use App\Models\Project;
 use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Support\Control\Panel;
+use App\Support\Estimate\Totals;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\BuildsProject;
+use Tests\ChecksChanges;
 use Tests\TestCase;
 
 /** After some years the lists are long: they come page by page, and the filters, the search and the sums still know everything that is not on the page. */
 class LongListsTest extends TestCase
 {
-    use BuildsProject, RefreshDatabase;
+    use BuildsProject, ChecksChanges, RefreshDatabase;
 
     private EstimateLine $line;
 
@@ -262,5 +266,50 @@ class LongListsTest extends TestCase
         $this->assertSame(['23', '13', '3'], $numbers('sifarişi № 3'));
         MaterialRequest::where('number', 2)->sole()->lines()->update(['status' => 'cancelled']);
         $this->assertSame([], $numbers('boru'));
+    }
+
+    /** The customer has written the estimate anew: of 2 000 lines the half has another volume and the other half is gone, and 1 000 are new. It is one request, and it goes the way of any other. */
+    public function test_a_change_of_three_thousand_lines(): void
+    {
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+        $estimate = $this->line->estimate;
+        $this->line->delete();
+        $about = ['section' => 'Dam işləri', 'kind' => 'both', 'unit' => 'm²', 'sale_price' => '22', 'purchase_price' => '12', 'labor_price' => '5'];
+        foreach (array_chunk(range(1, 2000), 200) as $some) {
+            EstimateLine::insert(array_map(fn (int $number) => [...$about, 'estimate_id' => $estimate->id, 'site_id' => $this->line->site_id, 'position' => $number, 'seq' => (string) $number, 'name' => "İş {$number}", 'quantity' => '100'], $some));
+        }
+        $this->signed(['amount' => '4400000']);
+        $this->mayAgree('customer');
+        $row = fn (int $number, string $quantity, array $says = []) => ['seq' => (string) $number, 'site' => 'B01', 'name' => "İş {$number}", 'spec' => '', 'note' => '', 'quantity' => $quantity, ...$about, ...$says];
+        $file = [...array_map(fn (int $number) => $row($number, '140'), range(1, 1000)), ...array_map(fn (int $number) => $row($number, '10', ['name' => "Yeni {$number}", 'sale_price' => '8', 'purchase_price' => null]), range(2001, 3000))];
+        ImportDraft::create(['project_id' => $this->project->id, 'estimate_id' => $estimate->id, 'user_id' => $this->people['estimator']->id, 'filename' => 'smeta.xlsx', 'file' => 'drafts/1.xlsx', 'data' => ['info' => ['number' => 'S-1', 'dated_on' => '', 'vat' => ''], 'errors' => [], 'new_sites' => [], 'rows' => $file]]);
+
+        // 1 000 × 40 × 22 more, 1 000 × 100 × 22 less and 1 000 × 10 × 8 for what is new
+        $url = route('estimates.compare', $estimate->id);
+        $page = $this->said($this->switchTo('estimator')->get($url)->assertOk());
+        $this->assertStringContainsString('Dəyişən 1000 Yeni nömrə 0 Yeni 1000 Çıxarılan 1000 Dəyişmir 0 Müqavilənin məbləği, indi 4 400 000,00 AZN Dəyişiklik təsdiqlənsə 3 160 000,00 AZN Fərq -1 240 000,00 AZN', $page);
+        $this->post($url, ['action' => 'change', 'version' => $this->versionOf($url), 'form_key' => $this->key(), 'what' => 'Sifarişçi yeni smeta göndərib', 'asked_by' => 'letter'])->assertSessionHasNoErrors()->assertSessionHas('success');
+        $change = Change::sole();
+        $this->assertSame(['add' => 1000, 'remove' => 1000, 'volume' => 1000], $change->lines()->pluck('what')->countBy()->sortKeys()->all());
+
+        // The page has fifty of them, and its sums are of all.
+        $shows = function (string $who, int $number) use ($change): array {
+            $page = $this->switchTo($who)->get(route('changes.show', [$change->id, 'sehife' => $number]))->assertOk()->getContent();
+            preg_match_all('~<td class="what"><strong>((?:İş|Yeni) \d+)</strong>~u', $page, $names);
+
+            return [count($names[1]), $names[1][0], end($names[1]), str_contains($this->said($page), '-1 240 000,00 AZN'), str_contains($page, 'Növbəti səhifə')];
+        };
+        $this->assertSame([[50, 'İş 1', 'İş 50', true, true], [50, 'Yeni 2001', 'Yeni 2050', true, true], [50, 'İş 1951', 'İş 2000', true, false], [50, 'İş 1', 'İş 50', false, true]], [$shows('estimator', 1), $shows('manager', 21), $shows('finance', 60), $shows('foreman', 1)]);
+        // 1 000 × 40 × 17 more and 1 000 × 100 × 17 less. What the new ones cost is not known.
+        $this->assertStringContainsString('Plan maya dəyəri Natamam: 1000 mövqenin alış və ya işçilik qiyməti məlum deyil 3 400 000,00 AZN 2 380 000,00 AZN -1 020 000,00 AZN', $this->said($this->switchTo('director')->get(route('changes.show', $change->id))));
+
+        $this->assertSame(3000, count($this->changeSent($this->changeForwarded($change))->lines));
+        $this->changeAnswered($change->answers()->sole());
+        $this->assertSame([2000, '4400000.00'], [$estimate->lines()->count(), (string) $this->project->refresh()->contract->sum()]);
+        $this->pressApprove($change)->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame([2000, 1000, '3160000.00', 2], [$estimate->lines()->count(), $estimate->removedLines()->count(), (string) $this->project->refresh()->contract->sum(), $estimate->refresh()->version]);
+        $this->assertSame([azn('3160000'), azn('2380000'), 1000], [azn(($total = Totals::of($this->project))->sale), azn($total->cost), $total->incomplete]);
+        $this->assertSame([50, 'İş 1951', 'İş 2000', true, false], $shows('director', 60));
+        $this->assertStringContainsString('2000 mövqe', $this->said($this->get(route('estimates.version', [$estimate->id, 1]))->assertOk()->assertSee(azn('4400000'))));
     }
 }

@@ -4,7 +4,7 @@
 @section('content')
 <p class="crumb"><a href="{{ $new ? $project->url() : route('contracts.show', $project->id) }}">{{ $new ? $project->title() : $contract->title() }}</a></p>
 <div class="narrow"><h1>{{ $new ? 'Müqavilə' : 'Müqaviləni düzəlt' }}</h1>
-@if ($expected !== null)<p class="note">{{ $contract->offer_id || $project->tender?->offer_id ? "Sifarişçinin qəbul etdiyi təklif (versiya {$project->tender->offer->version})" : 'Layihənin smetaları' }}: <strong>{{ azn($expected) }} AZN</strong></p>@endif
+@if ($expected !== null)<p class="note">{{ $contract->offer_id || $project->tender?->offer_id ? "Sifarişçinin qəbul etdiyi təklif (versiya {$project->tender->offer->version})" : ($new ? 'Layihənin smetaları' : 'Layihənin smetaları (müqavilə günü)') }}: <strong>{{ azn($expected) }} AZN</strong></p>@endif
 <form method="post" action="{{ $new ? route('contracts.create', $project->id) : route('contracts.edit', $project->id) }}" enctype="multipart/form-data">@csrf
 @if ($new)@include('partials.once')@else @method('put')@include('partials.mark')@endif
 @include('partials.input', ['name' => 'number', 'label' => 'Müqavilənin nömrəsi', 'value' => $contract->number, 'extra' => ['maxlength' => 60]])

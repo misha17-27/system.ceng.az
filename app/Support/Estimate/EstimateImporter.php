@@ -239,9 +239,9 @@ class EstimateImporter
             if ($project->estimates()->where('number', $info['number'])->exists()) {
                 throw ValidationException::withMessages(['number' => Estimate::TAKEN]);
             }
-            // While the file was being looked at, the tender may have become a project.
-            if (! $project->refresh()->isTender() && in_array(null, array_column($draft->data['rows'], 'sale_price'), true)) {
-                throw ValidationException::withMessages(['project' => 'Müqavilədən sonra hər mövqenin satış qiyməti olmalıdır. Faylı yenidən yükləyin.']);
+            // While the file was being looked at, the contract may have been signed. So no line without a price gets from a tender into a project either.
+            if ($project->refresh()->hasAgreedEstimates()) {
+                throw ValidationException::withMessages(['project' => Estimate::NO_MORE]);
             }
             foreach ($draft->data['new_sites'] as $code => $name) {
                 $project->sites()->firstOrCreate(['code' => (string) $code], ['name' => $name]);

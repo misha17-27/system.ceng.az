@@ -12,5 +12,6 @@
 <li>Hazırkı smeta əvvəlki versiya kimi qalacaq. Sifariş, qəbul və hesabatlar itmir.</li>
 <li>Faylda qiymət xanası boşdursa, hazırkı qiymət qalır.</li>
 @if ($agreed)<li>Müqavilə var, ona görə əvvəlki mövqelərin satış qiyməti dəyişmir.</li>@endif
+@if ($frozen)<li>Faylda başqa həcm, yeni və ya çıxarılan mövqe olsa, smeta dəyişmir: bu fərqlərdən dəyişiklik sorğusu açılır. Ad, nömrə, alış və işçilik qiymətləri isə yeni versiya kimi saxlanılır.</li>@endif
 @if ($estimate->isHandmade())<li>Bu smeta əl ilə yazılıb. Fayl saxlanılandan sonra mövqelər yalnız Excel faylı ilə dəyişəcək.</li>@endif</ul></div>
 @endsection

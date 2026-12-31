@@ -14,7 +14,7 @@
  *        ... order <quantity>:<request line>, answer <question to the customer>:<answer, or "cancelled">
  *        ... give <quantity>:<from line>:<to line>[:<form key>], confirm <transfer>, withdraw <transfer>, undo <transfer>
  *        ... reserve <quantity>:<position>:<building>[:<form key>], provide <quantity>:<line of a request> (what the buyer takes from the store)
- *        ... change <change of the contract> (approves it), sheet <what the customer was sent>:<answer, or "back">
+ *        ... change <change of the contract> (approves it), sheet <what the customer was sent>:<answer, or "back">, ask <draft of an estimate>:<form key> (for a change, from the file)
  *        ... send <change of the contract>[:<form key>] (to the customer), signed <change of the contract>:<answer> (on paper, the file is photo.jpg)
  */
 
@@ -227,6 +227,13 @@ $prepare = [
                 throw ValidationException::withMessages(['project' => 'x']);
             }
         });
+    },
+    'ask' => function (string $what) use ($user): Closure {
+        [$id, $key] = explode(':', $what);
+        $draft = ImportDraft::findOrFail($id);
+        $estimate = Estimate::findOrFail($draft->estimate_id);
+
+        return fn () => app(Changes::class)->fromFile($estimate, $draft, $user, ['what' => 'x', 'asked_by' => 'letter', 'form_key' => $key], fn () => null);
     },
     'open' => fn (string $what) => fn () => app(Projects::class)->open($user, ['name' => 'x', 'customer_id' => $project->customer_id, 'status' => 'preparing', 'form_key' => $what]),
     'tender' => fn (string $what) => fn () => app(Tenders::class)->open($user, ['name' => 'x', 'customer_id' => $project->customer_id, 'responsible_id' => $user->id, 'form_key' => $what]),

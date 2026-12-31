@@ -2,21 +2,28 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Change;
 use App\Models\Estimate;
 use App\Models\ImportDraft;
+use App\Support\Change\ChangeFile;
+use App\Support\Change\Changes;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Estimate\EstimateChanges;
 use App\Support\Estimate\EstimateImporter;
 use App\Support\Estimate\Estimates;
 use App\Support\Estimate\EstimateSheet;
 use App\Support\ImportProblem;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
-/** A corrected file for an estimate that is here already: first the comparison, then the next version. */
+/** A corrected file for an estimate that is here already: first the comparison, then the next version, or a request where it changes what was signed. */
 class EstimateUpdateController extends Controller
 {
-    public function __construct(private EstimateImporter $importer, private Estimates $estimates) {}
+    /** The lists of the comparison, and by the same names their pages in the address. */
+    private const LISTS = ['deyisen', 'qiymet', 'nomre', 'yeni', 'qayidan', 'cixan', 'qalan'];
+
+    public function __construct(private EstimateImporter $importer, private Estimates $estimates, private Changes $changes) {}
 
     private function find(Request $request, int $id): Estimate
     {
@@ -35,7 +42,7 @@ class EstimateUpdateController extends Controller
     {
         $estimate = $this->find($request, $id);
 
-        return view('estimates.renew', ['estimate' => $estimate, 'project' => $estimate->project, 'draft' => $this->draft($request, $estimate), 'agreed' => $estimate->project->contract()->exists()]);
+        return view('estimates.renew', ['estimate' => $estimate, 'project' => $estimate->project, 'draft' => $this->draft($request, $estimate), 'agreed' => $estimate->project->contract !== null, 'frozen' => $estimate->project->hasAgreedEstimates()]);
     }
 
     /** The present version in our template: the file it was loaded from may be older than the contract prices, or there may be none. */
@@ -71,23 +78,27 @@ class EstimateUpdateController extends Controller
             return view('estimates.compare', [...$page, 'changes' => null]);
         }
         $changes = new EstimateChanges($estimate, $draft);
-        $lists = [
-            'deyisen' => $changes->changed(), 'qiymet' => $changes->refused(), 'nomre' => $changes->renumbered(), 'yeni' => $changes->added(), 'qayidan' => $changes->returned(),
-            'cixan' => $changes->removed(),
-        ];
+        $lists = array_combine(self::LISTS, [$changes->changed(), $changes->refused(), $changes->renumbered(), $changes->added(), $changes->returned(), $changes->removed(), $changes->lines->only(array_keys($changes->staying()))]);
+        $page += ['changes' => $changes, 'counts' => array_map(count(...), $lists), 'lists' => collect($lists)->map(fn (iterable $list, string $name) => $this->paged(collect($list)->toBase(), $name)), 'problems' => $changes->problems()];
+        if (! $changes->needsRequest()) {
+            return view('estimates.compare', [...$page, 'file' => null, 'before' => $changes->before(), 'after' => $changes->total()]);
+        }
+        $file = new ChangeFile($changes);
 
-        return view('estimates.compare', [...$page,
-            'changes' => $changes, 'counts' => array_map(count(...), $lists), 'lists' => collect($lists)->map(fn (iterable $list, string $name) => $this->paged(collect($list)->toBase(), $name)),
-            'before' => $changes->before(), 'after' => $changes->total(), 'problems' => $changes->problems(),
-        ]);
+        return view('estimates.compare', [...$page, 'file' => $file, 'asked' => ChangeFile::known($estimate), 'others' => $file->others()]);
     }
 
-    /** One form, two buttons: choosing which former lines the unknown rows are, and saving. What has been chosen just now is shown before it is saved. */
+    /** One form, and its buttons: choosing which former lines the unknown rows are, and then saving, or asking for a change of the contract. What has been chosen just now is shown before anything comes of it. */
     public function store(Request $request, int $id)
     {
         $estimate = $this->find($request, $id);
+        $action = $request->input('action');
+        // On a second press there is no file any more, only the request that the first one has made of it.
+        if ($action === 'change' && $change = Change::where(['project_id' => $estimate->project_id, 'form_key' => $request->validate(['form_key' => 'required|uuid'])['form_key']])->first()) {
+            return $this->toRequest($change);
+        }
         if (! $draft = $this->draft($request, $estimate)) {
-            return redirect()->route('estimates.show', $id)->with('warning', 'Bu fayl artıq saxlanılıb, təkrar yazılmadı.');
+            return $this->isGone($id);
         }
         if ($draft->data['errors']) {
             return redirect()->route('estimates.compare', $id);
@@ -95,24 +106,44 @@ class EstimateUpdateController extends Controller
         [$known, $typed] = [$draft->data['links'] ?? [], (array) $request->input('links', [])];
         // Where nothing has been chosen there is nothing to find out, and before it is saved the file is compared once more in any case.
         $chosen = $known || $typed ? (new EstimateChanges($estimate, $draft))->choose($typed) : [];
-        $again = redirect()->route('estimates.compare', [$id, ...$request->only(['deyisen', 'qiymet', 'nomre', 'yeni', 'qayidan', 'cixan'])])->withInput($request->only(['dated_on', 'note']));
+        $again = redirect()->route('estimates.compare', [$id, ...$request->only(self::LISTS)])->withInput($request->only(['dated_on', 'note', 'what', 'asked_by']));
         if ($chosen != $known) {
             $draft->update(['data' => [...$draft->data, 'links' => $chosen]]);
 
-            return $again->with(...$request->input('action') === 'save'
-                ? ['warning', 'Yeni versiya hələ saxlanılmayıb: siz mövqe seçdiniz və müqayisə dəyişdi. Yoxlayın və yenidən saxlayın.']
-                : ['success', 'Seçimləriniz nəzərə alındı. Müqayisə yenilənib.']);
+            return $again->with(...match ($action) {
+                'save' => ['warning', 'Yeni versiya hələ saxlanılmayıb: siz mövqe seçdiniz və müqayisə dəyişdi. Yoxlayın və yenidən saxlayın.'],
+                'change' => ['warning', 'Sorğu hələ açılmayıb: siz mövqe seçdiniz və müqayisə dəyişdi. Yoxlayın və yenidən basın.'],
+                default => ['success', 'Seçimləriniz nəzərə alındı. Müqayisə yenilənib.'],
+            });
         }
-        if ($request->input('action') !== 'save') {
+        $unchanged = function (EstimateChanges $now) use ($request) {
+            if ($request->input('version') !== $now->mark()) {
+                throw ValidationException::withMessages(['project' => 'Siz baxarkən smeta və ya fayl dəyişib. Müqayisə yenilənib: yoxlayın və yenidən basın.']);
+            }
+        };
+        if ($action === 'change') {
+            $about = $request->validate(Change::rules() + ['form_key' => 'required|uuid'], Change::TEXTS);
+
+            return ($change = $this->changes->fromFile($estimate, $draft, $request->user(), $about, $unchanged)) ? $this->toRequest($change) : $this->isGone($id);
+        }
+        if ($action !== 'save') {
             return $again;
         }
         $about = $request->validate(['dated_on' => 'nullable|'.self::DAY, 'note' => 'nullable|string|max:300']) + ['dated_on' => null, 'note' => null];
-        $saved = $this->estimates->renew($estimate, $draft, $request->user(), $about, function (EstimateChanges $now) use ($request) {
-            if ($request->input('version') !== $now->mark()) {
-                throw ValidationException::withMessages(['project' => 'Siz baxarkən smeta və ya fayl dəyişib. Müqayisə yenilənib: yoxlayın və yenidən saxlayın.']);
-            }
-        });
+        $saved = $this->estimates->renew($estimate, $draft, $request->user(), $about, $unchanged);
 
-        return redirect()->route('estimates.show', $id)->with(...$saved ? ['success', "Versiya {$estimate->version} saxlanıldı. {$saved->summary()}.".DrawingCheck::again($estimate->project)] : ['warning', 'Bu fayl artıq saxlanılıb, təkrar yazılmadı.']);
+        return $saved ? redirect()->route('estimates.show', $id)->with('success', "Versiya {$estimate->version} saxlanıldı. {$saved->summary()}.".DrawingCheck::again($estimate->project)) : $this->isGone($id);
+    }
+
+    private function isGone(int $id): RedirectResponse
+    {
+        return redirect()->route('estimates.show', $id)->with('warning', 'Bu fayl artıq saxlanılıb, təkrar yazılmadı.');
+    }
+
+    private function toRequest(Change $change): RedirectResponse
+    {
+        return redirect()->route('changes.show', $change->id)->with(...$change->wasRecentlyCreated
+            ? ['success', "Dəyişiklik sorğusu açıldı: fayldan {$change->lines()->count()} mövqe götürülüb. İndi onu yoxlayın."]
+            : ['warning', 'Bu sorğu artıq açılıb, təkrar yazılmadı.']);
     }
 }
