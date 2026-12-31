@@ -119,6 +119,8 @@ class AccrualPagesTest extends TestCase
         $this->accepted($this->plaster, '60', [$deal->id => '40']);
         $page = $this->terms($deal)->assertSee('<a class="btn quiet" href="'.route('accruals.create', $deal->id).'">Hesabla</a>', false)->assertDontSee('hesablanmayıb')->assertDontSee('Öz işçilərimiz görüb');
         $this->assertStringContainsString('Hesabatlara görə qalan işi öz işçilərimiz görüb. Elşən görübsə, “Hesabla” düyməsini basın.', $this->said($page));
+        // Both numbers of the page add up: 20 of what is left belong to our own people.
+        $this->assertStringContainsString('Hesabatlarda qəbul edilib: 60 m², hesablanıb: Elşən 40 m². Qalır: 20 m² (20 m² işi hesabatlara görə öz işçilərimiz görüb).', $this->said($page));
         $this->assertSame('', $this->formOn($this->get($url = route('accruals.create', $deal->id)), $url)['quantity']);
         $this->press($url, ['quantity' => ''])->assertSessionHasErrors(['quantity' => 'Həcmi yazın.']);
         $this->press($url, ['quantity' => '20'])->assertSessionHasNoErrors();
@@ -230,7 +232,11 @@ class AccrualPagesTest extends TestCase
         // Finance sees the sums, but no daily report; the foreman sees the report, but no sum.
         $page = $this->switchTo('finance')->get($show)->assertOk()->assertSee(azn('1440'))->assertDontSee(route('reports.show', $report->id))->assertDontSee('Hesablamanı ləğv et');
         $this->assertStringContainsString('Gündəlik hesabat təsdiqlənəndə yazılıb', $this->said($page));
-        $this->switchTo('foreman')->get($show)->assertOk()->assertSee(route('reports.show', $report->id))->assertDontSee('440')->assertDontSee('8,00')->assertDontSee('Hesablamanı ləğv et');
+        // Neither does the manager who has approved the report, and with it the pay.
+        foreach (['foreman' => false, 'manager' => true] as $who => $cancels) {
+            $page = $this->said($this->switchTo($who)->get($show)->assertOk()->assertSee(route('reports.show', $report->id))->assertDontSee('440')->assertDontSee('8,00'));
+            $this->assertSame([true, $cancels], [str_contains($page, 'Həcm 180 m²'), str_contains($page, 'Hesablamanı ləğv et')]);
+        }
         $this->switchTo('manager')->from($show)->post($cancel = route('accruals.cancel', $accrual->id), ['reason' => ' '])->assertRedirect("{$show}#legv");
         $this->button($show, $cancel, ['reason' => 'İşi Rauf görüb'])->assertRedirect($show)->assertSessionHas('success', 'Hesablama ləğv edildi.');
         $this->assertSame([['0.00', '1000.00', '0.00', '1000.00'], '180'], [$this->owed($deal), box($this->wages()->jobs[$deal->id]->left)]);
@@ -240,6 +246,25 @@ class AccrualPagesTest extends TestCase
         $this->post($cancel, ['reason' => 'Yenə'])->assertRedirect($show)->assertSessionHas('warning', "{$accrual->title()} artıq “Ləğv edilib” vəziyyətindədir.");
         $this->assertStringContainsString('İş haqqı hesablanmayıb: 180 m²', $this->said($this->terms($deal)));
         $this->assertStringNotContainsString('440', LogEntry::pluck('text')->implode(' '));
+    }
+
+    /** 80 was typed instead of 8, see DealsTest: the old pay says why it does not count any more, the new one stands beside it, and nobody else learns the price. */
+    public function test_a_pay_with_a_wrong_price(): void
+    {
+        $deal = $this->deal('Elşən', 'volume', '80', $this->plaster);
+        $report = $this->accepted($this->plaster, '180', [$deal->id => '180']);
+        $this->price($deal, '8', '2026-12-20', ['reason' => '80 yox, 8 olmalı idi'])->assertSessionHasNoErrors();
+        [$old, $new] = Accrual::orderBy('id')->get()->map(fn (Accrual $accrual) => route('accruals.show', $accrual->id))->all();
+        $page = $this->said($this->switchTo('director')->get($old)->assertOk());
+        $this->assertStringContainsString('Ləğv edilib. Səbəb: Qiymət düzəldilib', $page);
+        $this->assertStringContainsString('Qiymət 1 m² üçün 80,00 AZN Məbləğ 14 400,00 AZN', $page);
+        $page = $this->said($this->get($new)->assertOk()->assertSee(route('reports.show', $report->id)));
+        $this->assertStringContainsString('Həcm 180 m² Qiymət 1 m² üçün 8,00 AZN Məbləğ 1 440,00 AZN', $page);
+        $this->switchTo('foreman');
+        foreach ([$old, $new] as $url) {
+            $this->get($url)->assertOk()->assertDontSee('AZN')->assertDontSee('440')->assertDontSee('14 400')->assertDontSee('olmalı idi');
+        }
+        $this->assertStringContainsString('Səbəb: Qiymət düzəldilib', $this->said($this->get($old)));
     }
 
     /** The report was corrected to 150 after 180 were written by hand. Nothing changes by itself, and nothing more is written until somebody has put it right. */
@@ -258,8 +283,12 @@ class AccrualPagesTest extends TestCase
         $this->assertSame('1440.00', $this->owed($deal)[0]);
         $page = $this->said($this->terms($deal)->assertDontSee('Hesabla</a>', false));
         $this->assertStringContainsString('Qəbul ediləndən çox hesablanıb: 30 m².', $page);
-        $this->assertStringContainsString('Artıq hesablamanı aşağıda açıb ləğv edin və ya “Düzəliş et” düyməsi ilə “Əvvəl hesablaşılıb” həcmini azaldın. Ondan sonra bu iş üzrə yeni hesablama yazmaq olar.', $page);
+        $this->assertStringContainsString('30 m² çox hesablanıb. Səhv hesablamanı açıb ləğv edin. Ondan sonra bu iş üzrə yeni hesablama yazmaq olar.', $page);
         $this->assertStringContainsString('Bunu layihə rəhbəri düzəldir.', $this->said($this->terms($deal, 'foreman')));
+        // Where something was settled before the system, that number may be the wrong one as well.
+        $deal->update(['settled_quantity' => '10']);
+        $this->assertStringContainsString('40 m² çox hesablanıb. Səhv hesablamanı açıb ləğv edin və ya razılaşmanın düzəlişində “Əvvəl hesablaşılan həcm” rəqəmini azaldın.', $this->said($this->terms($deal)));
+        $deal->update(['settled_quantity' => '0']);
         $this->switchTo('manager')->get(route('accruals.create', $deal->id))->assertRedirect(route('deals.show', $deal->id))->assertSessionHas('warning');
         $this->button(route('accruals.show', Accrual::sole()->id), route('accruals.cancel', Accrual::sole()->id), ['reason' => 'Hesabat düzəldilib'])->assertSessionHasNoErrors();
         $url = route('accruals.create', $deal->id);

@@ -82,7 +82,7 @@ class Accruing
     /**
      * How much may still be written for these terms by hand, and out of what that follows, in words. Null where there is no volume to compare with.
      *
-     * @return ?object{free: BigDecimal, over: BigDecimal, text: string} free: never below zero; over: what was accrued, but is not accepted any more
+     * @return ?object{free: BigDecimal, over: BigDecimal, settled: BigDecimal, text: string} free: never below zero; over: what was accrued, but is not accepted any more
      */
     public static function room(Deal $deal, ?Wages $wages = null): ?object
     {
@@ -91,6 +91,7 @@ class Accruing
         }
         $wages ??= new Wages([$deal->project_id]);
         $amount = fn (BigDecimal $quantity) => qty($quantity)." {$deal->unit}";
+        $ours = BigDecimal::zero();
         if (! $deal->isCompared()) {
             // Another unit than the estimate: what was agreed is the limit.
             [$agreed, $done, $settled] = [decimal($deal->quantity ?? 0), $wages->deals[$deal->id]->done, decimal($deal->settled_quantity)];
@@ -98,18 +99,20 @@ class Accruing
             $parts = ["Razılaşılıb: {$amount($agreed)}", $done->isPositive() ? "hesablanıb: {$amount($done)}" : null, $settled->isPositive() ? "əvvəl hesablaşılıb: {$amount($settled)}" : null];
         } else {
             $job = $wages->jobs[$deal->job_id];
-            [$free, $over] = [$job->free, $job->over];
+            [$free, $over, $settled, $ours] = [$job->free, $job->over, $job->settled, $job->free->minus($job->left)];
             $partners = array_filter($wages->deals, fn (object $other) => $other->job_id === $job->id && $other->done->isPositive());
             $names = $partners ? Performer::whereIntegerInRaw('id', array_column($partners, 'performer_id'))->pluck('name', 'id') : [];
             $parts = [
                 "Hesabatlarda qəbul edilib: {$amount($job->accepted)}", $partners ? 'hesablanıb: '.implode(', ', array_map(fn (object $other) => "{$names[$other->performer_id]} {$amount($other->done)}", $partners)) : null,
-                $job->settled->isPositive() ? "əvvəl hesablaşılıb: {$amount($job->settled)}" : null, $job->mounted->isPositive() ? "təchizatçı quraşdırıb: {$amount($job->mounted)}" : null,
+                $settled->isPositive() ? "əvvəl hesablaşılıb: {$amount($settled)}" : null, $job->mounted->isPositive() ? "təchizatçı quraşdırıb: {$amount($job->mounted)}" : null,
             ];
         }
 
         $free = BigDecimal::max($free, 0);
+        // It may still be written for a master, but the page says that nobody has been paid only for the rest.
+        $left = 'Qalır: '.$amount($free).($ours->isPositive() ? " ({$amount($ours)} işi hesabatlara görə öz işçilərimiz görüb)" : '');
 
-        return (object) ['free' => $free, 'over' => $over, 'text' => implode(', ', array_filter($parts)).'. '.($over->isPositive() ? 'Qəbul ediləndən çox hesablanıb: '.$amount($over) : 'Qalır: '.$amount($free)).'.'];
+        return (object) ['free' => $free, 'over' => $over, 'settled' => $settled, 'text' => implode(', ', array_filter($parts)).'. '.($over->isPositive() ? 'Qəbul ediləndən çox hesablanıb: '.$amount($over) : $left).'.'];
     }
 
     /** Why nothing can be written by hand for these terms, in words; null if it can. @param ?object $room see room() */
@@ -128,7 +131,13 @@ class Accruing
     /** @param object $room see room() */
     private static function tooMuch(object $room): string
     {
-        return $room->text.($room->over->isPositive() ? ' Əvvəlcə artıq hesablamanı ləğv edin və ya “Əvvəl hesablaşılıb” həcmini azaldın.' : ' Bundan çox hesablamaq olmaz.');
+        return $room->text.($room->over->isPositive() ? ' '.self::lessen($room, 'Əvvəlcə çox yazılan hesablamanı ləğv edin') : ' Bundan çox hesablamaq olmaz.');
+    }
+
+    /** What to do about more than was accepted. A number that somebody has written down as settled before the system may be the wrong one, too. @param object $room see room() */
+    public static function lessen(object $room, string $first): string
+    {
+        return $first.($room->settled->isPositive() ? ' və ya razılaşmanın düzəlişində “Əvvəl hesablaşılan həcm” rəqəmini azaldın' : '').'.';
     }
 
     /**
