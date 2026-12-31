@@ -110,18 +110,37 @@ class ChangeDaysTest extends TestCase
     public function test_the_speed_stays_and_what_is_over_goes_on_from_today(): void
     {
         $this->signed(['starts_on' => '2027-02-22']);
-        $task = $this->inForce($this->line('1', '100'), '100', '2027-03-01', '2027-03-11');
-        $day = fn (string $volume, int $today = 0) => ChangeDays::propose($task, BigDecimal::of($volume), $today ?: (new Schedule($this->project))->now);
+        $task = $this->inForce($line = $this->line('1', '100'), '100', '2027-03-01', '2027-03-11');
+        $day = fn (string $volume) => ChangeDays::propose($this->going($task), BigDecimal::of($volume), (new Schedule($this->project))->now);
         // Ten working days for 100 m². A day that is only begun is a day.
         $this->assertSame([4, 1, 1, 0, 0, -1, -8, -9, 10], array_map($day, ['140', '110', '100.5', '100', '99', '90', '20', '0.5', '200']));
 
         // All of it was done long ago, and 40 m² more are asked for on a Saturday: that day, Monday, Tuesday and Wednesday.
+        $this->travelTo('2027-03-10 17:00');
+        $this->approve($this->reported([[$line, '100']]))->assertSessionHasNoErrors();
         $this->travelTo('2027-03-20 09:00');
-        $change = $this->changeRow($this->changeAsked(), $task->line, '40');
+        $change = $this->changeRow($this->changeAsked(), $line, '40');
         $this->assertSame(['Dam örtüyü' => '140 01.03–24.03'], $this->foreseen($change));
         // On the last day of the plan nothing is over yet.
         $this->travelTo('2027-03-11 09:00');
         $this->assertSame(['Dam örtüyü' => '140 01.03–16.03'], $this->foreseen($change));
+        // In force since the 20th, the forty go on at ten a day, whatever came before them: forty more take four days again, and with half of them two go.
+        $this->travelTo('2027-03-20 09:00');
+        $this->changeApproved($change);
+        $this->assertSame([4, 8, -2, -4], array_map($day, ['180', '220', '120', '100']));
+        $this->assertSame(['Dam örtüyü' => '180 01.03–29.03'], $this->foreseen($this->changeRow($this->changeAsked(), $line->refresh(), '40')));
+    }
+
+    /** Ten days for 100 m², all of them over, and nobody has begun. With 40 m² more it is four days longer and as late as it was. */
+    public function test_a_work_that_nobody_has_begun_is_as_late_as_before(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        $task = $this->inForce($line = $this->line('1', '100'), '100', '2027-03-01', '2027-03-11');
+        $this->travelTo('2027-04-05 09:00');
+        $look = fn () => [($work = $this->going($task))->state(), qty($work->lag()), $work->endsOn()->format('d.m')];
+        $this->assertSame(['late', '100', '15.04'], $look());
+        $this->changeApproved($this->changeRow($this->changeAsked(), $line, '40'));
+        $this->assertSame(['140 01.03–16.03', ['late', '140', '20.04']], [$this->plan($task), $look()]);
     }
 
     /** What the reports have brought stays with the work that has it, and the rest is planned from there. */

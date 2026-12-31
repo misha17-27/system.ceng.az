@@ -871,7 +871,7 @@ class ChangeCustomerTest extends TestCase
         $this->assertSame([null, 'yes', 'Aygün Quliyeva, direktor', '21.12.2026', '1000.00', 3], [$paper->sent_at, $paper->answer, $paper->name, $paper->dated_on->format('d.m.Y'), $paper->amount, $paper->days]);
         $this->assertSame(1, $paper->attachments()->count());
         $page = $this->said($this->get(route('changes.show', $change->id)));
-        $this->assertStringContainsString('23.12.2026 10:00, kağızdan yazılıb +1 000,00 AZN, +3 iş günü Razıdır: Aygün Quliyeva, direktor, 21.12.2026, kağız üzərində. Sistemə yazıb: Manager. imzali.pdf Sil: imzali.pdf Fayl sistemdən silinəcək, sifarişçi də onu görməyəcək. Səbəb Bəli, sil Vərəqə bax Razıdır', $page);
+        $this->assertStringContainsString('23.12.2026 10:00, kağızdan yazılıb +1 000,00 AZN, +3 iş günü Razıdır: Aygün Quliyeva, direktor, 21.12.2026, kağız üzərində. Sistemə yazıb: Manager. imzali.pdf Sil: imzali.pdf Fayl sistemdən silinəcək, sifarişçi də onu görməyəcək. Başqa sənədi yoxdursa, bu cavab da sayılmayacaq. Səbəb Bəli, sil Vərəqə bax Razıdır', $page);
         // Pressed once more, or with another page of the same paper.
         $this->pressPaper($change, ['dated_on' => '2026-12-21'])->assertSessionHas('warning', 'Bu cavab artıq yazılıb, təkrar yazılmadı.');
         $this->pressPaper($change, ['dated_on' => '2026-12-21'], [$this->picture('ikinci sehife.jpg')])->assertSessionHas('success');

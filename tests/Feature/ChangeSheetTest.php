@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Change;
 use App\Models\ChangeAnswer;
 use App\Models\Contract;
+use App\Models\LogEntry;
 use App\Models\User;
 use App\Support\Change\Changes;
 use App\Support\Change\ChangeSums;
@@ -167,6 +168,10 @@ class ChangeSheetTest extends TestCase
         $this->changeForwarded($gift->refresh());
         $this->assertFalse((new ChangeSums($gift->fresh()))->needsConsent());
         $this->pressApprove($gift)->assertSessionHas('success');
+        // What nobody knows the price of is not worth nothing.
+        $unknown = $this->line('2', '100', more: ['sale_price' => null, 'name' => 'Boya']);
+        $needs = fn (Change $change) => $sum($change) && (new ChangeSums($change->fresh()))->needsConsent();
+        $this->assertSame([true, true, false], [$needs($this->changeRow($this->changeAsked(), $unknown, isOut: true)), $needs($this->changeRow($this->changeAsked(), $unknown, '-5')), $needs($this->changeRow($this->changeAsked(), $unknown, '5'))]);
     }
 
     /** 1 000 with VAT in it and 1 000 without are not the same money. What was agreed to stays on the sheet as it was read, and the customer is asked anew. */
@@ -182,7 +187,13 @@ class ChangeSheetTest extends TestCase
         $this->assertSame([true, true], [$isAgreed($change), $isAgreed($days)]);
         Contract::whereKey($this->project->contract()->value('id'))->update(['vat' => 'ƏDV-siz']);
         $this->assertSame([false, true], [$isAgreed($change), $isAgreed($days)]);
-        $this->assertStringContainsString('Məbləğ ƏDV ilə 200 000,00 AZN 201 000,00 AZN +1 000,00 AZN', $this->openSheet($sheet));
+        // The customer does not read that they have agreed to it either.
+        $agreed = 'Razılıq verilib. İndi qərarı şirkət verir';
+        $this->assertStringNotContainsString($agreed, $this->openSheet($sheet));
+        $this->assertStringContainsString($agreed, $this->openSheet($days->answers()->sole()));
+        $list = $this->said($this->switchTo('customer')->get(route('cabinet.show', $this->project->id))->assertOk());
+        $this->assertSame([1, 1], [substr_count($list, 'Yenidən hesablanır'), substr_count($list, 'Razılıq verilib')]);
+        $this->assertStringContainsString('Məbləğ ƏDV ilə +1 000,00 AZN', $this->openSheet($sheet));
         $this->assertSame(['project' => Changes::UNANSWERED], $this->refusal(fn () => app(Changes::class)->approve($change, $this->people['director'], fn () => null)));
         $new = $this->changeSent($change->refresh());
         $this->assertSame(['ƏDV-siz', '1000.00'], [$new->vat, $new->amount]);
@@ -248,6 +259,48 @@ class ChangeSheetTest extends TestCase
         $this->assertTrue((new ChangeSums($this->changeForwarded($change->refresh())->fresh()))->isAgreed());
         $this->assertStringContainsString('Razılıq verilib. İndi qərarı şirkət verir, nəticə burada görünəcək.', $page = $this->openSheet($sheet));
         $this->assertStringNotContainsString('Yenidən hesablanır', $page);
+    }
+
+    /** The estimator says that it is ready, and the manager still puts a number right before it goes to the director. The customer reads how the numbers stand that the director has. */
+    public function test_the_customer_reads_about_the_numbers_that_the_director_has(): void
+    {
+        $this->changeAnswered($sheet = $this->changeSent($change = $this->changeForwarded($this->fortyMore())));
+        $line = $change->lines()->sole()->estimateLine;
+        $agreed = 'Razılıq verilib. İndi qərarı şirkət verir, nəticə burada görünəcək.';
+        foreach ([['40', '60'], ['60', '40']] as [$ready, $sent]) {
+            $this->travel(1)->hours();
+            $this->changeCounted($this->changeRow($this->back($change), $line, $ready));
+            $this->travel(1)->hours();
+            $this->changeForwarded($this->changeRow($change->refresh(), $line, $sent, who: 'manager'));
+            $isAgreed = (new ChangeSums($change->fresh()))->isAgreed();
+            $this->assertSame([$sent === '40', $isAgreed], [$isAgreed, str_contains($this->openSheet($sheet), $agreed)], $sent);
+        }
+    }
+
+    /** The scan was another one, and somebody sees it only when the request says 60 already: nobody can put the right paper beside an answer about 40 any more. The scan goes, and what it was to prove goes with it. */
+    public function test_an_answer_whose_only_paper_was_a_wrong_one_counts_no_more(): void
+    {
+        $change = $this->changeForwarded($this->fortyMore());
+        $line = $change->lines()->sole()->estimateLine;
+        foreach (['written down from paper' => false, 'signed on the sheet that was sent' => true] as $how => $isSent) {
+            $sheet = $isSent ? $this->changeSent($change->refresh()) : null;
+            $this->changeOnPaper($change->refresh());
+            $sheet ??= $change->answers()->sole();
+            $this->assertTrue((new ChangeSums($change->fresh()))->isAgreed(), $how);
+            $url = route('changes.paper.drop', [$change->id, $sheet->attachments()->sole()->id]);
+            $drop = fn () => $this->switchTo('manager')->post($url, ['reason' => 'Başqa layihənin sənədidir']);
+            $drop()->assertSessionHasErrors(['reason'], errorBag: 'sil'.basename(dirname($url)));
+            $this->changeRow($this->back($change), $line, '60');
+            $this->switchTo('manager')->get(route('changes.show', $change->id))->assertSee('Başqa sənədi yoxdursa, bu cavab da sayılmayacaq.');
+            $drop()->assertSessionHasNoErrors()->assertSessionHas('success');
+            $this->assertStringEndsWith('Səbəb: Başqa layihənin sənədidir. Bu cavab artıq sayılmır', LogEntry::latest('id')->value('text'));
+            $this->assertSame($isSent ? [null, null, null] : null, $sheet->fresh()?->only(['answer', 'name', 'answered_at']) === null ? null : array_values($sheet->fresh()->only(['answer', 'name', 'answered_at'])), $how);
+            // Back at 40 the customer has to be asked.
+            $this->changeForwarded($this->changeRow($change->refresh(), $line, '40'));
+            $this->assertFalse((new ChangeSums($change->fresh()))->isAgreed(), $how);
+            $this->assertSame(['project' => Changes::UNANSWERED], $this->refusal(fn () => app(Changes::class)->approve($change, $this->people['director'], fn () => null)), $how);
+            $this->switchTo('manager')->get(route('changes.show', $change->id))->assertOk()->assertDontSee('kağız üzərində');
+        }
     }
 
     // ---- an answer that comes while somebody ends the request

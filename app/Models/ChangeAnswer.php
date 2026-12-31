@@ -84,6 +84,12 @@ class ChangeAnswer extends Model
         return seen([$this->days, $this->amount, BigDecimal::of($this->amount)->isZero() ? null : $this->vat, ChangeSums::agreed($this->lines), $this->lines ? null : Text::plain($this->what), Text::plain($this->amount_reason), Text::plain($this->days_reason)]);
     }
 
+    /** The contract may be put right later on: a sum with VAT is another one than the same sum without it. */
+    public function isTaxedAs(Contract $contract): bool
+    {
+        return BigDecimal::of($this->amount)->isZero() || $this->vat === $contract->vat;
+    }
+
     public function isLike(self $other): bool
     {
         return $this->mark() === $other->mark();

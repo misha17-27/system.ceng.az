@@ -49,6 +49,7 @@ class CabinetController extends Controller
         $files = fn (string $type) => Attachment::forCabinet($project, $type)->where('visible_to_customer', true);
         // Prices of the sale stand on every sheet.
         $changes = CustomerView::sent($project)->when(! $user->seesAgreedPrices(), fn (Builder $changes) => $changes->whereRaw('1 = 0'))->simplePaginate(self::CHANGES, pageName: 'deyisiklik')->withQueryString()->fragment('deyisiklikler');
+        $changes->each(fn (Change $change) => $change->setRelation('project', $project));
 
         return view('cabinet.show', [
             'project' => $project, 'changes' => $changes, 'changesFirst' => $changes->isNotEmpty() && (! $changes->onFirstPage() || $changes->first()->status === 'asked'), 'agrees' => $changes->isNotEmpty() && $user->mayAgree($project),
