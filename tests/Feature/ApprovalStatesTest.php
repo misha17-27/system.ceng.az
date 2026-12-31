@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\ApprovalController;
+use App\Models\EstimateLine;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\ChecksSchedule;
 use Tests\TestCase;
@@ -93,6 +94,29 @@ class ApprovalStatesTest extends TestCase
         }
     }
 
+    /** On the pages of the material and of the request it stands how far the question had come, and not that somebody is still at work on it. */
+    public function test_the_material_of_a_closed_project_does_not_wait_for_an_answer(): void
+    {
+        [$sent, $draft, $agreed] = [$this->line('14', '100'), $this->line('15', '100'), $this->line('16', '100')];
+        $this->demandApproval();
+        $this->represent('customer');
+        $this->sendToCustomer($this->askCustomer($sent));
+        $this->askCustomer($draft);
+        $this->agreed($agreed, '60');
+        $asked = $this->ask($sent, '5')->request;
+        $says = fn (): array => [
+            ...array_map(fn (EstimateLine $line) => $this->page('stock.item', [$this->project->id, $line->id], 'manager'), [$sent, $draft, $agreed]), $this->page('requests.show', $asked->id, 'manager'),
+        ];
+        $stands = function (array $words) use ($says): void {
+            foreach ($says() as $at => $page) {
+                $this->assertStringContainsString("Sifarişçinin təsdiqi: {$words[$at]}", $page, "page {$at}");
+            }
+        };
+        $stands(['Cavab gözlənilir, son tarix', 'Sorğu hazırlanır', 'Təsdiqlənib', 'Cavab gözlənilir, son tarix']);
+        $this->project->update(['status' => 'closed']);
+        $stands(['Cavab verilməyib', 'Sorğu göndərilməyib', 'Təsdiqlənib', 'Cavab verilməyib']);
+    }
+
     /** Agreed to 60, and 100 are needed: that is too little, but it is not nothing. */
     public function test_the_reminder_tells_too_little_from_none(): void
     {
@@ -162,10 +186,8 @@ class ApprovalStatesTest extends TestCase
     public function test_an_empty_page_of_questions_does_not_say_that_there_are_none(): void
     {
         $this->sendToCustomer($this->askCustomer($this->line('14', '100')));
-        foreach (['approvals' => ['buyer', 'Hələ sorğu yoxdur'], 'cabinet.approvals' => ['customer', 'Hələ sizdən heç nə soruşulmayıb']] as $list => [$who, $none]) {
-            $page = $this->page($list, ['id' => $this->project->id, 'sehife' => 2], $who);
-            $this->assertStringNotContainsString($none, $page);
-            $this->assertStringContainsString('Yenilər', $page);
+        foreach (['approvals' => 'buyer', 'cabinet.approvals' => 'customer'] as $list => $who) {
+            $this->switchTo($who)->get(route($list, [$this->project->id, 'sehife' => 2]))->assertRedirect(route($list, $this->project->id));
         }
     }
 }

@@ -68,12 +68,16 @@ class BrokenInputTest extends TestCase
         $this->assertSame(['refused', $typed], [$approval->refresh()->status, $approval->comment]);
     }
 
-    public function test_a_page_number_out_of_all_bounds_is_an_empty_page(): void
+    public function test_a_page_number_out_of_all_bounds_shows_the_beginning_of_the_list(): void
     {
         $this->switchTo('director');
         foreach (['invoices', 'payments', 'expenses', 'purchases', 'journal'] as $list) {
-            foreach ([PHP_INT_MAX, '99999999999999999999', '-1', 'x', '1e9'] as $page) {
+            foreach (['-1', 'x', ''] as $page) {
                 $this->get(route($list, ['sehife' => $page]))->assertOk();
+            }
+            // Behind the end of the list, see LongListsTest.
+            foreach ([PHP_INT_MAX, '99999999999999999999', '1e9'] as $page) {
+                $this->get(route($list, ['sehife' => $page]))->assertRedirect(route($list));
             }
         }
     }
