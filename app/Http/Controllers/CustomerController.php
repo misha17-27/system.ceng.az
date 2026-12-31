@@ -38,7 +38,8 @@ class CustomerController extends Controller
 
         return view('customers.form', [
             'customer' => $customer, 'projects' => $projects, 'version' => self::version($this->card($customer)),
-            'guests' => User::whereHas('roles', fn (Builder $query) => $query->where('role', Role::Customer->value))->whereHas('memberProjects', $here)->with(['memberProjects' => $here])
+            'guests' => User::whereHas('roles', fn (Builder $query) => $query->where('role', Role::Customer->value))->whereHas('memberProjects', $here)
+                ->with(['roles', 'memberProjects' => fn (BelongsToMany $query) => $here($query)->withPivot('may_approve', 'may_agree')->orderBy('projects.id')])
                 ->addSelect(['signed_in_at' => LogEntry::signIns()->selectRaw('max(created_at)')->whereColumn('user_id', 'users.id')])->withCasts(['signed_in_at' => 'datetime'])->orderBy('full_name')->get(),
         ]);
     }

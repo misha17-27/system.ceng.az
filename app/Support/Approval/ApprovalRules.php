@@ -20,6 +20,18 @@ class ApprovalRules
     ];
 
     /**
+     * What a representative answers for, as the card of the customer says it beside a project of theirs. Null: there they only look.
+     *
+     * @param  Project  $project  with both rights of this person in its pivot
+     */
+    public static function answersFor(User $person, Project $project): ?string
+    {
+        $what = $person->is_active && $person->isOutsider() ? array_filter(['materialları' => $project->pivot->may_approve, 'qiymət və müddət dəyişikliyini' => $project->pivot->may_agree]) : [];
+
+        return $what ? implode(', ', array_keys($what)).' təsdiqləyir' : null;
+    }
+
+    /**
      * The sections of the estimates that have material in them, in the order of the estimates.
      *
      * @return Collection<int, object{section: string, lines: int}>
