@@ -18,9 +18,11 @@ use App\Models\Deal;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\ImportDraft;
+use App\Models\InvoiceLineLabour;
 use App\Models\LogEntry;
 use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
+use App\Models\MontageAnswer;
 use App\Models\Notice;
 use App\Models\Offer;
 use App\Models\Performer;
@@ -850,6 +852,25 @@ class TwoPeopleTest extends TestCase
         $passed = array_fill(0, self::ROUNDS, 'passed');
         $this->assertSame([1 => $passed, 2 => $passed], $this->together('manager', 'rest', array_map(fn (string $day) => str_replace('2027', '2026', $day).":{$this->key()}", $days)));
         $this->assertSame(2 * self::ROUNDS, DayOff::count());
+    }
+
+    /** Two write how much of a price is installation, or answer whether a master is paid for the same work, and each says something else. The second one has to look at it again. */
+    public function test_a_price_divided_and_a_question_about_it_answered_by_two_at_once(): void
+    {
+        $line = $this->line('1', '1000');
+        $rows = array_map(fn (int $round) => $this->invoice([[$line, '100', '9']])->lines()->sole()->id, range(1, self::ROUNDS));
+        $both = fn (array $who, string $action, string $first, string $second) => $this->together($who, $action, ...array_map(fn (string $said) => array_map(fn (int $id) => "{$said}:{$id}", $rows), [$first, $second]));
+        $answers = $both(['finance', 'director'], 'divide', '300', '200');
+        foreach ($rows as $round => $id) {
+            $this->assertNotSame($answers[1][$round], $answers[2][$round]);
+            $this->assertSame($answers[1][$round] === 'passed' ? '300.00' : '200.00', InvoiceLineLabour::where('invoice_line_id', $id)->sole()->amount);
+        }
+        $deal = $this->deal('Elşən', 'volume', '3', $line);
+        $answers = $both(['manager', 'director'], 'met', "same:{$deal->id}", "other:{$deal->id}");
+        foreach ($rows as $round => $id) {
+            $this->assertNotSame($answers[1][$round], $answers[2][$round]);
+            $this->assertSame($answers[1][$round] === 'passed' ? 'same' : 'other', MontageAnswer::where('invoice_line_id', $id)->sole()->answer);
+        }
     }
 
     /** 100 are owed, and two pay 60 at the same moment. The second one would be an advance, and nobody has said that this is meant. */

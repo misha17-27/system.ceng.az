@@ -8,6 +8,7 @@ use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class InvoiceLine extends Model
 {
@@ -43,6 +44,18 @@ class InvoiceLine extends Model
     public function labours(): HasMany
     {
         return $this->hasMany(InvoiceLineLabour::class)->orderBy('id');
+    }
+
+    /** What counts of it today. A sum of zero says that there is no installation after all, see hasLabour(). */
+    public function labour(): HasOne
+    {
+        return $this->hasOne(InvoiceLineLabour::class)->latestOfMany();
+    }
+
+    /** Whether installation is inside the price of these goods, even if nobody knows yet how much. */
+    public function hasLabour(): bool
+    {
+        return $this->labour !== null && ($this->labour->amount === null || BigDecimal::of($this->labour->amount)->isPositive());
     }
 
     /** As on the paper, before the discount and the delivery. Null while the price is not typed. */

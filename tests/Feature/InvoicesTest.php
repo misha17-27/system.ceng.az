@@ -310,6 +310,23 @@ class InvoicesTest extends TestCase
         $this->assertNumbers(['unknown'], [$this->stock($line)->value()]);
     }
 
+    /** The order says nine, and the invoice nine with the installation in it: the receipt says what the goods have cost, and where that comes from. */
+    public function test_a_receipt_says_the_price_without_the_installation(): void
+    {
+        $line = $this->line('1', '1000');
+        $receipt = $this->receive($this->ordered($line, '100', '9'), '100');
+        $said = fn (string $who = 'pricer') => $this->said($this->switchTo($who)->get(route('receipts.show', $receipt->id))->assertOk());
+        $this->assertStringContainsString('100 m² 9,00 Anbara', $said());
+        $row = $this->invoice([[$line, '100', '9']])->lines()->sole();
+        $this->divide($row, '300')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('100 m² 6,00 invoysdan Anbara', $said());
+        $this->assertStringNotContainsString('6,00', $said('storekeeper'));
+        // It is the price that the stock counts, too.
+        $this->switchTo('pricer')->get(route('stock.item', [$this->project->id, $line->ref()]))->assertOk()->assertSee('600,00 AZN')->assertDontSee('900,00 AZN');
+        $this->switchTo('finance')->post(route('invoices.cancel', $row->invoice_id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->assertStringContainsString('100 m² 9,00 Anbara', $said());
+    }
+
     public function test_the_price_does_not_go_to_another_supplier_to_the_customers_material_or_to_a_known_price(): void
     {
         $line = $this->line('1', '1000');

@@ -17,6 +17,7 @@
  *        ... change <change of the contract> (approves it), sheet <what the customer was sent>:<answer, or "back">, ask <draft of an estimate>:<form key> (for a change, from the file)
  *        ... send <change of the contract>[:<form key>] (to the customer), signed <change of the contract>:<answer> (on paper, the file is photo.jpg)
  *        ... attend <project>:<master>:<share of the day, or how many of a crew>:<day>, rest <first day of a holiday>:<last day>[:<form key>]
+ *        ... divide <installation in the price>:<invoice line>, met <answer to "Eyni işdir?">:<terms>:<invoice line>
  *        ... terms <project>:<phone of somebody new>[:<form key>], hire <card of a master>, forget <card of a master>, accrue <quantity>:<terms>, stage <stage>, salary <any day of the month>, wage <amount>:<account>:<terms>[:<form key>]
  *        ... paylist <amount>:<account>:<terms>,<terms>[:<form key>] (the list of payments: so much for each of these masters)
  */
@@ -34,8 +35,10 @@ use App\Models\EstimateLine;
 use App\Models\Expense;
 use App\Models\ImportDraft;
 use App\Models\Invoice;
+use App\Models\InvoiceLine;
 use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
+use App\Models\MontageAnswer;
 use App\Models\Offer;
 use App\Models\Performer;
 use App\Models\PreparationTemplate;
@@ -54,6 +57,7 @@ use App\Support\Labour\Accruing;
 use App\Support\Labour\Attendance;
 use App\Support\Labour\DaysOff;
 use App\Support\Labour\Deals;
+use App\Support\Labour\Mounting;
 use App\Support\Labour\Performers;
 use App\Support\Labour\Salary;
 use App\Support\Mobilization\Preparations;
@@ -316,6 +320,18 @@ $prepare = [
         [$from, $to, $key] = [...explode(':', $what), (string) Str::uuid()];
 
         return fn () => app(DaysOff::class)->create($user, ['kind' => 'holiday', 'whose' => null, 'starts_on' => $from, 'ends_on' => $to, 'name' => null, 'form_key' => $key]);
+    },
+    'divide' => function (string $what) use ($user): Closure {
+        [$amount, $id] = explode(':', $what);
+        $seen = Mounting::version($row = InvoiceLine::with(['invoice', 'labour'])->findOrFail($id));
+
+        return fn () => app(Mounting::class)->put($row, $user, ['amount' => $amount, 'quantity' => null, 'estimate_line_id' => $row->estimate_line_id, 'form_key' => (string) Str::uuid()], fn (InvoiceLine $now) => Mounting::version($now) === $seen || throw ValidationException::withMessages(['project' => 'x']));
+    },
+    'met' => function (string $what) use ($user): Closure {
+        [$answer, $id, $line] = explode(':', $what);
+        [$deal, $row] = [Deal::with(['project', ...Deal::NAMED])->findOrFail($id), InvoiceLine::with('invoice')->findOrFail($line)];
+
+        return fn () => app(Mounting::class)->answer($deal, $row, $user, $answer, fn () => MontageAnswer::where('deal_id', $id)->where('invoice_line_id', $line)->doesntExist() || throw ValidationException::withMessages(['project' => 'x']));
     },
     'terms' => function (string $what) use ($user): Closure {
         [$id, $phone, $key] = [...explode(':', $what), (string) Str::uuid()];

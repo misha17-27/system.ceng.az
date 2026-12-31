@@ -16,10 +16,17 @@ use Illuminate\Support\Facades\DB;
  */
 class Coverage
 {
+    /** Invoices that have installation in them, as a line of its own or inside the price of the goods. A mark that was taken back is a zero. */
+    public const PACKED = 'select invoice_id from invoice_lines where is_labour union select packed.invoice_id from invoice_line_labours join invoice_lines as packed on packed.id = invoice_line_labours.invoice_line_id'
+        .' where invoice_line_labours.id in (select max(id) from invoice_line_labours group by invoice_line_id) and (invoice_line_labours.amount is null or invoice_line_labours.amount > 0)';
+
+    /** How much of the sum of a line is installation, as somebody has said last. */
+    private const LABOUR = '(select amount from invoice_line_labours where invoice_line_id = invoice_lines.id order by id desc limit 1)';
+
     /** @var array<int, array{BigDecimal, string}> quantity and day by receipt line */
     private array $arrivals = [];
 
-    /** @var array<int, array{quantity: BigDecimal, price: BigDecimal, day: string, receipt: int, rest: BigDecimal}> by invoice line, the oldest invoice first; "rest" has no goods yet */
+    /** @var array<int, array{quantity: BigDecimal, price: BigDecimal, packed: bool, day: string, receipt: int, rest: BigDecimal}> by invoice line, the oldest invoice first; the price is that of the goods alone, "packed" says that there is installation in this invoice, "rest" has no goods yet */
     private array $bills = [];
 
     /** @var list<array{int, BigDecimal, string}> receipt line, quantity and day */
@@ -58,16 +65,28 @@ class Coverage
         foreach ($moves as $row) {
             $of($row)->moved($row);
         }
-        $lines = DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')
+        // A line of installation is no goods: nothing of it ever comes or goes back.
+        $lines = DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')->where('invoice_lines.is_labour', false)
             ->where(fn (Builder $query) => $query->where('invoices.status', 'posted')->when($draft, fn (Builder $query) => $query->orWhere('invoices.id', $draft)))
             ->when($projectIds !== null, fn (Builder $query) => $query->whereIn(aside('invoice_lines.project_id', $few), $projectIds))->when($supplierId !== null, fn (Builder $query) => $query->whereIn('invoices.supplier_id', (array) $supplierId))
             ->orderBy('invoices.dated_on')->orderBy('invoices.id')->orderBy('invoice_lines.id');
-        foreach (Supply::only($lines, 'invoice_lines', $refs)->get(['invoices.supplier_id', 'invoices.dated_on', 'invoice_lines.*']) as $row) {
+        $labour = [DB::raw(self::LABOUR.' as labour'), DB::raw('case when invoice_lines.invoice_id in ('.self::PACKED.') then 1 else 0 end as packed')];
+        foreach (Supply::only($lines, 'invoice_lines', $refs)->get(['invoices.supplier_id', 'invoices.dated_on', 'invoice_lines.*', ...$labour]) as $row) {
             $quantity = decimal($row->quantity);
-            $of($row)->bills[$row->id] = ['quantity' => $quantity, 'price' => decimal($row->price ?? 0), 'day' => substr($row->dated_on, 0, 10), 'receipt' => (int) $row->receipt_line_id, 'rest' => $quantity];
+            $of($row)->bills[$row->id] = ['quantity' => $quantity, 'price' => self::priceOf($row, $quantity), 'packed' => (bool) $row->packed, 'day' => substr($row->dated_on, 0, 10), 'receipt' => (int) $row->receipt_line_id, 'rest' => $quantity];
         }
 
         return array_map(fn (self $coverage) => $coverage->settle(), $found);
+    }
+
+    /** One unit of the goods, without the installation that was sold along with them. As long as nobody knows how much that is, all of the sum is goods. */
+    private static function priceOf(object $row, BigDecimal $quantity): BigDecimal
+    {
+        $price = decimal($row->price ?? 0);
+
+        // In a draft the quantity may not be typed yet. Not rounded to a qəpik: it is multiplied by the quantity again.
+        return $row->labour === null || ! $quantity->isPositive() ? $price
+            : $quantity->multipliedBy($price)->toScale(2, RoundingMode::HalfUp)->minus(decimal($row->labour))->dividedBy($quantity, 10, RoundingMode::HalfUp);
     }
 
     /** Whether to begin with the suppliers and only to check the projects: a supplier has far fewer documents than a project. */
@@ -105,22 +124,35 @@ class Coverage
 
     /**
      * What the invoices of a project say about the price; the average if there are several.
+     * Whatever has a price of its own keeps it, that of the order as a rule. Only an invoice with installation goes before it: the order may have had both in one price, or divided them in another way.
      *
      * @param  ?array<string>  $refs  only of these positions, null for all
-     * @return array<int, BigDecimal> by receipt line
+     * @param  array<int, BigDecimal>  $agreed  the prices that are known without an invoice, by receipt line
+     * @return array<int, BigDecimal> by receipt line; of those with a price of their own only the ones that it is not true for any more
      */
-    public static function prices(int $projectId, ?array $refs = null): array
+    public static function prices(int $projectId, ?array $refs = null, array $agreed = []): array
     {
         $prices = [];
         foreach (self::load([$projectId], refs: $refs) as $coverage) {
-            $quantity = $sum = [];
+            $quantity = $sum = $packed = [];
             foreach ($coverage->parts as $part) {
-                $quantity[$part->receipt] = $part->quantity->plus($quantity[$part->receipt] ?? 0);
-                $sum[$part->receipt] = $part->quantity->multipliedBy($coverage->bills[$part->bill]['price'])->plus($sum[$part->receipt] ?? 0);
+                [$receipt, $bill, $own] = [$part->receipt, $coverage->bills[$part->bill], $agreed[$part->receipt] ?? null];
+                // Next to a price of its own only what is still here counts: what was given back before the invoice came is not in it.
+                $count = $own === null ? $part->quantity : $part->quantity->minus($part->back);
+                [$quantity[$receipt], $sum[$receipt]] = [$count->plus($quantity[$receipt] ?? 0), $count->multipliedBy($own === null || $bill['packed'] ? $bill['price'] : $own)->plus($sum[$receipt] ?? 0)];
+                $packed[$receipt] = ($packed[$receipt] ?? false) || $bill['packed'];
             }
             foreach ($sum as $receipt => $all) {
+                $count = $quantity[$receipt];
+                if (isset($agreed[$receipt])) {
+                    // And so does what no invoice has yet.
+                    [$count, $all] = [$count->plus($coverage->open[$receipt]), $all->plus($coverage->open[$receipt]->multipliedBy($agreed[$receipt]))];
+                    if (! $packed[$receipt] || $count->isZero()) {
+                        continue;
+                    }
+                }
                 // Not rounded to a qəpik: it is multiplied by the quantity again.
-                $prices[$receipt] = $all->dividedBy($quantity[$receipt], 10, RoundingMode::HalfUp);
+                $prices[$receipt] = $all->dividedBy($count, 10, RoundingMode::HalfUp);
             }
         }
 

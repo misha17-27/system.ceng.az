@@ -193,6 +193,11 @@ class OldFormTest extends TestCase
 
                 return ['foreman', route('changes.edit', $this->changeAsked()->id), ['what' => 'Daha 60 m² lazımdır'], ['what' => ''], ['what' => 'Daha 50 m² lazımdır']];
             },
+            'invoices.split' => function () {
+                $row = $this->invoice([[$this->line('72', '100'), '100', '9']])->lines()->sole();
+
+                return ['finance', route('invoices.split', [$row->invoice_id, $row->id]), ['amount' => '300'], ['amount' => 'on'], ['amount' => '250', 'reason' => 'Dəqiqləşdi']];
+            },
             'performers.form' => fn () => ['foreman', route('performers.edit', $this->performer()->id), ['speciality' => 'suvaqçı'], ['name' => ''], ['name' => 'Elşən Məmmədov']],
             'deals.form' => fn () => ['manager', route('deals.edit', $this->deal('Rauf', 'day', '35')->id), ['title' => 'Çilingər'], ['starts_on' => ''], ['starts_on' => '2026-12-22']],
             'deals.later' => function () {

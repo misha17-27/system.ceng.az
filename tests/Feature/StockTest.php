@@ -126,6 +126,71 @@ class StockTest extends TestCase
         $this->switchTo('director')->get(route('stock', $this->project->id))->assertSee(azn('2200').' AZN')->assertSee('Natamam hesab: 1 materialın alış qiyməti məlum deyil');
     }
 
+    /** The order says nine, and the invoice nine and a half with the installation in it: from that moment the price is what the invoice says, without the installation. */
+    public function test_an_invoice_with_installation_says_what_the_goods_cost(): void
+    {
+        [$item, $other] = [$this->line('14', '500'), $this->line('15', '500')];
+        $this->receive($this->ordered($item, '100', '9'), '100');
+        $this->receive($this->ordered($other, '10', '7'), '10');
+        $invoice = $this->invoice([[$item, '100', '9.5'], [$other, '10', '8']]);
+        $worth = fn () => [$this->stock($item)->value(), $this->stock($other)->value()];
+        $this->assertNumbers(['900', '70'], $worth());
+        $row = $invoice->lines()->first();
+        // As long as nobody knows how much of it is installation, all of it is goods. The other goods of this invoice go by it, too.
+        foreach ([null => ['950', '80'], '300' => ['650', '80'], '250.25' => ['699.75', '80']] as $amount => $expected) {
+            $this->divide($row, (string) $amount ?: null, more: ['reason' => 'Dəqiqləşdi'])->assertSessionHasNoErrors();
+            $this->assertNumbers($expected, $worth());
+            $this->assertSame('1030.00', (string) $this->debt()->debt());
+        }
+        // There is none after all: the invoice is like any other again.
+        $this->post(route('invoices.unsplit', [$invoice->id, $row->id]), ['reason' => 'Səhv yazılıb', 'version' => $this->versionOf(route('invoices.split', [$invoice->id, $row->id]))])->assertSessionHasNoErrors();
+        $this->assertNumbers(['900', '70'], $worth());
+    }
+
+    /** 40 of the hundred are in the invoice, with 120 of installation: 40 × 6 and 60 × 9 of the order. What goes back to the supplier is first what no invoice has. */
+    public function test_what_the_invoice_does_not_have_keeps_the_price_of_the_order(): void
+    {
+        $item = $this->line('14', '500');
+        $receipt = $this->receive($this->ordered($item, '100', '9'), '100');
+        $this->divide($this->invoice([[$item, '40', '9']])->lines()->sole(), '120')->assertSessionHasNoErrors();
+        $this->assertNumbers(['780', '780'], [$this->stock($item)->value(), $this->stock($item)->boughtValue()]);
+        $back = fn (string $quantity) => $this->move($item, 'techizatciya', $quantity, ['receipt_line_id' => $receipt->lines()->sole()->id, 'reason' => 'Qüsurlu'])->assertSessionHasNoErrors();
+        $back('50');
+        $this->assertNumbers(['330'], [$this->stock($item)->value()]);
+        $back('30');
+        $this->assertNumbers(['120'], [$this->stock($item)->value()]);
+        $back('20');
+        $this->assertNumbers(['0'], [$this->stock($item)->value()]);
+    }
+
+    /** 40 of the hundred went back before the invoice was written, and 180 of its 540 are installation: the sixty that are here have cost six each. */
+    public function test_what_went_back_before_the_invoice_is_not_in_its_price(): void
+    {
+        $item = $this->line('14', '500');
+        $receipt = $this->receive($this->ordered($item, '100', '9'), '100');
+        $this->move($item, 'techizatciya', '40', ['receipt_line_id' => $receipt->lines()->sole()->id, 'reason' => 'Qüsurlu'])->assertSessionHasNoErrors();
+        $this->divide($this->invoice([[$item, '60', '9']])->lines()->sole(), '180')->assertSessionHasNoErrors();
+        $this->assertNumbers(['360'], [$this->stock($item)->value()]);
+    }
+
+    /** Goods that came without a price have it from any invoice, and from the part of the goods if there is installation in it. */
+    public function test_goods_without_a_price_take_it_from_the_goods_of_the_invoice(): void
+    {
+        $item = $this->line('14', '500');
+        $this->bring($item, '100');
+        $this->assertNumbers(['unknown'], [$this->stock($item)->value()]);
+        $invoice = $this->invoice([[$item, '100', '6']], ['total' => '900'], post: false);
+        $this->addMontage($invoice, $item, '100', '3');
+        $this->postInvoice($invoice)->assertSessionHasNoErrors();
+        $this->assertNumbers(['600'], [$this->stock($item)->value()]);
+        // Two deliveries of one position: one has a price of its own, the other waits for its invoice.
+        $this->receive($this->ordered($item, '10', '9'), '10');
+        $this->bring($item, '10');
+        $this->assertNumbers(['690', '6.2727'], [$this->stock($item)->boughtValue(), $this->stock($item)->averagePrice()]);
+        $this->invoice([[$item, '20', '7']]);
+        $this->assertNumbers(['760'], [$this->stock($item)->boughtValue()]);
+    }
+
     /** That a material is bought dearer than it was planned is seen only where both prices stand together. */
     public function test_planned_purchase_price_stands_beside_the_average_one(): void
     {

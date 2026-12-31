@@ -30,6 +30,7 @@ use App\Http\Controllers\EstimateUpdateController;
 use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\GapController;
 use App\Http\Controllers\InvoiceController;
+use App\Http\Controllers\MontageController;
 use App\Http\Controllers\NoticeController;
 use App\Http\Controllers\OfferController;
 use App\Http\Controllers\PanelController;
@@ -553,6 +554,16 @@ Route::middleware('auth')->group(function () {
     });
 
     // What is accrued: by hand, by a stage, who decides, how it is divided
+
+    // Installation in the invoice of a supplier: as a line of its own, inside the price of his goods, and whether a master is paid for the same work
+    Route::middleware('can:edit-money')->group(function () {
+        Route::get('invoys/{id}/montaj/{project?}', [MontageController::class, 'pick'])->name('invoices.montage');
+        Route::post('invoys/{id}/montaj/{project}', [MontageController::class, 'add']);
+        Route::get('invoys/{id}/bol/{line}', [MontageController::class, 'edit'])->name('invoices.split');
+        Route::post('invoys/{id}/bol/{line}', [MontageController::class, 'update']);
+        Route::post('invoys/{id}/bol/{line}/yox', [MontageController::class, 'none'])->name('invoices.unsplit');
+    });
+    Route::post('razilasma/{id}/eyni/{line}', [MontageController::class, 'answer'])->middleware('can:approve-reports')->name('deals.montage');
 
     // Invoices, payments, expenses, cash
     Route::middleware('can:see-money')->group(function () {

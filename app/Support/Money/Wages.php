@@ -22,7 +22,7 @@ class Wages
      */
     public array $deals = [];
 
-    /** @var array<int, object> installation in posted invoices by the line of the invoice: id, project_id, invoice_id, number, line (of the estimate), volume, amount (null: nobody knows how much of the price it is), left (what of it is no work of a master), jobs (what was answered) */
+    /** @var array<int, object> installation in posted invoices by the line of the invoice: id, project_id, invoice_id, number, line (of the estimate), volume, amount (null: nobody knows how much of the price it is), back (what of it went back to the supplier along with the goods, and is not in the amount), left (what of it is no work of a master), jobs (what was answered) */
     public array $montage = [];
 
     /** @var array<int, object> the works that are paid by volume, by job: accepted, accrued, settled, others (the reports give it to somebody else), mounted (by a supplier), free (may still be given to somebody), left (nobody has been paid for it), over (accrued, but not accepted) */
@@ -30,6 +30,9 @@ class Wages
 
     /** @var array<string, object> by "performer.project": performer, project, deals (his terms there, out of $deals), accrued, waiting, deducted, held, unpriced (all of them together), paid, debt, advance. Whatever page shows a debt takes it from here */
     public array $debts = [];
+
+    /** @var array<string, ?string> "deal.invoice line": both are about the same line of the estimate, and this was answered; null: nothing yet */
+    public array $met = [];
 
     /** @var array<string, true> "deal.invoice line": nobody has said yet whether these are the same work */
     public array $asked = [];
@@ -120,11 +123,18 @@ class Wages
                 default => decimal($row->part_amount)->toScale(2),
             };
             $row->volume = decimal($row->is_labour ? $row->quantity : $row->part_quantity ?? 0);
-            $row->jobs = [];
+            [$row->back, $row->jobs] = [Debts::sum([]), []];
             // Zero is a mark that was taken back: there is no installation in this price.
             if ($row->is_labour || $row->amount === null || $row->amount->isPositive()) {
                 $this->montage[$row->id] = $row;
             }
+        }
+        // The supplier takes returned goods off his debt at the price of the invoice, and here their installation is a part of it.
+        $divided = array_filter($this->montage, fn (object $row) => ! $row->is_labour && $row->amount !== null);
+        foreach ($divided === [] ? [] : array_intersect_key(Coverage::givenBack($this->projectIds), $divided) as $id => $quantity) {
+            $row = $divided[$id];
+            $row->back = $row->amount->multipliedBy($quantity)->dividedBy(decimal($row->quantity), 2, RoundingMode::HalfUp);
+            $row->amount = $row->amount->minus($row->back);
         }
     }
 
@@ -141,7 +151,7 @@ class Wages
         foreach ($this->montage as $row) {
             $row->left = $row->amount;
             foreach ($byLine["{$row->project_id}.{$row->line}"] ?? [] as $deal) {
-                $answer = $answers["{$deal->id}.{$row->id}"] ?? null;
+                $answer = $this->met["{$deal->id}.{$row->id}"] = $answers["{$deal->id}.{$row->id}"] ?? null;
                 if ($answer !== null) {
                     $row->jobs[$deal->job_id ?? 0][$answer] = true;
                 } else {

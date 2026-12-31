@@ -475,4 +475,34 @@ class WaitingTest extends TestCase
             $this->assertStringContainsString('Müqavilə dəyişiklikləri: 2 ', $this->said($this->part($who)), $who);
         }
     }
+
+    // ---- step 18: installation and the masters
+
+    /** A supplier has sold the installation of what a master is paid for: whoever answers "Eyni işdir?" finds it here until he has. */
+    public function test_the_installation_in_an_invoice_and_the_work_of_a_master(): void
+    {
+        $deal = $this->deal('Elşən', 'volume', '5', $this->roof);
+        $row = $this->invoice([[$this->roof, '100', '9']])->lines()->sole();
+        $draft = $this->invoice([[$this->roof, '10', '9']], ['total' => '120'], post: false);
+        $this->addMontage($draft, $this->roof, '10', '3');
+        $words = 'Təchizatçının montajı: 1 Elşən, Dam örtüyü (B01-001) Eyni işdir? Bu işin montajı təchizatçının invoysunda da var, '.$this->project->title();
+        $this->assertSame([], $this->asked('Eyni işdir?'));
+        $this->divide($row, null)->assertSessionHasNoErrors();
+        $this->assertSame(['manager'], $this->asked($words));
+        $this->assertStringContainsString('href="'.route('deals.show', $deal->id).'#montaj"', $this->part('manager'));
+        // Two invoices about his work are still one page.
+        $this->switchTo('finance')->postInvoice($draft)->assertSessionHas('success');
+        $this->assertSame(['manager'], $this->asked($words));
+        $this->sameWork($deal, $row, 'other')->assertSessionHasNoErrors();
+        $this->assertSame(['manager'], $this->asked($words));
+        $this->sameWork($deal, $draft->lines()->where('is_labour', true)->sole(), 'same')->assertSessionHasNoErrors();
+        $this->assertSame([], $this->asked('Eyni işdir?'));
+        // Another one with terms on this line is asked about on his own page.
+        $this->deal('Rauf', 'fixed', '900', $this->roof);
+        $this->assertSame([[], ['manager']], [$this->asked('Elşən'), $this->asked('Rauf')]);
+        foreach ([$row->invoice_id, $draft->id] as $id) {
+            $this->switchTo('finance')->post(route('invoices.cancel', $id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        }
+        $this->assertSame([], $this->asked('Eyni işdir?'));
+    }
 }

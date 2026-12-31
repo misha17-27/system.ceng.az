@@ -12,6 +12,11 @@ class MontageAnswer extends Model
 
     public const ANSWERS = ['same' => 'Bəli, eyni işdir', 'shared' => 'Xeyr, işi bölüşüblər', 'other' => 'Xeyr, başqa işdir'];
 
+    /** What follows from every answer, as it is explained beside it. */
+    public const MEANINGS = [
+        'same' => 'İnvoysdakı montaj ustanın haqqından çıxılır, iki dəfə sayılmır.', 'shared' => 'Bir hissəsini təchizatçı görüb, qalanını usta. Təchizatçının həcmi ustaya hesablanmır.', 'other' => 'İkisi də tam sayılır.',
+    ];
+
     protected $fillable = ['deal_id', 'invoice_line_id', 'answer', 'user_id'];
 
     public function deal(): BelongsTo

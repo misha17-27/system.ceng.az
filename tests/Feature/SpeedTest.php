@@ -181,13 +181,21 @@ class SpeedTest extends TestCase
         $this->accrue($partner, '3');
         $this->payPerformer($deal, $this->bank, '20');
         $this->payList($this->bank, [$deal->performer_id => '6', $partner->performer_id => '5'])->assertSessionHas('success');
+        // Installation in invoices: as a line of its own, inside a price, and the same work that a master is paid for.
+        $this->addMontage($draftInvoice, $line, '2', '3');
+        $this->addMontage($mounted = $this->invoice([[$line, '5', '10']], ['total' => '56', 'dated_on' => $day(-19)], post: false), $line, '2', '3');
+        $this->postInvoice($mounted)->assertSessionHasNoErrors();
+        [$packed, $undivided] = array_map(fn (string $quantity) => $this->invoice([[$line, $quantity, '10']], ['dated_on' => $day(-18)])->lines()->sole(), ['6', '7']);
+        $this->divide($packed, '20', '2')->assertSessionHasNoErrors();
+        $this->divide($undivided, null)->assertSessionHasNoErrors();
+        $this->sameWork($deal, $packed, 'same')->assertSessionHasNoErrors();
         $this->places = [
             '' => [], 'layihe/{id}' => [$project->id], 'panel/{project}' => [$project->id, 'maya'], 'kabinet/{id}' => [$project->id],
             'layihe/{id}/anbar/{item}' => [$project->id, $line->ref(), 'ver'], 'layihe/{id}/anbar/{item}/rezerv' => [$project->id, $cement->ref()], 'layihe/{id}/bina/{line}' => [$project->id, $line->site_id], 'layihe/{id}/ferq' => [$project->id, $gap->ref], 'layihe/{id}/ferq/{ref}/movqe' => [$project->id, "c{$outside->root()}"], 'layihe/{id}/muqavile' => [$signed->id], 'layihe/{id}/muqavile/yeni' => [$won->id],
             'layihe/{id}/deyisiklik' => [$signed->id], 'deyisiklik/{id}' => [$change->id], 'kabinet/{id}/deyisiklik/{line}' => [$signed->id, $waits->id],
             'sifaris/{id}' => [$waiting->request_id], 'sifaris/{id}/material' => [$draft->request_id], 'satinalma/{id}' => [$order->id], 'qebul/{id}' => [$receipt->id], 'qebul/{id}/material' => [$draftReceipt->id], 'qebul/{id}/istifade/{line}' => [$draftReceipt->id, $come->id], 'kocurme/{id}' => [$offered->id],
             'hesabat/{id}' => [$report->id], 'hesabat/{id}/duzelis' => [$draftReport->id], 'hesabat/{id}/is' => [$draftReport->id], 'hesabat/{id}/material' => [$draftReport->id],
-            'invoys/{id}' => [$invoice->id], 'invoys/{id}/duzelis' => [$draftInvoice->id], 'invoys/{id}/material' => [$draftInvoice->id, $project->id], 'odenis/{id}' => [$payment->id], 'xerc/{id}' => [$expense->id], 'kassa/{form}' => ['kocurme'],
+            'invoys/{id}' => [$invoice->id], 'invoys/{id}/duzelis' => [$draftInvoice->id], 'invoys/{id}/material' => [$draftInvoice->id, $project->id], 'invoys/{id}/montaj' => [$draftInvoice->id, $project->id], 'invoys/{id}/bol' => [$packed->invoice_id, $packed->id], 'odenis/{id}' => [$payment->id], 'xerc/{id}' => [$expense->id], 'kassa/{form}' => ['kocurme'],
             'tapsiriq/{id}' => [$task->id], 'bildiris/{notice}' => [Notice::where('notifiable_id', $this->people['foreman']->id)->value('id')], 'emekdaslar' => [$this->people['foreman']->id], 'sifarisciler' => [$project->customer_id], 'techizatci' => [$this->supplier->id],
             'baxis/{id}' => [$visit->id], 'hazirliq/{id}' => [$preparation->id], 'hazirliq/sablonlar' => [PreparationTemplate::value('id')],
             'cizgi/{id}' => [$drawing->id, $volume->id], 'qrafik/{id}' => [$next->id], 'tender/{id}' => [$tender->id], 'teklif/{id}' => [$offer->id],

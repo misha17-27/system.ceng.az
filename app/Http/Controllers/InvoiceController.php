@@ -11,14 +11,17 @@ use App\Models\PaymentAllocation;
 use App\Models\Receipt;
 use App\Models\Supplier;
 use App\Rules\Amount;
+use App\Support\Labour\Mounting;
 use App\Support\Money\Billing;
 use App\Support\Money\Debts;
 use App\Support\Money\InvoiceRows;
 use App\Support\Notices;
 use App\Support\Supply\Items;
 use App\Support\Text;
+use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\ValidationException;
@@ -125,7 +128,7 @@ class InvoiceController extends Controller
     {
         $user = $request->user();
         Notices::seen($user, "invoice:{$id}");
-        $invoice = $this->find($request, $id)->load(['user', 'attachments', 'lines.project', ...array_map(fn ($name) => "lines.{$name}", InvoiceLine::ITEM)]);
+        $invoice = $this->find($request, $id)->load(['user', 'attachments', 'lines.project', 'lines.labour.line.site', ...array_map(fn ($name) => "lines.{$name}", InvoiceLine::ITEM)]);
         $page = ['invoice' => $invoice, 'compare' => $this->billing->compare($invoice)];
         if ($invoice->isDraft()) {
             $same = $this->billing->sameNumber($invoice);
@@ -142,10 +145,14 @@ class InvoiceController extends Controller
             ->filter(fn ($debt) => isset($debt->amounts[$id]))
             ->map(fn ($debt) => ['project' => $debt->projectId, 'amount' => $debt->amounts[$id], 'returned' => $debt->credits[$id] ?? Debts::sum([]), 'left' => $debt->left[$id]]);
         [$amount, $left] = [Debts::sum($parts->pluck('amount')), Debts::sum($parts->pluck('left'))];
+        [$whole, $open] = [$invoice->isWholeFor($user), $invoice->lines->every(fn (InvoiceLine $line) => ! $line->project->isClosed())];
+        // Who has changed what was written about installation, and why. It is seldom, so nothing is asked without need.
+        $invoice->lines->filter(fn (InvoiceLine $line) => $line->labour?->reason !== null)->load(['labours.line.site', 'labours.user']);
+        $cancels = $invoice->status === 'posted' && $user->editsMoney() && $whole && $open;
 
         return view('invoices.show', [...$page,
-            'lines' => $invoice->lines->whereIn('project_id', $mine), 'whole' => $invoice->isWholeFor($user), 'parts' => $parts, 'amount' => $amount, 'left' => $left,
-            'returned' => Debts::sum($parts->pluck('returned')), 'state' => $invoice->state($amount, $left), 'open' => $invoice->lines->every(fn (InvoiceLine $line) => ! $line->project->isClosed()),
+            'lines' => $invoice->lines->whereIn('project_id', $mine), 'whole' => $whole, 'parts' => $parts, 'amount' => $amount, 'left' => $left,
+            'returned' => Debts::sum($parts->pluck('returned')), 'state' => $invoice->state($amount, $left), 'cancels' => $cancels, 'linked' => $cancels ? Mounting::linked($invoice) : collect(),
             'payments' => PaymentAllocation::with(['operation.fromAccount', 'operation.reversal', 'project'])->where('invoice_id', $id)->whereIn('project_id', $mine)->orderByDesc('id')->get(),
         ]);
     }
@@ -190,11 +197,28 @@ class InvoiceController extends Controller
         }
         $this->billing->saveDraft($invoice, $values);
         $message = [];
-        if (preg_match('/^(remove|receipt)-(\d{1,15})$/', $action, $found)) {
+        if (preg_match('/^(remove|receipt|split)-(\d{1,15})$/', $action, $found)) {
+            if ($found[1] === 'split') {
+                return $this->split($invoice, (int) $found[2]);
+            }
             $message = $found[1] === 'remove' ? $this->remove($invoice, (int) $found[2]) : $this->addReceipt($request, $invoice, (int) $found[2]);
         }
 
-        return redirect()->route($action === 'add' ? 'invoices.line' : 'invoices.show', $id)->with($message);
+        return redirect()->route(['add' => 'invoices.line', 'montage' => 'invoices.montage'][$action] ?? 'invoices.show', $id)->with($message);
+    }
+
+    /** How much of the price of a line is installation can only be said of a sum. */
+    private function split(Invoice $invoice, int $id): RedirectResponse
+    {
+        // Somebody may have deleted it in another window.
+        if (! $line = $invoice->lines()->where('is_labour', false)->find($id)) {
+            return redirect()->route('invoices.show', $invoice->id);
+        }
+        if ($missing = array_filter(['quantity' => BigDecimal::of($line->quantity)->isPositive() ? null : 'Əvvəl miqdarı yazın.', 'price' => $line->price !== null && BigDecimal::of($line->price)->isPositive() ? null : 'Əvvəl qiyməti yazın.'])) {
+            throw ValidationException::withMessages(array_combine(array_map(fn (string $box) => "lines.{$id}.{$box}", array_keys($missing)), $missing));
+        }
+
+        return redirect()->route('invoices.split', [$invoice->id, $id]);
     }
 
     private function remove(Invoice $invoice, int $line): array

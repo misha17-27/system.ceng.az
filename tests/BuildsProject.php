@@ -20,6 +20,7 @@ use App\Models\EstimateLine;
 use App\Models\Expense;
 use App\Models\ExtraMaterial;
 use App\Models\Invoice;
+use App\Models\InvoiceLine;
 use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Offer;
@@ -418,6 +419,36 @@ trait BuildsProject
         $lines = $invoice->lines()->get()->mapWithKeys(fn ($line) => [$line->id => ['quantity' => $line->quantity, 'price' => $line->price]])->all();
 
         return $this->post(route('invoices.save', $invoice->id), ['action' => 'post', 'lines' => $lines, ...$more]);
+    }
+
+    /** "Montaj əlavə et": installation as a line of its own in a draft. */
+    protected function addMontage(Invoice $invoice, EstimateLine $work, string $quantity, string $price, array $more = []): InvoiceLine
+    {
+        $form = ['movqe' => $work->ref(), 'quantity' => $quantity, 'price' => $price, 'form_key' => $this->key(), ...$more];
+        $this->switchTo('finance')->post(route('invoices.montage', [$invoice->id, $work->estimate->project_id]), $form)->assertRedirect(route('invoices.show', $invoice->id))->assertSessionHas('success');
+
+        return InvoiceLine::where('form_key', $form['form_key'])->sole();
+    }
+
+    /**
+     * "Qiymətə montaj da daxildir": how much of the price of goods is their installation. Opens the page first, as a person does.
+     *
+     * @param  ?string  $amount  null: nobody knows yet
+     */
+    protected function divide(InvoiceLine $row, ?string $amount, ?string $quantity = null, array $more = [], User|string $who = 'finance'): TestResponse
+    {
+        $version = $this->switchTo($who)->versionOf($url = route('invoices.split', [$row->invoice_id, $row->id]));
+
+        return $this->from($url)->post($url, ['amount' => $amount, 'quantity' => $quantity, 'version' => $version, 'form_key' => $this->key(), ...$more]);
+    }
+
+    /** "Eyni işdir?" on the page of the terms: same, shared or other. */
+    protected function sameWork(Deal $deal, InvoiceLine $row, string $answer, User|string $who = 'manager'): TestResponse
+    {
+        $page = $this->switchTo($who)->get($url = route('deals.show', $deal->id))->assertOk()->getContent();
+        preg_match('/name="version" value="(\w+)"/', explode("id=\"montaj-{$row->id}\"", $page, 2)[1] ?? '', $found);
+
+        return $this->from($url)->post(route('deals.montage', [$deal->id, $row->id]), ['answer' => $answer, 'version' => $found[1] ?? '']);
     }
 
     protected function account(string $name = 'Bank', string $balance = '100000', string $kind = 'bank', int $daysAgo = 30): Account

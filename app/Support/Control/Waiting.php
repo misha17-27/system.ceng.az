@@ -5,11 +5,14 @@ namespace App\Support\Control;
 use App\Models\Approval;
 use App\Models\Change;
 use App\Models\DailyReport;
+use App\Models\Deal;
 use App\Models\ExtraMaterial;
+use App\Models\MontageAnswer;
 use App\Models\Offer;
 use App\Models\Project;
 use App\Models\Transfer;
 use App\Models\User;
+use App\Support\Labour\Mounting;
 use App\Support\Role;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -41,6 +44,7 @@ class Waiting
             'Gündəlik hesabatlar' => $user->approvesReports() ? $waiting->reports() : null,
             'Sifarişçiyə göndəriləcək sorğular' => $user->sendsApprovals() ? $waiting->questions() : null,
             'Binalar arası köçürmələr' => $user->decidesTransfers() ? $waiting->transfers() : null,
+            'Təchizatçının montajı' => $user->approvesReports() ? $waiting->montage() : null,
             'Qiymət təklifləri' => $user->isDirector() ? $waiting->offers() : null,
             'Müqavilə dəyişiklikləri' => $user->countsChanges() ? $waiting->changes() : null,
             'Smetadan kənar materiallar' => $user->approvesExtras() ? $waiting->extras() : null,
@@ -68,6 +72,14 @@ class Waiting
         $transfers = $this->inCharge(Transfer::where('status', 'waiting'), Role::Manager)->with([...Transfer::PLACES, 'user']);
 
         return $this->listed($transfers, fn (Transfer $transfer) => ["{$transfer->item()->name}, {$transfer->amount()}, {$transfer->way()}", "{$transfer->title()}, {$transfer->user->full_name}, yazıb: {$transfer->created_at->format('d.m.Y H:i')}", route('transfers.show', $transfer->id)]);
+    }
+
+    /** A master is paid for a line of the estimate, and a supplier has its installation in his invoice. */
+    private function montage(): object
+    {
+        $deals = $this->inCharge(Mounting::unanswered(), Role::Manager)->with(Deal::NAMED);
+
+        return $this->listed($deals, fn (Deal $deal) => [$deal->said(), MontageAnswer::QUESTION.' Bu işin montajı təchizatçının invoysunda da var', route('deals.show', $deal->id).'#montaj']);
     }
 
     /** Every director may approve one, as long as the customer has not decided about the tender. */
