@@ -22,6 +22,12 @@ class Amount implements ValidationRule
         return strlen($text) <= 30 && preg_match('/^-?\d+(\.\d+)?$/', $text) ? BigDecimal::of($text) : null;
     }
 
+    /** A sum that can be paid as it stands: above zero, with two places at most. What is wrong with any other is said at its box. */
+    public static function money(mixed $value): ?BigDecimal
+    {
+        return (new self(scale: 2))->problem($value) === null ? self::parse($value) : null;
+    }
+
     public function validate(string $attribute, mixed $value, Closure $fail): void
     {
         if ($problem = $this->problem($value)) {
