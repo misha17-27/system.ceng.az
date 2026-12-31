@@ -18,7 +18,7 @@
 @if ($sheet->rows->isEmpty())<div class="empty"><h2>Siyahıda heç kim yoxdur</h2>{{ $edits ? 'Gələn adamı “Siyahıda yoxdur” düyməsi ilə yazın.' : ($project->isClosed() ? 'Layihə bağlıdır.' : 'Gələnləri prorab və ya layihə rəhbəri yazır.') }}</div>@endif
 {{-- On a Sunday everybody has a fourth answer. Where there is room, all of them stand in one line, or the list would be twice as long. --}}
 @php($hasFourth = $edits && $sheet->rows->contains(fn ($row) => ! $row->counts && ! $row->closed && $row->suggested === null))
-@foreach ($lists as $whose => $rows)@if ($whose !== '')<h2 style="margin-top:24px">{{ $whose }}</h2>@endif
+@foreach ($lists as $heading => $rows)@if ($heading !== '')<h2 style="margin-top:24px">{{ $heading }}</h2>@endif
 <table class="grid"><thead><tr><th style="width:34%">Kim</th><th>Nə iş görür?</th><th style="width:{{ $hasFourth ? 'clamp(346px,38.5vw,490px)' : '346px' }}">Gəlib?</th></tr></thead><tbody>
 @foreach ($rows as $id => $row)@include('attendance.row')@endforeach</tbody></table>@endforeach
 @if ($edits)@include('attendance.gate')

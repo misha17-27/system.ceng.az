@@ -131,7 +131,8 @@ class AttendanceTest extends TestCase
         $this->works('Çingiz', ['responsible_id' => $this->people['manager']->id]);
         $this->works('İlqar', ['responsible_id' => $this->people['manager']->id]);
         $this->assertSame(['Əli', 'Zaur', 'Çingiz', 'İlqar'], array_keys($this->shown($this->switchTo('foreman')->get($this->day())->assertSeeInOrder(['Sizin adamlarınız', 'Digər adamlar']))));
-        $this->assertSame(['Çingiz', 'İlqar', 'Əli', 'Zaur'], array_keys($this->shown($this->switchTo('manager')->get($this->day()))));
+        // The boxes for somebody new belong to none of these lists, and whoever hears the page instead of seeing it must not think so.
+        $this->assertSame(['Çingiz', 'İlqar', 'Əli', 'Zaur'], array_keys($this->shown($this->switchTo('manager')->get($this->day())->assertSee('aria-label="Adı"', false))));
         // Whoever has nobody of his own, or has everybody, sees one list without a heading.
         $this->assertSame(['Çingiz', 'Əli', 'İlqar', 'Zaur'], array_keys($this->shown($this->switchTo('director')->get($this->day())->assertDontSee('Sizin adamlarınız')->assertDontSee('Digər adamlar'))));
     }
@@ -316,7 +317,9 @@ class AttendanceTest extends TestCase
         $form = ['form_key' => $this->key(), 'action' => 'left', 'left_id' => (string) $id, 'left_on' => '2026-12-26'];
         $this->post($this->day('2026-12-28'), $form)->assertSessionHas('warning', 'Elşən artıq işdən çıxıb.');
         // Somebody of another project is not of this one.
-        $this->post($this->day('2026-12-28'), [...$form, 'left_id' => (string) $this->works('Tural', project: $this->bridge())->performer_id])->assertSessionHasErrors('left_id');
+        foreach ([(string) $this->works('Tural', project: $this->bridge())->performer_id, '99999', str_repeat('9', 16), str_repeat('9', 30), 'Tural'] as $stranger) {
+            $this->post($this->day('2026-12-28'), [...$form, 'left_id' => $stranger])->assertSessionHasErrors(['left_id' => 'Siyahıdan seçin.']);
+        }
         // He has come back: at the gate he gets new terms, and the old ones stay as they ended.
         $this->save(typed: ['name' => 'Elşən', 'phone' => ''])->assertSessionHasErrors('same');
         $this->post($this->day('2026-12-28'), ['form_key' => $this->key(), 'version' => $this->versionOf($this->day()), 'name' => 'Elşən', 'same' => (string) $id])->assertSessionHasNoErrors();
@@ -400,6 +403,27 @@ class AttendanceTest extends TestCase
             $this->assertSame('0.5', $this->shown($send($old)->assertSee('Siz qeyd edərkən bu günün siyahısı dəyişib.'))['Elşən']);
             $this->assertSame([], $this->marks());
         }
+    }
+
+    /** Somebody is marked while a colleague takes him off the list, or makes one person of a crew. Nothing can be written about him, and whoever has marked him must not think that it was. */
+    public function test_an_answer_in_a_box_that_is_gone(): void
+    {
+        [$elshan, $rauf, $crew] = [$this->works('Elşən'), $this->works('Rauf'), $this->crew()];
+        $this->save(['Rauf' => '0'])->assertSessionHasNoErrors();
+        $send = function (array $chosen, callable $meanwhile) use ($elshan): TestResponse {
+            $form = ['form_key' => $this->key(), 'version' => $this->switchTo('foreman')->versionOf($this->day()), 'rows' => [$elshan->performer_id => '1'] + ($chosen['rows'] ?? []), 'people' => $chosen['people'] ?? []];
+            $meanwhile();
+
+            return $this->switchTo('foreman')->from($this->day())->followingRedirects()->post($this->day('2026-12-28'), $form)->assertOk();
+        };
+        $changed = 'Siz qeyd edərkən bu günün siyahısı dəyişib.';
+        $page = $send(['rows' => [$rauf->performer_id => '1']], fn () => $this->leave($rauf, '2026-12-26', 'manager')->assertSessionHasNoErrors())->assertSee($changed)->assertDontSee('yadda saxlanıldı');
+        $this->assertSame(['Elşən' => '1', 'Rəşadın dəstəsi' => ''], $this->shown($page));
+        $page = $send(['people' => [$crew->performer_id => '6']], fn () => $crew->performer->update(['kind' => 'person']))->assertSee($changed)->assertDontSee('yadda saxlanıldı');
+        $this->assertSame(['Elşən' => '1', 'Rəşadın dəstəsi' => '1'], $this->shown($page));
+        // Nothing was chosen about whoever is gone: then there is nothing to tell.
+        $send(['rows' => [$crew->performer_id => '']], fn () => $crew->delete())->assertSee('28.12.2026 yadda saxlanıldı: 1 nəfər gəlib.');
+        $this->assertSame(['Elşən' => '1', 'Rauf' => '0'], $this->marks());
     }
 
     /** The estimator and finance see who came, and change nothing. In a closed project nobody does. */

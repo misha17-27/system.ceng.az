@@ -140,7 +140,7 @@ class Attendance
     /** @param Collection<int, object> $rows see sheet() */
     private static function version(Collection $rows): string
     {
-        return seen($rows->map(fn (object $row) => [$row->performer->id, $row->mark === null ? null : [(string) decimal($row->mark->share), $row->mark->people], (string) $row->elsewhere, $row->closed, $row->off?->id])->values());
+        return seen($rows->map(fn (object $row) => [$row->performer->id, $row->counts, $row->mark === null ? null : [(string) decimal($row->mark->share), $row->mark->people], (string) $row->elsewhere, $row->closed, $row->off?->id])->values());
     }
 
     /**
@@ -184,7 +184,7 @@ class Attendance
                 $write[$own->performer->id] = [$own->counts, $answer];
             }
             // Pressed twice all of it is written already, and then no colleague is to blame.
-            if (($said !== [] || $own !== null) && self::version($sheet->rows) !== $version) {
+            if (($said !== [] || $own !== null || self::isLost($answers, $sheet->rows)) && self::version($sheet->rows) !== $version) {
                 $wrong = ['project' => self::CHANGED, ...$wrong];
             }
             if ($wrong) {
@@ -198,6 +198,20 @@ class Attendance
 
             return $gate?->performer;
         });
+    }
+
+    /** Something was answered about somebody who is not on the list any more, or of whom something else is asked now: a crew has become one person. @param Collection<int, object> $rows see sheet() */
+    private static function isLost(array $answers, Collection $rows): bool
+    {
+        foreach (['shares' => false, 'people' => true] as $kind => $counts) {
+            foreach ($answers[$kind] as $id => $answer) {
+                if ($answer !== null && ($rows[$id] ?? null)?->counts !== $counts) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     /** Somebody at the gate. The project manager says later how he is paid. */
