@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Account;
 use App\Models\Accrual;
 use App\Models\Approval;
 use App\Models\AssistantKey;
@@ -961,5 +962,52 @@ class TwoPeopleTest extends TestCase
         $this->assertSame([2 * self::ROUNDS, 2 * self::ROUNDS, self::ROUNDS], [Change::count(), ChangeLine::count(), ImportDraft::count()]);
         $this->assertSame(array_fill(0, 2 * self::ROUNDS, '20.0000'), ChangeLine::pluck('quantity')->all());
         $this->assertSame(range(1, 2 * self::ROUNDS), Change::orderBy('number')->pluck('number')->all());
+    }
+
+    /** Friday evening: two have the same list open, and both press. Everybody on it is paid once, and the second one is told what has changed. */
+    public function test_a_list_of_payments_is_not_paid_twice(): void
+    {
+        $bank = $this->account(balance: '10000');
+        $pairs = array_map(fn (int $round) => array_map(function (string $name) use ($round) {
+            $this->accrue($deal = $this->deal("{$name} {$round}", 'fixed', '100'), who: 'director');
+
+            return $deal;
+        }, ['Rauf', 'Vaqif']), range(1, self::ROUNDS));
+        $names = fn (array $pair) => "{$pair[0]->id},{$pair[1]->id}";
+        // Less than half of the debt: the second list would still be no advance, and nothing else would stop it.
+        [1 => $first, 2 => $second] = $this->together(['finance', 'director'], 'paylist', array_map(fn (array $pair) => "40:{$bank->id}:{$names($pair)}", $pairs));
+        foreach ($pairs as $round => $pair) {
+            $this->assertNotSame($first[$round], $second[$round]);
+            $this->assertSame([['100.00', '40.00', '60.00', '0.00'], ['100.00', '40.00', '60.00', '0.00']], array_map($this->owed(...), $pair));
+        }
+        // The list of one against a single payment of the other.
+        [1 => $first, 2 => $second] = $this->together(['finance', 'director'], ['paylist', 'wage'], array_map(fn (array $pair) => "40:{$bank->id}:{$names($pair)}", $pairs), array_map(fn (array $pair) => "40:{$bank->id}:{$pair[1]->id}", $pairs));
+        foreach ($pairs as $round => $pair) {
+            $this->assertNotSame($first[$round], $second[$round]);
+            $this->assertSame([$first[$round] === 'passed' ? '20.00' : '60.00', '20.00'], [$this->owed($pair[0])[2], $this->owed($pair[1])[2]]);
+        }
+        // The same button twice is one list.
+        $before = MoneyOperation::count();
+        $passed = array_fill(0, self::ROUNDS, 'passed');
+        $this->assertSame([1 => $passed, 2 => $passed], $this->together('finance', 'paylist', array_map(fn (array $pair) => "5:{$bank->id}:{$names($pair)}:{$this->key()}", $pairs)));
+        $this->assertSame(2 * self::ROUNDS, MoneyOperation::count() - $before);
+    }
+
+    /** 100 in the cash box, and two lists of 60 for different people: each alone would pass. */
+    public function test_two_lists_do_not_empty_the_cash_box_twice(): void
+    {
+        $terms = array_map(function (int $number) {
+            $this->accrue($deal = $this->deal("Usta {$number}", 'fixed', '1000'), who: 'director');
+
+            return $deal->id;
+        }, range(1, 4));
+        $boxes = array_map(fn (int $round) => $this->account("Kassa {$round}", '100', 'cash'), range(1, self::ROUNDS));
+        $list = fn (int $one, int $other) => array_map(fn (Account $box) => "30:{$box->id}:{$terms[$one]},{$terms[$other]}", $boxes);
+        $answers = $this->together(['finance', 'director'], 'paylist', $list(0, 1), $list(2, 3));
+        foreach ($boxes as $round => $box) {
+            $this->assertNotSame($answers[1][$round], $answers[2][$round]);
+            $this->assertSame('40.00', $this->balance($box));
+        }
+        $this->assertSame(2 * self::ROUNDS, MoneyOperation::count());
     }
 }

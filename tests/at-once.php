@@ -18,6 +18,7 @@
  *        ... send <change of the contract>[:<form key>] (to the customer), signed <change of the contract>:<answer> (on paper, the file is photo.jpg)
  *        ... attend <project>:<master>:<share of the day, or how many of a crew>:<day>, rest <first day of a holiday>:<last day>[:<form key>]
  *        ... terms <project>:<phone of somebody new>[:<form key>], hire <card of a master>, forget <card of a master>, accrue <quantity>:<terms>, stage <stage>, salary <any day of the month>, wage <amount>:<account>:<terms>[:<form key>]
+ *        ... paylist <amount>:<account>:<terms>,<terms>[:<form key>] (the list of payments: so much for each of these masters)
  */
 
 use App\Http\Controllers\UserController;
@@ -58,6 +59,7 @@ use App\Support\Labour\Salary;
 use App\Support\Mobilization\Preparations;
 use App\Support\Money\Billing;
 use App\Support\Money\Money;
+use App\Support\Money\PayList;
 use App\Support\Projects;
 use App\Support\Report\Reporting;
 use App\Support\Schedule\Planning;
@@ -368,6 +370,13 @@ $prepare = [
         $change = Change::with('project')->findOrFail($id);
 
         return fn () => app(Changes::class)->paper($change, $user, ['answer' => $answer, 'name' => 'x', 'dated_on' => today()->format('Y-m-d'), 'comment' => 'x', 'form_key' => (string) Str::uuid()], [new UploadedFile("{$signals}/photo.jpg", 'photo.jpg', test: true)]);
+    },
+    'paylist' => function (string $what) use ($project, $user): Closure {
+        [$amount, $account, $terms, $key] = [...explode(':', $what), (string) Str::uuid()];
+        $sums = Deal::findMany(explode(',', $terms))->mapWithKeys(fn (Deal $deal) => [$deal->performer_id => BigDecimal::of($amount)->toScale(2)])->all();
+        $seen = (new PayList($project))->version();
+
+        return fn () => app(Money::class)->payList($project, $user, ['from_account_id' => (int) $account, 'happened_on' => date('Y-m-d'), 'form_key' => $key], $sums, $seen, null, null);
     },
 ][$action];
 // Every second round has a pause between reading the balance and writing the movement:

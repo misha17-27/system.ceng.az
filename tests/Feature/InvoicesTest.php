@@ -575,7 +575,7 @@ class InvoicesTest extends TestCase
         }
         // A word that fits nobody does not mean that the list is empty.
         Supplier::create(['name' => 'Metal MMC']);
-        $this->switchTo('director')->get(route('payments.create', ['q' => 'beton']))->assertOk()->assertSee('Uyğun təchizatçı tapılmadı.')->assertDontSee('siyahısı boşdur');
+        $this->switchTo('director')->get(route('payments.create', ['q' => 'beton']))->assertOk()->assertSee('Heç kim tapılmadı.')->assertDontSee('siyahısı boşdur');
     }
 
     // Who sees what

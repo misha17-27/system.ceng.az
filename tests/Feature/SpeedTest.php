@@ -180,6 +180,7 @@ class SpeedTest extends TestCase
         $this->accrue($deal, '4');
         $this->accrue($partner, '3');
         $this->payPerformer($deal, $this->bank, '20');
+        $this->payList($this->bank, [$deal->performer_id => '6', $partner->performer_id => '5'])->assertSessionHas('success');
         $this->places = [
             '' => [], 'layihe/{id}' => [$project->id], 'panel/{project}' => [$project->id, 'maya'], 'kabinet/{id}' => [$project->id],
             'layihe/{id}/anbar/{item}' => [$project->id, $line->ref(), 'ver'], 'layihe/{id}/anbar/{item}/rezerv' => [$project->id, $cement->ref()], 'layihe/{id}/bina/{line}' => [$project->id, $line->site_id], 'layihe/{id}/ferq' => [$project->id, $gap->ref], 'layihe/{id}/ferq/{ref}/movqe' => [$project->id, "c{$outside->root()}"], 'layihe/{id}/muqavile' => [$signed->id], 'layihe/{id}/muqavile/yeni' => [$won->id],

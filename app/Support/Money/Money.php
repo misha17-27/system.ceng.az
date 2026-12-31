@@ -4,14 +4,15 @@ namespace App\Support\Money;
 
 use App\Models\Account;
 use App\Models\Attachment;
-use App\Models\Deal;
 use App\Models\Expense;
 use App\Models\ExpenseCategory;
 use App\Models\MoneyOperation;
+use App\Models\PaymentAllocation;
 use App\Models\Performer;
 use App\Models\Project;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Support\Text;
 use App\Support\Notices;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Collection;
@@ -51,12 +52,32 @@ class Money
         });
     }
 
-    public function openCategory(string $name): void
+    /** @param ?string $covers  see ExpenseCategory::COVERS */
+    public function openCategory(string $name, ?string $covers = null): void
     {
-        self::exclusively(function () use ($name) {
+        self::exclusively(function () use ($name, $covers) {
             $this->mustBeFree(new ExpenseCategory, $name);
-            ExpenseCategory::create(['name' => $name]);
+            ExpenseCategory::create(['name' => $name, 'covers' => $covers]);
             journal("Xərc kateqoriyası əlavə edildi: {$name}");
+        });
+    }
+
+    /**
+     * What the expenses of each category are about.
+     *
+     * @param  array<int, ?string>  $covers  by category, see ExpenseCategory::COVERS. What is not there stays as it is
+     * @param  callable  $guard  refuses if somebody else has changed them since the page was opened
+     */
+    public function cover(array $covers, callable $guard): void
+    {
+        self::exclusively(function () use ($covers, $guard) {
+            $changed = ExpenseCategory::orderBy('id')->findMany(array_keys($covers))->filter(fn (ExpenseCategory $category) => $category->covers !== $covers[$category->id]);
+            if ($changed->isEmpty()) {
+                return;
+            }
+            $guard();
+            rewrite('expense_categories', $changed->map(fn (ExpenseCategory $category) => [...$category->getAttributes(), 'covers' => $covers[$category->id], 'updated_at' => now()->format('Y-m-d H:i:s')])->values()->all());
+            journal('Xərc kateqoriyaları nəyə aiddir: '.$changed->map(fn (ExpenseCategory $category) => "{$category->name} → ".Text::lower(ExpenseCategory::COVERS[$covers[$category->id]] ?? ExpenseCategory::ORDINARY))->implode(', '));
         });
     }
 
@@ -84,11 +105,11 @@ class Money
     /**
      * Income from a customer, a transfer or a correction of a balance.
      *
-     * @param  array{kind: string, from_account_id?: ?int, to_account_id?: ?int, project_id?: int, amount: string, happened_on: string, document?: ?string, reason?: string, form_key: string}  $data
+     * @param  array{kind: string, from_account_id?: ?int, to_account_id?: ?int, project_id?: int, purpose?: string, amount: string, happened_on: string, document?: ?string, reason?: string, form_key: string}  $data
      */
-    public function operate(User $user, array $data): MoneyOperation
+    public function operate(User $user, array $data, ?UploadedFile $file = null): MoneyOperation
     {
-        return self::exclusively(function () use ($user, $data) {
+        return self::exclusively(function () use ($user, $data, $file) {
             if ($known = MoneyOperation::firstWhere('form_key', $data['form_key'])) {
                 return $known;
             }
@@ -96,6 +117,7 @@ class Money
                 throw ValidationException::withMessages(['to_account_id' => 'Pul eyni hesaba köçürülə bilməz. Başqa hesab seçin.']);
             }
             $operation = $this->write($user, $data);
+            Attachment::keep($file, $operation, $user);
             $accounts = collect([$operation->fromAccount?->name, $operation->toAccount?->name])->filter()->implode(' → ');
             journal(MoneyOperation::KINDS[$operation->kind].": {$accounts}".($operation->reason ? ". Səbəb: {$operation->reason}" : ''), $operation->project);
 
@@ -104,10 +126,12 @@ class Money
     }
 
     /**
-     * @param  list<array{invoice_id?: int, expense_id?: int, project_id: int, amount: string}>  $allocations
+     * The accounts have to be there on that day already, and a cash box gives out no more than there is in it, on that day and on every later one.
+     *
+     * @param  array{from_account_id?: ?int, to_account_id?: ?int, happened_on: string, amount: string}  $data  of a list: the sum of all of it
      * @param  string  $dayField  how the form calls the day, so that a refusal is shown at it
      */
-    private function write(User $user, array $data, array $allocations = [], string $dayField = 'happened_on'): MoneyOperation
+    private function mustAfford(array $data, string $dayField = 'happened_on', bool $isList = false): void
     {
         $accounts = Account::find(array_filter([$data['from_account_id'] ?? null, $data['to_account_id'] ?? null]))->keyBy('id');
         foreach ($accounts as $account) {
@@ -117,11 +141,22 @@ class Money
         }
         $from = $accounts->get($data['from_account_id'] ?? 0);
         if ($from?->isCash()) {
-            $here = Cash::lowest($from, $data['happened_on']);
+            $here = BigDecimal::max(Cash::lowest($from, $data['happened_on']), 0);
             if ($here->isLessThan($data['amount'])) {
-                throw ValidationException::withMessages(['amount' => "«{$from->name}» hesabında cəmi ".azn(BigDecimal::max($here, 0)).' AZN var. Bundan çox çıxmaq olmaz.']);
+                throw ValidationException::withMessages($isList
+                    ? ['account_id' => "«{$from->name}» hesabında cəmi ".azn($here).' AZN var, siyahıda isə '.azn($data['amount']).' AZN yazılıb. Heç kimə ödəniş yazılmadı.']
+                    : ['amount' => "«{$from->name}» hesabında cəmi ".azn($here).' AZN var. Bundan çox çıxmaq olmaz.']);
             }
         }
+    }
+
+    /**
+     * @param  list<array{invoice_id?: int, expense_id?: int, project_id: int, amount: string}>  $allocations
+     * @param  string  $dayField  see mustAfford()
+     */
+    private function write(User $user, array $data, array $allocations = [], string $dayField = 'happened_on'): MoneyOperation
+    {
+        $this->mustAfford($data, $dayField);
         $operation = MoneyOperation::create([...$data, 'user_id' => $user->id]);
         foreach ($allocations as $allocation) {
             $operation->allocations()->create($allocation);
@@ -133,7 +168,7 @@ class Money
     /** The bank may lend, so a balance below zero is only told about, on whatever day it happens. */
     public function warning(MoneyOperation $operation): ?string
     {
-        $account = $operation->fromAccount;
+        $account = $operation->loadMissing('fromAccount')->fromAccount;
         if ($account === null || $account->isCash()) {
             return null;
         }
@@ -189,16 +224,17 @@ class Money
      * In a closed project only the debt can be paid, so the lock of the money is enough here: Project::exclusively() would refuse it.
      *
      * @param  array{from_account_id: int, amount: string, happened_on: string, document: ?string, form_key: string}  $data
-     * @param  bool  $isConfirmed  somebody has seen how much of it is more than the debt
+     * @param  bool|string  $isConfirmed  somebody has seen how much of it is more than the debt: true for whatever it is, or the tick of the page, see PayList::mark()
      */
-    public function payPerformer(Performer $performer, Project $project, User $user, array $data, bool $isConfirmed, ?UploadedFile $file = null): MoneyOperation
+    public function payPerformer(Performer $performer, Project $project, User $user, array $data, bool|string $isConfirmed, ?UploadedFile $file = null): MoneyOperation
     {
         return self::exclusively(function () use ($performer, $project, $user, $data, $isConfirmed, $file) {
             if ($known = MoneyOperation::firstWhere('form_key', $data['form_key'])) {
                 return $known;
             }
-            $purpose = $this->purpose($performer, $project->refresh(), BigDecimal::of($data['amount']), $isConfirmed);
-            $operation = $this->write($user, [...$data, 'kind' => 'performer_payment', 'performer_id' => $performer->id, 'purpose' => $purpose], [['project_id' => $project->id, 'amount' => $data['amount']]]);
+            [$sums, $amount] = [(new Wages([$project->refresh()->id]))->debt($performer->id, $project->id), BigDecimal::of($data['amount'])];
+            $this->mustBeMeant($performer, $project, $sums, $amount, $isConfirmed);
+            $operation = $this->write($user, [...$data, 'kind' => 'performer_payment', 'project_id' => $project->id, 'performer_id' => $performer->id, 'purpose' => PayList::purpose($sums, $amount)], [['project_id' => $project->id, 'amount' => $data['amount']]]);
             Attachment::keep($file, $operation, $user);
             journal("{$operation->title()} yazıldı: {$performer->name}", $project);
 
@@ -206,27 +242,57 @@ class Money
         });
     }
 
-    /** More than the debt is an advance, and somebody has to say that this is meant. All of the debt of somebody who has left is the last payment. */
-    private function purpose(Performer $performer, Project $project, BigDecimal $amount, bool $isConfirmed): string
+    /** More than the debt is an advance, and somebody has to say that this is meant. @param object $sums one of Wages::$debts */
+    private function mustBeMeant(Performer $performer, Project $project, object $sums, BigDecimal $amount, bool|string $isConfirmed): void
     {
-        $terms = Deal::where('project_id', $project->id)->where('performer_id', $performer->id);
-        if (! (clone $terms)->exists()) {
+        if ($sums->deals === []) {
             throw ValidationException::withMessages(['project' => "Bu layihədə onunla razılaşma yoxdur: {$performer->name}. Əvvəlcə razılaşma yazılmalıdır."]);
         }
-        $debt = (new Wages([$project->id]))->debt($performer->id, $project->id)->debt;
-        $more = $amount->minus($debt);
+        $more = $amount->minus($sums->debt);
         if ($more->isPositive() && $project->isClosed()) {
-            throw ValidationException::withMessages(['amount' => $debt->isZero() ? 'Layihə bağlanıb və ona borc yoxdur.' : 'Layihə bağlanıb: yalnız borcu ödəmək olar, '.azn($debt).' AZN.']);
+            throw ValidationException::withMessages(['amount' => PayList::noAdvance($sums)]);
         }
-        if ($more->isPositive() && ! $isConfirmed) {
-            throw ValidationException::withMessages(['advance' => ($debt->isZero() ? 'Ona borc yoxdur: ' : 'Ona borc '.azn($debt).' AZN-dir: ').azn($more).' AZN avans olacaq. Avans verirsinizsə, bunu təsdiqləyin.']);
+        if ($more->isPositive() && $isConfirmed !== true && $isConfirmed !== PayList::mark([$performer->id => $more])) {
+            throw ValidationException::withMessages(['advance' => ($sums->debt->isZero() ? 'Ona borc yoxdur: ' : 'Ona borc '.azn($sums->debt).' AZN-dir: ').azn($more).' AZN avans olacaq. Avans verirsinizsə, bunu təsdiqləyin.']);
         }
+    }
 
-        return match (true) {
-            $more->isPositive() => 'advance',
-            $more->isZero() && ! $terms->where(fn ($last) => $last->whereNull('ends_on')->orWhere('ends_on', '>=', day_after(today()->format('Y-m-d'))))->exists() => 'last',
-            default => 'part',
-        };
+    /**
+     * "Siyahı ilə ödə": many masters of one project at once, everyone with an operation of his own. All of them are written or none, and the account is asked once for the whole sum.
+     *
+     * @param  array{from_account_id: int, happened_on: string, form_key: string}  $data
+     * @param  array<int, BigDecimal>  $sums  by performer, all of them above zero
+     * @param  string  $seen  what the page said of everybody, see PayList::version()
+     * @param  ?string  $confirmed  the tick beside the advances, see PayList::mark()
+     * @return ?Collection<int, MoneyOperation>  null if this very list has been written before
+     */
+    public function payList(Project $project, User $user, array $data, array $sums, string $seen, ?string $confirmed, ?UploadedFile $file = null): ?Collection
+    {
+        return self::exclusively(function () use ($project, $user, $data, $sums, $seen, $confirmed, $file) {
+            $ofThisList = MoneyOperation::where('list_key', $data['form_key'])->orderBy('id');
+            if ($ofThisList->exists()) {
+                return null;
+            }
+            $list = new PayList($project->refresh());
+            $list->mustBeAs($seen, $sums);
+            $list->mustBeMeant($sums, $confirmed);
+            $common = ['kind' => 'performer_payment', 'project_id' => $project->id, 'from_account_id' => $data['from_account_id'], 'happened_on' => $data['happened_on'], 'list_key' => $data['form_key'], 'user_id' => $user->id];
+            $this->mustAfford([...$common, 'amount' => (string) Debts::sum($sums)], isList: true);
+            // In one statement, in the order of the page. The paper of the whole list hangs on the first of them, see MoneyOperation::attachments().
+            $chosen = $list->rows->intersectByKeys($sums);
+            MoneyOperation::insert($chosen->map(function (object $row, int $who) use ($common, $sums): array {
+                $payment = new MoneyOperation([...$common, 'performer_id' => $who, 'purpose' => PayList::purpose($row->sums, $sums[$who]), 'amount' => (string) $sums[$who]]);
+                $payment->mustMove();
+
+                return [...$payment->getAttributes(), 'created_at' => $payment->freshTimestampString()];
+            })->values()->all());
+            $payments = $ofThisList->get();
+            PaymentAllocation::insert($payments->map(fn (MoneyOperation $payment) => ['operation_id' => $payment->id, 'project_id' => $project->id, 'amount' => $payment->amount])->all());
+            Attachment::keep($file, $payments[0]->setRelation('project', $project), $user);
+            journal('Siyahı ilə ödəniş yazıldı: '.$payments->map(fn (MoneyOperation $payment) => "{$chosen[$payment->performer_id]->performer->name} (№ {$payment->id})")->implode(', '), $project);
+
+            return $payments;
+        });
     }
 
     /**

@@ -34,6 +34,7 @@ use App\Http\Controllers\NoticeController;
 use App\Http\Controllers\OfferController;
 use App\Http\Controllers\PanelController;
 use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\PayListController;
 use App\Http\Controllers\PerformerController;
 use App\Http\Controllers\PreparationController;
 use App\Http\Controllers\PreparationTemplateController;
@@ -594,6 +595,12 @@ Route::middleware('auth')->group(function () {
         Route::post('kassa/{form}/yeni', [CashController::class, 'store'])->whereIn('form', array_keys(CashController::FORMS));
         Route::post('kassa/emeliyyat/{id}/geri', [CashController::class, 'reverse'])->name('cash.reverse');
     });
+    // Many masters of one project are paid at once
+    Route::middleware('can:edit-money')->group(function () {
+        Route::get('layihe/{id}/odenis-siyahisi', [PayListController::class, 'show'])->name('payments.list');
+        Route::post('layihe/{id}/odenis-siyahisi', [PayListController::class, 'store']);
+    });
+    Route::put('xercler/kateqoriya/novu', [ExpenseController::class, 'coverCategories'])->middleware('can:direct')->name('expenses.covers');
     Route::middleware('can:direct')->group(function () {
         Route::post('xercler/kateqoriya', [ExpenseController::class, 'storeCategory'])->name('expenses.category');
         Route::put('xercler/kateqoriya', [ExpenseController::class, 'renameCategory']);

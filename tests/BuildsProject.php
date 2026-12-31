@@ -443,9 +443,10 @@ trait BuildsProject
         return MoneyOperation::where('kind', 'supplier_payment')->latest('id')->first();
     }
 
+    /** Work that is done once: where masters have terms, the page asks whose the money is. */
     protected function expenseForm(string $amount, array $more = []): array
     {
-        return ['project_id' => $this->project->id, 'category_id' => 1, 'payee' => 'Usta Əli', 'amount' => $amount, 'spent_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
+        return ['project_id' => $this->project->id, 'category_id' => 1, 'whom' => 'none', 'payee' => 'Usta Əli', 'amount' => $amount, 'spent_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
     }
 
     protected function spend(string $amount, array $more = []): Expense
@@ -475,7 +476,7 @@ trait BuildsProject
 
     protected function income(Account $account, string $amount, array $more = []): MoneyOperation
     {
-        $form = ['project_id' => $this->project->id, 'to_account_id' => $account->id, 'amount' => $amount, 'happened_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
+        $form = ['project_id' => $this->project->id, 'to_account_id' => $account->id, 'purpose' => 'part', 'amount' => $amount, 'happened_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
         $this->switchTo('finance')->post(route('cash.create', 'daxilolma'), $form)->assertSessionHasNoErrors();
 
         return MoneyOperation::where('form_key', $form['form_key'])->sole();
@@ -827,7 +828,20 @@ trait BuildsProject
         return app(Salary::class)->confirm($project, auth()->user(), $month, $ticked, $unmarkedWorked, Salary::version(Salary::of($project->id, $month)));
     }
 
-    /** Paid by finance. More than the debt has to be confirmed. There is no page for it yet. */
+    /**
+     * "Siyahı ilə ödə", as finance sends it. Opens the page first, as a person does.
+     *
+     * @param  array<int, string>  $sums  typed beside the masters, by their number
+     */
+    protected function payList(Account $account, array $sums, array $more = [], ?Project $project = null): TestResponse
+    {
+        $url = route('payments.list', $project->id ?? $this->project->id);
+        $version = $this->switchTo('finance')->versionOf($url);
+
+        return $this->from($url)->post($url, ['version' => $version, 'rows' => $sums, 'account_id' => $account->id, 'happened_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more]);
+    }
+
+    /** Paid by finance, without the page. More than the debt has to be confirmed. */
     protected function payPerformer(Performer|Deal $whom, Account $account, string $amount, array $more = [], bool $isConfirmed = false, ?Project $project = null): MoneyOperation
     {
         [$performer, $project] = $whom instanceof Deal ? [$whom->performer, $whom->project] : [$whom, $project ?? $this->project];

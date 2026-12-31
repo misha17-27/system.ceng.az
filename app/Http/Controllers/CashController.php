@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Account;
+use App\Models\Attachment;
 use App\Models\MoneyOperation;
 use App\Models\Project;
 use App\Models\Supplier;
@@ -33,7 +34,7 @@ class CashController extends Controller
 
         return view('cash.index', [
             'accounts' => $accounts, 'balances' => Cash::balances(), 'chosen' => $chosen, 'mine' => $this->mine($request),
-            'operations' => MoneyOperation::with([...$about, 'fromAccount', 'toAccount', 'user', 'reversal', ...array_map(fn (string $name) => "reverses.{$name}", $about)])
+            'operations' => MoneyOperation::with([...$about, 'fromAccount', 'toAccount', 'user', 'attachments', 'reversal', ...array_map(fn (string $name) => "reverses.{$name}", $about)])
                 ->when($chosen, fn ($query) => $query->whereRaw('? in (from_account_id, to_account_id)', [$chosen->id]))
                 ->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()->fragment('emeliyyatlar'),
         ]);
@@ -111,7 +112,10 @@ class CashController extends Controller
         $account = 'required|integer|exists:accounts,id';
         $data = $request->validate([
             ...match ($kind) {
-                'customer_income' => ['project_id' => ['required', 'integer', Rule::in($this->mine($request))], 'to_account_id' => $account, 'document' => 'nullable|string|max:100'],
+                'customer_income' => [
+                    'project_id' => ['required', 'integer', Rule::in($this->mine($request))], 'purpose' => ['required', Rule::in(array_keys(MoneyOperation::INCOMES))],
+                    'to_account_id' => $account, 'document' => 'nullable|string|max:100', 'photo' => Attachment::RULES,
+                ],
                 // The advance itself is checked behind the lock: after the first press there may be none any more, and the second press is no mistake.
                 'supplier_refund' => ['advance' => ['required', 'regex:/^\d{1,15}-\d{1,15}$/'], 'to_account_id' => $account, 'document' => 'nullable|string|max:100'],
                 'transfer' => ['from_account_id' => $account, 'to_account_id' => $account, 'document' => 'nullable|string|max:100'],
@@ -120,20 +124,20 @@ class CashController extends Controller
             'amount' => ['required', new Amount(scale: 2)],
             'happened_on' => 'required|'.self::DAY.'|before_or_equal:today',
             'form_key' => 'required|uuid',
-        ], ['reason.required' => 'Səbəbi yazın.', 'advance.regex' => 'Siyahıdan seçin.']);
+        ], ['reason.required' => 'Səbəbi yazın.', 'advance.regex' => 'Siyahıdan seçin.', 'purpose.*' => 'Siyahıdan seçin.', ...Attachment::TEXTS]);
         if ($kind === 'correction') {
             $data[$data['direction'] === 'up' ? 'to_account_id' : 'from_account_id'] = $data['account_id'];
         }
         $values = [
             ...array_map(intval(...), array_intersect_key($data, array_flip(['project_id', 'from_account_id', 'to_account_id']))),
-            ...array_intersect_key($data, array_flip(['happened_on', 'document', 'reason', 'form_key'])),
+            ...array_intersect_key($data, array_flip(['happened_on', 'document', 'purpose', 'reason', 'form_key'])),
             'kind' => $kind, 'amount' => (string) Amount::parse($data['amount']),
         ];
         if ($kind === 'supplier_refund') {
             [$supplier, $project] = explode('-', $data['advance']);
             $operation = $this->money->takeBack(Supplier::findOrFail($supplier), $request->user()->visibleProjects()->findOrFail($project), $request->user(), $values);
         } else {
-            $operation = $this->money->operate($request->user(), $values);
+            $operation = $this->money->operate($request->user(), $values, $kind === 'customer_income' ? $request->file('photo') : null);
         }
 
         return redirect()->route('cash')->with(PaymentController::told($operation, $this->money));

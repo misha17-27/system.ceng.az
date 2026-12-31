@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\TakesFiles;
 use App\Models\Attachment;
+use App\Models\Deal;
 use App\Models\EstimateLine;
 use App\Models\Expense;
 use App\Models\ExpenseCategory;
+use App\Models\Performer;
 use App\Models\Project;
 use App\Rules\Amount;
 use App\Support\Money\Cash;
@@ -18,8 +20,10 @@ use App\Support\Words;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class ExpenseController extends Controller
 {
@@ -29,6 +33,9 @@ class ExpenseController extends Controller
     public const FILTERS = ['' => 'Bütün xərclər', 'borc' => 'Ödənilməyib'];
 
     private const SHOWN = 50;
+
+    /** The answer that the money is for nobody of those who have terms in the project. */
+    private const NOBODY = 'none';
 
     public function __construct(private Money $money) {}
 
@@ -50,7 +57,16 @@ class ExpenseController extends Controller
         $page = $list->with(['project', 'category'])->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString();
         $paid = Debts::paidExpenses($projects->modelKeys(), $page->getCollection()->modelKeys());
 
-        return view('expenses.index', ['expenses' => $page->through(fn (Expense $expense) => $this->state($expense, $paid[$expense->id] ?? BigDecimal::zero())), 'query' => $query, 'chosen' => $state, 'categories' => $categories]);
+        return view('expenses.index', [
+            'expenses' => $page->through(fn (Expense $expense) => $this->state($expense, $paid[$expense->id] ?? BigDecimal::zero())), 'query' => $query, 'chosen' => $state, 'categories' => $categories,
+            'covers' => $request->user()->can('direct') ? self::covers() : [],
+        ]);
+    }
+
+    /** @return array<int, ?string> what each category is about, as the form of the director shows it */
+    private static function covers(): array
+    {
+        return ExpenseCategory::orderBy('id')->pluck('covers', 'id')->all();
     }
 
     /** @return array{expense: Expense, paid: BigDecimal, left: BigDecimal, state: string} */
@@ -77,12 +93,24 @@ class ExpenseController extends Controller
             return $open->count() === 1 ? redirect($to($open->first())) : view('invoices.projects', ['projects' => $open, 'title' => 'Xərc hansı layihə üçündür?', 'back' => route('expenses'), 'backText' => 'Əlavə xərclər', 'to' => $to]);
         }
         $project = $this->openProject($request, $id);
-        $line = $this->word($request, 'setir');
+        [$line, $performers] = [$this->word($request, 'setir'), self::performers($project)];
 
         return view('expenses.form', [
-            'project' => $project, 'line' => $line === '' ? null : $this->line($project, $line),
+            'project' => $project, 'line' => $line === '' ? null : $this->line($project, $line), 'performers' => $performers, 'isAsked' => $performers && self::isOfPerformers((int) old('category_id')),
             'categories' => ExpenseCategory::orderBy('id')->pluck('name', 'id'), 'accounts' => Cash::choices(),
         ]);
+    }
+
+    /** @return array<int, string> those who have terms in the project. Whoever is still to be paid for work that is over is among them */
+    private static function performers(Project $project): array
+    {
+        return Performer::whereIn('id', Deal::select('performer_id')->where('project_id', $project->id)->whereNotNull('performer_id'))->orderBy('name')->orderBy('id')->get()
+            ->mapWithKeys(fn (Performer $performer) => [$performer->id => $performer->said()])->all();
+    }
+
+    private static function isOfPerformers(int $category): bool
+    {
+        return ExpenseCategory::whereKey($category)->whereIn('covers', ExpenseCategory::OF_PERFORMERS)->exists();
     }
 
     private function line(Project $project, string $ref): EstimateLine
@@ -110,24 +138,44 @@ class ExpenseController extends Controller
     public function store(Request $request)
     {
         $project = $this->openProject($request, $request->integer('project_id'));
+        $performers = self::performers($project);
         $data = $request->validate([
             'estimate_line_id' => ['nullable', 'integer', Rule::exists('estimate_lines', 'id')->whereIn('estimate_id', $project->estimates()->reorder()->pluck('id')->all())],
             'category_id' => 'required|integer|exists:expense_categories,id',
+            'whom' => $performers && self::isOfPerformers($request->integer('category_id')) ? ['required', Rule::in([...array_keys($performers), self::NOBODY])] : 'exclude',
             'payee' => 'required|string|max:200',
             'amount' => ['required', new Amount(scale: 2)],
             'spent_on' => 'required|'.self::DAY.'|before_or_equal:today',
             'account_id' => 'nullable|integer|exists:accounts,id',
             'photo' => Attachment::RULES,
             'form_key' => 'required|uuid',
-        ], ['photo.max' => 'Fayl 10 MB-dan böyükdür.', 'photo.uploaded' => 'Fayl yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.']);
+        ], [...Attachment::TEXTS, 'whom.required' => 'Bu layihədə ustalarla razılaşma var. Pul onlardan birinindirsə, onu seçin: onun ödənişi açılacaq. Siyahıda yoxdursa, sonuncu sətri seçin.']);
         $account = isset($data['account_id']) ? (int) $data['account_id'] : null;
-        $expense = $this->money->addExpense($project, $request->user(), [...array_diff_key($data, ['account_id' => 0, 'photo' => 0]), 'amount' => (string) Amount::parse($data['amount'])], $account, $request->file('photo'));
+        if (($data['whom'] ?? self::NOBODY) !== self::NOBODY) {
+            return $this->toPayment($project, (int) $data['whom'], $data, $request->hasFile('photo'));
+        }
+        $expense = $this->money->addExpense($project, $request->user(), [...array_diff_key($data, ['account_id' => 0, 'photo' => 0, 'whom' => 0]), 'amount' => (string) Amount::parse($data['amount'])], $account, $request->file('photo'));
         if (! $expense->wasRecentlyCreated) {
             return redirect()->route('expenses.show', $expense->id)->with('warning', 'Bu xərc artıq yazılıb, təkrar yazılmadı. Səhvdirsə, onu ləğv edin və yenisini yazın.');
         }
         $payment = $account ? $expense->allocations()->with('operation.fromAccount')->first()->operation : null;
 
         return redirect()->route('expenses.show', $expense->id)->with(array_filter(['success' => 'Xərc yazıldı.', 'warning' => $payment ? $this->money->warning($payment) : null]));
+    }
+
+    /**
+     * Money for somebody who has terms is no expense: what he has earned is in the cost already. His payment opens with what was typed here.
+     * It keeps the key of this form, so whoever goes back and presses again does not pay him twice.
+     */
+    private function toPayment(Project $project, int $performer, array $data, bool $hadFile): RedirectResponse
+    {
+        $name = Performer::findOrFail($performer)->name;
+        $text = isset($data['account_id'])
+            ? "{$name} bu layihədə razılaşma ilə işləyir, ona görə bu pul xərc kimi yazılmır. Məbləği, tarixi və hesabı yoxlayın, sonra “Ödənişi yaz” düyməsini basın."
+            : "{$name} bu layihədə razılaşma ilə işləyir: ona borc razılaşması üzrə hesablanır, xərc yazmaq lazım deyil. Pul verilibsə, hesabı seçin və “Ödənişi yaz” düyməsini basın.";
+
+        return redirect()->route('payments.create', ['usta' => $performer, 'layihe' => $project->id])->with('warning', $text.($hadFile ? ' Sənədin fotosunu yenidən seçin.' : ''))
+            ->withInput(['amount' => $data['amount'], 'happened_on' => $data['spent_on'], 'account_id' => $data['account_id'] ?? '', 'form_key' => $data['form_key']]);
     }
 
     private function find(Request $request, int $id): Expense
@@ -195,10 +243,23 @@ class ExpenseController extends Controller
 
     public function storeCategory(Request $request)
     {
-        $name = $request->validate(['name' => ['required', 'string', 'max:100', 'unique:expense_categories,name']], ['name.unique' => ExpenseCategory::TAKEN])['name'];
-        $this->money->openCategory($name);
+        $data = $request->validate(['name' => ['required', 'string', 'max:100', 'unique:expense_categories,name'], 'covers' => ['nullable', Rule::in(array_keys(ExpenseCategory::COVERS))]], ['name.unique' => ExpenseCategory::TAKEN]);
+        $this->money->openCategory($data['name'], $data['covers'] ?? null);
 
-        return $this->toPart(route('expenses'), 'kateqoriya')->with('success', "«{$name}» kateqoriyası əlavə edildi.");
+        return $this->toPart(route('expenses'), 'kateqoriya')->with('success', "«{$data['name']}» kateqoriyası əlavə edildi.");
+    }
+
+    /** What the money of each category is for. The names are given by the director, so nobody else can know it. */
+    public function coverCategories(Request $request)
+    {
+        $data = $request->validate(['rows' => 'required|array', 'rows.*' => ['nullable', Rule::in(array_keys(ExpenseCategory::COVERS))]]);
+        $this->money->cover($data['rows'], function () use ($request) {
+            if ($request->input('version') !== seen(self::covers())) {
+                throw ValidationException::withMessages(['project' => 'Siz yazarkən başqa əməkdaş kateqoriyaları dəyişib. Sizin seçdikləriniz aşağıda qalıb: yoxlayın və yenidən saxlayın.']);
+            }
+        });
+
+        return $this->toPart(route('expenses'), 'kateqoriya')->with('success', 'Yadda saxlanıldı.');
     }
 
     public function renameCategory(Request $request)

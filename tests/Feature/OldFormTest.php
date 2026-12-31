@@ -30,6 +30,7 @@ class OldFormTest extends TestCase
         'approvals.rules' => 'has only ticks',
         'changes.paper' => 'takes a file, see ChangeCustomerTest::test_a_paper_is_about_the_numbers_that_were_signed',
         'drawings.table' => 'takes a file, and in it stands what it was made from',
+        'expenses.index' => 'has only lists to choose from, see LabourExpensesTest',
         'preparations.pick' => 'see test_works_chosen_from_an_old_list',
         'changes.amount' => 'a part of the page of a request, see ChangeRowsTest::test_the_sum_and_the_rows_are_written_by_two_people',
         'changes.surplus' => 'a part of the same page, see ChangeRowsTest::test_the_page_asks_what_becomes_of_the_material_that_nobody_needs_then',
@@ -229,6 +230,14 @@ class OldFormTest extends TestCase
                 [$man, $crew] = [$this->deal('Samir', 'day', '35')->performer_id, $this->deal('Samirin dəstəsi', 'day', '30', more: ['performer_kind' => 'crew'])->performer_id];
 
                 return ['foreman', route('attendance', $this->project->id), ['rows' => [$man => '0'], 'people' => [$crew => '6']], ['people' => [$crew => 'altı']], ['people' => [$crew => '5']]];
+            },
+            'payments.list' => function () {
+                $deal = $this->deal('Ramin', 'fixed', '440');
+                $this->accrue($deal, who: 'director');
+                $cash = $this->account('Seyf', '1000', 'cash');
+                $paid = fn (string $typed) => ['rows' => [$deal->performer_id => $typed], 'account_id' => $cash->id];
+
+                return ['finance', route('payments.list', $this->project->id), fn () => $this->payPerformer($deal, $cash, '100'), $paid('yüz'), $paid('50')];
             },
         ];
     }

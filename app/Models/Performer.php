@@ -46,15 +46,16 @@ class Performer extends Model
         return $this->belongsTo(User::class);
     }
 
-    /** Those that have all the words in the name, in the phone or in what they do; without words all of them. A phone is found however it was written. */
+    /** Those that have all the words in the name, in the phone or in what they are and do, as in "Rauf usta"; without words all of them. A phone is found however it was written. */
     public static function matching(string $text): Builder
     {
         $found = self::orderBy('name')->orderBy('id');
         if ($digits = self::digits($text)) {
             return $found->withPhone($digits);
         }
+        $kind = 'case kind '.implode(' ', array_map(fn (string $kind, string $word) => "when '{$kind}' then '{$word}'", array_keys(self::KINDS), self::KINDS)).' end';
         foreach (Text::words($text) as $word) {
-            $found->whereRaw(...Words::in("name || ' ' || coalesce(speciality, '') || ' ' || coalesce(phone, '')", $word));
+            $found->whereRaw(...Words::in("{$kind} || ' ' || name || ' ' || coalesce(speciality, '') || ' ' || coalesce(phone, '')", $word));
         }
 
         return $found;

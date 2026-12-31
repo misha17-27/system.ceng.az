@@ -118,6 +118,44 @@ class SearchTest extends TestCase
         $this->get(route('projects.show', $this->project->id))->assertSee('id="maliyye"', false)->assertSee("1\u{00A0}700,00");
     }
 
+    /** People say "Rauf usta" and write a phone each in his own way. */
+    public function test_a_master_is_found_by_his_name_his_phone_and_what_he_does(): void
+    {
+        $rauf = $this->performer('Rauf Həsənov', more: ['phone' => '050 123 45 67', 'speciality' => 'suvaqçı']);
+        $crew = $this->performer('Rəşadın dəstəsi', 'crew');
+        $page = fn (string $text, string $who) => $this->said($this->find($text, $who)->assertOk());
+        foreach (['rauf', 'HƏSƏNOV', 'rauf usta', 'usta rauf suvaqçı', '0501234567', '+994 50 123-45-67', '123 45 67'] as $text) {
+            $this->assertStringContainsString('Ustalar və podratçılar Rauf Həsənov Usta, suvaqçı 050 123 45 67', $page($text, 'foreman'), $text);
+        }
+        $this->find('rauf', 'foreman')->assertSee(route('performers.show', $rauf->id))->assertDontSee('Rəşadın');
+        $this->find('briqada rəşad', 'estimator')->assertSee(route('performers.show', $crew->id))->assertDontSee('Rauf');
+        foreach (['buyer', 'storekeeper'] as $who) {
+            $this->find('rauf', $who)->assertOk()->assertSee('heç nə tapılmadı')->assertDontSee('Həsənov');
+        }
+    }
+
+    /** The card says what he is owed, so "borc" opens it for those who may know that. The others find the card without any sum. */
+    public function test_debt_and_the_name_of_a_master_open_his_card(): void
+    {
+        $deal = $this->deal('Rauf Həsənov', 'fixed', '440');
+        $this->accrue($deal, who: 'director');
+        $card = route('performers.show', $deal->performer_id);
+        foreach (['borc Rauf', 'Rauf usta, borcu', 'rauf həsənov borcu'] as $text) {
+            $this->find($text, 'finance')->assertRedirect($card);
+        }
+        $this->get($card)->assertOk()->assertSee('440,00');
+        $this->find('borc rauf', 'foreman')->assertOk()->assertSee($card)->assertDontSee('440,00');
+        $this->find('borc rauf', 'buyer')->assertOk()->assertSee('heç nə tapılmadı');
+        // The estimator who sees prices has no suppliers and no cash, but the masters are his to compare with the estimate.
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+        $this->find('borc rauf', 'estimator')->assertRedirect($card);
+        // What somebody does is no name: "Metal" is the supplier, not everybody who works with metal. One name of both is a choice.
+        $this->performer('Vaqif', more: ['speciality' => 'metal konstruksiya']);
+        $this->find('borc metal', 'finance')->assertRedirect(route('suppliers.show', $this->supplier->id).'#hesablasma');
+        $this->performer('Metal Quraşdırma', 'company');
+        $this->find('borc metal', 'finance')->assertOk()->assertSee('Lazım olanı seçin')->assertSeeInOrder(['Metal MMC', 'Metal Quraşdırma', 'Podratçı'])->assertDontSee('Vaqif');
+    }
+
     public function test_balance_and_a_material_open_the_balance(): void
     {
         $this->bring($this->cement, '120', '8');
@@ -289,9 +327,10 @@ class SearchTest extends TestCase
         $profile = $this->line('50', '10', more: ['name' => 'Metal profil', 'kind' => 'material', 'unit' => 'ədəd']);
         $this->invoice([[$profile, '100', '17']], ['number' => 'METAL-1']);
         $this->ask($profile, '10');
+        $this->performer('Vaqif', more: ['speciality' => 'metal konstruksiya']);
         $staff = ['director', 'manager', 'estimator', 'foreman', 'buyer', 'storekeeper', 'finance'];
         $kinds = [
-            'Smeta mövqeləri' => $staff, 'Təchizatçılar' => ['director', 'manager', 'buyer', 'storekeeper', 'finance'],
+            'Smeta mövqeləri' => $staff, 'Təchizatçılar' => ['director', 'manager', 'buyer', 'storekeeper', 'finance'], 'Ustalar və podratçılar' => ['director', 'manager', 'estimator', 'foreman', 'finance'],
             'İnvoyslar' => ['director', 'manager', 'buyer', 'finance'], 'Material sifarişləri' => ['director', 'manager', 'estimator', 'foreman', 'buyer', 'storekeeper'],
         ];
         foreach ($staff as $role) {
@@ -373,9 +412,14 @@ class SearchTest extends TestCase
 
     public function test_an_empty_search_explains_how_to_search(): void
     {
-        $this->find('', 'finance')->assertOk()->assertSee('Necə axtarmaq olar')->assertSee('borcu göstərir')->assertDontSee('tapılmadı');
+        $this->find('', 'finance')->assertOk()->assertSee('Necə axtarmaq olar')->assertDontSee('tapılmadı');
         $this->find('', 'foreman')->assertSee('müqavilənin necə dəyişdiyini');
         $this->find('', 'buyer')->assertDontSee('müqavilənin necə dəyişdiyini');
         $this->find('', 'foreman')->assertSee('anbarda qalığı göstərir')->assertDontSee('borcu göstərir')->assertDontSee('təchizatçının səhifəsini');
+        // Everybody is told of those debts that open for him.
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+        foreach (['finance' => 'təchizatçının, ustanın və ya layihənin', 'buyer' => 'təchizatçının və ya layihənin', 'estimator' => 'ustanın'] as $who => $whose) {
+            $this->assertStringContainsString("borc və {$whose} adı: borcu göstərir", $this->said($this->find('', $who)));
+        }
     }
 }

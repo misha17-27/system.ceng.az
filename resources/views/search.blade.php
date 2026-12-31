@@ -15,7 +15,7 @@
 @if (! $groups)<div class="empty"><h2>Necə axtarmaq olar</h2>
 <p>Yuxarıdakı sahəyə ad, marka, kod və ya nömrə yazın. Böyük və kiçik hərflər, ə, ö, ü, ş, ç, ğ, ı fərq etmir.</p>
 <p>Səhifəni birbaşa açmaq üçün:</p>
-<ul>@can('see-cash')<li><strong>borc</strong> və təchizatçının və ya layihənin adı: borcu göstərir</li>@endcan
+<ul>@canany(['see-cash', 'see-wages'])<li><strong>borc</strong> və {{ collect([...(Gate::allows('see-cash') ? ['təchizatçının'] : []), ...(Gate::allows('see-wages') ? ['ustanın'] : []), ...(Gate::allows('see-cash') ? ['layihənin'] : [])])->join(', ', ' və ya ') }} adı: borcu göstərir</li>@endcanany
 <li><strong>qalıq</strong> və materialın adı: anbarda qalığı göstərir</li>
 <li><strong>smeta</strong> və layihənin adı: smetanı açır</li>
 @can('see-changes')<li><strong>dəyişiklik</strong> və layihənin adı: müqavilənin necə dəyişdiyini və nəyin gözlədiyini göstərir</li>@endcan
