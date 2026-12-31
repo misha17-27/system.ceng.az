@@ -7,6 +7,7 @@ use App\Models\DailyReport;
 use App\Models\DayOff;
 use App\Models\Deal;
 use App\Models\LogEntry;
+use App\Models\Notice;
 use App\Models\Performer;
 use App\Models\User;
 use App\Support\Control\Duties;
@@ -299,6 +300,39 @@ class DaysOffTest extends TestCase
         $this->assertSame(['23' => '0 göndərilməyib'], array_diff_key($this->marks('25'), array_flip(['14', '15', '16', '21'])));
         $this->assertArrayNotHasKey('23', $this->marks('25', 'elvin'));
         $this->assertSame(['25' => '0 göndərilməyib', '23' => '0 göndərilməyib'], array_slice($this->marks('29', 'elvin'), 1, 2, true));
+    }
+
+    /** Whoever was ill owes nothing about that day, and before a holiday there is more time to write. */
+    public function test_nobody_is_told_of_a_report_that_a_day_off_has_taken_away(): void
+    {
+        DB::table('report_duties')->delete();
+        $this->travelTo('2026-12-14 07:00');
+        Duties::sync();
+        $told = function (string $at): array {
+            $this->travelTo("2026-12-{$at}");
+            $this->switchTo('foreman')->get(route('home'));
+
+            return Notice::where('type', 'report_due')->get()->map(fn (Notice $notice) => $notice->data['text'])->all();
+        };
+        $owed = fn (string $day, string $until) => ["{$day} üçün gündəlik hesabat yazılmayıb. {$until} sonuna qədər yazsanız, vaxtında sayılacaq."];
+        $this->assertSame($owed('14.12.2026', 'Bu gün günün'), $told('15 08:00'));
+        // On Monday he was ill, and only now somebody writes it down. Then it was a mistake.
+        $this->write('illness', '2026-12-14', whose: $this->people['foreman'])->assertSessionHasNoErrors();
+        $this->assertSame(0, Notice::where('type', 'report_due')->count());
+        $this->switchTo('manager')->press(route('days-off'), 'Bəli, sil')->assertSessionHasNoErrors();
+        $this->assertSame(0, DayOff::count());
+        $this->travelTo('2026-12-16 08:00');
+        $this->assertSame($owed('15.12.2026', 'Bu gün günün'), $told('16 08:00'));
+
+        $this->assertSame($owed('21.12.2026', 'Bu gün günün'), $told('22 08:00'));
+        // It turns out to be a holiday, so there is time until Wednesday is over.
+        $this->write('holiday', '2026-12-22', name: 'Bayram günü')->assertSessionHasNoErrors();
+        $this->assertSame($owed('21.12.2026', '23.12.2026 tarixinin'), Notice::where('type', 'report_due')->get()->map(fn (Notice $notice) => $notice->data['text'])->all());
+        $this->assertSame($owed('21.12.2026', 'Bu gün günün'), $told('23 08:00'));
+        // With leave from Thursday on Wednesday may wait until he is back.
+        $this->write('leave', '2026-12-24', '2026-12-26', $this->people['foreman'])->assertSessionHasNoErrors();
+        $this->assertSame($owed('23.12.2026', '28.12.2026 tarixinin'), $told('24 08:00'));
+        $this->assertSame([], $told('25 08:00'));
     }
 
     /** The period is over, and the last report of it could still come after it, for everybody until another day. */
