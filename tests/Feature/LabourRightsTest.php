@@ -47,6 +47,7 @@ class LabourRightsTest extends TestCase
             [route('deals.create', $id), self::LEADS], [route('deals.create', [$id, 'nov' => 'gunluk']), self::LEADS], [route('deals.create', [$id, 'kimi' => $deal]), self::LEADS], [route('deals.line', $id), self::LEADS], [route('deals.edit', $deal), self::LEADS],
             // Who came, days off, salaries
             [route('attendance', $id), self::SEES], [route('attendance', [$id, 'gun' => '2026-12-30']), self::SEES], [route('days-off'), self::LEADS],
+            [route('salaries', $id), self::SEES], [route('salaries', [$id, 'ay' => '2026-12']), self::SEES],
             // Payments and expenses
             [route('payments.create'), self::PRICES], [route('payments.create', ['usta' => $who, 'layihe' => $id]), self::PRICES], [route('payments.create', ['siyahi' => 1]), self::PRICES], [route('payments.list', $id), self::PRICES], [route('expenses.create', ['layihe' => $id]), self::PRICES],
         ];
@@ -74,6 +75,7 @@ class LabourRightsTest extends TestCase
             ['delete', route('deals.drop', [$id, 999]), self::LEADS], ['delete', route('performers.drop', 999), self::MARKS],
             // Who came, days off, salaries
             ['post', route('attendance', [$id, 'gun' => '2026-12-30']), self::MARKS], ['post', route('days-off'), self::LEADS], ['delete', route('days-off.drop', 999), self::LEADS],
+            ['post', route('salaries', [$id, 'ay' => '2026-12']), self::LEADS],
             // Payments and expenses
             ['post', route('payments.create'), self::PRICES], ['post', route('payments.list', $id), self::PRICES], ['post', route('expenses.create'), self::PRICES], ['put', route('expenses.covers'), ['director']], ['post', route('expenses.category'), ['director']],
         ];
@@ -116,7 +118,7 @@ class LabourRightsTest extends TestCase
             route('payments'), route('payments', ['q' => 'Elşən']), route('payments.show', $payment->id), route('expenses'), route('suppliers'), ...array_map(fn (string $words) => route('search', ['q' => $words]), ['Elşən', 'Q-777', '431,17', 'borc Elşən', 'Beton']), route('notices'), route('tasks'), route('control'), route('journal'),
             route('cabinet.show', $id),
             // Who came, days off, salaries
-            route('attendance', $id), route('attendance', [$id, 'gun' => '2026-12-30']), route('days-off'),
+            route('attendance', $id), route('attendance', [$id, 'gun' => '2026-12-30']), route('days-off'), route('salaries', $id), route('salaries', [$id, 'ay' => '2026-12']),
             // Payments and expenses
             route('payments.create'), route('payments.create', ['q' => 'Vaqif']), route('payments.create', ['usta' => $who, 'layihe' => $id]), route('payments.create', ['siyahi' => 1]), route('payments.list', $id), route('performers.show', [$who, 'bas' => '2026-01-01']), route('expenses.create', ['layihe' => $id]),
             route('payments', ['q' => 'Q-777']), route('expenses', ['q' => 'Elşən']), route('search', ['q' => 'borc Vaqif']), route('search', ['q' => '1 075,43']),
@@ -211,7 +213,7 @@ class LabourRightsTest extends TestCase
             ['get', route('deals', $id)], ['get', route('deals.show', $deal)], ['get', route('deals.create', $id)], ['post', route('deals.create', $id)], ['get', route('deals.line', $id)], ['get', route('deals.edit', $deal)], ['put', route('deals.edit', $deal)],
             ['delete', route('deals.drop', [$id, $deal])], ['post', route('deals.price', $deal)], ['post', route('deals.leave', $deal)],
             // Who came, days off, salaries
-            ['get', route('attendance', $id)], ['post', route('attendance', [$id, 'gun' => '2026-12-30'])],
+            ['get', route('attendance', $id)], ['post', route('attendance', [$id, 'gun' => '2026-12-30'])], ['get', route('salaries', $id)], ['post', route('salaries', [$id, 'ay' => '2026-12'])],
             // Payments and expenses
             ['get', route('payments.list', $id)], ['post', route('payments.list', $id)], ['get', route('payments.create', ['usta' => $this->deal->performer_id, 'layihe' => $id])], ['get', route('expenses.create', ['layihe' => $id])],
         ] as [$method, $url]) {
@@ -235,6 +237,7 @@ class LabourRightsTest extends TestCase
     {
         [$id, $deal] = [$this->project->id, $this->deal->id];
         $gate = $this->arrived('Rauf');
+        $this->deal('Vaqif', 'month', '1500', more: ['starts_on' => '2026-12-01']);
         $this->closeProject()->assertSessionHasNoErrors();
         foreach (['director', 'manager'] as $role) {
             $this->switchTo($role);
@@ -248,9 +251,14 @@ class LabourRightsTest extends TestCase
             foreach ([['get', route('deals.create', $id)], ['post', route('deals.create', $id)], ['get', route('deals.line', $id)], ['get', route('deals.edit', $deal)], ['put', route('deals.edit', $deal)], ['delete', route('deals.drop', [$id, $deal])], ['post', route('deals.leave', $deal)]] as [$method, $url]) {
                 $this->{$method}($url)->assertRedirect(route('projects.show', $id));
             }
+            // Who came, salaries
+            foreach ([route('attendance', [$id, 'gun' => '2026-12-31']), route('salaries', [$id, 'ay' => '2026-12'])] as $url) {
+                $this->get($url)->assertOk()->assertDontSee('method="post" action="'.$url, false)->assertDontSee('name="version"', false);
+                $this->post($url)->assertRedirect(route('projects.show', $id));
+            }
         }
         $this->switchTo('finance')->post(route('deals.price', $deal), ['price' => '9'])->assertRedirect(route('projects.show', $id));
-        $this->assertSame([2, 0, '2026-12-31'], [Deal::count(), Accrual::count(), $this->deal->refresh()->ends_on->format('Y-m-d')]);
+        $this->assertSame([3, 0, '2026-12-31'], [Deal::count(), Accrual::count(), $this->deal->refresh()->ends_on->format('Y-m-d')]);
     }
 
     public function test_what_people_type_is_shown_as_text(): void
@@ -259,7 +267,8 @@ class LabourRightsTest extends TestCase
         $deal = $this->deal("Usta {$evil}", 'fixed', '900', more: ['title' => "Qapı {$evil}", 'lines' => [['name' => "Birinci {$evil}", 'amount' => '900']]]);
         $deal->performer->update(['note' => $evil, 'speciality' => $evil]);
         $this->deal($deal->performer, 'fixed', '10', more: ['title' => $evil]);
-        foreach ([route('performers'), route('performers.show', $deal->performer_id), route('performers.edit', $deal->performer_id), route('deals', $this->project->id), route('deals.show', $deal->id), route('deals.edit', $deal->id), route('deals.create', [$this->project->id, 'nov' => 'gunluk']), route('deals.create', [$this->project->id, 'kimi' => $deal->id]), route('attendance', $this->project->id)] as $url) {
+        $this->deal($deal->performer, 'day', '10');
+        foreach ([route('performers'), route('performers.show', $deal->performer_id), route('performers.edit', $deal->performer_id), route('deals', $this->project->id), route('deals.show', $deal->id), route('deals.edit', $deal->id), route('deals.create', [$this->project->id, 'nov' => 'gunluk']), route('deals.create', [$this->project->id, 'kimi' => $deal->id]), route('attendance', $this->project->id), route('salaries', $this->project->id)] as $url) {
             $this->switchTo('director')->get($url)->assertOk()->assertDontSee($evil, false)->assertSee($evil);
         }
     }

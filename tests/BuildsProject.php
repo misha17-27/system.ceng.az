@@ -769,7 +769,7 @@ trait BuildsProject
         return Deal::findOrFail(basename($answer->headers->get('Location')));
     }
 
-    /** Somebody whom the foreman has written at the gate: nobody has said yet how he is paid. There is no page for it yet. */
+    /** Somebody whom the foreman has written at the gate: nobody has said yet how he is paid. AttendanceTest presses the page. */
     protected function arrived(Performer|string $whom = 'Elşən', ?string $day = null, ?Project $project = null): Deal
     {
         $deal = Deal::create(['project_id' => $project->id ?? $this->project->id, 'performer_id' => is_string($whom) ? $this->performer($whom)->id : $whom->id, 'starts_on' => $day ?? today(), 'user_id' => $this->people['foreman']->id]);
@@ -793,7 +793,7 @@ trait BuildsProject
     }
 
     /**
-     * "Kim gəlib?": who was there, on one day or on all working days up to another one. There is no page for it yet.
+     * "Kim gəlib?": who was there, on one day or on all working days up to another one. Written at once: AttendanceTest presses the page.
      *
      * @param  string  $share  "1", "0.5" or "0"
      * @param  ?int  $people  only of a crew
@@ -846,7 +846,7 @@ trait BuildsProject
     }
 
     /**
-     * "Hamısını təsdiqlə" on the list of salaries as it stands. There is no page for it yet.
+     * "Hamısını təsdiqlə" on the list of salaries as it stands. SalariesTest presses the page.
      *
      * @param  string  $month  any day of it
      * @param  list<int>  $ticked  terms that need a tick of their own

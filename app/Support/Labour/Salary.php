@@ -13,6 +13,7 @@ use App\Support\Schedule\Workdays;
 use App\Support\Text;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
+use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -70,6 +71,62 @@ class Salary
 
             return $row;
         })->all();
+    }
+
+    /**
+     * Months whose time has come and that nobody has confirmed for everybody: they are over, or somebody has left. On its last day a month counts as over. A day wage waits as soon as its month does.
+     *
+     * @return list<string> the first day of each, the latest first
+     */
+    public static function open(int $projectId): array
+    {
+        [$today, $month] = [today()->format('Y-m-d'), today()->startOfMonth()];
+        // The first day of all that is not over yet.
+        $next = (today()->isLastOfMonth() ? $month->copy()->addMonth() : $month)->format('Y-m-d');
+        $ofMonths = fn (Builder $query) => $query->whereNotNull('month_days')->whereIn('status', Accrual::LIVE);
+        $deals = DB::table('deals')->where('project_id', $projectId)->where('kind', 'month')->whereNotNull('performer_id')->where('starts_on', '<', day_after($today))
+            ->where(fn (Builder $last) => $last->whereNull('ends_on')->orWhereColumn('ends_on', '>=', 'starts_on'))
+            ->select(['id', 'starts_on', 'ends_on'])->selectSub($ofMonths(DB::table('accruals')->whereColumn('deal_id', 'deals.id')->selectRaw('count(*)')), 'confirmed')->get();
+        $due = [];
+        foreach ($deals as $deal) {
+            $end = $deal->ends_on !== null && $deal->ends_on < day_after($today) ? day_after(substr($deal->ends_on, 0, 10)) : $next;
+            for ($at = Carbon::parse($deal->starts_on)->startOfMonth(), $months = []; $at->format('Y-m-d') < $end; $at->addMonth()) {
+                $months[$at->format('Y-m-d')] = true;
+            }
+            if (count($months) > $deal->confirmed) {
+                $due[$deal->id] = $months;
+            }
+        }
+        foreach ($due === [] ? [] : $ofMonths(DB::table('accruals')->whereIntegerInRaw('deal_id', array_keys($due)))->get(['deal_id', 'from_on']) as $accrual) {
+            unset($due[$accrual->deal_id][substr($accrual->from_on, 0, 7).'-01']);
+        }
+        $days = DB::table('attendances')->join('deals', fn ($join) => $join->on('deals.project_id', '=', 'attendances.project_id')->on('deals.performer_id', '=', 'attendances.performer_id')->on('deals.starts_on', '<=', 'attendances.work_date'))
+            ->where('deals.project_id', $projectId)->where('deals.kind', 'day')->whereNull('attendances.accrual_id')->where('attendances.share', '>', 0)
+            ->where(fn (Builder $last) => $last->whereNull('deals.ends_on')->orWhereColumn('attendances.work_date', '<=', 'deals.ends_on'))
+            ->where(fn (Builder $over) => $over->where('attendances.work_date', '<', $next)->orWhere('deals.ends_on', '<', day_after($today)))->distinct()->pluck('attendances.work_date');
+        $open = $days->map(fn (string $day) => substr($day, 0, 7).'-01')->all();
+        foreach ($due as $months) {
+            array_push($open, ...array_keys($months));
+        }
+        rsort($open);
+
+        return array_values(array_unique($open));
+    }
+
+    /** From the first month in which anybody was paid by the month or by the day to the last one, or to this one. @return list<string> the first day of each, the latest first */
+    public static function months(int $projectId): array
+    {
+        $all = DB::table('deals')->where('project_id', $projectId)->whereIn('kind', Deal::TIME)->whereNotNull('performer_id')->where(fn (Builder $last) => $last->whereNull('ends_on')->orWhereColumn('ends_on', '>=', 'starts_on'))
+            ->selectRaw('min(starts_on) as first_day, max(coalesce(ends_on, ?)) as last_day', [today()->format('Y-m-d')])->first();
+        if ($all->first_day === null) {
+            return [];
+        }
+        [$months, $last] = [[], min(substr($all->last_day, 0, 10), today()->format('Y-m-d'))];
+        for ($at = Carbon::parse($all->first_day)->startOfMonth(); $at->format('Y-m-d') <= $last; $at->addMonth()) {
+            $months[] = $at->format('Y-m-d');
+        }
+
+        return array_reverse($months);
     }
 
     /** Terms that have some of these days. Those that end before they begin have none. */
@@ -181,13 +238,6 @@ class Salary
             // He may be marked or confirmed in another project at this moment, and that one waits here.
             self::hold(DB::table('deals')->where('project_id', $project->id)->whereIn('kind', Deal::TIME)->whereNotNull('performer_id')->distinct()->pluck('performer_id')->all());
             $rows = self::of($project->id, $month);
-            if (! collect($rows)->contains(fn (object $row) => $row->isReady || $row->amount === null)) {
-                // Pressed twice: all of it is confirmed.
-                return (object) ['done' => 0, 'left' => []];
-            }
-            if (self::version($rows) !== $version) {
-                throw ValidationException::withMessages(['project' => 'Siz baxarkən qeydlər və ya qiymətlər dəyişib. Aşağıda indiki siyahıdır: yoxlayın və yenidən təsdiqləyin.']);
-            }
             $names = Performer::whereIntegerInRaw('id', array_map(fn (object $row) => $row->deal->performer_id, $rows))->pluck('name', 'id');
             [$ready, $left] = [[], []];
             foreach ($rows as $id => $row) {
@@ -198,10 +248,16 @@ class Salary
                     $ready[(string) Str::uuid()] = $row;
                 }
             }
-            $this->write($project, $user, $ready);
             if ($ready) {
+                // Pressed twice nothing is written any more, and then no colleague is to blame for the list that has changed.
+                if (self::version($rows) !== $version) {
+                    throw ValidationException::withMessages(['project' => 'Siz baxarkən qeydlər və ya qiymətlər dəyişib. Aşağıda indiki siyahıdır: yoxlayın və yenidən təsdiqləyin.']);
+                }
+                $this->write($project, $user, $ready);
                 $title = Accrual::monthName($month->month, $month->year);
-                journal("{$title} üzrə maaşlar təsdiqləndi: ".Text::some(array_values(array_map(fn (object $row) => $names[$row->deal->performer_id], $ready)), 20), $project);
+                $named = fn (array $rows, callable $text) => Text::some(array_values(array_map(fn (object $row) => $names[$row->deal->performer_id].$text($row), $rows)), 20);
+                $unmarked = array_filter($ready, fn (object $row) => $row->unmarked !== []);
+                journal("{$title} üzrə maaşlar təsdiqləndi: ".$named($ready, fn () => '').($unmarked ? '. Qeyd olunmayan günlər işlənmiş sayılıb: '.$named($unmarked, fn (object $row) => ', '.count($row->unmarked).' gün') : ''), $project);
             }
 
             return (object) ['done' => count($ready), 'left' => $left];
