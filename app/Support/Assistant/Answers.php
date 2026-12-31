@@ -13,6 +13,7 @@ use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Notice;
+use App\Models\Performer;
 use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
@@ -33,8 +34,10 @@ use App\Support\Drawing\DrawingCheck;
 use App\Support\Estimate\Totals;
 use App\Support\Money\Cash;
 use App\Support\Money\Debts;
+use App\Support\Money\PayList;
 use App\Support\Money\ProjectMoney;
 use App\Support\Money\SupplierDebt;
+use App\Support\Money\Wages;
 use App\Support\Notices;
 use App\Support\Report\Progress;
 use App\Support\Report\Reporting;
@@ -352,22 +355,76 @@ class Answers
         return $found;
     }
 
-    public function debts(string $project = '', string $supplier = ''): string
+    /** @return Collection<int, Performer> */
+    private function masters(string $said): Collection
     {
-        [$mine, $names] = [$this->among($project), $this->sellers($supplier)->keyBy('id')];
-        $debts = collect(Debts::totals($mine->pluck('id')->all(), $supplier === '' ? null : $names->keys()->all()))->sort(fn (SupplierDebt $one, SupplierDebt $other) => $other->debt()->compareTo($one->debt()) ?: $one->projectId <=> $other->projectId);
-        $sum = fn (Collection $of, string $what) => Debts::sum($of->map(fn (SupplierDebt $debt) => $what === 'debt' ? $debt->debt() : $debt->advance));
-        $rows = $debts->groupBy('supplierId')->map(fn (Collection $own, int $id) => ['name' => $names[$id]->name, 'debt' => $sum($own, 'debt'), 'advance' => $sum($own, 'advance'), 'own' => $own])
-            ->filter(fn (array $row) => $row['debt']->isPositive() || $row['advance']->isPositive())->sort(fn (array $one, array $other) => $other['debt']->compareTo($one['debt']) ?: $other['advance']->compareTo($one['advance']) ?: $one['name'] <=> $other['name'])->values();
-        [$owed, $given] = [$sum($debts, 'debt'), $sum($debts, 'advance')];
+        $found = Performer::matching(implode(' ', Text::words($said)))->get()->toBase();
+        if ($said !== '' && $found->isEmpty()) {
+            throw new UnclearQuestion("“{$said}” adlı usta və ya podratçı tapılmadı. Daha qısa söz yazın.");
+        }
 
-        return self::answer(route('invoices'),
-            [self::row($supplier === '' ? 'Təchizatçılara borc' : 'Borc, '.Text::some($names->pluck('name')->all(), self::THINGS), [$project === '' ? 'bütün layihələr' : $mine->first()->title(), 'cəmi '.self::money($owed), $given->isPositive() ? ($supplier === '' ? 'təchizatçılarda avans ' : 'avans ').self::money($given) : null])],
-            self::part('Təchizatçılar üzrə', $rows, fn (array $row) => self::row($row['name'], [
-                $row['debt']->isPositive() ? 'borc '.self::money($row['debt']) : null, $row['advance']->isPositive() ? 'avans '.self::money($row['advance']) : null,
-                $project === '' ? Text::some($row['own']->filter(fn (SupplierDebt $debt) => $debt->debt()->isPositive())->map(fn (SupplierDebt $debt) => "{$mine[$debt->projectId]->title()} ".self::money($debt->debt()))->values()->all(), self::THINGS) : null,
+        return $found;
+    }
+
+    /** Suppliers and masters stand apart. If one of them is named, nothing is said about the others, nor about the expenses: nobody knows whose those are. */
+    public function debts(string $project = '', string $supplier = '', string $performer = ''): string
+    {
+        $mine = $this->among($project);
+        [$ids, $only, $page, $parts] = [$mine->pluck('id')->all(), $project === '' ? null : $mine->first(), route('invoices'), []];
+        if ($supplier !== '' || $performer === '') {
+            $found = $this->sellers($supplier)->keyBy('id');
+            $totals = Debts::totals($ids, $supplier === '' ? null : $found->keys()->all());
+            $debts = array_map(fn (SupplierDebt $debt) => (object) ['whom' => $debt->supplierId, 'name' => $found[$debt->supplierId]->name, 'project' => $debt->projectId, 'debt' => $debt->debt(), 'advance' => $debt->advance], array_values($totals));
+            $parts = [...$this->owed('Təchizatçılar', collect($debts), $supplier === '' ? null : $found, $only), ...$this->toPay($totals)];
+        }
+        if (($performer !== '' || $supplier === '') && $this->user->seesWages()) {
+            $found = $this->masters($performer)->keyBy('id');
+            $debts = collect((new Wages($ids))->debts)->filter(fn (object $sums) => $found->has($sums->performer))->values()
+                ->map(fn (object $sums) => (object) [...(array) $sums, 'whom' => $sums->performer, 'name' => collect([$found[$sums->performer]->name, $found[$sums->performer]->speciality])->filter()->implode(', ')]);
+            $parts = [...$parts, ...$performer === '' && $debts->isEmpty() ? [] : $this->owed('Ustalar', $debts, $performer === '' ? null : $found, $only, self::beside(...))];
+            $page = $performer === '' || $supplier !== '' ? $page : ($found->count() === 1 ? route('performers.show', $found->first()->id) : route('performers'));
+        }
+
+        return self::answer($page, ...$parts, ...$supplier.$performer === '' ? [$this->expenses($mine->pluck('id'))] : []);
+    }
+
+    /**
+     * A heading with the whole sum, and a line for everybody who is owed something or has been paid ahead, the greatest debt first.
+     *
+     * @param  Collection<int, object{whom: int, name: string, project: int, debt: BigDecimal, advance: BigDecimal}>  $debts  of every project apart
+     * @param  ?Collection<int, Supplier|Performer>  $asked  who was asked about; null: everybody
+     * @param  ?Project  $only  null: all projects
+     * @param  ?callable(Collection): list<?string>  $beside  what else is to be said of somebody
+     * @return list<list<?string>>
+     */
+    private function owed(string $people, Collection $debts, ?Collection $asked, ?Project $only, ?callable $beside = null): array
+    {
+        $rows = $debts->sort(fn (object $one, object $other) => $other->debt->compareTo($one->debt) ?: $one->project <=> $other->project)->groupBy('whom')
+            ->map(fn (Collection $own) => ['name' => $own[0]->name, 'debt' => Debts::sum($own->pluck('debt')), 'advance' => Debts::sum($own->pluck('advance')), 'beside' => array_filter($beside ? $beside($own) : []), 'own' => $own->filter(fn (object $debt) => $debt->debt->isPositive())])
+            ->filter(fn (array $row) => $row['debt']->isPositive() || $row['advance']->isPositive() || $row['beside'])->sort(fn (array $one, array $other) => $other['debt']->compareTo($one['debt']) ?: $other['advance']->compareTo($one['advance']) ?: $one['name'] <=> $other['name'])->values();
+        $given = Debts::sum($debts->pluck('advance'));
+
+        return [
+            [self::row($asked ? 'Borc, '.Text::some($asked->pluck('name')->all(), self::THINGS) : "{$people}a borc", [
+                $only ? $only->title() : 'bütün layihələr', 'cəmi '.self::money(Debts::sum($debts->pluck('debt'))), $given->isPositive() ? ($asked ? '' : Text::lower($people).'da ').'avans '.self::money($given) : null,
+            ])],
+            self::part("{$people} üzrə", $rows, fn (array $row) => self::row($row['name'], [
+                $row['debt']->isPositive() ? 'borc '.self::money($row['debt']) : null, $row['advance']->isPositive() ? 'avans '.self::money($row['advance']) : null, ...$row['beside'],
+                $only ? null : Text::some($row['own']->map(fn (object $debt) => "{$this->mine()[$debt->project]->title()} ".self::money($debt->debt))->values()->all(), self::THINGS),
             ])),
-            ...$this->toPay($debts->all()), ...$supplier === '' ? [$this->expenses($mine->pluck('id'))] : []);
+        ];
+    }
+
+    /** @param Collection<int, object> $sums  of Wages::$debts. @return list<?string> why a master may say that more is owed to him, see PayList::beside() */
+    private static function beside(Collection $sums): array
+    {
+        [$waiting, $held] = [Debts::sum($sums->pluck('waiting')), Debts::sum($sums->pluck('held'))];
+
+        return [
+            $waiting->isPositive() ? 'təsdiq gözləyir '.self::money($waiting) : null,
+            $sums->contains(fn (object $sums) => PayList::beside($sums)['unpriced'] !== null) ? 'işinin qiyməti yazılmayıb' : null,
+            $held->isPositive() ? 'invoysda montajın qiyməti ayrıca yazılmayıb, ona görə borca daxil deyil '.self::money($held) : null,
+        ];
     }
 
     /**

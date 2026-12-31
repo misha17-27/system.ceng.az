@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\DailyReport;
+use App\Models\Deal;
 use App\Models\EstimateLine;
 use App\Models\MaterialRequest;
 use App\Models\Project;
@@ -299,6 +300,47 @@ class AssistantTest extends TestCase
         $this->assertStringContainsString('- Metal MMC: telefon yazılmayıb', $answer);
     }
 
+    /** Masters stand apart from suppliers, and whoever may not know what they are paid does not learn that they can be asked about. */
+    public function test_masters_are_named_apart_from_suppliers(): void
+    {
+        $this->invoice([[$this->cement, '60', '8']], ['number' => 'BTM-77']);
+        $suppliers = ['Təchizatçılara borc: bütün layihələr, cəmi 480,00 AZN', 'Təchizatçılar üzrə:', '- Metal MMC: borc 480,00 AZN, L-001 Məktəb 480,00 AZN', 'Digər ödənilməmiş invoyslar:', '- İnvoys № BTM-77, Metal MMC: qalıb 480,00 AZN, ödəniş tarixi yazılmayıb'];
+        $page = 'Səhifə: '.route('invoices');
+        $this->assertAnswer([...$suppliers, $page], $this->asks('finance', 'debts'));
+
+        $bridge = $this->makeProject('Körpü');
+        $bridge->members()->attach(array_column($this->people, 'id'));
+        $elshan = $this->deal($this->performer('Elşən', more: ['speciality' => 'suvaqçı']), 'fixed', '440');
+        $there = $this->deal($elshan->performer, 'fixed', '60', project: $bridge);
+        [$rauf, $vaqif] = [$this->deal('Rauf', 'fixed', '300'), $this->deal('Vaqif', 'fixed', '120')];
+        array_map(fn (Deal $deal) => $this->accrue($deal, who: 'director'), [$elshan, $there, $rauf]);
+        $this->accrue($vaqif, who: 'manager');
+        $this->deal('Kamil', 'day', who: 'manager');
+        $this->payPerformer($rauf, $cash = $this->account('Kassa', '5000', 'cash'), '500', isConfirmed: true);
+        $masters = [
+            'Ustalara borc: bütün layihələr, cəmi 500,00 AZN, ustalarda avans 200,00 AZN', 'Ustalar üzrə:', '- Elşən, suvaqçı: borc 500,00 AZN, L-001 Məktəb 440,00 AZN; L-002 Körpü 60,00 AZN',
+            '- Rauf: avans 200,00 AZN', '- Kamil: işinin qiyməti yazılmayıb', '- Vaqif: təsdiq gözləyir 120,00 AZN',
+        ];
+        $this->assertAnswer([...$suppliers, ...$masters, $page], $this->asks('finance', 'debts'));
+        // One of them, and then nothing about anybody else.
+        $card = 'Səhifə: '.route('performers.show', $elshan->performer_id);
+        $this->assertAnswer(['Borc, Elşən: bütün layihələr, cəmi 500,00 AZN', 'Ustalar üzrə:', $masters[2], $card], $this->asks('director', 'debts', ['performer' => 'elşən']));
+        $this->assertAnswer(['Borc, Elşən: L-002 Körpü, cəmi 60,00 AZN', 'Ustalar üzrə:', '- Elşən, suvaqçı: borc 60,00 AZN', $card], $this->asks('director', 'debts', ['performer' => 'suvaqçı', 'project' => 'körpü']));
+        $this->assertStringStartsWith("Borc, Rauf: bütün layihələr, cəmi 0,00 AZN, avans 200,00 AZN\n", $this->asks('finance', 'debts', ['performer' => 'usta rauf']));
+        $this->assertStringContainsString('“Metal” adlı usta və ya podratçı tapılmadı', $this->unclear('finance', 'debts', ['performer' => 'Metal']));
+        $this->assertStringNotContainsString('Usta', $this->asks('finance', 'debts', ['supplier' => 'metal']));
+        $this->assertStringContainsString("Ustalar və podratçılar:\n- Elşən: Usta, suvaqçı, ".route('performers.show', $elshan->performer_id), $this->asks('foreman', 'search', ['text' => 'borc elşən']));
+
+        // The buyer sees the money, and of wages only the sum: the balance has to add up.
+        $this->assertAnswer([...$suppliers, $page], $this->asks('buyer', 'debts'));
+        $this->assertStringContainsString('Bu sualda belə söz yoxdur: performer. Ola bilər: project, supplier.', $this->unclear('buyer', 'debts', ['performer' => 'Elşən']));
+        $this->assertStringContainsString("- 24.12.2026, İş haqqı: 500,00 AZN, Kassa\n", $this->asks('buyer', 'cash'));
+        $this->assertStringContainsString("- 24.12.2026, Ustaya ödəniş: 500,00 AZN, Rauf, Avans, L-001 Məktəb, Kassa\n", $this->asks('finance', 'cash'));
+        $words = fn (string $who) => array_keys(collect($this->question('tools/list', key: $this->keys[$who])->json('result.tools'))->firstWhere('name', 'debts')['inputSchema']['properties']);
+        $this->assertSame([['project', 'supplier', 'performer'], ['project', 'supplier']], [$words('finance'), $words('buyer')]);
+        $this->assertStringContainsString('heç nə tapılmadı', $this->unclear('buyer', 'search', ['text' => 'elşən']));
+    }
+
     public function test_who_has_to_do_what(): void
     {
         $this->task('foreman', ['title' => 'Hasarı bağlamaq', 'due_on' => '2026-12-24'])->forceFill(['status' => 'working'])->save();
@@ -551,6 +593,8 @@ class AssistantTest extends TestCase
         $this->paid($bank = $this->account(), '13', more: ['document' => 'Gizli sənəd']);
         $this->spend('17', ['payee' => 'Gizli usta']);
         $this->income($bank, '19', ['document' => 'Gizli sənəd']);
+        $this->accrue($job = $this->deal('Gizli usta', 'fixed', '23'), who: 'director');
+        $this->payPerformer($job, $bank, '11');
         $theirs->members()->detach();
         $this->project = $mine;
         $this->travel(1)->days();
@@ -568,7 +612,7 @@ class AssistantTest extends TestCase
             $this->assertSame(str_replace('L-777', 'L-002', $this->unclear($who, 'project', ['project' => 'L-777'])), $this->unclear($who, 'project', ['project' => 'L-002']));
         }
         // The balance has to add up, so the sum is told, and nothing else.
-        $this->assertStringContainsString("- 24.12.2026, Sifarişçidən daxilolma: 19,00 AZN, başqa layihə, Bank\n- 24.12.2026, Təchizatçıya ödəniş: 13,00 AZN, başqa layihə, Bank\n", $this->asks('finance', 'cash'));
+        $this->assertStringContainsString("- 24.12.2026, Ustaya ödəniş: 11,00 AZN, başqa layihə, Bank\n- 24.12.2026, Sifarişçidən daxilolma: 19,00 AZN, başqa layihə, Bank\n- 24.12.2026, Təchizatçıya ödəniş: 13,00 AZN, başqa layihə, Bank\n", $this->asks('finance', 'cash'));
         $this->assertStringContainsString('Gizli sement', $this->asks('director', 'stock', ['project' => 'L-002', 'material' => 'sement']));
     }
 
