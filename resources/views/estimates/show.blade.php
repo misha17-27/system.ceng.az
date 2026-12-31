@@ -15,7 +15,7 @@
 @if ($version)<p class="note warning">Bu, əvvəlki smetadır: {{ $version->name() }}. {{ $version->created_at->format('d.m.Y') }} tarixində onu yeni versiya əvəz edib.</p>
 @elseif ($estimate->versions->isNotEmpty())<p class="hint">{{ $estimate->versionName() }}, {{ $estimate->versions->first()->created_at->format('d.m.Y') }}. Əvvəlkilər: @foreach ($estimate->versions as $old)<a href="{{ route('estimates.version', [$estimate->id, $old->version]) }}">{{ $old->name() }}</a>{{ $loop->last ? '' : ', ' }}@endforeach</p>@endif
 @if ($shown->note)<p><strong>Nə dəyişib:</strong> @if ($change)<a href="{{ route('changes.show', $change->id) }}">{{ $shown->note }}</a>@else{{ $shown->note }}@endif</p>@endif
-@if ($frozen && ! $version)<p class="hint">{{ $estimate::AGREED }} @if (auth()->user()->seesChanges())<a href="{{ route('changes', $project->id) }}">Müqavilə dəyişiklikləri</a>@endif</p>@endif
+@if ($frozen && ! $version && ! $project->isClosed())<p class="hint">{{ $estimate::AGREED }} @if (auth()->user()->seesChanges())<a href="{{ route('changes', $project->id) }}">Müqavilə dəyişiklikləri</a>@endif</p>@endif
 @if ($work && $total->count === 0 && $query === '' && $chosen === '')<p class="empty">Hələ mövqe yoxdur. “Mövqe əlavə et” düyməsini basın və ilk işi və ya materialı yazın.</p>
 @else<form class="filter" method="get" role="search">
   <input name="q" value="{{ $query }}" placeholder="Ad, kod və ya marka" aria-label="Axtarış">

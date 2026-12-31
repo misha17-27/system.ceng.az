@@ -332,11 +332,11 @@ class Schedule
     }
 
     /**
-     * Everything that waits for this work, directly or through other works, and the work itself.
+     * Everything that waits for these works, directly or through other works, and the works themselves.
      *
      * @return array<int, true> by work
      */
-    public function dependents(ScheduleTask $task): array
+    public function dependents(ScheduleTask ...$tasks): array
     {
         $next = [];
         foreach ($this->tasks as $other) {
@@ -344,7 +344,8 @@ class Schedule
                 $next[$before->id][] = $other->id;
             }
         }
-        [$found, $left] = [[$task->id => true], [$task->id]];
+        $left = array_map(fn (ScheduleTask $task) => $task->id, $tasks);
+        $found = array_fill_keys($left, true);
         while ($left) {
             foreach ($next[array_pop($left)] ?? [] as $id) {
                 if (! isset($found[$id])) {

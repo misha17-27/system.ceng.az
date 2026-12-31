@@ -422,6 +422,9 @@ class ChangeFileTest extends TestCase
         $this->press('save')->assertSessionHasNoErrors()->assertSessionHas('success');
         $this->assertStringNotContainsString($request, $page('director'));
         $this->assertStringContainsString($request, $page('director', 2));
+        // Once the project is closed nothing changes it at all.
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->assertStringNotContainsString('Müqavilə var', $page('director'));
     }
 
     public function test_after_the_contract_no_further_estimate_is_taken(): void

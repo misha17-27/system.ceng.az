@@ -187,6 +187,28 @@ class ChangeDaysTest extends TestCase
 
     // ---- who divides the volume
 
+    /** A request about hundreds of works asks once what waits for all of them, and not for each of them again. */
+    public function test_what_waits_for_several_works_is_what_waits_for_each_of_them(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        $works = [];
+        foreach ([1 => '01', '02', '03', '04', '05', '06', '08'] as $number => $day) {
+            $works[$number] = $this->inForce($this->line((string) $number, '10', more: ['name' => "İş {$number}"]), '10', "2027-03-{$day}", "2027-03-{$day}");
+        }
+        // 5 waits for 2 and 3, and 2 for 1; 6 waits for 4, and that for 3. 7 stands alone.
+        foreach ([[2, 1], [5, 2], [5, 3], [4, 3], [6, 4]] as [$later, $before]) {
+            $this->after($works[$later], $works[$before])->assertSessionHasNoErrors();
+        }
+        $schedule = new Schedule($this->project->fresh());
+        $waits = function (int ...$numbers) use ($schedule, $works): array {
+            $found = array_keys($schedule->dependents(...array_map(fn (int $number) => $schedule->tasks[$works[$number]->id], $numbers)));
+
+            return collect($works)->filter(fn (ScheduleTask $work) => in_array($work->id, $found, true))->keys()->all();
+        };
+        $this->assertSame([[1, 2, 5], [3, 4, 5, 6], [7], []], [$waits(1), $waits(3), $waits(7), $waits()]);
+        $this->assertSame([[1, 2, 3, 4, 5, 6], [2, 5, 7]], [$waits(1, 3), $waits(7, 2)]);
+    }
+
     public function test_between_several_works_a_person_divides_the_volume(): void
     {
         $this->signed(['starts_on' => '2027-02-22']);

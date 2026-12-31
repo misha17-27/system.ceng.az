@@ -496,15 +496,16 @@ class Planning
      */
     public static function foresee(Schedule $schedule, array $changes): array
     {
-        $new = $follow = [];
+        $new = $own = [];
         foreach ($changes as $id => $change) {
             $task = $schedule->tasks->get($id);
             if (! $task?->isInForce()) {
                 continue;
             }
             $new[$id] = $change ? [(string) $task->volume('quantity')->plus($change[0]), Workdays::day(Workdays::from($task->starts_on) + $change[1])->format('Y-m-d'), Workdays::day(Workdays::number($task->ends_on) + $change[2])->format('Y-m-d')] : null;
-            $follow += $schedule->dependents($task);
+            $own[] = $task;
         }
+        $follow = $schedule->dependents(...$own);
         $now = fn (ScheduleTask $task) => [(string) $task->quantity, $task->starts_on->format('Y-m-d'), $task->ends_on->format('Y-m-d')];
         $plan = function (ScheduleTask $task) use (&$new, $now) {
             return array_key_exists($task->id, $new) ? $new[$task->id] : $now($task);
