@@ -284,6 +284,12 @@ class MontageTest extends TestCase
             $prices[$line->id] = ['quantity' => '10', 'price' => '4'];
         }
         $this->post(route('invoices.save', $two->id), ['action' => 'post', 'lines' => $prices])->assertSessionHasErrors(array_map(fn (int $id) => "lines.{$id}.price", array_keys($prices)));
+        // The form of a draft has no field for a reason. Whoever sends one all the same changes the draft, and that is all.
+        foreach ($two->lines()->get() as $line) {
+            $this->divide($line, '40', more: ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        }
+        $this->get(route('invoices.show', $two->id))->assertOk()->assertSee('Montaj 40,00')->assertDontSee('Səhv');
+        $this->assertSame(0, InvoiceLineLabour::whereNotNull('reason')->count());
         $this->postInvoice($invoice)->assertSessionHasNoErrors();
         $this->assertSame('0.00', (string) $this->wages()->of($this->project->id)->montage);
     }
@@ -600,6 +606,25 @@ class MontageTest extends TestCase
         // An invoice without installation asks what it has always asked.
         $row = $this->invoice([[$this->line, '100', '9']])->lines()->sole();
         $this->assertStringContainsString('avans kimi qalacaq. Səbəb', $question());
+    }
+
+    /** There is one thing to do first: the price, if nobody has written it, then the oldest question. Whoever does not write prices begins with the question. */
+    public function test_one_main_button_on_the_page_of_the_terms(): void
+    {
+        $deal = $this->deal('Elşən', 'volume', null, $this->line);
+        [$first, $second] = [$this->billed(true), $this->billed(false)];
+        $orange = function (string $who) use ($deal): array {
+            preg_match_all('#<(?:button|a) class="btn ?"[^>]*>([^<]+)<#', $this->switchTo($who)->get(route('deals.show', $deal->id))->assertOk()->getContent(), $found);
+
+            return $found[1];
+        };
+        $this->assertSame([['Qiyməti yaz'], ['Cavabı yaz']], [$orange('director'), $orange('manager')]);
+        $this->price($deal, '5', '2026-12-23')->assertSessionHasNoErrors();
+        $this->assertSame(['Cavabı yaz'], $orange('director'));
+        $this->sameWork($deal, $first, 'other')->assertSessionHasNoErrors();
+        $this->assertSame(['Cavabı yaz'], $orange('director'));
+        $this->sameWork($deal, $second, 'other')->assertSessionHasNoErrors();
+        $this->assertSame([], $orange('director'));
     }
 
     // Rights

@@ -42,8 +42,9 @@ class Mounting
             if ($row->project->isClosed()) {
                 throw ValidationException::withMessages(['project' => "{$row->project->title()}: ".Project::CLOSED]);
             }
-            $data = [...$data, 'estimate_line_id' => $data['estimate_line_id'] === $row->estimate_line_id ? null : $data['estimate_line_id'], 'reason' => $data['reason'] ?? null];
-            $last = $row->labour;
+            [$last, $isPosted] = [$row->labour, ! $row->invoice->isDraft()];
+            // Nobody but its author has read a draft, so there is nothing to give a reason for.
+            $data = [...$data, 'estimate_line_id' => $data['estimate_line_id'] === $row->estimate_line_id ? null : $data['estimate_line_id'], 'reason' => $isPosted ? $data['reason'] ?? null : null];
             if ($last ? self::isSaid($last, $data) : $data['amount'] === self::NONE) {
                 return false;
             }
@@ -51,7 +52,6 @@ class Mounting
             if (! self::leavesGoods($row, $data['amount'])) {
                 throw ValidationException::withMessages(['amount' => 'Montaj sətrin məbləğindən ('.azn($row->total() ?? '0').' AZN) az olmalıdır: qalanı materialın öz qiymətidir.']);
             }
-            $isPosted = ! $row->invoice->isDraft();
             if ($isPosted && $last && $data['reason'] === null && self::changes($last, $data)) {
                 throw ValidationException::withMessages(['reason' => 'Əvvəl yazılanı dəyişirsiniz. Səbəbini yazın.']);
             }
