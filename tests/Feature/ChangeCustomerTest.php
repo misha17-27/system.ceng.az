@@ -359,6 +359,54 @@ class ChangeCustomerTest extends TestCase
         $this->assertStringContainsString('Müqavilə Əvvəl Sonra Fərq Məbləğ ƏDV-siz 200 000,00 AZN 201 000,00 AZN +1 000,00 AZN Son gün 30.06.2027 03.07.2027 +3 iş günü', $said);
     }
 
+    /** Less of a line, a line that is out, one that is dearer, a new one, one without a price of its own, and a sum that was agreed on by word: all of it stands in the sheet in plain words, and just the same before sending, in the cabinet and on paper. */
+    public function test_every_kind_of_change_is_told_in_words(): void
+    {
+        $this->mayAgree('customer');
+        $lines = array_map(fn (array $line) => $this->line($line[0], $line[1], more: ['name' => $line[2], 'sale_price' => $line[3], 'unit' => $line[4]]), [
+            ['1', '500', 'Kafel', '25', 'm²'], ['2', '1200', 'Arakəsmə', '18.40', 'm²'], ['3', '24', 'Taxta qapı', '320', 'ədəd'], ['4', '300', 'Boya', '4', 'm²'], ['5', '100', 'Plintus', null, 'm'],
+        ]);
+        $this->signed(['amount' => '190000']);
+        $change = $this->changeRow($this->changeAsked(['what' => "Qapılar dəyişir\nKafel artır"]), $lines[0], '40', '27');
+        $this->changeRow($change, $lines[1], '-120');
+        $this->changeRow($change, $lines[2], isOut: true);
+        $this->changeRow($change, $lines[3], price: '4.50');
+        $this->changeRow($change, $lines[4], '10');
+        $this->changeNew($change, 'Metal qapı', '24', '410', ['unit' => 'ədəd', 'spec' => 'EI60']);
+        $this->changesBy('manager')->setAmount($change, $this->people['manager'], '950', 'Sifarişçi ilə belə danışılıb', fn () => null);
+        $sheet = fn (string $rows, string $words, string $sum, string $day = 'Son gün 30.06.2027 30.06.2027 dəyişmir') => "Nə dəyişir? {$words} Müqavilədə dəyişənlər Müqavilə İndi Olacaq Fərq Məbləğ ƏDV-siz {$sum} {$day}{$rows}";
+        $rows = implode(' ', [
+            ' Aşağıda məbləği yazılan işlərin cəmi +1 182,00 AZN-dir. Müqavilənin məbləği niyə başqa cür dəyişir: Sifarişçi ilə belə danışılıb',
+            '“İndi” və “Olacaq” 23.12.2026 tarixinə olan rəqəmlərdir. Bu vaxtdan sonra başqa dəyişiklik qüvvəyə minsə, onlar da dəyişəcək. Bu dəyişikliyin fərqi eyni qalır.',
+            'Hansı işlər dəyişir? Kod İş və ya material Miqdar Qiymət, AZN Məbləğin fərqi, AZN',
+            'B01, yeni Kafel Yeni +40 m² 27,00 +1 080,00', 'B01-002 Arakəsmə Miqdar dəyişir -120 m² 18,40 -2 208,00', 'B01-003 Taxta qapı Müqavilədən çıxır -24 ədəd 320,00 -7 680,00',
+            'B01-004 Boya Qiymət dəyişir 300 m² 4,00 → 4,50 +150,00', 'B01-005 Plintus Miqdar dəyişir +10 m ayrıca yazılmayıb ayrıca yazılmayıb', 'B01, yeni Metal qapı Yeni, EI60 +24 ədəd 410,00 +9 840,00',
+        ]);
+        $this->isTheSameEverywhere($change, $sheet($rows, 'Qapılar dəyişir Kafel artır', '190 000,00 AZN 190 950,00 AZN +950,00 AZN'));
+
+        // Only a sum, and only days: there is no empty table of works.
+        $change = $this->changeAsked(['what' => 'Hasar daha gec sökülür']);
+        $this->changesBy('manager')->setAmount($change, $this->people['manager'], '-300', 'İcarə pulu qayıdır', fn () => null);
+        $this->isTheSameEverywhere($change, $sheet(' Məbləğ niyə dəyişir: İcarə pulu qayıdır “İndi”', 'Hasar daha gec sökülür', '190 000,00 AZN 189 700,00 AZN -300,00 AZN'));
+        $change = $this->changeDays($this->changeAsked(['what' => 'Yağış yağıb']), -2, reason: 'Üç gün işləmək olmayıb');
+        $page = $this->isTheSameEverywhere($change, $sheet(' Müddət niyə dəyişir: Üç gün işləmək olmayıb “İndi”', 'Yağış yağıb', '190 000,00 AZN 190 000,00 AZN dəyişmir', 'Son gün 30.06.2027 28.06.2027 -2 iş günü'));
+        $this->assertStringNotContainsString('Hansı işlər dəyişir?', $page);
+    }
+
+    /** The page of sending, the cabinet and the paper show one and the same sheet. */
+    private function isTheSameEverywhere(Change $change, string $said): string
+    {
+        $this->changeForwarded($change);
+        $pages = ['sending' => $this->sending($change), 'paper' => $this->get(route('changes.print', $change->id))->assertOk()->getContent()];
+        $pages['cabinet'] = $this->openSheet($this->changeSent($change));
+        $pages['sent, on paper'] = $this->switchTo('director')->get(route('changes.print', $change->id))->assertOk()->getContent();
+        foreach ($pages as $where => $page) {
+            $this->assertStringContainsString($said, $this->said($page), $where);
+        }
+
+        return $page;
+    }
+
     /** Whoever says no has to say why, and what they have typed does not get lost. Then the director counts it anew or refuses it. */
     public function test_to_say_no_the_customer_has_to_say_why(): void
     {
