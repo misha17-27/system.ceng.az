@@ -97,10 +97,10 @@ class MontageController extends Controller
         return view('invoices.split', ['invoice' => $row->invoice, 'row' => $row, 'work' => $this->mounted($row, $request->query('movqe')), 'version' => Mounting::version($row), 'url' => $url]);
     }
 
-    /** Which work it is: the one that was chosen, or was written there before, or else the line of the goods themselves. A material outside the estimate has none of its own. */
+    /** Which work it is: the one that was chosen, or was written there before, or else the line of the goods themselves. A material outside the estimate has none of its own until a change of the contract gives it one. */
     private function mounted(InvoiceLine $row, mixed $ref): ?EstimateLine
     {
-        $written = $row->labour?->line ?? $row->estimateLine;
+        $written = $row->labour?->line ?? $row->estimateLine ?? $row->extraMaterial->line;
 
         return $ref === null || $ref === '' || $written?->ref() === $ref ? $written : $this->workOf($row->project, $ref);
     }

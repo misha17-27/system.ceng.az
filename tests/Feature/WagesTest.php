@@ -319,6 +319,31 @@ class WagesTest extends TestCase
         $this->assertSame(['370.00', [['100', '300.00'], ['10', '70.00']]], [$this->sums('montage')[0], array_map(fn (object $row) => [(string) $row->volume->strippedOfTrailingZeros(), (string) $row->amount], array_values($this->wages()->montage))]);
     }
 
+    /** Two invoices and two masters: Elşən has worked in both, Rauf only in the first one. Whoever is counted first, each of the two sums of 500 is in the cost once. */
+    public function test_two_masters_and_two_invoices_crosswise(): void
+    {
+        $line = $this->line('14', '500');
+        [$first, $second] = array_map(fn (string $number) => $this->invoice([[$line, '100', '9']], ['number' => $number])->lines()->sole(), ['A-1', 'A-2']);
+        $this->split($first, '500', '100');
+        $this->split($second, '500', '100');
+        [$elshan, $rauf] = [$this->deal('Elşən', 'volume', '5', $line, ['starts_on' => '2026-12-14']), $this->deal('Rauf', 'volume', '5', $line, ['starts_on' => '2026-12-14', 'job' => Deals::OTHER])];
+        $this->accepted($line, '100', [$elshan->id => '100', $rauf->id => '0'], daysAgo: 2);
+        $this->accepted($line, '100', [$elshan->id => '0', $rauf->id => '100'], daysAgo: 1);
+        $sums = fn () => $this->sums('cost', 'accrued', 'montage', 'debt', 'twice');
+        $this->assertSame(['2000.00', '1000.00', '1000.00', '1000.00', '1000.00'], $sums());
+        $this->answer($elshan, $first, 'same');
+        $this->answer($elshan, $second, 'same');
+        $this->answer($rauf, $second, 'other');
+        // Elşən fills the first invoice. If Rauf is in it as well, Elşən must be in the second one.
+        $this->assertSame(['1500.00', '500.00', '1000.00', '500.00', '500.00'], $sums());
+        $this->answer($rauf, $first, 'same');
+        $this->assertSame(['1000.00', '0.00', '1000.00', '0.00', '0.00'], $sums());
+        $this->assertSame([['500.00', '0.00', '0.00', '0.00'], ['500.00', '0.00', '0.00', '0.00']], [$this->owed($elshan), $this->owed($rauf)]);
+        // Only 200 of the second invoice were installation: so much of the two is above both invoices.
+        $this->split($second, '200', '100');
+        $this->assertSame(['1000.00', '300.00', '700.00', '300.00', '0.00'], $sums());
+    }
+
     /** Whoever writes the report says who did the work. The rest was done by our own people or by the supplier, and nobody waits for a pay for it. */
     public function test_what_others_have_done(): void
     {
