@@ -69,10 +69,11 @@ class Waiting
         $deals = $this->inCharge(Deal::whereIn('kind', Deal::TIME), Role::Manager)->when($this->project, fn (Builder $query) => $query->where('project_id', $this->project->id))
             ->withCount(['accruals as confirmed' => $confirmed, 'accruals as earlier' => fn (Builder $query) => $confirmed($query)->where('from_on', '<', today()->startOfMonth()->format('Y-m-d'))])
             ->orderBy('id')->toBase()->get()->keyBy('id');
-        $people = [];
-        foreach (Salary::due($deals->all()) as $id => $months) {
-            foreach ($months as $month) {
-                $people[$month][$deals[$id]->project_id][$deals[$id]->performer_id] = true;
+        [$due, $people] = [Salary::due($deals->all()), []];
+        // The names stand in the same order as on the page of the masters.
+        foreach ($deals->only(array_keys($due)) as $id => $deal) {
+            foreach ($due[$id] as $month) {
+                $people[$month][$deal->project_id][$deal->performer_id] = true;
             }
         }
         ksort($people);
