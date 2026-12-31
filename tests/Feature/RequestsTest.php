@@ -587,9 +587,9 @@ class RequestsTest extends TestCase
         array_map($add, range(4, 21));
         $this->assertSame($few, [$count('director'), $count('buyer')]);
         $page = $this->said($this->switchTo('director')->get(route('purchases')));
-        // 10 × 2,00 have come and 40 m are to be bought. Of the third one 10 × 2,00 have come, and 10 more of 20 are in the invoice at 3,00.
+        // 10 × 2,00 have come and 40 m are to be bought. Of the third one 20 are in the invoice at 3,00, and that is the price of the 10 that have come too.
         $this->assertStringContainsString('İstənilib: 50 m, gəlib: 10 m Büdcədə yoxdur, əlavə xərc: 20,00 AZN natamam: bəzi qiymətlər məlum deyil', $page);
-        $this->assertStringContainsString('İstənilib: 50 m, invoysda: 20 m, gəlib: 10 m Büdcədə yoxdur, əlavə xərc: 50,00 AZN natamam: bəzi qiymətlər məlum deyil', $page);
+        $this->assertStringContainsString('İstənilib: 50 m, invoysda: 20 m, gəlib: 10 m Büdcədə yoxdur, əlavə xərc: 60,00 AZN natamam: bəzi qiymətlər məlum deyil', $page);
     }
 
     /** Whoever has looked for a material in vain has typed its name already. */

@@ -176,12 +176,13 @@ trait BuildsProject
         return array_combine(array_map($this->said(...), $rows[3]), array_map(fn (string $url) => $url === '' ? null : html_entity_decode($url), $rows[2]));
     }
 
-    protected function closeProject(User|string $who = 'director'): TestResponse
+    protected function closeProject(User|string $who = 'director', ?Project $project = null): TestResponse
     {
+        $project = ($project ?? $this->project)->refresh();
         // The page says what is left, and the button sends along what the person has read there.
-        $mark = $this->project->refresh()->isClosed() ? '' : $this->switchTo($who)->versionOf(route('projects.finish', $this->project->id));
+        $mark = $project->isClosed() ? '' : $this->switchTo($who)->versionOf(route('projects.finish', $project->id));
 
-        return $this->switchTo($who)->post(route('projects.close', $this->project->id), ['version' => $mark]);
+        return $this->switchTo($who)->post(route('projects.close', $project->id), ['version' => $mark]);
     }
 
     protected function reopenProject(string $reason = 'Zəmanət işi var', User|string $who = 'director'): TestResponse

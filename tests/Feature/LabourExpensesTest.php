@@ -232,7 +232,7 @@ class LabourExpensesTest extends TestCase
         // Tools are given to a master here, and what is called rent is a flat for the workers.
         $page = $this->switchTo('director')->get(route('expenses'))->assertSee('Kateqoriyalar nəyə aiddir?');
         $rows = fn (TestResponse $page): array => preg_match_all('/name="rows\[(\d+)\]".*?<\/select>/s', $page->getContent(), $found, PREG_SET_ORDER) ? array_map(fn (string $list) => preg_match('/<option value="(\w+)"\s+selected/', $list, $value) ? $value[1] : '', array_column($found, 0, 1)) : [];
-        $this->assertSame([1 => 'labour', 2 => 'transport', 3 => 'labour', 4 => 'labour', 5 => '', 6 => '', 7 => '', 8 => 'labour', 9 => '', 10 => 'fuel', 11 => 'operator', $insurance->id => '', $worker->id => 'labour'], $rows($page));
+        $this->assertSame([1 => 'labour', 2 => 'transport', 3 => 'machine', 4 => 'machine', 5 => '', 6 => '', 7 => '', 8 => 'labour', 9 => '', 10 => 'fuel', 11 => 'operator', $insurance->id => '', $worker->id => 'labour'], $rows($page));
         $fresh = fn () => $this->switchTo('director')->versionOf(route('expenses'));
         $version = $fresh();
         $changed = [self::TOOLS => 'labour', 3 => ''] + $rows($page);

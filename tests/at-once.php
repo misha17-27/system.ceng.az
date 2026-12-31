@@ -53,6 +53,7 @@ use App\Models\User;
 use App\Support\Approval\Approvals;
 use App\Support\Change\ChangeCheck;
 use App\Support\Change\Changes;
+use App\Support\Control\Unfinished;
 use App\Support\Estimate\EstimateChanges;
 use App\Support\Estimate\Estimates;
 use App\Support\Labour\Accruing;
@@ -192,10 +193,11 @@ $prepare = [
 
         return fn () => app(Reporting::class)->send($report);
     },
-    'shut' => function (string $what): Closure {
+    'shut' => function (string $what) use ($user): Closure {
         $done = Project::findOrFail($what);
+        $seen = (new Unfinished($done, $user))->mark();
 
-        return fn () => app(Projects::class)->close($done);
+        return fn () => app(Projects::class)->close($done, $user, $seen);
     },
     'first' => function (string $what): Closure {
         $person = User::findOrFail($what);

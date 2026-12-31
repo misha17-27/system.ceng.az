@@ -542,9 +542,9 @@ class PerformerPaymentsTest extends TestCase
         $says = 'Yuxarıdakı layihələr bağlanıb və ona borc yoxdur, ona görə ödəniş yazılmır.';
         $card = fn (Deal $deal) => $this->switchTo('finance')->get(route('performers.show', $deal->performer_id))->assertOk();
         $button = '<a class="btn" href="'.route('payments.create', ['usta' => $here->performer_id]).'">';
-        $this->switchTo('director')->post(route('projects.close', $this->project->id))->assertSessionHasNoErrors();
+        $this->closeProject()->assertSessionHasNoErrors()->assertSessionHas('success');
         $card($here)->assertSee($button, false)->assertDontSee('ona görə ödəniş yazılmır');
-        $this->switchTo('director')->post(route('projects.close', $bridge->id))->assertSessionHasNoErrors();
+        $this->closeProject(project: $bridge)->assertSessionHasNoErrors()->assertSessionHas('success');
         // He is still owed 440.
         $card($here)->assertSee($button, false)->assertDontSee('ona görə ödəniş yazılmır');
         $this->payPerformer($here, $this->cash, '440');
