@@ -1,6 +1,7 @@
 {{-- The same line of the estimate is in the invoice of a supplier with its installation: is that the work he is paid for? --}}
 @php($met = App\Support\Labour\Mounting::of($deal, $wages))
-@php($next = $met->first(fn (object $one) => ! $one->answer))
+{{-- One main button on the page: a price that nobody has written comes first, then the oldest question. --}}
+@php($next = $user->editsPrices() && $deal->rates->isEmpty() ? null : $met->first(fn (object $one) => ! $one->answer))
 @if ($met->isNotEmpty())<section id="montaj"><h2>Təchizatçının montajı</h2>@include('partials.said', ['at' => 'montaj'])
 @foreach ($met as $one)@php([$invoice, $said, $bag] = [$one->row->invoice, $one->answer, $errors->getBag("montaj-{$one->row->id}")])
 <div class="choice {{ $said ? 'chosen' : '' }}" id="montaj-{{ $one->row->id }}"><p>Bu işin montajı təchizatçının invoysunda da var: @if ($user->seesMoney())<a href="{{ route('invoices.show', $invoice->id) }}">{{ $invoice->title() }}</a>@else{{ $invoice->title() }}@endif, {{ $invoice->supplier->name }}, {{ $invoice->dated_on->format('d.m.Y') }}.
