@@ -152,7 +152,7 @@ class ExpenseController extends Controller
         ], [...Attachment::TEXTS, 'whom.required' => 'Bu layihədə ustalarla razılaşma var. Pul onlardan birinindirsə, onu seçin: onun ödənişi açılacaq. Siyahıda yoxdursa, sonuncu sətri seçin.']);
         $account = isset($data['account_id']) ? (int) $data['account_id'] : null;
         if (($data['whom'] ?? self::NOBODY) !== self::NOBODY) {
-            return $this->toPayment($project, (int) $data['whom'], $data);
+            return $this->toPayment($project, (int) $data['whom'], $data, $request->hasFile('photo'));
         }
         $expense = $this->money->addExpense($project, $request->user(), [...array_diff_key($data, ['account_id' => 0, 'photo' => 0, 'whom' => 0]), 'amount' => (string) Amount::parse($data['amount'])], $account, $request->file('photo'));
         if (! $expense->wasRecentlyCreated) {
@@ -167,14 +167,15 @@ class ExpenseController extends Controller
      * Money for somebody who has terms is no expense: what he has earned is in the cost already. His payment opens with what was typed here.
      * It keeps the key of this form, so whoever goes back and presses again does not pay him twice.
      */
-    private function toPayment(Project $project, int $performer, array $data): RedirectResponse
+    private function toPayment(Project $project, int $performer, array $data, bool $hadFile): RedirectResponse
     {
         $name = Performer::findOrFail($performer)->name;
+        $text = isset($data['account_id'])
+            ? "{$name} bu layihədə razılaşma ilə işləyir, ona görə bu pul xərc kimi yazılmır. Məbləği, tarixi və hesabı yoxlayın, sonra “Ödənişi yaz” düyməsini basın."
+            : "{$name} bu layihədə razılaşma ilə işləyir: ona borc razılaşması üzrə hesablanır, xərc yazmaq lazım deyil. Pul verilibsə, hesabı seçin və “Ödənişi yaz” düyməsini basın.";
 
-        return redirect()->route('payments.create', ['usta' => $performer, 'layihe' => $project->id])
-            ->withInput(['amount' => $data['amount'], 'happened_on' => $data['spent_on'], 'account_id' => $data['account_id'] ?? '', 'form_key' => $data['form_key']])->with('warning', isset($data['account_id'])
-                ? "{$name} bu layihədə razılaşma ilə işləyir, ona görə bu pul xərc kimi yazılmır. Məbləği, tarixi və hesabı yoxlayın, sonra “Ödənişi yaz” düyməsini basın."
-                : "{$name} bu layihədə razılaşma ilə işləyir: ona borc razılaşması üzrə hesablanır, xərc yazmaq lazım deyil. Pul verilibsə, hesabı seçin və “Ödənişi yaz” düyməsini basın.");
+        return redirect()->route('payments.create', ['usta' => $performer, 'layihe' => $project->id])->with('warning', $text.($hadFile ? ' Sənədin fotosunu yenidən seçin.' : ''))
+            ->withInput(['amount' => $data['amount'], 'happened_on' => $data['spent_on'], 'account_id' => $data['account_id'] ?? '', 'form_key' => $data['form_key']]);
     }
 
     private function find(Request $request, int $id): Expense

@@ -45,6 +45,8 @@ class LabourRightsTest extends TestCase
         $pages = [
             [route('performers'), self::SEES], [route('performers.show', $who), self::SEES], [route('deals', $id), self::SEES], [route('deals.show', $deal), self::SEES], [route('performers.edit', $who), self::MARKS],
             [route('deals.create', $id), self::LEADS], [route('deals.create', [$id, 'nov' => 'gunluk']), self::LEADS], [route('deals.create', [$id, 'kimi' => $deal]), self::LEADS], [route('deals.line', $id), self::LEADS], [route('deals.edit', $deal), self::LEADS],
+            // Payments and expenses
+            [route('payments.create'), self::PRICES], [route('payments.create', ['usta' => $who, 'layihe' => $id]), self::PRICES], [route('payments.create', ['siyahi' => 1]), self::PRICES], [route('payments.list', $id), self::PRICES], [route('expenses.create', ['layihe' => $id]), self::PRICES],
         ];
         foreach (self::ROLES as $role) {
             $this->switchTo($role);
@@ -68,6 +70,8 @@ class LabourRightsTest extends TestCase
         $actions = [
             ['put', route('performers.edit', $who), self::MARKS], ['post', route('deals.leave', $deal), self::MARKS], ['post', route('deals.create', $id), self::LEADS], ['put', route('deals.edit', $deal), self::LEADS], ['post', route('deals.price', $deal), self::PRICES],
             ['delete', route('deals.drop', [$id, 999]), self::LEADS], ['delete', route('performers.drop', 999), self::MARKS],
+            // Payments and expenses
+            ['post', route('payments.create'), self::PRICES], ['post', route('payments.list', $id), self::PRICES], ['post', route('expenses.create'), self::PRICES], ['put', route('expenses.covers'), ['director']], ['post', route('expenses.category'), ['director']],
         ];
         foreach (self::ROLES as $role) {
             $this->switchTo($role);
@@ -107,6 +111,9 @@ class LabourRightsTest extends TestCase
             route('projects.show', $id), route('home'), route('panel'), ...array_map(fn (string $figure) => route('panel.show', [$id, $figure]), ['maya', 'odenilib', 'borc']), route('reports', $id), route('reports.show', $report->id), route('estimates.show', $this->deal->line->estimate_id),
             route('payments'), route('payments', ['q' => 'Elşən']), route('payments.show', $payment->id), route('expenses'), route('suppliers'), ...array_map(fn (string $words) => route('search', ['q' => $words]), ['Elşən', 'Q-777', '431,17', 'borc Elşən', 'Beton']), route('notices'), route('tasks'), route('control'), route('journal'),
             route('cabinet.show', $id),
+            // Payments and expenses
+            route('payments.create'), route('payments.create', ['q' => 'Vaqif']), route('payments.create', ['usta' => $who, 'layihe' => $id]), route('payments.create', ['siyahi' => 1]), route('payments.list', $id), route('performers.show', [$who, 'bas' => '2026-01-01']), route('expenses.create', ['layihe' => $id]),
+            route('payments', ['q' => 'Q-777']), route('expenses', ['q' => 'Elşən']), route('search', ['q' => 'borc Vaqif']), route('search', ['q' => '1 075,43']),
         ];
         $money = [route('cash'), route('cash', ['hesab' => $bank->id]), route('cash.report'), route('cash.report', ['nov' => 'ay'])];
         foreach (self::ROLES as $role) {
@@ -197,6 +204,8 @@ class LabourRightsTest extends TestCase
         foreach ([
             ['get', route('deals', $id)], ['get', route('deals.show', $deal)], ['get', route('deals.create', $id)], ['post', route('deals.create', $id)], ['get', route('deals.line', $id)], ['get', route('deals.edit', $deal)], ['put', route('deals.edit', $deal)],
             ['delete', route('deals.drop', [$id, $deal])], ['post', route('deals.price', $deal)], ['post', route('deals.leave', $deal)],
+            // Payments and expenses
+            ['get', route('payments.list', $id)], ['post', route('payments.list', $id)], ['get', route('payments.create', ['usta' => $this->deal->performer_id, 'layihe' => $id])], ['get', route('expenses.create', ['layihe' => $id])],
         ] as [$method, $url]) {
             $this->assertSame(404, $this->{$method}($url)->getStatusCode(), "{$method} {$url}");
         }

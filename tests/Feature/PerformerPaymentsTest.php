@@ -518,6 +518,26 @@ class PerformerPaymentsTest extends TestCase
         $this->assertStringContainsString("Geri alındı: Ustaya ödəniş Rauf, Qismən, {$this->project->title()}, Qəbz 5 Səbəb: Səhv yazılıb", $this->said($this->get(route('cash'))));
     }
 
+    public function test_what_people_type_is_shown_as_text(): void
+    {
+        $evil = '<script>alert(1)</script>';
+        $deal = $this->owes("Usta {$evil}", '440', more: ['title' => "Qapı {$evil}"]);
+        $deal->performer->update(['speciality' => $evil, 'note' => $evil]);
+        $payment = $this->payPerformer($deal, $this->cash, '40', ['document' => $evil]);
+        $this->payList($this->cash, [$deal->performer_id => '10']);
+        foreach ([route('payments.create'), route('payments.create', ['q' => $evil]), $this->form($deal), route('payments.list', $this->project->id), route('payments'), route('payments.show', $payment->id), route('performers.show', $deal->performer_id), route('cash'), route('expenses.create', ['layihe' => $this->project->id]), route('search', ['q' => 'usta'])] as $url) {
+            $page = $this->switchTo('finance')->get($url)->assertOk()->assertDontSee($evil, false);
+            $url === route('expenses.create', ['layihe' => $this->project->id]) || $page->assertSee($evil);
+        }
+        // The refusals name him as well.
+        $this->pays($deal, '5000');
+        $this->get($this->form($deal))->assertOk()->assertDontSee($evil, false);
+        $this->payList($this->cash, [$deal->performer_id => '5000']);
+        $this->get(route('payments.list', $this->project->id))->assertOk()->assertSee('Borcdan çoxdur')->assertDontSee($evil, false);
+        $this->post(route('expenses.create'), $this->expenseForm('5', ['whom' => $deal->performer_id]));
+        $this->get($this->form($deal))->assertOk()->assertSee('razılaşma ilə işləyir')->assertDontSee($evil, false);
+    }
+
     /** Whoever writes down the money of the customer says what it was for. Nobody was asked before. */
     public function test_what_the_money_of_the_customer_is_for(): void
     {

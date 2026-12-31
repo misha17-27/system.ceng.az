@@ -341,6 +341,32 @@ class AssistantTest extends TestCase
         $this->assertStringContainsString('heç nə tapılmadı', $this->unclear('buyer', 'search', ['text' => 'elşən']));
     }
 
+    /** The assistant opens no door that the pages keep shut: whatever anybody asks, the money of a master is told only to those who may know it. */
+    public function test_nobody_else_hears_what_a_master_is_paid(): void
+    {
+        $work = $this->line('1', '500', more: ['name' => 'Suvaq', 'kind' => 'work', 'purchase_price' => null]);
+        $deal = $this->deal('Elşən', 'volume', '8.37', $work, ['quantity' => '500']);
+        $this->accepted($work, '180');
+        $this->accrue($deal, '180');
+        $this->payPerformer($deal, $this->account(), '431.17', ['document' => 'Qəbz Q-777']);
+        // The price, what was agreed, accrued and is owed; what was paid stands in the cash box without a name.
+        [$secrets, $paid] = [['8,37', '4 185,00', '1 506,60', '1 075,43', 'Q-777'], '431,17'];
+        foreach ([...self::STAFF, 'director'] as $who) {
+            $knows = in_array($who, ['director', 'finance'], true);
+            $all = '';
+            foreach ($this->mayAsk($who) as $name) {
+                foreach (match ($name) { 'search' => [['text' => 'elşən'], ['text' => 'borc elşən'], ['text' => 'suvaq']], 'estimate' => [[], ['text' => 'suvaq']], 'stock' => [['project' => 'L-001']], default => [[]] } as $words) {
+                    $said = str_replace("\u{00A0}", ' ', $this->told($who, $name, $words)['content'][0]['text']);
+                    $all .= $said;
+                    foreach ($knows ? [] : [...$secrets, ...$name === 'cash' ? ['Elşən'] : [$paid]] as $secret) {
+                        $this->assertStringNotContainsString($secret, $said, "{$who} {$name}");
+                    }
+                }
+            }
+            $this->assertSame([$knows, $knows], [str_contains($all, 'Elşən: borc 1 075,43 AZN'), str_contains($all, 'Q-777')], $who);
+        }
+    }
+
     public function test_who_has_to_do_what(): void
     {
         $this->task('foreman', ['title' => 'Hasarı bağlamaq', 'due_on' => '2026-12-24'])->forceFill(['status' => 'working'])->save();

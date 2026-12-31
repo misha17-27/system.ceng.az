@@ -108,9 +108,9 @@ class LabourExpensesTest extends TestCase
         $this->post($form, $fields)->assertSessionHasNoErrors();
         $this->assertSame([0, '2026-12-27', ['440.00', '400.00', '40.00', '0.00']], [Expense::count(), MoneyOperation::latest('id')->first()->happened_on->format('Y-m-d'), $this->owed($deal)]);
 
-        // More than is owed: the page asks about the advance at once.
-        $this->writes(['whom' => $deal->performer_id, 'amount' => '100', 'account_id' => $this->cash->id]);
-        $this->get($form)->assertSee('Yazılan məbləğ borcdan çoxdur.')->assertSee('60,00 AZN avans verilir');
+        // More than is owed: the page asks about the advance at once. A browser gives no file away twice, so he is told of it.
+        $this->writes(['whom' => $deal->performer_id, 'amount' => '100', 'account_id' => $this->cash->id, 'photo' => $this->picture()]);
+        $this->get($form)->assertSee('Yazılan məbləğ borcdan çoxdur.')->assertSee('60,00 AZN avans verilir')->assertSee('düyməsini basın. Sənədin fotosunu yenidən seçin.');
         // Nobody has paid yet: the debt to a master comes from his terms, so there is nothing to write.
         $this->writes(['whom' => $deal->performer_id])->assertRedirect($form);
         $this->get($form)->assertSee('Elşən bu layihədə razılaşma ilə işləyir: ona borc razılaşması üzrə hesablanır, xərc yazmaq lazım deyil. Pul verilibsə, hesabı seçin və “Ödənişi yaz” düyməsini basın.');
