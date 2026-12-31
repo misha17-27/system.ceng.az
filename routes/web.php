@@ -38,6 +38,7 @@ use App\Http\Controllers\ReceiptController;
 use App\Http\Controllers\ReportController;
 use App\Http\Controllers\RequestController;
 use App\Http\Controllers\ReserveController;
+use App\Http\Controllers\SalaryController;
 use App\Http\Controllers\ScheduleController;
 use App\Http\Controllers\ScheduleTableController;
 use App\Http\Controllers\ScheduleTaskController;
@@ -496,6 +497,8 @@ Route::middleware('auth')->group(function () {
     // Who came, days off, salaries
     Route::get('layihe/{id}/davamiyyet', [AttendanceController::class, 'show'])->middleware('can:see-workers')->name('attendance');
     Route::post('layihe/{id}/davamiyyet', [AttendanceController::class, 'save'])->middleware('can:mark-workers');
+    Route::get('layihe/{id}/maas', [SalaryController::class, 'show'])->middleware('can:see-workers')->name('salaries');
+    Route::post('layihe/{id}/maas', [SalaryController::class, 'confirm'])->middleware('can:approve-reports');
     Route::middleware('can:edit-tasks')->group(function () {
         Route::get('istirahet', [DayOffController::class, 'index'])->name('days-off');
         Route::post('istirahet', [DayOffController::class, 'store']);

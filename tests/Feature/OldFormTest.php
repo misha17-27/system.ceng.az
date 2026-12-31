@@ -29,6 +29,7 @@ class OldFormTest extends TestCase
         'approvals.rules' => 'has only ticks',
         'drawings.table' => 'takes a file, and in it stands what it was made from',
         'preparations.pick' => 'see test_works_chosen_from_an_old_list',
+        'salaries.show' => 'has only ticks, and what stands in the list is no box, see SalariesTest',
     ];
 
     protected function setUp(): void
