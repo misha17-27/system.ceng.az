@@ -87,6 +87,9 @@ class ExpectedTest extends TestCase
         $cost = (string) ($money->cost() ?? Debts::sum([]));
         $rows = new PlanFact(Project::with(['sites', 'estimates'])->find($project->id), $sums);
         $this->assertSame($cost, (string) Debts::sum([$rows->total()->fact, ...array_column($rows->removed(), 'fact'), ...$rows->below()]));
+        // Where the whole cost is known, no part of it is unknown.
+        $lacks = [...array_filter(array_column([...$rows->rows(), ...$rows->removed()], 'isPart')), ...$rows->lacking];
+        $this->assertTrue($money->isPart() || $lacks === []);
         $costs = new Costs([$project->id], $sums);
         $this->assertSame($cost, (string) $costs->total());
         // The rough sum that stands before the daily look at the plan is never too small.

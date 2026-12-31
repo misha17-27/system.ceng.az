@@ -347,6 +347,9 @@ class SummaryMistakesTest extends TestCase
         $this->assertSame(['700,00', '50,00', '800,00'], $of('Kərpic'));
         $this->assertSame(['280,00', '40,00', '200,00'], $of('Suvaq'));
         $this->assertStringNotContainsStringIgnoringCase('natamam', $page());
+        // Goods and their installation at one price: how much of it is the work is not known, but nothing is missing.
+        $this->divide($this->invoice([[$line, '10', '14']], ['number' => 'BB-2'])->lines()->sole(), null)->assertSessionHasNoErrors();
+        $this->assertStringNotContainsStringIgnoringCase('natamam', $page());
     }
 
     /** A sum of what has a price is not the sum of everything. */
