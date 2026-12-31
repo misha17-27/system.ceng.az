@@ -463,7 +463,8 @@ class Notices
                 'terms', 'salary', 'montage', 'wage_over' => $inCharge(Role::Manager),
                 // Nobody decides about what he has written himself.
                 'accrual' => $inCharge(Role::Manager, $one->authorId()),
-                'wage_price' => [...$inCharge(Role::Finance), ...$inCharge(Role::Director)],
+                // The foreman writes that a machine has come, and nobody else may know of it yet.
+                'wage_price' => [...$inCharge(Role::Finance), ...$inCharge(Role::Director), ...$one->ofMachine ? $inCharge(Role::Manager) : []],
                 'package' => $inCharge(Role::Finance),
                 default => [],
             };

@@ -16,6 +16,7 @@ use App\Support\Labour\Attendance;
 use App\Support\Money\Wages;
 use App\Support\Notices;
 use App\Support\Report\Doers;
+use App\Support\Report\MachineTime;
 use App\Support\Report\Progress;
 use App\Support\Report\Reporting;
 use App\Support\Supply\DirectUse;
@@ -44,7 +45,7 @@ class ReportController extends Controller
         return view('reports.index', [
             'project' => $project,
             // What still waits for someone comes first.
-            'reports' => DailyReport::visibleTo($request->user())->with(['site', 'user', 'corrections'])->withCount('works')->where('project_id', $id)
+            'reports' => DailyReport::visibleTo($request->user())->with(['site', 'user', 'corrections'])->withCount('works')->withExists(['labours as has_machines' => fn ($rows) => $rows->where('quantity', '>', 0)])->where('project_id', $id)
                 ->orderByRaw("case when status = 'approved' then 1 else 0 end")->orderByDesc('work_date')->orderByDesc('id')
                 ->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString(),
         ]);
@@ -58,7 +59,11 @@ class ReportController extends Controller
     /** With everything the page shows, always the same: the mark of what the person saw is made of it. */
     private function full(DailyReport $report): DailyReport
     {
-        return $report->load(['user', 'approver', 'works.line.site', 'works.line.estimate', 'works.labours', 'attachments', 'corrects.site', 'corrections.user', ...array_map(fn ($name) => "materials.{$name}", ReportMaterial::ITEM)]);
+        return $report->load([
+            'user', 'approver', 'works.line.site', 'works.line.estimate', 'works.labours', 'attachments', 'corrects.site', 'corrections.user', ...array_map(fn ($name) => "materials.{$name}", ReportMaterial::ITEM),
+            // Who has done a work stands beside it, so here are only the machines.
+            'labours' => fn ($rows) => $rows->whereNull('report_work_id'),
+        ]);
     }
 
     /** Only its author changes a report, and only until it is sent. */
@@ -99,9 +104,10 @@ class ReportController extends Controller
         // Whose work it was may have been decided by hand since: then the report asks for nothing any more.
         $unsaid = $open && $isApproved && ! $report->isReplaced() && $user->editsTerms() && collect($doers)->flatten()->contains(fn (object $about) => $about->unsaid !== null);
 
+        $edits = $open && $report->isOpen() && $report->user_id === $user->id;
+
         return view('reports.show', [
-            'report' => $report, 'project' => $report->project, 'version' => self::version($report),
-            'edits' => $open && $report->isOpen() && $report->user_id === $user->id,
+            'report' => $report, 'project' => $report->project, 'version' => self::version($report), 'edits' => $edits, 'machines' => MachineTime::in($report), 'asksMachines' => $edits && MachineTime::isAsked($report),
             'approves' => $open && $report->status === 'sent' && $report->canBeApprovedBy($user),
             'corrects' => $open && ! $report->isReplaced() && $report->canBeCorrectedBy($user),
             // An approved report is history: it does not compare itself with what came later.
@@ -174,7 +180,12 @@ class ReportController extends Controller
         $report = $this->editable($request, $id);
         $again = $this->reporting->saveHead($report, $this->head($request));
 
-        return redirect()->route('reports.show', $id)->with(...$again ? ['warning', 'Yadda saxlanıldı. Bu tarixdə razılaşması olmayan usta var, ona görə işi kimin gördüyünü yenidən yazın: '.implode(', ', $again).'.'] : ['success', 'Yadda saxlanıldı.']);
+        $lost = implode(' ', array_filter([
+            $again['works'] ? 'Bu tarixdə razılaşması olmayan usta var, ona görə işi kimin gördüyünü yenidən yazın: '.implode(', ', $again['works']).'.' : null,
+            $again['machines'] ? 'Bu tarixdə ərazidə olmayan texnikanın vaxtı silindi: '.implode('; ', $again['machines']).'.' : null,
+        ]));
+
+        return redirect()->route('reports.show', $id)->with(...$lost !== '' ? ['warning', "Yadda saxlanıldı. {$lost}"] : ['success', 'Yadda saxlanıldı.']);
     }
 
     /** The report's own building and what belongs to the whole project. */
@@ -246,6 +257,23 @@ class ReportController extends Controller
         $this->reporting->putWork($report, $line, $quantity, $data['rows'] ?? [], $data['ticked'] ?? []);
 
         return $this->toPart(route('reports.show', $id), 'isler')->with('success', "{$line->code()} yazıldı: ".qty($quantity)." {$line->unit}.");
+    }
+
+    /** "Texnika": how long each machine has worked, all of them on one page. */
+    public function machines(Request $request, int $id)
+    {
+        $report = $this->editable($request, $id);
+
+        return view('reports.machines', ['report' => $report, 'rows' => MachineTime::asked($report)]);
+    }
+
+    public function saveMachines(Request $request, int $id)
+    {
+        $report = $this->editable($request, $id);
+        $typed = $request->validate(['rows' => 'nullable|array', 'rows.*' => ['nullable', new Amount(allowZero: true)]])['rows'] ?? [];
+        $this->reporting->putMachines($report, array_map(Amount::parse(...), $typed));
+
+        return $this->toPart(route('reports.show', $id), 'texnika')->with('success', 'Texnikanın vaxtı yazıldı.');
     }
 
     private function material(Request $request, DailyReport $report, mixed $ref): EstimateLine|ExtraMaterial

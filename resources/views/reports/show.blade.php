@@ -1,7 +1,7 @@
 @extends('layout')
 @section('title', $report->title())
 @section('content')
-@php($ready = $report->works->isNotEmpty() || filled($report->idle_reason))
+@php([$worked, $ready] = [$machines->filter(fn ($row) => $row->quantity !== null), $report->works->isNotEmpty() || filled($report->idle_reason) || $machines->contains(fn ($row) => $row->quantity !== null)])
 <p class="crumb"><a href="{{ route('reports', $project->id) }}">{{ $project->title() }}, gündəlik hesabatlar</a></p>
 <div class="head"><div><h1>{{ $report->title() }} {{ $report->site->name }}</h1><p class="hint">{{ $report->user->full_name }}@if ($report->sent_at), göndərib: {{ $report->sent_at->format('d.m.Y H:i') }}@endif @if ($report->approved_at)<br>Təsdiqləyib: {{ $report->approver->full_name }}, {{ $report->approved_at->format('d.m.Y H:i') }}@endif</p></div>@include('partials.status', ['status' => $report->status, 'names' => $report::STATUSES])</div>
 @if ($report->status === 'returned')<p class="note warning">Geri qaytarılıb: {{ $report->return_reason }}@if ($edits)<br>Düzəldin və yenidən göndərin.@endif</p>
@@ -37,6 +37,12 @@
 @if ($edits)<td><div class="actions"><a class="btn quiet" href="{{ route('reports.work', [$report->id, 'movqe' => $line->ref()]) }}">Dəyiş</a><form method="post" action="{{ route('reports.remove', [$report->id, 'is', $work->id]) }}">@csrf @method('delete')<button class="btn quiet">Sil</button></form></div></td>@endif
 </tr>@endforeach</tbody></table>@endif</section>
 
+@if ($edits || $machines->isNotEmpty())<section id="texnika"><div class="head"><h2>Texnika</h2>@if ($edits)<a class="btn quiet" href="{{ $asksMachines || $machines->isNotEmpty() ? route('reports.machines', $report->id) : route('deals.machine', [$project->id, 'hesabat' => $report->id]) }}">{{ $asksMachines || $machines->isNotEmpty() ? 'Texnikanın vaxtını yaz' : 'Texnika gəldi' }}</a>@endif</div>
+@include('partials.said', ['at' => 'texnika'])
+@if ($machines->isEmpty())<p class="empty">{{ $asksMachines ? 'Ərazidə texnika var. İşləyibsə, vaxtını yazın.' : 'Bu gün ərazidə texnika yoxdur. Gəlibsə, “Texnika gəldi” düyməsini basın.' }}</p>@endif
+@foreach ($machines as $id => $row)<div class="row"><strong><a href="{{ route('deals.show', $id) }}">{{ $row->deal->machine->title() }}</a></strong><span class="hint">{{ $row->deal->performer?->name ?? 'Bizimdir' }}@if ($row->deal->operator), operator: {{ $row->deal->operator }}@endif</span>
+@if ($row->quantity === null)<span class="tag preparing">Yenidən yazın</span>@else<b>{{ qty($row->quantity) }} {{ $row->deal->unit }}</b>@endif</div>@endforeach</section>@endif
+
 <section id="materiallar"><div class="head"><h2>İstifadə olunan material</h2>@if ($edits)<a class="btn quiet" href="{{ route('reports.material', $report->id) }}">Material əlavə et</a>@endif</div>
 @include('partials.said', ['at' => 'materiallar'])
 @if ($errors->getBag('materiallar')->any())<div class="note error" role="alert">@foreach ($errors->getBag('materiallar')->all() as $message)<p>{{ $message }}</p>@endforeach<p>Anbardar materialı sahəyə versin, sonra təsdiqləyin. Səhv yazılıbsa, hesabatı geri qaytarın.</p></div>@endif
@@ -56,7 +62,9 @@
 @if ($edits && $report->corrects?->attachments()->exists())<p>Köhnə hesabatın fotoları orada qalır. Lazım olsa, yenilərini əlavə edin.</p>@endif
 @include('partials.photos', ['photos' => $report->attachments, 'most' => $report::PHOTOS, 'add' => route('reports.photos', $report->id), 'remove' => fn ($photo) => route('reports.remove', [$report->id, 'foto', $photo->id])])</section>@endif
 
-@if ($approves)@php($told = collect($doers)->flatten())@if ($told->contains(fn ($about) => $about->done !== []))<p class="hint">Təsdiqlədikdə ustaların haqqı da hesablanacaq.</p>@endif
+@if ($approves)@php([$told, $paid] = [collect($doers)->flatten(), $worked->contains(fn ($row) => ! $row->deal->isOwn() && $row->deal->kind !== 'fixed')])
+@php($earns = implode(' və ', array_filter([$told->contains(fn ($about) => $about->done !== []) ? 'ustaların' : null, $paid ? 'texnikanın' : null])))
+@if ($earns !== '')<p class="hint">Təsdiqlədikdə {{ $earns }} haqqı da hesablanacaq.</p>@endif
 @if ($told->contains(fn ($about) => $about->unsaid !== null))<p class="hint">Kimin gördüyü yazılmayan iş var. Yazılması üçün hesabatı geri qaytarın və ya təsdiqləyib haqqı özünüz hesablayın.</p>@endif @endif
 @if ($edits || $approves || $corrects)<div class="actions" style="margin-top:28px">
 @if ($edits && $ready)<form method="post" action="{{ route('reports.send', $report->id) }}">@csrf<button class="btn">Hesabatı göndər</button></form>@endif

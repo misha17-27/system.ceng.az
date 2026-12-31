@@ -20,6 +20,7 @@
  *        ... divide <installation in the price>:<invoice line>, met <answer to "Eyni işdir?">:<terms>:<invoice line>
  *        ... terms <project>:<phone of somebody new>[:<form key>], hire <card of a master>, forget <card of a master>, accrue <quantity>:<terms>, stage <stage>, salary <any day of the month>, wage <amount>:<account>:<terms>[:<form key>]
  *        ... paylist <amount>:<account>:<terms>,<terms>[:<form key>] (the list of payments: so much for each of these masters)
+ *        ... machine <project>:<number of a machine>[:<form key>] ("Texnika gəldi"), gone <terms>:<day> ("Getdi"), time <hours>:<terms>:<report>, hand <report> (sends it)
  */
 
 use App\Http\Controllers\UserController;
@@ -57,6 +58,7 @@ use App\Support\Labour\Accruing;
 use App\Support\Labour\Attendance;
 use App\Support\Labour\DaysOff;
 use App\Support\Labour\Deals;
+use App\Support\Labour\Machines;
 use App\Support\Labour\Mounting;
 use App\Support\Labour\Performers;
 use App\Support\Labour\Salary;
@@ -353,6 +355,30 @@ $prepare = [
 
         return fn () => app(Accruing::class)->byHand($deal, $user, ['quantity' => $quantity, 'day' => today()->format('Y-m-d'), 'form_key' => (string) Str::uuid()]);
     },
+    'machine' => function (string $what) use ($user): Closure {
+        [$id, $number, $key] = [...explode(':', $what), (string) Str::uuid()];
+        $where = Project::findOrFail($id);
+        $nothing = ['site_id' => null, 'operator' => null, 'with_fuel' => false, 'with_operator' => false, 'with_transport' => false];
+
+        return fn () => app(Machines::class)->arrive($where, $user, [...$nothing, 'kind' => 'x', 'number' => $number, 'whom' => null, 'responsible_id' => $user->id, 'starts_on' => today()->format('Y-m-d'), 'came_time' => '08:00', 'form_key' => $key]);
+    },
+    'gone' => function (string $what): Closure {
+        [$id, $day] = explode(':', $what);
+        $deal = Deal::with('project')->findOrFail($id);
+
+        return fn () => app(Machines::class)->go($deal, Carbon::parse($day), '18:00');
+    },
+    'time' => function (string $what): Closure {
+        [$hours, $id, $report] = explode(':', $what);
+        $report = DailyReport::with(['project', 'site'])->findOrFail($report);
+
+        return fn () => app(Reporting::class)->putMachines($report, [(int) $id => BigDecimal::of($hours)]);
+    },
+    'hand' => function (string $what): Closure {
+        $report = DailyReport::findOrFail($what);
+
+        return fn () => app(Reporting::class)->send($report);
+    },
     'stage' => function (string $what) use ($user): Closure {
         $stage = DealStage::with('deal.project')->findOrFail($what);
 
@@ -399,7 +425,7 @@ $prepare = [
 // without a lock both people then read the same 40, or the same last code of a project. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates|stock_reserves|transfers|performers|deals|accruals|changes|change_lines|change_answers|attendances|days_off)"|"code" from "projects"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates|stock_reserves|transfers|performers|deals|accruals|machines|report_labours|changes|change_lines|change_answers|attendances|days_off)"|"code" from "projects"/', $query->sql)) {
         usleep($pause);
     }
 });

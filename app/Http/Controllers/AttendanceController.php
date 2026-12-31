@@ -85,7 +85,7 @@ class AttendanceController extends Controller
             'left_id.prohibited' => 'Çıxıbsa, “Bəli, çıxıb” düyməsini basın. Çıxmayıbsa, burada “Seçin” saxlayın.',
         ]);
         $new = blank($data['name'] ?? null) ? null : ['name' => Text::clean($data['name']), 'phone' => $data['phone'] ?? null, 'kind' => $data['performer_kind'] ?? 'person', 'same' => $data['same'] ?? null, 'people' => isset($data['came']) ? (int) $data['came'] : null, 'form_key' => $data['form_key']];
-        if ($new === null && ! Deal::where('project_id', $id)->inForce($day->format('Y-m-d'))->exists()) {
+        if ($new === null && ! Deal::ofPeople()->where('project_id', $id)->inForce($day->format('Y-m-d'))->exists()) {
             throw ValidationException::withMessages(['name' => 'Gələn adamın adını yazın.']);
         }
         $came = $this->attendance->save($project, $request->user(), $day, [
@@ -102,7 +102,7 @@ class AttendanceController extends Controller
     /** "İşdən çıxıb". What has been chosen for the others on the page is not saved by this, and it is not lost either. */
     private function left(Request $request, Project $project, Carbon $day): RedirectResponse
     {
-        $data = $request->validate(['left_id' => ['required', 'integer', 'digits_between:1,15', Rule::exists('deals', 'performer_id')->where('project_id', $project->id)], 'left_on' => 'required|'.self::DAY.'|before_or_equal:today'], [
+        $data = $request->validate(['left_id' => ['required', 'integer', 'digits_between:1,15', Rule::exists('deals', 'performer_id')->where('project_id', $project->id)->whereNull('machine_id')], 'left_on' => 'required|'.self::DAY.'|before_or_equal:today'], [
             'left_id.required' => 'Kim çıxıb? Siyahıdan seçin.', 'left_on.required' => 'Son iş gününü yazın.', 'left_on.before_or_equal' => 'Bu gün hələ gəlməyib. Son iş gününü yazın.',
         ]);
         [$performer, $last] = [Performer::findOrFail($data['left_id']), Carbon::parse($data['left_on'])];

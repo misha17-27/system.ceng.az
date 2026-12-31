@@ -21,6 +21,7 @@ use App\Models\Expense;
 use App\Models\ExtraMaterial;
 use App\Models\Invoice;
 use App\Models\InvoiceLine;
+use App\Models\Machine;
 use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Offer;
@@ -848,6 +849,68 @@ trait BuildsProject
         $this->switchTo($who);
 
         return app(Accruing::class)->byHand($deal, auth()->user(), ['quantity' => $quantity, 'day' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more]);
+    }
+
+    /** A card in the common list, without a page: as a rule it comes along with the machine, see came(). */
+    protected function machine(string $kind = 'Ekskavator', ?string $number = '10-AB-123', bool $isOwn = false): Machine
+    {
+        return Machine::create(['kind' => $kind, 'number' => $number, 'is_own' => $isOwn, 'user_id' => $this->people['foreman']->id]);
+    }
+
+    /**
+     * What the form "Texnika gəldi" sends. Without a card it is a new machine, or the one that has this number already.
+     *
+     * @param  Performer|string|null  $owner  null: it is ours. Whoever has a card under this name is chosen out of the list, anybody else is typed in
+     */
+    protected function machineForm(Machine|string $what = 'Ekskavator', Performer|string|null $owner = 'Elçin Quliyev', array $more = []): array
+    {
+        $known = is_string($owner) ? Performer::firstWhere('name', $owner) : $owner;
+
+        return [
+            ...$what instanceof Machine ? [] : ['kind' => $what, 'number' => '10-AB-123'], ...$what instanceof Machine && $what->is_own ? [] : ($owner === null || $known ? ['whose' => $known->id ?? 'own'] : ['name' => $owner]),
+            'came_on' => today()->format('Y-m-d'), 'came_at' => '08:00', 'responsible_id' => $this->people['foreman']->id, 'form_key' => $this->key(), ...$more,
+        ];
+    }
+
+    /** "Texnika gəldi", pressed by the foreman at the gate. Nobody has written the price yet, see price(). */
+    protected function came(Machine|string $what = 'Ekskavator', Performer|string|null $owner = 'Elçin Quliyev', array $more = [], ?Project $project = null, User|string $who = 'foreman'): Deal
+    {
+        $url = route('deals.machine', [$project->id ?? $this->project->id, ...$what instanceof Machine ? ['texnika' => $what->id] : []]);
+        // Whoever writes it answers for it himself, unless he chooses somebody else.
+        $answer = $this->switchTo($who)->post($url, $this->machineForm($what, $owner, ['responsible_id' => auth()->id(), ...$more]))->assertSessionHasNoErrors()->assertSessionHas('success');
+
+        return Deal::with('machine')->findOrFail(basename($answer->headers->get('Location')));
+    }
+
+    /** "Getdi". */
+    protected function left(Deal $deal, ?string $day = null, string $time = '18:00', User|string $who = 'foreman'): TestResponse
+    {
+        return $this->switchTo($who)->from(route('deals.show', $deal->id))->post(route('deals.leave', $deal->id), ['gone_on' => $day ?? today()->format('Y-m-d'), 'gone_at' => $time]);
+    }
+
+    /** The terms of a machine, put right by the manager. Opens the page first, as a person does. */
+    protected function rewriteMachine(Deal $deal, array $typed, User|string $who = 'manager'): TestResponse
+    {
+        $url = route('deals.edit', $deal->id);
+
+        return $this->put($url, [...$this->formOn($this->switchTo($who)->get($url), $url), ...$typed]);
+    }
+
+    /** "Texnika" of a report that is not sent yet. @param array<int, string> $times by the number of the terms */
+    protected function machineTime(DailyReport $report, array $times): TestResponse
+    {
+        return $this->switchTo(User::findOrFail($report->user_id))->from(route('reports.machines', $report->id))->post(route('reports.machines', $report->id), ['rows' => $times]);
+    }
+
+    /** A report about nothing but machines, sent and approved: whoever rents them out has earned his pay with that. @param array<int, string> $times see machineTime() */
+    protected function worked(array $times, int $daysAgo = 0, string $site = 'B01', string $who = 'foreman'): DailyReport
+    {
+        $report = $this->report($who, $site, ['work_date' => today()->subDays($daysAgo)->format('Y-m-d')]);
+        $this->machineTime($report, $times)->assertSessionHasNoErrors();
+        $this->post(route('reports.send', $report->id))->assertSessionHasNoErrors();
+        $this->approve($report)->assertSessionHasNoErrors();
+
+        return $report->refresh();
     }
 
     /**

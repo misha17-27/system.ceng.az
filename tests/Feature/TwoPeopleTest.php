@@ -13,6 +13,7 @@ use App\Models\ChangeAnswer;
 use App\Models\ChangeLine;
 use App\Models\Contract;
 use App\Models\Customer;
+use App\Models\DailyReport;
 use App\Models\DayOff;
 use App\Models\Deal;
 use App\Models\Estimate;
@@ -20,6 +21,7 @@ use App\Models\EstimateLine;
 use App\Models\ImportDraft;
 use App\Models\InvoiceLineLabour;
 use App\Models\LogEntry;
+use App\Models\Machine;
 use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\MontageAnswer;
@@ -838,6 +840,54 @@ class TwoPeopleTest extends TestCase
         }
         $this->assertSame(self::ROUNDS, Accrual::count() + Attendance::count());
         $this->assertSame(['1500.00'], Accrual::pluck('amount')->unique()->values()->all() ?: ['1500.00']);
+    }
+
+    /** The gates of two projects open at the same moment, and both write down the same new number. It is one machine with one card, and it stands in one of the two: the other one is asked whether he means it. */
+    public function test_one_new_machine_at_two_gates_has_one_card_and_stands_in_one_place(): void
+    {
+        $bridge = $this->makeProject('Körpü');
+        $at = fn (Project $project, int $series, bool $isOnce = false) => array_map(fn (int $round) => "{$project->id}:{$series}-AB-00{$round}".($isOnce ? ":{$this->key()}" : ''), range(1, self::ROUNDS));
+        $answers = $this->together('manager', 'machine', $at($this->project, 10), $at($bridge, 10));
+        for ($round = 0; $round < self::ROUNDS; $round++) {
+            $this->assertNotSame($answers[1][$round], $answers[2][$round]);
+        }
+        $this->assertSame([self::ROUNDS, self::ROUNDS], [Machine::count(), Deal::count()]);
+        // The same button twice is one machine, and nobody is told that something went wrong.
+        $passed = array_fill(0, self::ROUNDS, 'passed');
+        $this->assertSame([1 => $passed, 2 => $passed], $this->together('foreman', 'machine', $at($this->project, 20, true)));
+        $this->assertSame([2 * self::ROUNDS, 2 * self::ROUNDS], [Machine::count(), Deal::count()]);
+    }
+
+    /** 14 hours in one building and 14 in the other, sent by two at the same moment, and then the same by hand: a day has 24 of them, so one of the two has to look at it again. */
+    public function test_a_day_of_a_machine_does_not_get_longer_because_two_write_at_once(): void
+    {
+        [$first, $second, $byHand] = [[], [], []];
+        $crane = $this->came('Kran', null, ['number' => 'KK-1', 'came_on' => today()->subDays(30)->format('Y-m-d')]);
+        foreach (range(1, self::ROUNDS) as $round) {
+            foreach (['foreman' => 'B01', 'manager' => 'B02'] as $who => $site) {
+                $this->machineTime($report = $this->report($who, $site, ['work_date' => today()->subDays($round)->format('Y-m-d')]), [$crane->id => '14'])->assertSessionHasNoErrors();
+                $who === 'foreman' ? $first[] = $report->id : $second[] = $report->id;
+            }
+            $byHand[] = '14:'.$this->came('Ekskavator', 'Elçin Quliyev', ['number' => "EX-{$round}"])->id;
+        }
+        foreach ([$this->together(['foreman', 'manager'], 'hand', $first, $second), $this->together(['manager', 'director'], 'accrue', $byHand)] as $answers) {
+            for ($round = 0; $round < self::ROUNDS; $round++) {
+                $this->assertNotSame($answers[1][$round], $answers[2][$round]);
+            }
+        }
+        $this->assertSame([self::ROUNDS, self::ROUNDS], [DailyReport::where('status', 'sent')->count(), Accrual::count()]);
+    }
+
+    /** The foreman writes its hours of today, and at that moment somebody else writes that it has left yesterday. Both cannot be true, and the second one hears it. */
+    public function test_a_machine_does_not_leave_while_its_time_is_written_down(): void
+    {
+        $report = $this->report();
+        $stays = array_map(fn (int $round) => $this->came('Ekskavator', null, ['number' => "EX-{$round}", 'came_on' => today()->subDays(30)->format('Y-m-d')]), range(1, self::ROUNDS));
+        $answers = $this->together(['foreman', 'manager'], ['time', 'gone'], array_map(fn (Deal $deal) => "6:{$deal->id}:{$report->id}", $stays), array_map(fn (Deal $deal) => "{$deal->id}:".today()->subDay()->format('Y-m-d'), $stays));
+        foreach ($stays as $round => $deal) {
+            $isTimed = $answers[1][$round] === 'passed';
+            $this->assertSame([$isTimed ? 'refused' : 'passed', $isTimed], [$answers[2][$round], $deal->refresh()->ends_on === null]);
+        }
     }
 
     public function test_a_holiday_written_by_two_at_once_stands_there_once(): void

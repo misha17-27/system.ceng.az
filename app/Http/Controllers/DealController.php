@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\PicksWorks;
+use App\Http\Controllers\Concerns\TakesMachines;
 use App\Models\Accrual;
 use App\Models\Deal;
 use App\Models\EstimateLine;
@@ -27,10 +28,10 @@ use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
-/** The terms of masters, crews and contractors in a project. Who they are and what they do is for everybody who sees the people, what it costs only for seesWages(). */
+/** The terms of masters, crews, contractors and machines in a project. Who they are and what they do is for everybody who sees the people, what it costs only for seesWages(). */
 class DealController extends Controller
 {
-    use PicksWorks;
+    use PicksWorks, TakesMachines;
 
     /** How the pay is counted, as the address says it. */
     public const KINDS = ['ayliq' => 'month', 'gunluk' => 'day', 'hecm' => 'volume', 'goture' => 'fixed'];
@@ -79,6 +80,7 @@ class DealController extends Controller
             'project' => $project, 'wages' => $wages, 'undone' => Undone::of($project, $wages), ...$lists, 'performers' => Performer::whereIntegerInRaw('id', $shown)->get()->keyBy('id'),
             'deals' => Deal::with(Deal::NAMED)->where('project_id', $id)->whereIntegerInRaw('performer_id', $shown)->orderBy('starts_on')->orderBy('id')->get()->groupBy('performer_id'),
             'unwritten' => $page, 'without' => $unwritten->count(), 'lines' => EstimateLine::with('site')->whereIntegerInRaw('id', $page->pluck('id')->all())->get()->keyBy('id'),
+            ...$this->machinesOf($project),
         ]);
     }
 
@@ -88,11 +90,11 @@ class DealController extends Controller
         $wages = new Wages([$deal->project_id]);
         $edits = $request->user()->editsTerms() && ! $deal->project->isClosed();
 
-        return view('deals.show', [
+        return view($deal->machine_id === null ? 'deals.show' : 'machines.stay', [
             'deal' => $deal, 'project' => $deal->project, 'wages' => $wages, 'row' => $wages->deals[$id], 'partners' => $deal->isCompared() ? $deal->partners()->with('performer')->whereKeyNot($id)->get() : collect(),
             'history' => $request->user()->seesWages() ? $deal->history()->with('user')->get() : collect(),
             'accruals' => $deal->accruals()->with(['stage', 'user'])->simplePaginate(self::PAGE, pageName: 'hesablama')->fragment('hesablamalar'), 'done' => Accrual::live()->whereIntegerInRaw('stage_id', $deal->stages->modelKeys())->get()->keyBy('stage_id'),
-            'room' => Accruing::room($deal, $wages), 'edits' => $edits, 'canDrop' => $edits && ! Deals::isUsed($deal), 'version' => Deals::version($deal),
+            'room' => Accruing::room($deal, $wages), 'edits' => $edits, 'canDrop' => $edits && ! Deals::isUsed($deal), 'version' => Deals::version($deal), ...$deal->machine_id === null ? [] : $this->timeOf($deal),
         ]);
     }
 
@@ -127,12 +129,15 @@ class DealController extends Controller
     {
         abort_unless(is_string($id) && preg_match('/^[0-9]{1,15}$/', $id) === 1, 404);
 
-        return Deal::with([...Deal::NAMED, 'stages', 'rates'])->where('project_id', $project->id)->whereNotNull('kind')->findOrFail((int) $id);
+        return Deal::ofPeople()->with([...Deal::NAMED, 'stages', 'rates'])->where('project_id', $project->id)->whereNotNull('kind')->findOrFail((int) $id);
     }
 
     public function edit(Request $request, int $id)
     {
         $deal = $this->find($request, $id, changes: true)->load(['stages', 'rates']);
+        if ($deal->machine_id !== null) {
+            return $this->machineTerms($request, $deal);
+        }
         if (! Deals::isFree($deal)) {
             return view('deals.later', ['project' => $deal->project, 'deal' => $deal, 'people' => self::people($deal->project), 'version' => Deals::version($deal)]);
         }
@@ -183,7 +188,7 @@ class DealController extends Controller
     {
         $project = $this->openProject($request, $id);
         $word = isset(self::KINDS[$this->word($request, 'nov')]) ? $this->word($request, 'nov') : 'hecm';
-        $deal = $this->word($request, 'razilasma') === '' ? null : Deal::where('project_id', $id)->findOrFail((int) $this->word($request, 'razilasma'));
+        $deal = $this->word($request, 'razilasma') === '' ? null : Deal::ofPeople()->where('project_id', $id)->findOrFail((int) $this->word($request, 'razilasma'));
 
         return $this->pickWork($request, $project, [
             'title' => 'Hansı iş üçün?', 'intro' => 'İş smetanın hansı mövqeyidir? Üzərinə basın.', 'back' => $deal ? route('deals.edit', $deal->id) : route('deals.create', $id), 'backText' => 'Geri', 'kept' => ['nov' => $word, ...$deal ? ['razilasma' => $deal->id] : []],
@@ -233,6 +238,9 @@ class DealController extends Controller
     public function update(Request $request, int $id)
     {
         $deal = $this->find($request, $id, changes: true);
+        if ($deal->machine_id !== null) {
+            return $this->saveMachine($request, $deal);
+        }
         $isUnknown = $deal->isUnknown();
         if (Deals::isFree($deal)) {
             $data = $this->terms($request, $deal, $deal->project);
@@ -344,6 +352,9 @@ class DealController extends Controller
     public function leave(Request $request, int $id)
     {
         $deal = $this->find($request, $id, changes: true);
+        if ($deal->machine_id !== null) {
+            return $this->go($request, $deal);
+        }
         $isLeaving = $this->inBag('getdi', function () use ($request, $deal) {
             $day = $request->validate(['day' => [...$this->days(), 'before_or_equal:today']], ['day.required' => 'Son iş gününü yazın.', 'day.before_or_equal' => 'Bu gün hələ gəlməyib. Son iş gününü yazın.'])['day'];
 
@@ -357,10 +368,10 @@ class DealController extends Controller
     {
         $project = $this->openProject($request, $id);
         // A second press finds nothing, and that is just what was asked for.
-        if ($deal = Deal::with(['project', 'performer'])->where('project_id', $id)->find($line)) {
+        if ($deal = Deal::with(['project', ...Deal::NAMED])->where('project_id', $id)->find($line)) {
             $this->deals->drop($deal, $this->unchanged($request, $deal));
         }
 
-        return redirect()->route('deals', $project->id)->with('success', 'Razılaşma silindi.');
+        return redirect()->route('deals', $project->id)->with('success', $deal?->machine ? "Silindi: {$deal->machine->title()}." : 'Razılaşma silindi.');
     }
 }

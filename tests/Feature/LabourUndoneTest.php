@@ -326,19 +326,19 @@ class LabourUndoneTest extends TestCase
         $undone = ['Şərtlər yazılmayıb: Tural', 'Hesablama təsdiq gözləyir: Rauf, Darvaza'];
         $rest = 'Borc ödənilənə qədər layihəni “Təhvil verilib” statusunda saxlamaq daha yaxşıdır.';
         $month = fn (string $names) => "Bu ayın maaşı hələ təsdiqlənməyib: {$names}. Əvvəlcə “İşdən çıxıb” yazın və günlərini təsdiqləyin.";
-        $this->assertSame([...$undone, $month('Vaqif'), "Ödənilməmiş borc var (ustalara). {$rest}"], $points('manager'));
-        $this->assertSame([...$undone, $month('Vaqif'), "Ödənilməmiş borc: 100,00 AZN (ustalara). {$rest}"], $points('director'));
+        $this->assertSame([...$undone, $month('Vaqif'), "Ödənilməmiş borc var (ustalar və texnika üzrə). {$rest}"], $points('manager'));
+        $this->assertSame([...$undone, $month('Vaqif'), "Ödənilməmiş borc: 100,00 AZN (ustalar və texnika üzrə). {$rest}"], $points('director'));
         $this->get($page)->assertSee('<a href="'.route('deals', $this->project->id).'#ne-etmeli">Şərtlər yazılmayıb: Tural</a>', false);
         // A day wage waits as soon as he has been there.
         $this->mark($kamran, '2026-12-21');
         $this->spend('50');
-        $this->assertSame([...$undone, $month('Vaqif; Kamran'), "Ödənilməmiş borc: 150,00 AZN (ustalara 100,00; əlavə xərclər üzrə 50,00). {$rest}"], $points('director'));
+        $this->assertSame([...$undone, $month('Vaqif; Kamran'), "Ödənilməmiş borc: 150,00 AZN (ustalar və texnika üzrə 100,00; əlavə xərclər üzrə 50,00). {$rest}"], $points('director'));
         // He leaves today and is paid today.
         $this->leave($vaqif)->assertSessionHasNoErrors();
         $this->leave($kamran)->assertSessionHasNoErrors();
         $this->assertContains($month('Vaqif; Kamran'), $points('manager'));
         $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
-        $this->assertSame([...$undone, "Ödənilməmiş borc var (ustalara, əlavə xərclər üzrə). {$rest}"], $points('manager'));
+        $this->assertSame([...$undone, "Ödənilməmiş borc var (ustalar və texnika üzrə, əlavə xərclər üzrə). {$rest}"], $points('manager'));
         // Whoever has left before has a month that is over.
         $this->leave($this->deal('Əli', 'month', '1000', more: ['starts_on' => '2026-12-01']), '2026-12-18')->assertSessionHasNoErrors();
         $this->assertSame([...$undone, 'Ay təsdiqlənməyib: Dekabr 2026'], array_slice($points('manager'), 0, 3));

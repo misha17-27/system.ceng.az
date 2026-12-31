@@ -48,7 +48,7 @@ class Waiting
 
         return collect([
             'Gündəlik hesabatlar' => $user->approvesReports() ? $waiting->reports() : null,
-            'Ustaların haqqı' => $user->approvesReports() ? $waiting->accruals() : null,
+            'Ustaların və texnikanın haqqı' => $user->approvesReports() ? $waiting->accruals() : null,
             'Maaşlar' => $user->approvesReports() ? $waiting->months() : null,
             'Sifarişçiyə göndəriləcək sorğular' => $user->sendsApprovals() ? $waiting->questions() : null,
             'Binalar arası köçürmələr' => $user->decidesTransfers() ? $waiting->transfers() : null,

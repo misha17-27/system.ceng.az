@@ -31,6 +31,7 @@ use App\Http\Controllers\EstimateUpdateController;
 use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\GapController;
 use App\Http\Controllers\InvoiceController;
+use App\Http\Controllers\MachineController;
 use App\Http\Controllers\MontageController;
 use App\Http\Controllers\NoticeController;
 use App\Http\Controllers\OfferController;
@@ -510,6 +511,8 @@ Route::middleware('auth')->group(function () {
         Route::put('hesabat/{id}/duzelis', [ReportController::class, 'update']);
         Route::get('hesabat/{id}/is', [ReportController::class, 'pickWork'])->name('reports.work');
         Route::post('hesabat/{id}/is', [ReportController::class, 'saveWork']);
+        Route::get('hesabat/{id}/texnika', [ReportController::class, 'machines'])->name('reports.machines');
+        Route::post('hesabat/{id}/texnika', [ReportController::class, 'saveMachines']);
         Route::get('hesabat/{id}/material', [ReportController::class, 'pickMaterial'])->name('reports.material');
         Route::post('hesabat/{id}/material', [ReportController::class, 'saveMaterial']);
         Route::post('hesabat/{id}/foto', [ReportController::class, 'photos'])->name('reports.photos');
@@ -523,10 +526,12 @@ Route::middleware('auth')->group(function () {
         Route::post('hesabat/{id}/geri', [ReportController::class, 'sendBack'])->name('reports.back');
     });
 
-    // Masters, crews and contractors: who they are, and on what terms they work in a project
+    // Masters, crews, contractors and machines: who they are, and on what terms they work in a project
     Route::middleware('can:see-workers')->group(function () {
         Route::get('ustalar', [PerformerController::class, 'index'])->name('performers');
         Route::get('usta/{id}', [PerformerController::class, 'show'])->name('performers.show');
+        Route::get('texnikalar', [MachineController::class, 'index'])->name('machines');
+        Route::get('texnika/{id}', [MachineController::class, 'show'])->name('machines.show');
         Route::get('layihe/{id}/ustalar', [DealController::class, 'index'])->name('deals');
         Route::get('razilasma/{id}', [DealController::class, 'show'])->name('deals.show');
     });
@@ -534,6 +539,11 @@ Route::middleware('auth')->group(function () {
         Route::get('usta/{id}/duzelis', [PerformerController::class, 'edit'])->name('performers.edit');
         Route::put('usta/{id}/duzelis', [PerformerController::class, 'update']);
         Route::delete('usta/{id}', [PerformerController::class, 'destroy'])->name('performers.drop');
+        Route::get('texnika/{id}/duzelis', [MachineController::class, 'edit'])->name('machines.edit');
+        Route::put('texnika/{id}/duzelis', [MachineController::class, 'update']);
+        Route::delete('texnika/{id}', [MachineController::class, 'destroy'])->name('machines.drop');
+        Route::get('layihe/{id}/texnika/yeni', [DealController::class, 'machine'])->name('deals.machine');
+        Route::post('layihe/{id}/texnika/yeni', [DealController::class, 'arrive']);
         Route::post('razilasma/{id}/getdi', [DealController::class, 'leave'])->name('deals.leave');
     });
     Route::middleware('can:edit-terms')->group(function () {

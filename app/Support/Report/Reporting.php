@@ -41,7 +41,7 @@ class Reporting
                 return DailyReport::create([...$data, 'project_id' => $project->id, 'user_id' => $user->id]);
             }
             // Someone went back to correct the day or the building. Once work is written, that is done on the report's own page.
-            if ($known->project_id === $project->id && $known->user_id === $user->id && $known->isOpen() && $known->works()->doesntExist() && $known->materials()->doesntExist()) {
+            if ($known->project_id === $project->id && $known->user_id === $user->id && $known->isOpen() && $known->works()->doesntExist() && $known->materials()->doesntExist() && $known->labours()->doesntExist()) {
                 $known->update($data);
             }
 
@@ -54,7 +54,11 @@ class Reporting
         return DailyReport::current()->where('user_id', $userId)->where('site_id', $siteId)->whereDate('work_date', $date)->whereKeyNot($except)->first();
     }
 
-    /** @return list<string> the works that somebody has to say anew who has done them, because the report has got another day, see Doers::move() */
+    /**
+     * The report may get another day with that, and not everybody works there on it.
+     *
+     * @return array{works: list<string>, machines: list<string>} of which works somebody has to say anew who has done them, see Doers::move(), and whose time is gone, see MachineTime::move()
+     */
     public function saveHead(DailyReport $report, array $data): array
     {
         return $this->change($report, function () use ($report, $data) {
@@ -63,7 +67,8 @@ class Reporting
             }
             $report->update($data);
 
-            return $report->wasChanged('work_date') ? Doers::move($report) : [];
+            // The machines first: whatever is left belongs to works.
+            return $report->wasChanged('work_date') ? ['machines' => MachineTime::move($report), 'works' => Doers::move($report)] : ['machines' => [], 'works' => []];
         });
     }
 
@@ -101,6 +106,12 @@ class Reporting
             $said = Doers::read($report, $line, BigDecimal::of($quantity), $rows, $ticked);
             Doers::write($report->works()->updateOrCreate(['estimate_line_id' => $line->id], ['quantity' => $quantity]), $said);
         });
+    }
+
+    /** @param array<int|string, ?BigDecimal> $typed how long each machine has worked, see MachineTime::write() */
+    public function putMachines(DailyReport $report, array $typed): void
+    {
+        $this->change($report, fn () => MachineTime::write($report, $typed));
     }
 
     public function putMaterial(DailyReport $report, EstimateLine|ExtraMaterial $item, string $owner, string $quantity): void
@@ -147,10 +158,12 @@ class Reporting
             if (! $report->refresh()->isOpen()) {
                 return;
             }
-            if ($report->works()->doesntExist() && blank($report->idle_reason)) {
+            // On some days there is nothing but an excavator that digs.
+            if ($report->works()->doesntExist() && blank($report->idle_reason) && $report->labours()->where('quantity', '>', 0)->doesntExist()) {
                 throw ValidationException::withMessages(['works' => 'Görülən işi əlavə edin. İş olmayıbsa, «Düzəliş et» düyməsini basın və dayanmanın səbəbini yazın.']);
             }
             $this->mustStillCorrect($report);
+            MachineTime::mustFit($report);
             $report->status = 'sent';
             $report->sent_at = now();
             // The score asks when it came for the first time: sending it again after a return changes nothing about that.

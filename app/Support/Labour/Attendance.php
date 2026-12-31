@@ -20,7 +20,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
-/** Who was there on a day. Until somebody saves the day nobody knows, and that is no absence. */
+/** Who was there on a day. Until somebody saves the day nobody knows, and that is no absence. Whoever only rents out a machine is not asked about: his terms are about the machine, see Deal::scopeOfPeople(). */
 class Attendance
 {
     /** Said to whoever has marked a day while a colleague was doing the same. */
@@ -39,7 +39,7 @@ class Attendance
     public static function sheet(Project $project, Carbon $day): object
     {
         [$date, $next] = [$day->format('Y-m-d'), day_after($day->format('Y-m-d'))];
-        $terms = Deal::with([...Deal::NAMED, 'performer.crew'])->where('project_id', $project->id)->inForce($date)->orderBy('id')->get()->groupBy('performer_id')->toBase();
+        $terms = Deal::ofPeople()->with([...Deal::NAMED, 'performer.crew'])->where('project_id', $project->id)->inForce($date)->orderBy('id')->get()->groupBy('performer_id')->toBase();
         $people = $terms->keys()->all();
         [$here, $elsewhere] = [[], []];
         foreach (DB::table('attendances')->join('users', 'users.id', '=', 'attendances.user_id')->whereIntegerInRaw('performer_id', $people)->where('work_date', '>=', $date)->where('work_date', '<', $next)->get(['attendances.*', 'users.full_name as by']) as $mark) {
@@ -134,7 +134,7 @@ class Attendance
     /** Whether a daily report says anything about who came that day: where nobody works on terms there is no attendance either. @param ?int $came see present() */
     public static function isKept(int $projectId, Carbon $day, ?int $came): bool
     {
-        return $came !== null || Deal::where('project_id', $projectId)->whereNotNull('performer_id')->inForce($day->format('Y-m-d'))->exists();
+        return $came !== null || Deal::ofPeople()->where('project_id', $projectId)->inForce($day->format('Y-m-d'))->exists();
     }
 
     /** @param Collection<int, object> $rows see sheet() */
@@ -158,7 +158,7 @@ class Attendance
         return Labour::change($project, function () use ($project, $user, $day, $answers, $new, $version, $key) {
             $gate = $new === null || Deal::where('form_key', $key)->exists() ? null : $this->arrive($project, $user, $day, $new, $key);
             // He may be marked in another project at this moment, or his month confirmed: that one waits here.
-            Salary::hold(Deal::where('project_id', $project->id)->inForce($day->format('Y-m-d'))->distinct()->pluck('performer_id')->all());
+            Salary::hold(Deal::ofPeople()->where('project_id', $project->id)->inForce($day->format('Y-m-d'))->distinct()->pluck('performer_id')->all());
             $sheet = self::sheet($project, $day);
             $own = $gate === null ? null : $sheet->rows->pull($gate->performer_id);
             [$write, $drop, $said, $wrong] = [[], [], [], []];
@@ -205,7 +205,7 @@ class Attendance
     {
         // The key of the form belongs to these terms: whoever writes the next man in it means another card.
         $performer = $this->performers->take($user, Arr::except($new, 'form_key'));
-        $deals = Deal::where('project_id', $project->id)->where('performer_id', $performer->id);
+        $deals = Deal::ofPeople()->where('project_id', $project->id)->where('performer_id', $performer->id);
         if ((clone $deals)->inForce($day->format('Y-m-d'))->exists()) {
             throw ValidationException::withMessages(['name' => "{$performer->name} bu siyahıda artıq var. Onu yuxarıda qeyd edin, bu xananı isə boşaldın."]);
         }

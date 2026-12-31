@@ -17,7 +17,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
 /**
- * Something about the masters of a project that is not known or not decided yet, and the page where it is put right. "Nə etmək lazımdır" on the page of the masters, the reasons beside "natamam",
+ * Something about the masters and the machines of a project that is not known or not decided yet, and the page where it is put right. "Nə etmək lazımdır" on the page of the masters, the reasons beside "natamam",
  * the notifications and the question before closing a project all come from here. Whatever leaves something out of the cost, see Wages::of(), has to have a row here.
  */
 readonly class Undone
@@ -28,8 +28,8 @@ readonly class Undone
         'package' => 'Paket bölünməyib', 'montage' => 'Eyni işdir? Cavab yazılmayıb', 'wage_over' => 'Qəbul ediləndən çox hesablanıb',
     ];
 
-    /** What to do about it. */
-    public const ADVICE = [
+    /** What to do about it, see advice(). */
+    private const ADVICE = [
         'terms' => 'Haqqının necə hesablandığını və qiymətini yazın.',
         'wage_price' => 'Razılaşdığınız qiyməti yazın. O vaxta qədər məbləğ məlum deyil.',
         'accrual' => 'Yoxlayın və təsdiqləyin. Düz deyilsə, səbəbini yazıb rədd edin.',
@@ -54,6 +54,7 @@ readonly class Undone
      * @param  string  $url  where it is put right
      * @param  string  $page  where everybody can read about it who sees the masters
      * @param  string  $mark  whoever has read of it is told again when this changes
+     * @param  bool  $ofMachine  the terms are those of a machine: it stands there before anybody has said how it is paid
      */
     private function __construct(
         public string $kind,
@@ -65,6 +66,7 @@ readonly class Undone
         private bool $isOpen,
         private string $mark = '',
         private ?Accrual $accrual = null,
+        public bool $ofMachine = false,
     ) {}
 
     /**
@@ -94,8 +96,8 @@ readonly class Undone
         $names = fn (array $ids): array => array_values(array_combine(array_map(fn (int $id) => $rows[$id]->performer_id, $ids), array_map(fn (int $id) => $people[$id], $ids)));
         // Not every page of the masters is there yet, and then the nearest one is.
         $to = fn (string $route, mixed $what, string $else): string => Route::has($route) ? route($route, $what) : $else;
-        $add = function (string $kind, int|string $id, string $name, string $hint, string $page, ?string $url = null, string $mark = '', ?Accrual $accrual = null) use ($project, &$found): void {
-            $found[$kind][] = new self($kind, "{$kind}:{$id}", $name, $hint, $url ?? $page, $page, ! $project->isClosed(), $mark, $accrual);
+        $add = function (string $kind, int|string $id, string $name, string $hint, string $page, ?string $url = null, string $mark = '', ?Accrual $accrual = null, bool $ofMachine = false) use ($project, &$found): void {
+            $found[$kind][] = new self($kind, "{$kind}:{$id}", $name, $hint, $url ?? $page, $page, ! $project->isClosed(), $mark, $accrual, $ofMachine);
         };
 
         foreach (array_intersect_key($rows, $deals->all()) as $id => $row) {
@@ -103,7 +105,7 @@ readonly class Undone
             if (Wages::lacksPrice($row) && $deal->isUnknown()) {
                 $add('terms', $id, $deal->performer->name, $deal->days(), $page, route('deals.edit', $id));
             } elseif (Wages::lacksPrice($row) || $row->unpriced) {
-                $add('wage_price', $id, $deal->said(), $row->rates ? 'bəzi hesablamaların məbləği məlum deyil' : $deal->days(), "{$page}#qiymet", mark: $row->rates ? 'some' : '');
+                $add('wage_price', $id, $deal->said(), $row->rates ? 'bəzi hesablamaların məbləği məlum deyil' : $deal->days(), "{$page}#qiymet", mark: $row->rates ? 'some' : '', ofMachine: $deal->machine_id !== null);
             }
             if (isset($asked[$id])) {
                 $add('montage', $id, $deal->said(), implode(', ', $asked[$id]), "{$page}#montaj");
@@ -148,10 +150,16 @@ readonly class Undone
         return collect(array_keys(self::KINDS))->flatMap(fn (string $kind) => $found[$kind] ?? []);
     }
 
-    /** Whether this very person can put it right. */
+    /** Whether this very person can put it right. Of a machine the foreman has only said that it is there: whoever writes the terms says how it is paid, and then somebody else what it costs. */
     public function isFor(User $user): bool
     {
-        return $this->accrual === null ? $user->{self::RIGHTS[$this->kind]}() : $this->accrual->canBeDecidedBy($user);
+        return $this->accrual === null ? $user->{self::RIGHTS[$this->kind]}() || $this->ofMachine && $user->editsTerms() : $this->accrual->canBeDecidedBy($user);
+    }
+
+    /** What this person can do about it. */
+    public function advice(User $user): string
+    {
+        return $this->ofMachine && ! $user->editsPrices() ? 'Haqqı saatla hesablanmırsa, bunu texnikanın səhifəsində dəyişin. Qiyməti maliyyəçi və ya şirkət rəhbəri yazır.' : self::ADVICE[$this->kind];
     }
 
     /** Who has written down what waits for a decision. Null where nothing does. */
@@ -179,7 +187,7 @@ readonly class Undone
     }
 
     /**
-     * Accepted work that nobody had terms for on that day, since the first terms of the project. Our own people may have done it, so nothing is missing in the cost because of it, and it is only shown.
+     * Accepted work that nobody had terms for on that day, since the first terms of a master in the project. Our own people may have done it, so nothing is missing in the cost because of it, and it is only shown.
      *
      * @return Builder by lines of the estimate, what was done last first: id, volume, from_on, to_on
      */
@@ -187,7 +195,7 @@ readonly class Undone
     {
         return DB::table('daily_reports')->join('report_works', 'report_works.report_id', '=', 'daily_reports.id')
             ->where('daily_reports.project_id', $projectId)->where('daily_reports.status', 'approved')
-            ->where('daily_reports.work_date', '>=', fn (Builder $first) => $first->selectRaw('min(starts_on)')->from('deals')->where('project_id', $projectId)->whereNotNull('performer_id'))
+            ->where('daily_reports.work_date', '>=', fn (Builder $first) => $first->selectRaw('min(starts_on)')->from('deals')->where('project_id', $projectId)->whereNull('machine_id'))
             ->whereNotExists(fn (Builder $newer) => $newer->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'))
             ->whereNotExists(fn (Builder $terms) => $terms->from('deals')->where('deals.project_id', $projectId)->whereColumn('deals.estimate_line_id', 'report_works.estimate_line_id')->whereColumn('deals.starts_on', '<=', 'daily_reports.work_date')
                 ->where(fn (Builder $end) => $end->whereNull('deals.ends_on')->orWhereColumn('deals.ends_on', '>=', 'daily_reports.work_date')))

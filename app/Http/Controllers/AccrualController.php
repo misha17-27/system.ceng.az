@@ -22,7 +22,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
-/** What masters, crews and contractors have earned: who writes it, who decides about it, and which works it belongs to. The volumes are for everybody who sees the people, the sums only for seesWages(). */
+/** What masters, crews, contractors and whoever rents out a machine have earned: who writes it, who decides about it, and which works it belongs to. The volumes are for everybody who sees the people, the sums only for seesWages(). */
 class AccrualController extends Controller
 {
     use PicksWorks;
@@ -88,8 +88,8 @@ class AccrualController extends Controller
     {
         $deal = $this->deal($request, $id);
         $data = $request->validate([
-            'quantity' => $deal->kind === 'volume' ? ['required', new Amount] : 'exclude', 'day' => ['required', ...explode('|', self::DAY), 'before:2100-01-01'], 'note' => 'nullable|string|max:300', 'form_key' => 'required|uuid',
-        ], ['quantity.required' => 'Həcmi yazın.', 'day.required' => 'Günü yazın.', 'day.before' => 'İli düzgün yazın.']);
+            'quantity' => in_array($deal->kind, Deal::COUNTED, true) ? ['required', new Amount] : 'exclude', 'day' => ['required', ...explode('|', self::DAY), 'before:2100-01-01'], 'note' => 'nullable|string|max:300', 'form_key' => 'required|uuid',
+        ], ['quantity.required' => $deal->kind === 'volume' ? 'Həcmi yazın.' : (Deal::TIMES[$deal->kind] ?? '').' Yazın.', 'day.required' => 'Günü yazın.', 'day.before' => 'İli düzgün yazın.']);
         $quantity = isset($data['quantity']) ? (string) Amount::parse($data['quantity']) : null;
         $accrual = $this->accruing->byHand($deal, $request->user(), [...$data, 'quantity' => $quantity, 'note' => isset($data['note']) ? Text::clean($data['note']) : null]);
 

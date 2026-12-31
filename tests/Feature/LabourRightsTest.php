@@ -113,6 +113,57 @@ class LabourRightsTest extends TestCase
         $this->post(route('deals.price', $this->deal->id), ['price' => '10'])->assertForbidden();
     }
 
+    /** A machine is seen by those who see the masters. The foreman writes when it comes and when it leaves, the manager how it is paid, and what it costs is written by those who see prices. */
+    public function test_who_sees_a_machine_and_who_writes_about_it(): void
+    {
+        $id = $this->project->id;
+        $stay = $this->came(more: ['came_on' => '2026-12-28']);
+        $this->price($stay, '73', '2026-12-28')->assertSessionHasNoErrors();
+        $this->worked([$stay->id => '6'], 1);
+        $pay = Accrual::where('deal_id', $stay->id)->sole();
+        $draft = $this->report();
+        [$card, $hours] = [$stay->machine_id, route('reports.machines', $draft->id)];
+        $pages = [
+            [route('machines'), self::SEES], [route('machines.show', $card), self::SEES], [route('machines.edit', $card), self::MARKS], [route('deals.machine', $id), self::MARKS], [route('deals.machine', [$id, 'q' => 'kran']), self::MARKS],
+            [route('deals.show', $stay->id), self::SEES], [route('deals.edit', $stay->id), self::LEADS], [route('accruals.create', $stay->id), self::LEADS], [route('accruals.show', $pay->id), self::SEES],
+        ];
+        $actions = [
+            ['post', route('deals.machine', $id), self::MARKS], ['put', route('machines.edit', $card), self::MARKS], ['delete', route('machines.drop', 999), self::MARKS], ['post', route('deals.leave', $stay->id), self::MARKS],
+            ['put', route('deals.edit', $stay->id), self::LEADS], ['delete', route('deals.drop', [$id, 999]), self::LEADS], ['post', route('accruals.create', $stay->id), self::LEADS], ['post', route('deals.price', $stay->id), self::PRICES],
+        ];
+        foreach (self::ROLES as $role) {
+            $this->switchTo($role);
+            foreach ($pages as [$url, $allowed]) {
+                $answer = $this->get($url);
+                $this->assertSame(in_array($role, $allowed, true) ? 200 : 403, $answer->getStatusCode(), "{$url} for {$role}");
+                $this->assertSame(in_array($role, self::PRICES, true) && in_array($url, [route('deals.show', $stay->id), route('accruals.show', $pay->id), route('accruals.create', $stay->id)], true) && $answer->isOk(), str_contains((string) $answer->getContent(), '73,00'), "{$url} for {$role}");
+            }
+            foreach ($actions as [$method, $url, $allowed]) {
+                $this->assertSame(! in_array($role, $allowed, true), $this->{$method}($url)->getStatusCode() === 403, "{$method} {$url} for {$role}");
+            }
+            // How long it has worked is written by whoever writes the report, and by nobody else.
+            foreach (['get', 'post'] as $method) {
+                $this->assertSame(match (true) { $role === 'foreman' => $method === 'get' ? 200 : 302, in_array($role, self::MARKS, true) => 404, default => 403 }, $this->{$method}($hours)->getStatusCode(), "{$method} {$hours} for {$role}");
+            }
+        }
+        $this->assertSame([2, 1, null], [Deal::count(), Accrual::count(), $stay->refresh()->ends_on]);
+
+        // Whoever is not in the project does not find it, whatever else he may do.
+        $this->switchTo($this->person('stranger', array_filter(Role::cases(), fn (Role $role) => $role !== Role::Director), costs: true));
+        foreach ([...array_slice($pages, 3), ...array_slice($actions, 3)] as $one) {
+            [$method, $url] = count($one) === 2 ? ['get', $one[0]] : $one;
+            $this->assertSame(404, $this->{$method}($url)->getStatusCode(), "{$method} {$url}");
+        }
+        $this->post(route('deals.machine', $id))->assertNotFound();
+        // In a closed project everything is read and nothing is written.
+        $this->switchTo('foreman')->delete(route('reports.drop', [$id, $draft->id]))->assertSessionHasNoErrors();
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->switchTo('director')->get(route('deals.show', $stay->id))->assertOk()->assertDontSee(['Düzəliş et', 'Getdi<', 'Qiyməti dəyiş', 'Yaddan çıxan vaxtı yaz', 'Səhvən yazılıb?'], false);
+        foreach ([['get', route('deals.machine', $id)], ['post', route('deals.machine', $id)], ['get', route('deals.edit', $stay->id)], ['put', route('deals.edit', $stay->id)], ['post', route('deals.leave', $stay->id)], ['get', route('accruals.create', $stay->id)], ['post', route('accruals.create', $stay->id)], ['post', route('deals.price', $stay->id)]] as [$method, $url]) {
+            $this->{$method}($url)->assertRedirect(route('projects.show', $id));
+        }
+    }
+
     /** Everything that finance and the director know about the money of masters, looked for on every page that any other role opens. */
     public function test_nobody_else_finds_a_price_or_a_sum(): void
     {
@@ -161,7 +212,7 @@ class LabourRightsTest extends TestCase
                 }
                 if (! $sees && $answer->isOk() && in_array($url, $money, true)) {
                     // The balance has to add up, so the sum stands there, and nothing else.
-                    foreach (['Elşən', 'Vaqif', 'Ustaya ödəniş', route('payments.show', $payment->id)] as $secret) {
+                    foreach (['Elşən', 'Vaqif', 'Usta və texnika ödənişi', route('payments.show', $payment->id)] as $secret) {
                         $this->assertStringNotContainsString($secret, $page, "{$url} for {$role}");
                     }
                 }
@@ -183,21 +234,21 @@ class LabourRightsTest extends TestCase
         $this->accepted($this->deal->line, '180', [$this->deal->id => '180']);
         $payment = $this->payPerformer($this->deal, $bank, '431.17', ['document' => 'Qəbz Q-777']);
         $this->allow('buyer', 'finance');
-        $this->assertStringContainsString('İş haqqı', $this->said($this->switchTo('buyer')->get(route('cash'))->assertOk()));
+        $this->assertStringContainsString('Ustalar və texnika', $this->said($this->switchTo('buyer')->get(route('cash'))->assertOk()));
         $this->get(route('payments'))->assertOk()->assertDontSee($payment->title());
         $this->get(route('payments.show', $payment->id))->assertNotFound();
         $told = $this->asks('buyer', 'cash');
-        $this->assertStringContainsString('İş haqqı', $told);
+        $this->assertStringContainsString('Ustalar və texnika', $told);
         $this->assertStringNotContainsString('Elşən', $told);
         $this->assertStringNotContainsString('Q-777', $told);
         // Nor does it help him to see what goods cost: who the masters are is not his business at all.
         $this->people['buyer']->forceFill(['can_view_costs' => true])->save();
         $this->switchTo('buyer')->get(route('payments.show', $payment->id))->assertNotFound();
-        $this->get(route('cash'))->assertOk()->assertSee('İş haqqı')->assertDontSee('Elşən');
+        $this->get(route('cash'))->assertOk()->assertSee('Ustalar və texnika')->assertDontSee('Elşən');
         $this->get(route('performers.show', $this->deal->performer_id))->assertForbidden();
         $this->switchTo('finance')->get(route('payments.show', $payment->id))->assertOk()->assertSee('Elşən')->assertSee('Qismən')->assertSee('Qəbz Q-777')->assertSee(azn('431.17'));
         $this->get(route('payments'))->assertSee($payment->title());
-        $this->get(route('cash'))->assertSee('Ustaya ödəniş')->assertSee('Elşən');
+        $this->get(route('cash'))->assertSee('Usta və texnika ödənişi')->assertSee('Elşən');
     }
 
     /** The paper of a payment says what somebody earns. */

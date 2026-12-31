@@ -11,6 +11,7 @@ use App\Models\ExpenseCategory;
 use App\Models\Performer;
 use App\Models\Project;
 use App\Rules\Amount;
+use App\Support\Labour\Machines;
 use App\Support\Money\Cash;
 use App\Support\Money\Debts;
 use App\Support\Money\Money;
@@ -97,8 +98,14 @@ class ExpenseController extends Controller
 
         return view('expenses.form', [
             'project' => $project, 'line' => $line === '' ? null : $this->line($project, $line), 'performers' => $performers, 'isAsked' => $performers && self::isOfPerformers((int) old('category_id')),
-            'categories' => ExpenseCategory::orderBy('id')->pluck('name', 'id'), 'accounts' => Cash::choices(),
+            'categories' => ExpenseCategory::orderBy('id')->pluck('name', 'id'), 'accounts' => Cash::choices(), 'holding' => $this->holding($request, $project),
         ]);
+    }
+
+    /** What the answer "this is another expense" would say yes to, when the form has come back to ask about a machine. */
+    private function holding(Request $request, Project $project): ?string
+    {
+        return $request->session()->get('errors')?->has('included') ? Machines::included($project, ExpenseCategory::find((int) $request->old('category_id'))?->covers, (string) $request->old('spent_on'))?->mark : null;
     }
 
     /** @return array<int, string> those who have terms in the project. Whoever is still to be paid for work that is over is among them */
@@ -147,9 +154,10 @@ class ExpenseController extends Controller
             'amount' => ['required', new Amount(scale: 2)],
             'spent_on' => 'required|'.self::DAY.'|before_or_equal:today',
             'account_id' => 'nullable|integer|exists:accounts,id',
+            'included' => 'nullable|string|max:100',
             'photo' => Attachment::RULES,
             'form_key' => 'required|uuid',
-        ], [...Attachment::TEXTS, 'whom.required' => 'Bu layihədə ustalarla razılaşma var. Pul onlardan birinindirsə, onu seçin: onun ödənişi açılacaq. Siyahıda yoxdursa, sonuncu sətri seçin.']);
+        ], [...Attachment::TEXTS, 'whom.required' => 'Bu layihədə ustalarla və ya texnika sahibləri ilə razılaşma var. Pul onlardan birinindirsə, onu seçin: onun ödənişi açılacaq. Siyahıda yoxdursa, sonuncu sətri seçin.']);
         $account = isset($data['account_id']) ? (int) $data['account_id'] : null;
         if (($data['whom'] ?? self::NOBODY) !== self::NOBODY) {
             return $this->toPayment($project, (int) $data['whom'], $data, $request->hasFile('photo'));
@@ -169,10 +177,11 @@ class ExpenseController extends Controller
      */
     private function toPayment(Project $project, int $performer, array $data, bool $hadFile): RedirectResponse
     {
-        $name = Performer::findOrFail($performer)->name;
+        $works = Deal::ofPeople()->where('project_id', $project->id)->where('performer_id', $performer)->exists();
+        $who = Performer::findOrFail($performer)->name.' bu layihədə '.($works ? 'razılaşma ilə işləyir' : 'texnikasını icarəyə verir');
         $text = isset($data['account_id'])
-            ? "{$name} bu layihədə razılaşma ilə işləyir, ona görə bu pul xərc kimi yazılmır. Məbləği, tarixi və hesabı yoxlayın, sonra “Ödənişi yaz” düyməsini basın."
-            : "{$name} bu layihədə razılaşma ilə işləyir: ona borc razılaşması üzrə hesablanır, xərc yazmaq lazım deyil. Pul verilibsə, hesabı seçin və “Ödənişi yaz” düyməsini basın.";
+            ? "{$who}, ona görə bu pul xərc kimi yazılmır. Məbləği, tarixi və hesabı yoxlayın, sonra “Ödənişi yaz” düyməsini basın."
+            : "{$who}: ona borc razılaşması üzrə hesablanır, xərc yazmaq lazım deyil. Pul verilibsə, hesabı seçin və “Ödənişi yaz” düyməsini basın.";
 
         return redirect()->route('payments.create', ['usta' => $performer, 'layihe' => $project->id])->with('warning', $text.($hadFile ? ' Sənədin fotosunu yenidən seçin.' : ''))
             ->withInput(['amount' => $data['amount'], 'happened_on' => $data['spent_on'], 'account_id' => $data['account_id'] ?? '', 'form_key' => $data['form_key']]);

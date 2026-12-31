@@ -68,9 +68,11 @@ class DealsTest extends TestCase
         }
         $this->switchTo('director')->get(route('deals', $this->project->id))->assertOk()->assertSee('Hələ heç kimlə razılaşma yoxdur')->assertSee('Yuxarıdakı düymə ilə başlayın.');
         $page = $this->get(route('deals.create', $this->project->id))->assertOk()->assertSee('Haqqı necə hesablanır?');
-        foreach (Deal::KINDS as $name) {
-            $page->assertSee($name);
+        foreach (DealController::KINDS as $kind) {
+            $page->assertSee(Deal::KINDS[$kind]);
         }
+        // A machine is written at the gate, where nobody has to know yet how it is paid.
+        $page->assertDontSee([Deal::KINDS['hour'], Deal::KINDS['trip']])->assertSee(route('deals.machine', $this->project->id), false);
         $salary = $this->deal('Vaqif', 'month', '1500', more: ['starts_on' => '2026-12-01', 'title' => 'Çilingər']);
         $this->assertSame(['month', 'workdays', null, null, null, null], array_values($salary->only(['kind', 'month_rule', 'estimate_line_id', 'unit', 'quantity', 'job_id'])));
         $crew = $this->deal('Rəşadın dəstəsi', 'day', '30', more: ['performer_kind' => 'crew', 'site_id' => $this->plaster->site_id]);

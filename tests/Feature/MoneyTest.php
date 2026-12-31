@@ -362,7 +362,7 @@ class MoneyTest extends TestCase
 
     public function test_only_the_director_adds_a_category(): void
     {
-        $this->assertSame(['İş haqqı', 'Nəqliyyat', 'İcarə', 'Texnika', 'Alət', 'Rabitə', 'Yaşayış yeri', 'Subpodrat', 'Digər'], ExpenseCategory::orderBy('id')->pluck('name')->all());
+        $this->assertSame(['İş haqqı', 'Nəqliyyat', 'İcarə', 'Texnika', 'Alət', 'Rabitə', 'Yaşayış yeri', 'Subpodrat', 'Digər', 'Yanacaq', 'Operator'], ExpenseCategory::orderBy('id')->pluck('name')->all());
         $this->switchTo('finance')->get(route('expenses'))->assertDontSee('Yeni kateqoriya');
         $this->post(route('expenses.category'), ['name' => 'Sığorta'])->assertForbidden();
         $this->assertSaidIn('kateqoriya', '«Sığorta» kateqoriyası əlavə edildi.', $this->switchTo('director')->post(route('expenses.category'), ['name' => 'Sığorta'])->assertSessionHasNoErrors());
@@ -387,7 +387,7 @@ class MoneyTest extends TestCase
         $rename('Subpodratçı')->assertSessionHasNoErrors();
         $this->assertSame(['Xərc kateqoriyasının adı dəyişdirildi: Subpodrat → Subpodratçı'], LogEntry::where('text', 'like', '%adı dəyişdirildi%')->pluck('text')->all());
         $this->get(route('expenses.show', $expense->id))->assertSee('Subpodratçı, Usta Əli');
-        $this->assertSame(9, ExpenseCategory::count());
+        $this->assertSame(11, ExpenseCategory::count());
     }
 
     public function test_an_expense_of_a_foreign_project_does_not_exist(): void

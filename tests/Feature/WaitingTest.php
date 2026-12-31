@@ -268,11 +268,11 @@ class WaitingTest extends TestCase
         $finish = fn (string $who, int $number) => $this->switchTo($who)->post(route('deals.stage', [$fence->id, $fence->stages[$number]->id]), ['form_key' => $this->key()])->assertSessionHasNoErrors()->assertSessionHas('success');
         $finish('foreman', 0);
         $marked = Accrual::sole();
-        $this->assertSame("Sizin təsdiqinizi gözləyir Ustaların haqqı: 1 Beton Servis, Hasar, mərhələ: Dirəklər {$marked->title()}, Foreman, yazıb: 29.12.2026 10:00, {$title}", $this->said($this->part('manager')));
+        $this->assertSame("Sizin təsdiqinizi gözləyir Ustaların və texnikanın haqqı: 1 Beton Servis, Hasar, mərhələ: Dirəklər {$marked->title()}, Foreman, yazıb: 29.12.2026 10:00, {$title}", $this->said($this->part('manager')));
         $finish('manager', 1);
         $whole = $this->accrue($gate);
         $points = $this->accrue($lamps, '60');
-        $this->assertSame("Sizin təsdiqinizi gözləyir Ustaların haqqı: 3 Beton Servis, Hasar, mərhələ: Qapı Hesablama № 2, Manager, yazıb: 29.12.2026 10:00, {$title} "
+        $this->assertSame("Sizin təsdiqinizi gözləyir Ustaların və texnikanın haqqı: 3 Beton Servis, Hasar, mərhələ: Qapı Hesablama № 2, Manager, yazıb: 29.12.2026 10:00, {$title} "
             ."Rauf, Darvaza, bütün iş {$whole->title()}, Manager, yazıb: 29.12.2026 10:00, {$title} Kənan, Lampalar (B01-001), 60 nöqtə {$points->title()}, Manager, yazıb: 29.12.2026 10:00, {$title}", $this->said($this->part('director')));
         $kinds = ['mərhələ: Dirəklər', 'mərhələ: Qapı', 'Darvaza', 'Lampalar'];
         $this->assertSame([['manager'], ['director'], ['director'], ['director']], array_map($this->asked(...), $kinds));

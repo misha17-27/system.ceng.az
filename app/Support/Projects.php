@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\Change;
 use App\Models\DailyReport;
+use App\Models\Deal;
 use App\Models\Notice;
 use App\Models\Performer;
 use App\Models\Project;
@@ -15,6 +16,7 @@ use App\Support\Change\Changes;
 use App\Support\Control\Duties;
 use App\Support\Estimate\Estimates;
 use App\Support\Labour\Deals;
+use App\Support\Labour\Machines;
 use App\Support\Labour\Salary;
 use App\Support\Labour\Undone;
 use App\Support\Money\Coverage;
@@ -144,7 +146,7 @@ class Projects
         $sums = new Sums([$project->id]);
         $undone = Undone::of($project, $sums->wages())->groupBy('kind')->map(fn (Collection $some, string $kind) => [Undone::KINDS[$kind].': '.Text::some($some->pluck('name')->all(), 5), route('deals', $project->id).'#ne-etmeli']);
 
-        return [...array_map('sprintf', array_keys($counts), $counts), ...$undone->values(), ...self::unpaidDays($project), ...self::owed(new ProjectMoney($project, $sums), $user)];
+        return [...array_map('sprintf', array_keys($counts), $counts), ...$undone->values(), ...self::unpaidDays($project), ...self::machines($project), ...self::owed(new ProjectMoney($project, $sums), $user)];
     }
 
     /**
@@ -162,10 +164,22 @@ class Projects
         return $names === [] ? [] : [['Bu ayın maaşı hələ təsdiqlənməyib: '.Text::some($names, 5).'. Əvvəlcə “İşdən çıxıb” yazın və günlərini təsdiqləyin.', route('deals', $project->id)]];
     }
 
+    /**
+     * The machines that nobody has written off yet. They leave with the closing, see Deals::closeAll(), and whatever they have worked since the last report is lost.
+     *
+     * @return list<array{string, string}>
+     */
+    private static function machines(Project $project): array
+    {
+        $here = Machines::here($project->id)->map(fn (Deal $deal) => $deal->machine->title())->all();
+
+        return $here === [] ? [] : [['Texnika hələ ərazidədir: '.Text::some($here, 5).'. Layihə bağlananda getmiş sayılacaq', route('deals', $project->id).'#texnika']];
+    }
+
     /** @return list<string> whom the money is owed to, and how much for whoever may know it */
     private static function owed(ProjectMoney $money, User $user): array
     {
-        $whom = ['suppliers' => 'təchizatçılara', 'performers' => 'ustalara', 'expenses' => 'əlavə xərclər üzrə'];
+        $whom = ['suppliers' => 'təchizatçılara', 'performers' => 'ustalar və texnika üzrə', 'expenses' => 'əlavə xərclər üzrə'];
         $parts = array_filter(array_map(fn (string $part) => $money->parts[$part]->debt, array_combine(array_keys($whom), array_keys($whom))), fn (BigDecimal $debt) => $debt->isPositive());
         if ($parts === []) {
             return [];

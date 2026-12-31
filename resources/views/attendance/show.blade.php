@@ -23,7 +23,9 @@
 @foreach ($rows as $id => $row)@include('attendance.row')@endforeach</tbody></table>@endforeach
 @if ($edits)@include('attendance.gate')
 <div class="actions" style="margin-top:20px"><button class="btn">Günü yadda saxla</button></div>
-@if ($sheet->rows->isNotEmpty())@include('attendance.left')@endif</form>@endif
+@if ($sheet->rows->isNotEmpty())@include('attendance.left')@endif</form>
+<section id="texnika"><h2>Texnika</h2><p class="hint">Ekskavator, kran və başqa texnika gəlibsə, onu ayrıca yazın.@if ($sheet->count === null && $sheet->rows->isNotEmpty()) Əvvəlcə yuxarıda günü yadda saxlayın.@endif</p>
+<div class="actions"><a class="btn quiet" href="{{ route('deals.machine', [$project->id, ...$day->isToday() ? [] : ['gun' => $day->format('Y-m-d')]]) }}">Texnika gəldi</a></div></section>@endif
 @endif
 
 <section id="basqa-gun"><h2>Başqa gün</h2>

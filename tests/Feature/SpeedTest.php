@@ -181,6 +181,14 @@ class SpeedTest extends TestCase
         $this->accrue($partner, '3');
         $this->payPerformer($deal, $this->bank, '20');
         $this->payList($this->bank, [$deal->performer_id => '6', $partner->performer_id => '5'])->assertSessionHas('success');
+        // A machine of somebody else with hours in reports and by hand, one that has left, and one of our own.
+        [$machine, $gone, $own] = array_map(fn (string $what, ?string $owner) => $this->came("{$what} {$number}", $owner, ['number' => "{$what}-{$number}", 'came_on' => $day(-$number)]), ['Ekskavator', 'Kran', 'Traktor'], ["Sahib {$number}", "Sahib {$number}", null]);
+        $this->price($machine, '50', $day(-$number))->assertSessionHasNoErrors();
+        $this->left($gone, $day(-1))->assertSessionHasNoErrors();
+        $this->worked([$machine->id => '6', $own->id => '2'], $number, 'UM');
+        $this->machineTime($draftReport, [$machine->id => '3', $own->id => '1'])->assertSessionHasNoErrors();
+        $this->accrue($machine, '1', ['day' => $day(-$number)]);
+        $this->rewriteMachine($own, ['operator' => 'Samir'])->assertSessionHasNoErrors();
         // Installation in invoices: as a line of its own, inside a price, and the same work that a master is paid for.
         $this->addMontage($draftInvoice, $line, '2', '3');
         $this->addMontage($mounted = $this->invoice([[$line, '5', '10']], ['total' => '56', 'dated_on' => $day(-19)], post: false), $line, '2', '3');
@@ -194,13 +202,13 @@ class SpeedTest extends TestCase
             'layihe/{id}/anbar/{item}' => [$project->id, $line->ref(), 'ver'], 'layihe/{id}/anbar/{item}/rezerv' => [$project->id, $cement->ref()], 'layihe/{id}/bina/{line}' => [$project->id, $line->site_id], 'layihe/{id}/ferq' => [$project->id, $gap->ref], 'layihe/{id}/ferq/{ref}/movqe' => [$project->id, "c{$outside->root()}"], 'layihe/{id}/muqavile' => [$signed->id], 'layihe/{id}/muqavile/yeni' => [$won->id],
             'layihe/{id}/deyisiklik' => [$signed->id], 'deyisiklik/{id}' => [$change->id], 'kabinet/{id}/deyisiklik/{line}' => [$signed->id, $waits->id],
             'sifaris/{id}' => [$waiting->request_id], 'sifaris/{id}/material' => [$draft->request_id], 'satinalma/{id}' => [$order->id], 'qebul/{id}' => [$receipt->id], 'qebul/{id}/material' => [$draftReceipt->id], 'qebul/{id}/istifade/{line}' => [$draftReceipt->id, $come->id], 'kocurme/{id}' => [$offered->id],
-            'hesabat/{id}' => [$report->id], 'hesabat/{id}/duzelis' => [$draftReport->id], 'hesabat/{id}/is' => [$draftReport->id], 'hesabat/{id}/material' => [$draftReport->id],
+            'hesabat/{id}' => [$report->id], 'hesabat/{id}/duzelis' => [$draftReport->id], 'hesabat/{id}/is' => [$draftReport->id], 'hesabat/{id}/material' => [$draftReport->id], 'hesabat/{id}/texnika' => [$draftReport->id],
             'invoys/{id}' => [$invoice->id], 'invoys/{id}/duzelis' => [$draftInvoice->id], 'invoys/{id}/material' => [$draftInvoice->id, $project->id], 'invoys/{id}/montaj' => [$draftInvoice->id, $project->id], 'invoys/{id}/bol' => [$packed->invoice_id, $packed->id], 'odenis/{id}' => [$payment->id], 'xerc/{id}' => [$expense->id], 'kassa/{form}' => ['kocurme'],
             'tapsiriq/{id}' => [$task->id], 'bildiris/{notice}' => [Notice::where('notifiable_id', $this->people['foreman']->id)->value('id')], 'emekdaslar' => [$this->people['foreman']->id], 'sifarisciler' => [$project->customer_id], 'techizatci' => [$this->supplier->id],
             'baxis/{id}' => [$visit->id], 'hazirliq/{id}' => [$preparation->id], 'hazirliq/sablonlar' => [PreparationTemplate::value('id')],
             'cizgi/{id}' => [$drawing->id, $volume->id], 'qrafik/{id}' => [$next->id], 'tender/{id}' => [$tender->id], 'teklif/{id}' => [$offer->id],
             'tesdiq/{id}' => [$question->id], 'tesdiq/{id}/duzelis' => [$draftQuestion->id], 'tesdiq/{id}/variant' => [$draftQuestion->id, $draftQuestion->options->sole()->id], 'kabinet/{id}/tesdiq/{line}' => [$project->id, $question->id],
-            'usta/{id}' => [$deal->performer_id], 'razilasma/{id}' => [$gate->id],
+            'usta/{id}' => [$deal->performer_id], 'razilasma/{id}' => [$gate->id], 'texnika/{id}' => [$machine->machine_id],
             'smeta/{id}' => [$estimate->id, 1], 'layihe/{id}/smeta/yeni' => [$tender->id], 'smeta/{id}/duzelis' => [$written->id], 'smeta/{id}/setir' => [$written->id, $written->lines()->sole()->id], 'smeta/yoxlama' => [$draftEstimate->id],
         ];
         // One stage waits for the manager and one for the director, and a whole sum is divided between a work and a building.

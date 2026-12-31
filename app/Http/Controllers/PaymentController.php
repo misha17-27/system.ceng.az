@@ -80,7 +80,7 @@ class PaymentController extends Controller
         $payable = $wages->filter(fn (object $sums) => PayList::isPayable($sums, $projects[$sums->project]));
         $lists = $projects->only($payable->pluck('project')->all());
         if ($this->word($request, 'siyahi') !== '') {
-            return view('invoices.projects', ['projects' => $lists, 'title' => 'Hansı layihənin ustalarına?', 'back' => route('payments.create'), 'backText' => 'Kimə ödənilib?', 'to' => fn (Project $project) => route('payments.list', $project->id)]);
+            return view('invoices.projects', ['projects' => $lists, 'title' => 'Siyahı hansı layihə üçündür?', 'back' => route('payments.create'), 'backText' => 'Kimə ödənilib?', 'to' => fn (Project $project) => route('payments.list', $project->id)]);
         }
         $found = $query === '' ? $payable : $wages->filter(fn (object $sums, string $key) => $payable->has($key) || $sums->deals !== [] && ! $projects[$sums->project]->isClosed());
         $performers = Performer::matching($query)->whereIntegerInRaw('id', $found->pluck('performer')->unique())->get()->keyBy('id');
@@ -99,7 +99,7 @@ class PaymentController extends Controller
     }
 
     /**
-     * One master in one project. If he works in several of them, that is asked first.
+     * One master, or the owner of a machine, in one project. If he is in several of them, that is asked first.
      *
      * @param  Collection<int, Project>  $projects
      */
@@ -114,7 +114,7 @@ class PaymentController extends Controller
         [$project, $sums, $typed] = [$projects[$asked], (new Wages([$asked]))->debt($performer->id, $asked), Amount::money($request->old('amount'))];
 
         return view('payments.performer', [
-            'performer' => $performer, 'project' => $project, 'sums' => $sums, 'accounts' => Cash::choices(),
+            'performer' => $performer, 'project' => $project, 'sums' => $sums, 'accounts' => Cash::choices(), 'rents' => array_filter($sums->deals, fn (object $deal) => $deal->machine_id !== null) !== [],
             // Of what was typed. In a closed project there is no advance to say yes to.
             'more' => $typed?->isGreaterThan($sums->debt) && ! $project->isClosed() ? $typed->minus($sums->debt) : null,
         ]);

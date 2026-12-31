@@ -7,6 +7,7 @@ use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Invoice;
+use App\Models\Machine;
 use App\Models\MaterialRequest;
 use App\Models\Performer;
 use App\Models\Project;
@@ -96,6 +97,7 @@ class Search
             'Smeta mövqeləri' => $this->positions($words)->map($this->positionRow(...)),
             'Təchizatçılar' => $this->suppliersLike($words, fn (Supplier $supplier) => "{$supplier->name} {$supplier->voen} {$supplier->categories}"),
             'Ustalar və podratçılar' => $this->performers($words),
+            'Texnika' => $this->machines($words),
             'İnvoyslar' => $this->invoices($words),
             'Material sifarişləri' => $this->requests($words),
             self::CHANGES => $this->changeRequests($words),
@@ -140,6 +142,15 @@ class Search
         return $this->user->seesWorkers() ? Performer::matching($text)->with('crew')->get()->toBase()
             ->filter(fn (Performer $performer) => $isAny || self::fits($words, Performer::KINDS[$performer->kind]." {$performer->name} {$performer->phone}"))->values()
             ->map(fn (Performer $performer) => ['url' => route('performers.show', $performer->id), 'title' => $performer->name, 'hint' => $performer->trade(), 'value' => $performer->phone]) : collect();
+    }
+
+    /** Whoever looks for a machine wants to know where it is. */
+    private function machines(array $words): Collection
+    {
+        $found = $this->user->seesWorkers() ? Machine::matching(implode(' ', $words))->get()->toBase() : collect();
+        [$last, $places] = [Machine::lastStays($ids = $found->pluck('id')->all()), Machine::places($ids, $this->user)];
+
+        return $found->map(fn (Machine $machine) => ['url' => route('machines.show', $machine->id), 'title' => $machine->title(), 'hint' => $machine->whose($last->get($machine->id)), 'value' => $places[$machine->id] ?? Machine::NOWHERE]);
     }
 
     private function estimates(): Collection

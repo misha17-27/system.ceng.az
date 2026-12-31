@@ -1,0 +1,2 @@
+{{-- The machine is said to stand somewhere else at the same time, and somebody has to say that it is here. --}}
+@error('elsewhere')<div class="field bad"><p class="wrong" role="alert">{{ $message }}</p>@if ($elsewhere)<label class="check"><input type="checkbox" name="elsewhere" value="{{ $elsewhere }}" @checked(old('elsewhere') === $elsewhere) autofocus> <span>Bəli, texnika həmin vaxt burada olub</span></label>@endif</div>@enderror

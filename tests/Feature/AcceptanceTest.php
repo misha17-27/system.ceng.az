@@ -372,6 +372,35 @@ class AcceptanceTest extends TestCase
         $this->assertSays(['Faktiki maya dəyəri 1 500,00 AZN', 'Ustalar və texnika 600,00 900,00'], $this->page('projects.show', $this->project->id, 'director'));
     }
 
+    /** Q08. A rented excavator works 6 hours at 50 AZN and its owner is paid 100 AZN: the hours are written once, in the report, 300 are accrued, and 200 are still owed. */
+    public function test_q08_a_rented_machine_is_paid_for_its_hours(): void
+    {
+        $this->opens();
+        // The foreman writes it down at the gate, where nobody knows the price yet.
+        $gate = route('deals.machine', $this->project->id);
+        $form = $this->formOn($this->switchTo('foreman')->get($gate), $gate);
+        $this->post($gate, [...$form, 'kind' => 'Ekskavator', 'number' => '10-AB-123', 'name' => 'Elçin Quliyev'])->assertSessionHasNoErrors()->assertSessionHas('success');
+        $deal = Deal::sole();
+        $this->assertSays(['Ekskavator, 10-AB-123', 'Haqqı Saat üzrə', 'Qiymət hələ yazılmayıb'], $this->page('deals.show', $deal->id, 'finance'));
+        $this->price($deal, '50', who: 'finance')->assertSessionHasNoErrors();
+        $stands = function (string $earned, string $paid, string $owed) use ($deal): void {
+            $this->assertSays(["Hesablanıb {$earned} AZN Ödənilib {$paid} AZN Borc {$owed} AZN"], $this->page('deals.show', $deal->id, 'finance'));
+            $this->assertSays(["Faktiki maya dəyəri {$earned} AZN", "Ustalar və texnika {$paid} {$owed} Əlavə xərclər 0,00 0,00 Cəmi {$paid} {$owed}"], $this->page('projects.show', $this->project->id, 'director'));
+        };
+
+        $report = $this->report();
+        $hours = route('reports.machines', $report->id);
+        $form = $this->formOn($this->switchTo('foreman')->get($hours), $hours);
+        $this->post($hours, [...$form, 'rows' => [$deal->id => '6']])->assertSessionHasNoErrors();
+        $this->post(route('reports.send', $report->id))->assertSessionHasNoErrors();
+        $stands('0,00', '0,00', '0,00');
+        $this->approve($report)->assertSessionHasNoErrors();
+        $stands('300,00', '0,00', '300,00');
+        $this->paysMaster($deal, '100')->assertSessionHasNoErrors()->assertSessionHas('success');
+        $stands('300,00', '100,00', '200,00');
+        $this->assertSays(['Ona borc, bütün layihələr üzrə 200,00 AZN'], $this->page('performers.show', $deal->performer_id, 'finance'));
+    }
+
     /** Q09. 40 m² more for 1 000 AZN and 3 days more are asked for. The sum and the last day of the contract change when the director approves it and not before, and what was signed can still be opened. */
     public function test_q09_a_change_counts_only_after_it_is_approved(): void
     {

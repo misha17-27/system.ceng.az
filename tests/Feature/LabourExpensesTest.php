@@ -72,7 +72,7 @@ class LabourExpensesTest extends TestCase
         $elshan = $this->deal($this->performer('Elşən', more: ['speciality' => 'suvaqçı', 'phone' => '050 123 45 67']), 'fixed', '440');
         $there = $this->deal('Vaqif', 'day', '35', project: $this->bridge());
         // The page does not ask before it knows what the money is for, but it says where a master is paid.
-        $this->switchTo('finance')->get($this->page())->assertOk()->assertDontSee('Bu pul kimin üçündür?')->assertSee('Layihədə işləyən ustaya verilən pul')->assertSee(route('payments.create'));
+        $this->switchTo('finance')->get($this->page())->assertOk()->assertDontSee('Bu pul kimin üçündür?')->assertSee('Layihədə işləyən ustaya və ya texnikanın sahibinə verilən pul')->assertSee(route('payments.create'));
 
         $typed = ['payee' => 'Elşən', 'amount' => '1 500,50', 'spent_on' => '2026-12-27', 'account_id' => $this->cash->id];
         $this->writes($typed)->assertRedirect($this->page())->assertSessionHasErrors('whom');
@@ -80,7 +80,7 @@ class LabourExpensesTest extends TestCase
         $page = $this->get($this->page());
         $said = $this->said($page);
         $this->assertStringContainsString('Bu pul kimin üçündür? Seçin Elşən, usta, suvaqçı, 050 123 45 67 Siyahıda yoxdur, birdəfəlik iş', $said);
-        $this->assertStringContainsString('Bu layihədə ustalarla razılaşma var. Pul onlardan birinindirsə, onu seçin: onun ödənişi açılacaq. Siyahıda yoxdursa, sonuncu sətri seçin.', $said);
+        $this->assertStringContainsString('Bu layihədə ustalarla və ya texnika sahibləri ilə razılaşma var. Pul onlardan birinindirsə, onu seçin: onun ödənişi açılacaq. Siyahıda yoxdursa, sonuncu sətri seçin.', $said);
         $this->assertSame(['payee' => 'Elşən', 'amount' => '1 500,50', 'spent_on' => '2026-12-27', 'category_id' => '1', 'whom' => '', 'account_id' => (string) $this->cash->id], array_diff_key(self::fields($page), ['_token' => 0, 'form_key' => 0, 'project_id' => 0, 'estimate_line_id' => 0, 'q' => 0]));
         // A slip of the pen comes together with the question, and the answer stays when it is corrected.
         $this->writes(['amount' => 'min'])->assertSessionHasErrors(['whom', 'amount']);
@@ -208,7 +208,7 @@ class LabourExpensesTest extends TestCase
         // Tools are given to a master here, and what is called rent is a flat for the workers.
         $page = $this->switchTo('director')->get(route('expenses'))->assertSee('Kateqoriyalar nəyə aiddir?');
         $rows = fn (TestResponse $page): array => preg_match_all('/name="rows\[(\d+)\]".*?<\/select>/s', $page->getContent(), $found, PREG_SET_ORDER) ? array_map(fn (string $list) => preg_match('/<option value="(\w+)"\s+selected/', $list, $value) ? $value[1] : '', array_column($found, 0, 1)) : [];
-        $this->assertSame([1 => 'labour', 2 => '', 3 => 'labour', 4 => 'labour', 5 => '', 6 => '', 7 => '', 8 => 'labour', 9 => '', $insurance->id => '', $worker->id => 'labour'], $rows($page));
+        $this->assertSame([1 => 'labour', 2 => 'transport', 3 => 'labour', 4 => 'labour', 5 => '', 6 => '', 7 => '', 8 => 'labour', 9 => '', 10 => 'fuel', 11 => 'operator', $insurance->id => '', $worker->id => 'labour'], $rows($page));
         $fresh = fn () => $this->switchTo('director')->versionOf(route('expenses'));
         $version = $fresh();
         $changed = [self::TOOLS => 'labour', 3 => ''] + $rows($page);
@@ -222,7 +222,7 @@ class LabourExpensesTest extends TestCase
         $send([self::TOOLS => 'gas'], $fresh())->assertSessionHasErrors(['rows.'.self::TOOLS => 'Siyahıdan seçin.']);
         // What no category has for its number is nobody's.
         $send([999 => 'labour', self::WAGES.',5' => '', '00'.self::WAGES => '', 'x' => 'labour'], $fresh())->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame([11, 'labour'], [ExpenseCategory::count(), ExpenseCategory::find(self::WAGES)->covers]);
+        $this->assertSame([13, 'labour'], [ExpenseCategory::count(), ExpenseCategory::find(self::WAGES)->covers]);
     }
 
     /** Another director has changed them meanwhile. What was chosen stays, and what he has changed is not overwritten unseen. */
@@ -238,7 +238,7 @@ class LabourExpensesTest extends TestCase
         $this->assertMatchesRegularExpression('/<details class="more"\s+open\s*><summary class="btn quiet">Kateqoriyalar nəyə aiddir\?/', $again->getContent());
         preg_match('/<select id="rows-2".*?<\/select>/s', $again->getContent(), $list);
         $this->assertMatchesRegularExpression('/value="labour"\s+selected/', $list[0]);
-        $this->assertSame([null, 'labour'], [ExpenseCategory::find(self::TRANSPORT)->covers, ExpenseCategory::find(self::TOOLS)->covers]);
+        $this->assertSame(['transport', 'labour'], [ExpenseCategory::find(self::TRANSPORT)->covers, ExpenseCategory::find(self::TOOLS)->covers]);
         $this->put(route('expenses.covers'), [...$mine, 'version' => $this->versionOf($page)])->assertSessionHasNoErrors();
         $this->assertSame(['labour', null], [ExpenseCategory::find(self::TRANSPORT)->covers, ExpenseCategory::find(self::TOOLS)->covers]);
     }
@@ -254,7 +254,7 @@ class LabourExpensesTest extends TestCase
                 $this->assertStringNotContainsString($old, $said, $page);
             }
         }
-        $this->get(route('expenses'))->assertSee('Layihədə işləyən ustaya verilən pul')->assertSee(route('payments.create'));
+        $this->get(route('expenses'))->assertSee('Layihədə işləyən ustaya və ya texnikanın sahibinə verilən pul')->assertSee(route('payments.create'));
         // Whoever only reads the expenses is not sent to a page that he may not open.
         $this->switchTo('buyer')->get(route('expenses'))->assertOk()->assertDontSee(route('payments.create'))->assertDontSee('Elşən');
     }

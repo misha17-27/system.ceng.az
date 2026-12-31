@@ -17,14 +17,14 @@ class MoneyOperation extends Model
     public const UPDATED_AT = null;
 
     public const KINDS = [
-        'customer_income' => 'Sifarişçidən daxilolma', 'supplier_payment' => 'Təchizatçıya ödəniş', 'performer_payment' => 'Ustaya ödəniş', 'expense_payment' => 'Xərcin ödənişi',
+        'customer_income' => 'Sifarişçidən daxilolma', 'supplier_payment' => 'Təchizatçıya ödəniş', 'performer_payment' => 'Usta və texnika ödənişi', 'expense_payment' => 'Xərcin ödənişi',
         'supplier_refund' => 'Təchizatçıdan qaytarılan pul', 'transfer' => 'Köçürmə', 'correction' => 'Qalığın düzəlişi',
     ];
 
     public const PAYMENTS = ['supplier_payment', 'performer_payment', 'expense_payment'];
 
     /** All that somebody reads about the payment of a master who sees the cash, but not what people earn. */
-    public const WAGE = 'İş haqqı';
+    public const WAGE = 'Ustalar və texnika';
 
     /** Of a payment to a master. The system says it itself, see Money::payPerformer(). */
     public const PURPOSES = ['advance' => 'Avans', 'part' => 'Qismən', 'last' => 'Son ödəniş'];
@@ -77,7 +77,7 @@ class MoneyOperation extends Model
         return $this->belongsTo(Supplier::class);
     }
 
-    /** The master, crew or contractor who was paid. */
+    /** The master, the crew, the contractor or the owner of a machine who was paid. */
     public function performer(): BelongsTo
     {
         return $this->belongsTo(Performer::class);

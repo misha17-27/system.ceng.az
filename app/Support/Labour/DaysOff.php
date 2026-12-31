@@ -29,7 +29,7 @@ class DaysOff
     public static function whom(User $user): array
     {
         $since = today()->startOfMonth()->subMonth()->format('Y-m-d');
-        $masters = Performer::where('kind', 'person')->whereHas('deals', fn (Builder $query) => $query->where(fn (Builder $query) => $query->whereNull('ends_on')->orWhere('ends_on', '>=', $since)))->get(['id', 'name', 'speciality']);
+        $masters = Performer::where('kind', 'person')->whereHas('deals', fn (Builder $query) => $query->ofPeople()->where(fn (Builder $query) => $query->whereNull('ends_on')->orWhere('ends_on', '>=', $since)))->get(['id', 'name', 'speciality']);
 
         return array_filter([
             'Əməkdaşlar' => Control::people($user)->setEagerLoads([])->where('is_active', true)->get()->mapWithKeys(fn (User $person) => ["u{$person->id}" => $person->full_name])->all(),

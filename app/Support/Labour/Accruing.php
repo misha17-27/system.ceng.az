@@ -16,6 +16,7 @@ use App\Support\Exact;
 use App\Support\Money\Debts;
 use App\Support\Money\Wages;
 use App\Support\Notices;
+use App\Support\Report\MachineTime;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Query\Builder;
@@ -24,7 +25,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
-/** What masters, crews and contractors earn. What was accrued never changes: it is cancelled and written anew. Salaries and day wages are confirmed for a month at once, see Salary. */
+/** What masters, crews, contractors and whoever rents out a machine earn. What was accrued never changes: it is cancelled and written anew. Salaries and day wages are confirmed for a month at once, see Salary. */
 class Accruing
 {
     /** No sum of a page is so large, and the database has no room for it. */
@@ -36,7 +37,8 @@ class Accruing
     private const REPRICED = 'Qiymət düzəldilib';
 
     /**
-     * Approving a report writes what its people have earned, at the price of its day. A correction takes the place of what the old report wrote. It happens inside the approval, and nothing here ever stands in its way.
+     * Approving a report writes what its people and its machines have earned, at the price of its day. A correction takes the place of what the old report wrote. It happens inside the approval, and nothing here ever stands in its way.
+     * A whole sum is not earned by the hour, and our own machines earn nothing: their time is only there to know it.
      *
      * @param  User  $user  whoever approves it
      */
@@ -47,7 +49,7 @@ class Accruing
         if ($old !== null) {
             self::end(DB::table('accruals')->where('report_id', $old->id), 'Hesabat düzəldilib', $user);
         }
-        $done = DB::table('report_labours')->join('deals', 'deals.id', '=', 'report_labours.deal_id')->where('report_labours.report_id', $report->id)->where('report_labours.quantity', '>', 0)->whereNotNull('deals.performer_id')
+        $done = DB::table('report_labours')->join('deals', 'deals.id', '=', 'report_labours.deal_id')->where('report_labours.report_id', $report->id)->where('report_labours.quantity', '>', 0)->whereNotNull('deals.performer_id')->whereIn('deals.kind', Deal::COUNTED)
             ->groupBy('report_labours.deal_id')->orderBy('report_labours.deal_id')->get(['report_labours.deal_id', Exact::sum('report_labours.quantity', 'quantity')])->pluck('quantity', 'deal_id');
         $day = $report->work_date;
         // Before his first day and after his last one nobody earns anything: that volume waits for somebody to say whose it is.
@@ -71,9 +73,9 @@ class Accruing
     {
         $stands = DB::table('accruals')->where('report_id', $from)->whereIn('status', Accrual::LIVE)->pluck('deal_id')->flip();
         $rows = DB::table('report_labours')->join('deals', 'deals.id', '=', 'report_labours.deal_id')->where('report_labours.report_id', $from)->orderBy('report_labours.id')
-            ->get(['report_labours.report_work_id', 'report_labours.deal_id', 'report_labours.quantity', 'deals.performer_id']);
-        // Nothing is accrued for a zero, and nothing for our own machines.
-        $isLost = fn (object $row) => $row->quantity === null || $row->performer_id !== null && ! isset($stands[$row->deal_id]) && decimal($row->quantity)->isPositive();
+            ->get(['report_labours.report_work_id', 'report_labours.deal_id', 'report_labours.quantity', 'deals.performer_id', 'deals.kind']);
+        // Nothing is accrued for a zero, for our own machines and for the hours of a whole sum.
+        $isLost = fn (object $row) => $row->quantity === null || $row->performer_id !== null && in_array($row->kind, Deal::COUNTED, true) && ! isset($stands[$row->deal_id]) && decimal($row->quantity)->isPositive();
         ReportLabour::insert($rows->map(fn (object $row) => [
             'report_id' => $to, 'report_work_id' => $row->report_work_id === null ? null : $works[$row->report_work_id], 'deal_id' => $row->deal_id, 'quantity' => $isLost($row) ? null : (string) decimal($row->quantity), 'created_at' => now(), 'updated_at' => now(),
         ])->all());
@@ -120,9 +122,12 @@ class Accruing
     {
         return match (true) {
             $deal->isUnknown() => 'Əvvəlcə haqqın necə hesablandığını yazın.',
+            $deal->isOwn() => 'Bu, öz texnikamızdır: haqqı hesablanmır. Vaxtı gündəlik hesabatda yazılır.',
             in_array($deal->kind, Deal::TIME, true) => 'Aylıq maaş və günlük haqq “Maaşlar” səhifəsində təsdiqlənir.',
             $deal->starts_on->isFuture() => "Bu razılaşma hələ başlamayıb: {$deal->days()}.",
             $room !== null => $room->free->isPositive() ? null : self::tooMuch($room),
+            // How much of a day is left is said when the day is known.
+            in_array($deal->kind, Deal::COUNTED, true) => null,
             $deal->stages()->exists() => 'Bu iş mərhələlərlə ödənilir. Bitən mərhələnin yanındakı “Bitib” düyməsini basın.',
             default => ($known = $deal->accruals()->live()->first()) ? "Bütün iş artıq hesablanıb: {$known->title()}." : null,
         };
@@ -141,7 +146,7 @@ class Accruing
     }
 
     /**
-     * What nobody has written in a report, or what the reports know nothing of: volume in another unit, a whole sum. Accepted volume counts at once if the manager writes it, the rest waits for the director.
+     * What nobody has written in a report, or what the reports know nothing of: the time of a machine, volume in another unit, a whole sum. Accepted volume counts at once if the manager writes it, the rest waits for the director.
      *
      * @param  array{quantity?: ?string, day: string, note?: ?string, form_key: string}  $data  with a key that was used already the accrual of that key comes back, whatever else has been changed: whoever corrects a number does not want both
      */
@@ -155,14 +160,17 @@ class Accruing
             $day = Carbon::parse($data['day']);
             $isCounted = in_array($deal->kind, Deal::COUNTED, true);
             match (true) {
-                ! $isCounted && ($why = self::obstacle($deal, null)) !== null => $this->refuse('project', $why),
+                (! $isCounted || $deal->isOwn()) && ($why = self::obstacle($deal, null)) !== null => $this->refuse('project', $why),
                 $day->isAfter(today()) => $this->refuse('day', 'Bu gün hələ gəlməyib. İşin görüldüyü günü yazın.'),
-                ! $deal->isInForce($day) => $this->refuse('day', "Razılaşma bu gün qüvvədə deyil: {$deal->days()}."),
+                ! $deal->isInForce($day) => $this->refuse('day', $deal->machine_id === null ? "Razılaşma bu gün qüvvədə deyil: {$deal->days()}." : 'Texnika bu gün ərazidə olmayıb: gəlib '.$deal->came().($deal->gone() === null ? '.' : ", gedib {$deal->gone()}.")),
                 default => null,
             };
             $quantity = $isCounted ? BigDecimal::of($data['quantity']) : null;
             if ($isCounted && ($room = self::room($deal)) !== null && $quantity->isGreaterThan($room->free)) {
                 $this->refuse('quantity', self::tooMuch($room));
+            }
+            if ($isCounted && $deal->machine_id !== null && ($why = MachineTime::refusal($deal, $day, $quantity)) !== null) {
+                $this->refuse('quantity', $why);
             }
 
             return $this->enter($deal, $user, $day, ['quantity' => $quantity === null ? null : (string) $quantity, ...$this->sum($quantity ?? BigDecimal::one(), $deal->priceOn($day)), 'note' => $data['note'] ?? null, 'form_key' => $data['form_key']], isAccepted: $deal->isCompared());

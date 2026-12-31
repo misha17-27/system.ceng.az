@@ -21,5 +21,5 @@
 @if ($list->count() > 1)<section id="siyahi"><h2>Eyni siyahı ilə ödənilib</h2>
 @foreach ($list as $other)@continue($other->is($payment))<a class="row" href="{{ route('payments.show', $other->id) }}"><strong>{{ $other->performer->name }}</strong><span class="hint">{{ $other->title() }}, {{ $other->purposeName() }}</span>@if ($other->reversal)<span class="tag loss">Geri alınıb</span>@elseif ($priced)<b>{{ azn($other->amount) }} AZN</b>@endif</a>
 @endforeach</section>@endif
-@if ($user->editsMoney() && $whole && ! $payment->reversal)<section>@include('partials.danger', ['bag' => "geri{$payment->id}", 'action' => route('cash.reverse', $payment->id), 'text' => 'Ödənişi geri al', 'question' => 'Səhv yazılıbsa, pul hesaba qayıdacaq və '.($payment->performer ? 'ustaya borc yenidən hesablanacaq.' : 'borc yenidən yaranacaq.').' Köhnə qeyd tarixçədə qalır.', 'yes' => 'Bəli, geri al'])</section>@endif
+@if ($user->editsMoney() && $whole && ! $payment->reversal)<section>@include('partials.danger', ['bag' => "geri{$payment->id}", 'action' => route('cash.reverse', $payment->id), 'text' => 'Ödənişi geri al', 'question' => 'Səhv yazılıbsa, pul hesaba qayıdacaq və '.($payment->performer ? 'ona borc yenidən hesablanacaq.' : 'borc yenidən yaranacaq.').' Köhnə qeyd tarixçədə qalır.', 'yes' => 'Bəli, geri al'])</section>@endif
 @endsection

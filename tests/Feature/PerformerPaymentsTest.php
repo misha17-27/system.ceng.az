@@ -127,7 +127,7 @@ class PerformerPaymentsTest extends TestCase
     public function test_an_empty_list_says_what_to_do_first(): void
     {
         $this->supplier->delete();
-        $this->switchTo('finance')->get(route('payments.create'))->assertOk()->assertSee('Təchizatçı siyahısı boşdur')->assertSee('Usta və podratçılar burada razılaşma yazılandan sonra görünür');
+        $this->switchTo('finance')->get(route('payments.create'))->assertOk()->assertSee('Təchizatçı siyahısı boşdur')->assertSee('Usta, podratçı və texnika sahibi layihədə yazılandan sonra burada görünür');
     }
 
     /** 500 m² at 8, and 180 of them are accepted: 1 440. After 400 and 600 the box says 440, and the work has cost no more than before. */
@@ -444,7 +444,7 @@ class PerformerPaymentsTest extends TestCase
         $this->owes('Rauf', '900', $bridge = $this->bridge());
         $choice = route('payments.create', ['siyahi' => 1]);
         $this->switchTo('finance')->get(route('payments.create'))->assertSee($choice, false)->assertDontSee($here, false);
-        $this->get($choice)->assertOk()->assertSee('Hansı layihənin ustalarına?')->assertSee($here, false)->assertSee(route('payments.list', $bridge->id), false);
+        $this->get($choice)->assertOk()->assertSee('Siyahı hansı layihə üçündür?')->assertSee($here, false)->assertSee(route('payments.list', $bridge->id), false);
         // Nobody but those who write payments gets there, and nobody to a project of others.
         $bridge->members()->detach($this->people['finance']->id);
         $this->switchTo('finance')->get(route('payments.list', $bridge->id))->assertNotFound();
@@ -519,10 +519,10 @@ class PerformerPaymentsTest extends TestCase
         $deal = $this->owes('Rauf', '440');
         $payment = $this->payPerformer($deal, $this->cash, '100', ['document' => 'Qəbz 5']);
         $this->assertSame(["{$payment->title()}, Rauf 28.12.2026, {$this->project->title()}, Qismən 100,00 AZN"], $this->rows($this->switchTo('finance')->get(route('payments'))));
-        $this->assertStringContainsString("Ustaya ödəniş Rauf, Qismən, {$this->project->title()}, Qəbz 5", $this->said($this->get(route('cash'))));
+        $this->assertStringContainsString("Usta və texnika ödənişi Rauf, Qismən, {$this->project->title()}, Qəbz 5", $this->said($this->get(route('cash'))));
         $this->assertStringContainsString('Kassa 10 000,00 0,00 100,00', $this->said($this->get(route('cash.report'))));
         $this->reverse($payment)->assertSessionHasNoErrors();
-        $this->assertStringContainsString("Geri alındı: Ustaya ödəniş Rauf, Qismən, {$this->project->title()}, Qəbz 5 Səbəb: Səhv yazılıb", $this->said($this->get(route('cash'))));
+        $this->assertStringContainsString("Geri alındı: Usta və texnika ödənişi Rauf, Qismən, {$this->project->title()}, Qəbz 5 Səbəb: Səhv yazılıb", $this->said($this->get(route('cash'))));
     }
 
     public function test_what_people_type_is_shown_as_text(): void

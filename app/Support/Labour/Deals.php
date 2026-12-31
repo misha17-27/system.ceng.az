@@ -107,7 +107,7 @@ class Deals
      * @param  callable(): void  $unchanged  refuses if the terms are not what the person saw
      * @return bool whether anything was written
      */
-    private function once(Deal $deal, callable $unchanged, callable $write): bool
+    public function once(Deal $deal, callable $unchanged, callable $write): bool
     {
         [$blame, $before] = [null, self::version($deal)];
         try {
@@ -135,14 +135,15 @@ class Deals
             $deal->refresh();
             $unchanged();
             if (self::isUsed($deal)) {
-                $this->refuse('project', 'Bu razılaşma üzrə hesabat, hesablama və ya ödəniş var, ona görə silinmir. İş bitibsə, son gününü yazın.');
+                $this->refuse('project', $deal->machine_id === null ? 'Bu razılaşma üzrə hesabat, hesablama və ya ödəniş var, ona görə silinmir. İş bitibsə, son gününü yazın.'
+                    : 'Bu texnikanın işlədiyi vaxt, hesablama və ya sahibinə ödəniş yazılıb, ona görə silinmir. Gedibsə, “Getdi” düyməsini basın.');
             }
             $said = $deal->loadMissing(Deal::NAMED)->said();
             $this->handOver($deal);
             $deal->forceFill(['job_id' => null])->save();
             $deal->delete();
             $this->mustCover($deal, 'project');
-            journal("Razılaşma silindi: {$said}", $deal->project);
+            journal(($deal->machine_id === null ? 'Razılaşma' : 'Texnikanın bu layihəyə gəlişi')." silindi: {$said}", $deal->project);
         });
     }
 
@@ -317,7 +318,7 @@ class Deals
     }
 
     /** The price of the first day. Whoever does not see prices leaves it as it is, unless it was the price of something else. */
-    private function putPrice(Deal $deal, User $user, array $data, bool $isAnother): void
+    public function putPrice(Deal $deal, User $user, array $data, bool $isAnother): void
     {
         $isWritten = array_key_exists('price', $data) && $user->editsPrices();
         if ($isAnother || $isWritten && $data['price'] === null) {
@@ -404,8 +405,8 @@ class Deals
     /** The same inside the transaction. */
     private function reprice(Deal $deal, User $user, ?Carbon $from, BigDecimal $price, array $stages, ?string $reason): int
     {
-        if ($deal->isUnknown()) {
-            $this->refuse('project', 'Əvvəlcə haqqın necə hesablandığını yazın.');
+        if ($deal->isUnknown() || $deal->isOwn()) {
+            $this->refuse('project', $deal->isOwn() ? 'Bu, öz texnikamızdır: onun üçün haqq hesablanmır.' : 'Əvvəlcə haqqın necə hesablandığını yazın.');
         }
         $rates = $deal->rates()->get();
         $from = $rates->isEmpty() || $deal->kind === 'fixed' || $from === null ? $deal->starts_on->copy() : $from;
@@ -478,7 +479,7 @@ class Deals
     }
 
     /**
-     * "İşdən çıxıb": his last day, for all his terms in this project at once. Whoever comes back gets new ones.
+     * "İşdən çıxıb": his last day, for all his terms in this project at once. Whoever comes back gets new ones. A machine of his stays until somebody writes that it has left, too, see Machines::go().
      *
      * @return bool false if he had left before
      */
@@ -486,7 +487,7 @@ class Deals
     {
         return Labour::change($project, function () use ($performer, $project, $day) {
             Salary::hold([$performer->id]);
-            $deals = fn (): Builder => Deal::where('project_id', $project->id)->where('performer_id', $performer->id);
+            $deals = fn (): Builder => Deal::ofPeople()->where('project_id', $project->id)->where('performer_id', $performer->id);
             $open = $deals()->where(fn (Builder $last) => $last->whereNull('ends_on')->orWhere('ends_on', '>=', day_after($day->format('Y-m-d'))));
             if (! (clone $open)->exists()) {
                 return false;
@@ -509,11 +510,31 @@ class Deals
     /** @param list<int> $dealIds @return array{?string, string} the last day that a report or an accrual knows of, and what it knows */
     private static function lastWork(array $dealIds): array
     {
-        $report = DB::table('report_labours')->join('daily_reports', 'daily_reports.id', '=', 'report_labours.report_id')->whereIntegerInRaw('report_labours.deal_id', $dealIds)->where('report_labours.quantity', '>', 0)
-            ->whereNotExists(fn (Query $newer) => $newer->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'))->max('daily_reports.work_date');
-        $accrual = DB::table('accruals')->whereIntegerInRaw('deal_id', $dealIds)->whereIn('status', Accrual::LIVE)->max('to_on');
+        [$report, $accrual] = [self::reported($dealIds)->max('daily_reports.work_date'), self::accrued($dealIds)->max('to_on')];
 
         return $report >= $accrual ? [$report, 'hesabatda işi yazılıb'] : [$accrual, 'haqqı hesablanıb'];
+    }
+
+    /** @return array{?string, ?string} the first and the last day on which something is written about these terms */
+    public static function workDays(Deal $deal): array
+    {
+        [$report, $accrual] = [self::reported([$deal->id])->selectRaw('min(daily_reports.work_date) as first_on, max(daily_reports.work_date) as last_on')->first(), self::accrued([$deal->id])->selectRaw('min(from_on) as first_on, max(to_on) as last_on')->first()];
+        $days = array_filter([$report->first_on, $report->last_on, $accrual->first_on, $accrual->last_on]);
+
+        return $days === [] ? [null, null] : [min($days), max($days)];
+    }
+
+    /** What the reports say about these terms, those that nobody has sent yet too. @param list<int> $dealIds */
+    private static function reported(array $dealIds): Query
+    {
+        return DB::table('report_labours')->join('daily_reports', 'daily_reports.id', '=', 'report_labours.report_id')->whereIntegerInRaw('report_labours.deal_id', $dealIds)->where('report_labours.quantity', '>', 0)
+            ->whereNotExists(fn (Query $newer) => $newer->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'));
+    }
+
+    /** @param list<int> $dealIds */
+    private static function accrued(array $dealIds): Query
+    {
+        return DB::table('accruals')->whereIntegerInRaw('deal_id', $dealIds)->whereIn('status', Accrual::LIVE);
     }
 
     /** Nobody's last day is before the day he worked on, and a month that was paid up to his last day does not get longer. */
@@ -530,16 +551,19 @@ class Deals
     }
 
     /**
-     * Every day on which he came belongs to some terms of his: otherwise nobody would ever count it. What says that he did not come goes with the terms.
+     * Every day on which he came belongs to some terms of his: otherwise nobody would ever count it. What says that he did not come goes with the terms. Nobody marks at the gate who only rents out a machine.
      *
      * @param  Deal  $former  the terms as they were before
      * @param  ?string  $field  where the refusal stands; at the day that was moved, unless it is said here
      */
     private function mustCover(Deal $former, ?string $field = null): void
     {
+        if ($former->machine_id !== null) {
+            return;
+        }
         $free = DB::table('attendances')->where('project_id', $former->project_id)->where('performer_id', $former->performer_id)->where('work_date', '>=', $former->starts_on->format('Y-m-d'))
             ->when($former->ends_on, fn (Query $query) => $query->where('work_date', '<', day_after($former->ends_on->format('Y-m-d'))))
-            ->whereNotExists(fn (Query $terms) => $terms->from('deals')->whereColumn('deals.project_id', 'attendances.project_id')->whereColumn('deals.performer_id', 'attendances.performer_id')->whereColumn('deals.starts_on', '<=', 'attendances.work_date')
+            ->whereNotExists(fn (Query $terms) => $terms->from('deals')->whereNull('deals.machine_id')->whereColumn('deals.project_id', 'attendances.project_id')->whereColumn('deals.performer_id', 'attendances.performer_id')->whereColumn('deals.starts_on', '<=', 'attendances.work_date')
                 ->where(fn (Query $last) => $last->whereNull('deals.ends_on')->orWhereColumn('deals.ends_on', '>=', 'attendances.work_date')));
         if ($day = (clone $free)->where('share', '>', 0)->min('work_date')) {
             $day = Carbon::parse($day);
@@ -560,11 +584,13 @@ class Deals
         };
     }
 
-    /** From the day a project is closed nobody comes and nothing is earned there any more. It happens inside the transaction that closes it, see Projects::close(). */
+    /** From the day a project is closed nobody comes and nothing is earned there any more, and its machines may stand somewhere else. It happens inside the transaction that closes it, see Projects::close(). */
     public static function closeAll(Project $project): void
     {
         Project::labourChanged();
-        Deal::where('project_id', $project->id)->where(fn (Builder $last) => $last->whereNull('ends_on')->orWhere('ends_on', '>=', day_after(today()->format('Y-m-d'))))->update(['ends_on' => today()]);
+        $open = fn (): Builder => Deal::where('project_id', $project->id)->where(fn (Builder $last) => $last->whereNull('ends_on')->orWhere('ends_on', '>=', day_after(today()->format('Y-m-d'))));
+        $open()->whereNotNull('machine_id')->update(['ends_on' => today(), 'gone_time' => now()->format('H:i')]);
+        $open()->update(['ends_on' => today()]);
     }
 
     /** What the estimate says about the price of such work, in words, for whoever may see it. Null where it says nothing. */

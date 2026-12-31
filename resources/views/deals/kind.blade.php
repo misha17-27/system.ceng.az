@@ -9,5 +9,6 @@
 @endforeach</section>
 <h2>Başqa adamla razılaşma</h2>@endif
 @foreach (Arr::only(['ayliq' => 'Usta hər ay eyni məbləği alır. Gəlmədiyi günlər çıxılır.', 'gunluk' => 'İşlədiyi hər gün üçün. Briqadada neçə nəfər gəlibsə, o qədər.', 'hecm' => 'Gördüyü iş üçün, məsələn hər 1 m² üçün. Gündəlik hesabat təsdiqlənəndə haqqı özü hesablanır.', 'goture' => 'Bütün işə bir məbləğ, birdəfəlik və ya mərhələlərlə. İş smetada yoxdursa, bunu seçin.'], $ways) as $word => $about)<a class="row" href="{{ $to($word) }}"><strong>{{ App\Models\Deal::KINDS[App\Http\Controllers\DealController::KINDS[$word]] }}</strong><span class="hint">{{ $about }}</span></a>
-@endforeach</div>
+@endforeach
+@unless ($deal)<p class="hint" style="margin-top:18px">Ekskavator, kran və başqa texnika üçün <a href="{{ route('deals.machine', $project->id) }}">“Texnika gəldi”</a> yazısını basın.</p>@endunless</div>
 @endsection

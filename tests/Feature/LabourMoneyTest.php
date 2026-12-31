@@ -255,11 +255,11 @@ class LabourMoneyTest extends TestCase
         foreach (['buyer', 'wise'] as $who) {
             $answer = $this->asks($who, 'project');
             $this->assertStringContainsString("{$bought}0,00 AZN, təchizatçılara borc 1 200,00 AZN, ödənilməmiş əlavə xərclər 50,00 AZN, bəzi məbləğlər sizə bağlıdır\n", $answer);
-            $this->assertStringNotContainsString('ustalara borc', $answer);
+            $this->assertStringNotContainsString('ustalar və texnika üzrə borc', $answer);
         }
         $this->assertStringContainsString('Faktiki: işlədilən material 720,00 AZN, qalan materialın dəyəri 480,00 AZN', $answer);
         foreach (['finance', 'director'] as $who) {
-            $this->assertStringContainsString("{$bought}111,00 AZN, təchizatçılara borc 1 200,00 AZN, ustalara borc 666,00 AZN, ödənilməmiş əlavə xərclər 50,00 AZN\n", $answer = $this->asks($who, 'project'));
+            $this->assertStringContainsString("{$bought}111,00 AZN, təchizatçılara borc 1 200,00 AZN, ustalar və texnika üzrə borc 666,00 AZN, ödənilməmiş əlavə xərclər 50,00 AZN\n", $answer = $this->asks($who, 'project'));
         }
         $this->assertStringContainsString('Faktiki: maya dəyəri 1 547,00 AZN, qalan', $answer);
     }

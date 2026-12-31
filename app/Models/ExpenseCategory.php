@@ -13,7 +13,7 @@ class ExpenseCategory extends Model
     public const ORDINARY = 'Adi xərc';
 
     /** What such an expense may be about. Null: nothing that is written somewhere else as well. */
-    public const COVERS = ['labour' => 'Usta, briqada və ya podratçı'];
+    public const COVERS = ['labour' => 'Usta, briqada və ya podratçı', ...Deal::INCLUDED];
 
     /** Those of them that may be the money of somebody who has terms in the project, so it is asked whose it is. */
     public const OF_PERFORMERS = ['labour'];

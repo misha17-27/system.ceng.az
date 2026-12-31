@@ -9,9 +9,10 @@
 @if ($performer->crew)<div><dt>Briqada</dt><dd><a href="{{ route('performers.show', $performer->crew_id) }}">{{ $performer->crew->name }}</a></dd></div>@endif
 @if ($performer->people->isNotEmpty())<div><dt>Briqadadakı ustalar</dt><dd>@foreach ($performer->people as $person)<a href="{{ route('performers.show', $person->id) }}">{{ $person->name }}</a>@if (! $loop->last), @endif @endforeach</dd></div>@endif
 @if ($performer->note)<div><dt>Qeyd</dt><dd>{{ $performer->note }}</dd></div>@endif</dl>@endif
-@if ($performer->kind === 'company')<p class="note">Kim invoys göndərirsə, o təchizatçıdır: onun invoyslarını @can('see-purchases')<a href="{{ route('suppliers') }}">“Təchizatçılar” bölməsində</a>@else “Təchizatçılar” bölməsində @endcan yazın.</p>@endif
+@if ($rents)<p class="note">Texnikasını icarəyə verir. Onun invoysunu və ya qəbzini ödənişə əlavə edin, ayrıca invoys kimi yazmayın: xərc iki dəfə sayılar.</p>
+@elseif ($performer->kind === 'company')<p class="note">Kim invoys göndərirsə, o təchizatçıdır: onun invoyslarını @can('see-purchases')<a href="{{ route('suppliers') }}">“Təchizatçılar” bölməsində</a>@else “Təchizatçılar” bölməsində @endcan yazın.</p>@endif
 <section id="layiheler"><h2>Layihələr</h2>
-@if ($projects->isEmpty())<p class="empty">{{ $isElsewhere ? 'Sizin layihələrdə onunla razılaşma yoxdur, amma başqa layihədə var.' : 'Onunla hələ razılaşma yoxdur. Layihədə “Razılaşma yaz” düyməsini basın.' }}</p>
+@if ($projects->isEmpty())<p class="empty">{{ $isElsewhere ? 'Sizin layihələrdə onunla razılaşma yoxdur, amma başqa layihədə var.' : 'Onunla hələ razılaşma yoxdur. Layihədə “Razılaşma yaz” və ya “Texnika gəldi” düyməsini basın.' }}</p>
 @else
 <table class="grid"><thead><tr><th>Layihə</th><th>Nə iş görür?</th>@if ($wages)<th class="n">Razılaşılıb</th><th class="n">Hesablanıb</th><th class="n">Ödənilib</th><th class="n">Borc</th><th class="n">Avans</th>@endif</tr></thead><tbody>
 @foreach ($projects as $project)<tr><td class="what"><strong><a href="{{ route('deals', $project->id) }}">{{ $project->title() }}</a></strong></td>

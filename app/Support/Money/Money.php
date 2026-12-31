@@ -12,6 +12,7 @@ use App\Models\Performer;
 use App\Models\Project;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Support\Labour\Machines;
 use App\Support\Notices;
 use App\Support\Text;
 use Brick\Math\BigDecimal;
@@ -363,7 +364,7 @@ class Money
     }
 
     /**
-     * @param  array{project_id: int, estimate_line_id: ?int, category_id: int, payee: string, amount: string, spent_on: string, form_key: string}  $data
+     * @param  array{project_id: int, estimate_line_id: ?int, category_id: int, payee: string, amount: string, spent_on: string, included?: ?string, form_key: string}  $data  included: the answer that it is not what the price of a machine holds, see Machines::included()
      * @param  ?int  $accountId  what it was paid from, null while it is not paid
      */
     public function addExpense(Project $project, User $user, array $data, ?int $accountId, ?UploadedFile $file): Expense
@@ -375,8 +376,12 @@ class Money
             if ($project->refresh()->isClosed()) {
                 throw ValidationException::withMessages(['project' => Project::CLOSED]);
             }
-            $expense = Expense::create([...$data, 'project_id' => $project->id, 'user_id' => $user->id]);
-            journal("{$expense->title()} yazıldı: {$expense->category->name}, {$expense->payee}", $project);
+            $category = ExpenseCategory::findOrFail($data['category_id']);
+            if (($question = Machines::included($project, $category->covers, $data['spent_on'])) !== null && ($data['included'] ?? null) !== $question->mark) {
+                throw ValidationException::withMessages(['included' => $question->text]);
+            }
+            $expense = Expense::create([...array_diff_key($data, ['included' => 0]), 'project_id' => $project->id, 'user_id' => $user->id]);
+            journal("{$expense->title()} yazıldı: {$category->name}, {$expense->payee}", $project);
             if ($accountId !== null) {
                 $this->settle($expense, $user, ['from_account_id' => $accountId, 'amount' => $data['amount'], 'happened_on' => $data['spent_on']], dayField: 'spent_on');
             }

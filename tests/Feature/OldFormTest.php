@@ -209,6 +209,8 @@ class OldFormTest extends TestCase
                 return ['manager', route('deals.edit', $deal->id), ['quantity' => '120'], ['quantity' => 'yüz'], ['quantity' => '110']];
             },
             'deals.show' => fn () => ['finance', route('deals.show', $this->deal('Vaqif', 'day', '35')->id), ['price' => '40'], ['price' => 'on'], ['price' => '45']],
+            'machines.form' => fn () => ['foreman', route('machines.edit', $this->machine('Buldozer', 'BD-1')->id), ['note' => 'Zəncirli'], ['kind' => ''], ['kind' => 'Böyük buldozer']],
+            'machines.terms' => fn () => ['manager', route('deals.edit', $this->came('Kran', 'Elçin Quliyev', ['number' => 'KK-1'])->id), ['operator' => 'Samir'], ['came_at' => ''], ['came_at' => '08:30']],
             // The rows of a request. The contract is there by now.
             'changes.line' => fn () => ['estimator', route('changes.line', [$this->changeAsked()->id, 'movqe' => $this->line('78', '100')->id]), ['way' => 'more', 'quantity' => '10'], ['way' => 'more', 'quantity' => 'on'], ['way' => 'more', 'quantity' => '20']],
             'changes.new' => function () {

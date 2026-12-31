@@ -1,5 +1,5 @@
 @extends('layout')
-@section('title', 'Ustaya ödəniş')
+@section('title', "Ödəniş: {$performer->name}")
 @section('content')
 @php([$plain, $isClosed] = [fn ($sum) => str_replace("\u{00A0}", '', azn($sum)), $project->isClosed()])
 <div class="narrow"><p class="crumb"><a href="{{ route('payments.create') }}">Başqasını seç</a></p><h1><a href="{{ route('performers.show', $performer->id) }}">{{ $performer->name }}</a></h1><p class="hint">{{ $performer->trade() }}, {{ $project->title() }}</p>
@@ -13,6 +13,6 @@
 @include('partials.input', ['name' => 'happened_on', 'label' => 'Nə vaxt ödənilib?', 'type' => 'date', 'value' => today()->format('Y-m-d'), 'hint' => null, 'extra' => ['max' => today()->format('Y-m-d')]])
 @include('partials.input', ['name' => 'account_id', 'label' => 'Hansı hesabdan?', 'value' => count($accounts) === 1 ? array_key_first($accounts) : '', 'options' => ['' => 'Seçin'] + $accounts])
 @include('partials.input', ['name' => 'document', 'label' => 'Sənədin nömrəsi', 'optional' => true, 'hint' => 'Məsələn: məxaric orderi № 12', 'extra' => ['maxlength' => 100]])
-@include('payments.paper')
+@include('payments.paper', $rents ? ['label' => 'Sahibinin invoysu və ya qəbzi', 'paperNote' => 'Onu ayrıca invoys kimi yazmayın: xərc iki dəfə sayılar.'] : [])
 <button class="btn wide">Ödənişi yaz</button></form>@endif</div>
 @endsection

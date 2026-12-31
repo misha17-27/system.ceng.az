@@ -35,7 +35,7 @@ class PerformerController extends Controller
         $check = $this->checkPeriod($period = $this->period($request));
 
         return view('performers.show', [
-            'performer' => $performer, 'projects' => $projects, 'deals' => $deals->groupBy('project_id'), 'isElsewhere' => $all->diff($projects->pluck('id'))->isNotEmpty(),
+            'performer' => $performer, 'rents' => $performer->deals()->whereNotNull('machine_id')->exists(), 'projects' => $projects, 'deals' => $deals->groupBy('project_id'), 'isElsewhere' => $all->diff($projects->pluck('id'))->isNotEmpty(),
             'wages' => $isOpen ? new Wages($projects->pluck('id')->all()) : null, 'canDrop' => $all->isEmpty(),
             'period' => $period, 'payments' => null, ...$isOpen && ! $check->fails() ? $this->payments($request->user(), $id, $period) : [],
         ])->withErrors($check);
