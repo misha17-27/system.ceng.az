@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Approval;
 use App\Models\Change;
+use App\Models\Deal;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\MaterialRequest;
@@ -516,5 +517,87 @@ class ChangeAftermathTest extends TestCase
         $this->assertCount(Aftermath::ROWS, $this->named($change, 'foreman'));
         $this->get(route('changes.show', $change->id))->assertSee('Material sifarişləri: '.(Aftermath::ROWS + 2))->assertSee('Cəmi 22, burada ilk 20-si göstərilir. Düzəldikcə qalanları da görünəcək.');
         $this->assertSame(0, PurchaseOrder::whereIn('status', PurchaseOrder::OPEN)->count());
+    }
+
+    // ---- the terms of the masters
+
+    public function test_terms_that_speak_of_another_volume_than_the_estimate(): void
+    {
+        $this->signed();
+        [$plaster, $paint, $tiles] = [$this->material('2', '100', 'Suvaq'), $this->material('3', '50', 'Boya'), $this->material('4', '30', 'Kafel')];
+        $elshan = $this->deal('Elşən', 'volume', '8', $plaster, ['quantity' => '60']);
+        $this->deal('Rauf', 'volume', '9', $plaster, ['quantity' => '40', 'job' => (string) $elshan->job_id]);
+        $tural = $this->deal('Tural', 'volume', '5', $paint, ['quantity' => '30']);
+        // He is paid for whatever is accepted, and with whom only a part was agreed there is enough left for others.
+        $this->deal('Vaqif', 'volume', '11', $tiles);
+        $partly = $this->deal('Samir', 'volume', '12', $this->material('5', '80', 'Tavan'), ['quantity' => '20']);
+        $change = $this->changeAsked();
+        foreach ([[$plaster, '40'], [$paint, '-25'], [$tiles, '10'], [$partly->line, '10']] as [$line, $more]) {
+            $this->changeRow($change, $line, $more);
+        }
+        $this->changesBy('estimator')->setSurplus($change, $this->people['estimator'], 'Təchizatçıya qaytarılacaq');
+        $this->changeApproved($change);
+        [$first, $second] = [$this->path('deals.show', $elshan->id), $this->path('deals.show', $tural->id)];
+        $said = [
+            $first => 'Ustalarla razılaşmalar | Elşən, Rauf, Suvaq (B01-002) | Razılaşmalarda cəmi 100 m² yazılıb, smetada isə indi 140 m² var.',
+            $second => 'Ustalarla razılaşmalar | Tural, Boya (B01-003) | Razılaşmada 30 m² yazılıb, smetada isə indi 25 m² var.',
+        ];
+        foreach (self::READERS as $who) {
+            $this->assertSame($said, array_filter($this->named($change, $who), fn (string $row) => str_starts_with($row, 'Ustalarla')), $who);
+        }
+        // More is agreed with one of the two, and the other one has left.
+        $form = fn (Deal $deal, string $quantity) => ['quantity' => $quantity, 'job' => (string) $deal->job_id, 'version' => $this->switchTo('director')->versionOf(route('deals.edit', $deal->id))];
+        $this->put(route('deals.edit', $elshan->id), $this->dealForm($elshan->performer, 'volume', null, $plaster, $form($elshan, '100')))->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame([$second], array_keys(array_filter($this->named($change), fn (string $row) => str_starts_with($row, 'Ustalarla'))));
+        $this->leave($tural)->assertSessionHasNoErrors();
+        $this->travel(1)->days();
+        $this->assertSame([], array_filter($this->named($change), fn (string $row) => str_starts_with($row, 'Ustalarla')));
+    }
+
+    public function test_terms_go_on_although_the_line_is_gone_or_has_a_part_under_another_code(): void
+    {
+        $this->signed();
+        [$gone, $split] = [$this->material('2', '100', 'Suvaq', more: ['kind' => 'work']), $this->material('3', '100', 'Boya', more: ['kind' => 'work'])];
+        [$elshan, $rauf] = [$this->deal('Elşən', 'fixed', '900', $gone), $this->deal('Rauf', 'volume', '5', $split, ['quantity' => '100'])];
+        $this->accepted($split, '60', [$rauf->id => '60'], daysAgo: 1);
+        $change = $this->changeAsked();
+        $this->changeRow($change, $gone, isOut: true);
+        $this->changeRow($change, $split, price: '27');
+        $this->changeApproved($change);
+        $next = EstimateLine::with('site')->where('name', 'Boya')->latest('id')->first();
+        $this->assertSame('40.0000', $next->quantity);
+        [$first, $second] = [$this->path('deals.show', $elshan->id), $this->path('deals.show', $rauf->id)];
+        $of = fn () => array_filter($this->named($change), fn (string $row) => str_starts_with($row, 'Ustalarla'));
+        $less = 'Ustalarla razılaşmalar | Rauf, Boya (B01-003) | Razılaşmada 100 m² yazılıb, smetada isə indi 60 m² var.';
+        $this->assertSame([
+            $first => 'Ustalarla razılaşmalar | Elşən, Darvazanın quraşdırılması (B01-002) | Mövqe smetadan çıxıb, razılaşma isə davam edir.',
+            $second => "{$less} İşin qalanı {$next->code()} mövqeyinə keçib, onun üçün razılaşma yazılmayıb.",
+        ], $of());
+        $this->deal('Rauf', 'volume', '6', $next, ['quantity' => '40']);
+        $this->leave($elshan)->assertSessionHasNoErrors();
+        $this->travel(1)->days();
+        $this->assertSame([$second => $less], $of());
+    }
+
+    /** One sum for all of it, or points instead of metres: only people know whether that is still right. */
+    public function test_terms_that_cannot_be_compared_are_named_until_somebody_has_thought_of_them(): void
+    {
+        $this->signed();
+        [$gate, $lamps] = [$this->material('2', '10', 'Darvaza'), $this->material('3', '20', 'İşıqlandırma')];
+        [$elshan, $rauf] = [$this->deal('Elşən', 'fixed', '900', $gate), $this->deal('Rauf', 'volume', '5', $lamps, ['unit' => 'nöqtə', 'quantity' => '120'])];
+        $this->travel(1)->hours();
+        $change = $this->changeAsked();
+        $this->changeRow($change, $gate, '5');
+        $this->changeRow($change, $lamps, '4');
+        $this->changeApproved($change);
+        $this->travel(1)->hours();
+        [$first, $second] = [$this->path('deals.show', $elshan->id), $this->path('deals.show', $rauf->id)];
+        $of = fn () => array_filter($this->named($change), fn (string $row) => str_starts_with($row, 'Ustalarla'));
+        $this->assertSame([
+            $first => 'Ustalarla razılaşmalar | Elşən, Darvazanın quraşdırılması (B01-002) | Smetada həcm dəyişib: 10 m² → 15 m². Razılaşma əvvəlki kimi qalıb.',
+            $second => 'Ustalarla razılaşmalar | Rauf, İşıqlandırma (B01-003) | Smetada həcm dəyişib: 20 m² → 24 m². Razılaşma əvvəlki kimi qalıb.',
+        ], $of());
+        $this->price($elshan, '1300', more: ['reason' => 'Darvaza böyüyüb'])->assertSessionHasNoErrors();
+        $this->assertSame([$second], array_keys($of()));
     }
 }

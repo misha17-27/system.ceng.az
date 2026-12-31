@@ -6,6 +6,8 @@ use App\Models\Approval;
 use App\Models\ApprovalItem;
 use App\Models\Change;
 use App\Models\ChangeLine;
+use App\Models\Deal;
+use App\Models\DealRate;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\MaterialRequestLine;
@@ -70,6 +72,7 @@ class Aftermath
         return collect([
             'Sifarişçinin təsdiqi' => $user->seesApprovals() ? $after->approvals() : [],
             'İş qrafiki' => $user->seesSchedule() ? $after->works() : [],
+            'Ustalarla razılaşmalar' => $user->seesWorkers() ? $after->masters() : [],
             'Artıq qalan material' => $user->seesStock() ? $after->surplus() : [],
             'Təchizatçıya sifarişlər' => $user->seesPurchases() ? $after->orders() : [],
             'Material sifarişləri' => $user->seesRequests() ? $after->requests() : [],
@@ -173,6 +176,46 @@ class Aftermath
                 // A line without a work before the request was left out by somebody on purpose. Nobody has thought about a new one yet.
                 $isTaken = $row->fromLine && ($more[$row->from_line_id] ?? BigDecimal::zero())->isNegative() && isset($planned[$row->from_line_id]);
                 $found[] = [self::called($line), "Qrafikdə yoxdur: {$this->amount($plan, $line)}.".($isTaken ? " Bu həcm {$row->fromLine->code()} mövqeyinin işindən çıxıb." : ''), route('schedule.create', [$this->project->id, 'movqe' => $line->ref()])];
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * What was agreed with the masters about a line. Terms for a volume speak of so much of it, and terms go on although the line is gone, or a part of the work has another code now.
+     * What cannot be compared, another unit or one sum for all of it, is named until somebody has written something there. Whoever is paid for whatever is accepted needs nothing.
+     */
+    private function masters(): array
+    {
+        $deals = Deal::with([...Deal::NAMED, 'rates'])->where('project_id', $this->project->id)->whereIntegerInRaw('estimate_line_id', array_keys($this->lines))->orderBy('id')->get()->toBase();
+        [$known, $more, $decided, $found] = [$deals->pluck('estimate_line_id')->flip(), $this->check->sums->volumes(), $this->change->decided_at, []];
+        // Those who share a job share its volume, too.
+        foreach ($deals->groupBy(fn (Deal $deal) => $deal->job_id ?? "d{$deal->id}") as $all) {
+            $its = $all->reject(fn (Deal $deal) => $deal->hasEnded())->values();
+            if ($its->isEmpty()) {
+                continue;
+            }
+            [$line, $said] = [$this->lines[$its[0]->estimate_line_id], []];
+            [$plan, $agreed] = [$line->plan(), $its->reduce(fn (BigDecimal $sum, Deal $deal) => $sum->plus($deal->quantity ?? 0), BigDecimal::zero())];
+            $was = $plan->minus($more[$line->id]);
+            if ($line->isRemoved()) {
+                $said[] = 'Mövqe smetadan çıxıb, razılaşma isə davam edir.';
+            } elseif ($its[0]->isCompared() && $its->count() === $all->count()) {
+                // Less than the whole line was agreed with them before, and the rest is done by others: more of it is theirs as well.
+                if (! $its->contains('quantity', null) && ($agreed->isGreaterThan($plan) || $agreed->isLessThan($plan) && $agreed->isGreaterThanOrEqualTo($was))) {
+                    $said[] = ($its->count() > 1 ? 'Razılaşmalarda cəmi ' : 'Razılaşmada ')."{$this->amount($agreed, $line)} yazılıb, smetada isə indi {$this->amount($plan, $line)} var.";
+                }
+            } elseif (! $all->contains(fn (Deal $deal) => $deal->updated_at->isAfter($decided) || $deal->rates->contains(fn (DealRate $rate) => $rate->created_at->isAfter($decided)))) {
+                $said[] = "Smetada həcm dəyişib: {$this->amount($was, $line)} → {$this->amount($plan, $line)}. Razılaşma əvvəlki kimi qalıb.";
+            }
+            foreach ($this->rows as $row) {
+                if ($row->isNew() && $row->from_line_id === $line->id && ! $known->has($row->estimate_line_id) && ! $row->estimateLine->isRemoved()) {
+                    $said[] = "İşin qalanı {$row->estimateLine->code()} mövqeyinə keçib, onun üçün razılaşma yazılmayıb.";
+                }
+            }
+            if ($said) {
+                $found[] = [$its->map(fn (Deal $deal) => $deal->performer->name)->unique()->implode(', ').", {$its[0]->work()}", implode(' ', $said), route('deals.show', $its[0]->id)];
             }
         }
 
