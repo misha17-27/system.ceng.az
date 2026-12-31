@@ -12,6 +12,7 @@ use App\Models\ReceiptLine;
 use App\Models\ReceiptUse;
 use App\Models\StockMovement;
 use App\Models\StockReserve;
+use App\Support\Money\Debts;
 use App\Support\Money\ProjectMoney;
 use App\Support\Supply\Handed;
 use App\Support\Supply\Kept;
@@ -527,6 +528,19 @@ class ReceiptUseTest extends TestCase
         $this->bring($this->line('9', '10', 'B01', ['name' => 'Beton', 'unit' => 'm³']), '4');
         $found = $this->said($this->switchTo('director')->get(route('search', ['q' => 'qalıq beton']))->assertOk());
         $this->assertMatchesRegularExpression('/UM-001 Beton .* 0 m³ B01-009 Beton .* 4 m³/u', $found);
+    }
+
+    /** Step 18: the supplier has sold the concrete together with its pouring. Every building has used up its own concrete, and the pouring stands apart. */
+    public function test_concrete_that_was_sold_with_its_pouring(): void
+    {
+        $this->poured(['B01' => '60', 'B02' => '30'], order: $this->ordered($this->concrete, '90', '80', ['for_site_id' => $this->site('B01')]));
+        $said = fn () => $this->said($this->switchTo('director')->get(route('stock.item', [$this->project->id, $this->concrete->ref()]))->assertOk());
+        $this->assertStringContainsString('İstifadə olunub 7 200,00 AZN', $said());
+        $row = $this->invoice([[$this->concrete, '90', '80']])->lines()->sole();
+        $this->divide($row, '1800')->assertSessionHasNoErrors();
+        $this->assertNumbers(['5400', '1800', '7200'], [(new ProjectMoney($this->project))->used(), $this->wages()->of($this->project->id)->montage, Debts::totals([$this->project->id])["{$row->invoice->supplier_id}.{$this->project->id}"]->debt()]);
+        $this->assertStringContainsString('Alınıb 5 400,00 AZN İstifadə olunub 5 400,00 AZN', $said());
+        $this->assertStringContainsString('Bina 01 0 m³ 0 m³ 60 m³ 3 600,00 AZN Bina 02 0 m³ 0 m³ 30 m³ 1 800,00 AZN', $said());
     }
 
     /** One waybill for the orders of two buildings: every part keeps what its own building has used up. */

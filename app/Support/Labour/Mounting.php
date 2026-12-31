@@ -137,17 +137,17 @@ class Mounting
     /** @return Builder<Deal> the terms that somebody still has to say this about: the same as Wages::$asked, for a list that takes them out of the database */
     public static function unanswered(): Builder
     {
-        $line = 'case when invoice_lines.is_labour then invoice_lines.estimate_line_id else coalesce(invoice_line_labours.estimate_line_id, invoice_lines.estimate_line_id) end';
-        // The marks are few, and the lines of all invoices are many, so it begins with them.
-        $montage = fn (Query $query) => $query->selectRaw('1')->from('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')
-            ->leftJoin('invoice_line_labours', fn ($join) => $join->on('invoice_line_labours.invoice_line_id', '=', 'invoice_lines.id')->whereRaw('invoice_line_labours.id = (select max(id) from invoice_line_labours where invoice_line_id = invoice_lines.id)'))
-            ->whereRaw('invoice_lines.id in (select id from invoice_lines where is_labour union select invoice_line_id from invoice_line_labours)')
-            ->where('invoices.status', 'posted')->whereColumn('invoice_lines.project_id', 'deals.project_id')->whereRaw("{$line} = deals.estimate_line_id")
-            ->where(fn (Query $part) => $part->where('invoice_lines.is_labour', true)->orWhereNull('invoice_line_labours.amount')->orWhere('invoice_line_labours.amount', '>', 0))
-            ->whereNotExists(fn (Query $answer) => $answer->selectRaw('1')->from('montage_answers')->whereColumn('montage_answers.deal_id', 'deals.id')->whereColumn('montage_answers.invoice_line_id', 'invoice_lines.id'));
+        $line = 'case when invoice_lines.is_labour then invoice_lines.estimate_line_id else coalesce(part.estimate_line_id, invoice_lines.estimate_line_id) end';
+        // The marks are few, and the terms and the lines of all invoices are many, so it goes from the marks to the terms and not the other way round.
+        $asked = DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')
+            ->leftJoin('invoice_line_labours as part', fn ($join) => $join->on('part.invoice_line_id', '=', 'invoice_lines.id')->whereRaw('part.id = (select max(id) from invoice_line_labours where invoice_line_id = invoice_lines.id)'))
+            ->join('deals as terms', fn ($join) => $join->whereRaw("terms.estimate_line_id = {$line}")->on(aside('terms.project_id'), '=', 'invoice_lines.project_id'))
+            ->whereRaw('invoice_lines.id in (select id from invoice_lines where is_labour union select invoice_line_id from invoice_line_labours)')->where('invoices.status', 'posted')
+            ->where(fn (Query $montage) => $montage->where('invoice_lines.is_labour', true)->orWhereNull('part.amount')->orWhere('part.amount', '>', 0))
+            ->whereNotExists(fn (Query $answer) => $answer->selectRaw('1')->from('montage_answers')->whereColumn('montage_answers.deal_id', 'terms.id')->whereColumn('montage_answers.invoice_line_id', 'invoice_lines.id'));
 
         // Terms that end before they begin are in force on no day.
-        return Deal::whereNotNull('deals.estimate_line_id')->where(fn (Builder $days) => $days->whereNull('deals.ends_on')->orWhereColumn('deals.ends_on', '>=', 'deals.starts_on'))->whereExists($montage);
+        return Deal::whereIn('deals.id', $asked->select('terms.id'))->where(fn (Builder $days) => $days->whereNull('deals.ends_on')->orWhereColumn('deals.ends_on', '>=', 'deals.starts_on'));
     }
 
     /** A mark of the answer that stood on the page. */

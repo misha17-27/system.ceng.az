@@ -97,7 +97,7 @@ class Supply
             $refs = array_map(strval(...), array_unique([...$refs, ...array_merge(...array_map(fn ($ref) => array_keys(self::upstream((string) $ref, $sources)), $refs))]));
         }
         // Goods that came without a price stay apart, one by one: an invoice may say what each of them cost. So do those that stand in an invoice with installation: its price goes before that of the order.
-        $packed = 'coalesce(stock_movements.estimate_line_id, -stock_movements.extra_material_id) in (select coalesce(goods.estimate_line_id, -goods.extra_material_id) from invoice_lines as goods where not goods.is_labour and goods.invoice_id in ('.Coverage::PACKED.'))';
+        $packed = 'coalesce(stock_movements.estimate_line_id, -stock_movements.extra_material_id) in (select coalesce(goods.estimate_line_id, -goods.extra_material_id) from invoice_lines as goods where goods.project_id = '.$projectId.' and not goods.is_labour and goods.invoice_id in ('.Coverage::PACKED.'))';
         $alone = fn (string $column) => "case when receipt_line_id is not null and (receipt_lines.price is null or {$packed}) then {$column} end";
         $rows = self::movements($projectId, $refs)->leftJoin('receipt_lines', 'receipt_lines.id', '=', 'stock_movements.receipt_line_id')
             ->where('owner', 'company')->whereIn('kind', ['receipt', 'supplier_return'])

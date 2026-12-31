@@ -88,9 +88,8 @@ class ReceiptController extends Controller
         $receipt = $this->find($request, $id)->load(['user', 'attachments', 'lines.orderLine.approval', 'lines.orderLine.order', 'lines.approval.options', 'lines.movement.reversal', 'lines.uses.site', ...array_map(fn ($name) => "lines.{$name}", ReceiptLine::ITEM)]);
         Notices::seen($request->user(), "receipt:{$id}");
         if ($receipt->posted_at) {
-            $unknown = $receipt->lines->whereNull('price')->map->ref()->unique()->values()->all();
-
-            $prices = $request->user()->seesCosts() ? Coverage::prices($receipt->project_id, $unknown) : [];
+            $agreed = $receipt->lines->whereNotNull('price')->mapWithKeys(fn (ReceiptLine $line) => [$line->id => decimal($line->price)])->all();
+            $prices = $request->user()->seesCosts() ? Coverage::prices($receipt->project_id, $receipt->lines->map->ref()->unique()->values()->all(), $agreed) : [];
 
             return view('receipts.show', ['receipt' => $receipt, 'project' => $receipt->project, 'prices' => array_map(fn (BigDecimal $price) => $price->toScale(4, RoundingMode::HalfUp), $prices)]);
         }

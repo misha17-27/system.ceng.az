@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\Accrual;
-use App\Models\Deal;
 use App\Models\EstimateLine;
 use App\Models\Invoice;
 use App\Models\InvoiceLine;
