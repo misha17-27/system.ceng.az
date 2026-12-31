@@ -6,6 +6,7 @@ use App\Models\Account;
 use App\Models\Approval;
 use App\Models\Attachment;
 use App\Models\Customer;
+use App\Models\Deal;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\ImportDraft;
@@ -133,6 +134,14 @@ class AcceptanceTest extends TestCase
         }
     }
 
+    /** The finance officer pays a master from the form of that master. @param string $advance the tick that the form asks for when nothing has been earned yet */
+    private function paysMaster(Deal $deal, string $amount, ?Account $account = null, string $advance = ''): TestResponse
+    {
+        $account ??= Account::first() ?? $this->opensAccount();
+
+        return $this->switchTo('finance')->from(route('payments.create', ['usta' => $deal->performer_id, 'layihe' => $deal->project_id]))->post(route('payments.create'), ['performer_id' => $deal->performer_id, 'project_id' => $deal->project_id, 'amount' => $amount, 'account_id' => $account->id, 'happened_on' => today()->format('Y-m-d'), 'advance' => $advance, 'form_key' => $this->key()]);
+    }
+
     /** Q01. The first estimate of a state tender is loaded and two versions of the offer are made: the file stays as it was, the accepted version goes into the contract, and the offer shows none of our own prices. */
     public function test_q01_the_accepted_version_of_a_state_tender_goes_into_the_contract(): void
     {
@@ -212,8 +221,8 @@ class AcceptanceTest extends TestCase
         }
         // Each page is read with its own sums and papers, and has none of the other one.
         $own = [
-            'L-002' => ['M-1.pdf', 'Müqavilə № M-1', '2 200,00 AZN', 'Alınıb, invoyslar üzrə 120,00 AZN', 'əlavə xərclər 300,00 AZN', 'Borc 420,00 AZN', 'İş haqqı, Usta Əli', '№ INV-10', 'qalıb: 120,00 AZN'],
-            'L-003' => ['M-2.pdf', 'Müqavilə № M-2', '880,00 AZN', 'Alınıb, invoyslar üzrə 48,00 AZN', 'əlavə xərclər 70,00 AZN', 'Borc 118,00 AZN', 'İş haqqı, Usta Vəli', '№ INV-4', 'qalıb: 48,00 AZN'],
+            'L-002' => ['M-1.pdf', 'Müqavilə № M-1', '2 200,00 AZN', 'Alınıb, invoyslar üzrə 120,00 AZN', 'əlavə xərclər 300,00 AZN', 'Təchizatçılar 0,00 120,00', 'Əlavə xərclər 0,00 300,00 Cəmi 0,00 420,00', 'İş haqqı, Usta Əli', '№ INV-10', 'qalıb: 120,00 AZN'],
+            'L-003' => ['M-2.pdf', 'Müqavilə № M-2', '880,00 AZN', 'Alınıb, invoyslar üzrə 48,00 AZN', 'əlavə xərclər 70,00 AZN', 'Təchizatçılar 0,00 48,00', 'Əlavə xərclər 0,00 70,00 Cəmi 0,00 118,00', 'İş haqqı, Usta Vəli', '№ INV-4', 'qalıb: 48,00 AZN'],
         ];
         $this->assertSays($own['L-002'], $said['L-002']);
         $this->assertHides([...$own['L-003'], 'L-003'], $said['L-002']);
@@ -296,12 +305,71 @@ class AcceptanceTest extends TestCase
         $this->assertHides(['900,00', '540,00', '360,00', '9,00 AZN'], $this->switchTo('storekeeper')->get(route('stock.item', $item)));
         // The supplier is owed for the 100 bags and for nothing else.
         $this->invoice([[$bags, '100', '9']]);
-        $this->assertSays(['Alınıb, invoyslar üzrə 900,00 AZN', 'işlədilən material 540,00 AZN', 'Borc 900,00 AZN'], $page = $this->page('projects.show', $this->project->id, 'director'));
+        $this->assertSays(['Alınıb, invoyslar üzrə 900,00 AZN', 'işlədilən material 540,00 AZN', 'Təchizatçılar 0,00 900,00'], $page = $this->page('projects.show', $this->project->id, 'director'));
         // And nobody misses a price for the other 20: they are no purchase whose price is not known yet.
         foreach ([$page, $this->page('stock.item', $item, 'director')] as $page) {
             $this->assertHides(['atamam', 'məlum deyil'], $page);
         }
         $this->assertSays(['Qəbul, qaimə № Q-7 Sifarişçi verib', '20 kisə sifarişçinin materialı Anbara alınıb'], $this->page('receipts.show', $receipt->id, 'director'));
+    }
+
+    /** Q06. A master lays 180 m² at 8 AZN and is paid 1 000 AZN: they have earned 1 440, 440 are still owed, and the payment does not cost anything once more. */
+    public function test_q06_a_master_is_paid_for_what_was_accepted(): void
+    {
+        $this->opens();
+        $this->loads([$this->row('001', 'Kafel döşəmə', '500', ['kind' => 'İş', 'labor_price' => '8', 'sale_price' => '14'])]);
+        $tiles = $this->at('B01-001');
+        $deal = $this->deal('Elşən', 'volume', '8', $tiles, ['quantity' => '500']);
+        $stands = function (string $earned, string $paid, string $owed) use ($deal): void {
+            $this->assertSays(["Razılaşılıb 4 000,00 AZN Hesablanıb {$earned} AZN Ödənilib {$paid} AZN Borc {$owed} AZN Artıq avans 0,00 AZN"], $this->page('deals.show', $deal->id, 'director'));
+            $this->assertSays(["Faktiki maya dəyəri {$earned} AZN", "Ustalar və texnika {$paid} {$owed} Əlavə xərclər 0,00 0,00 Cəmi {$paid} {$owed}"], $this->page('projects.show', $this->project->id, 'director'));
+            $this->assertSays(["Cəmi, AZN {$earned}", "Ustalar və texnika, AZN {$earned}"], $this->page('panel.show', [$this->project->id, 'maya'], 'director'));
+        };
+        // What the foreman has written earns nothing before the manager has accepted it.
+        $report = $this->reported([[$tiles, '180', [$deal->id => '180']]]);
+        $stands('0,00', '0,00', '0,00');
+        $this->approve($report)->assertSessionHasNoErrors();
+        $stands('1 440,00', '0,00', '1 440,00');
+        $this->assertSays(['Hesablanan həcm 180 m² İşin qalan hissəsi 320 m²'], $this->page('deals.show', $deal->id, 'director'));
+
+        $this->assertSays(['Elşən', 'Borc 1 440,00 AZN'], $this->page('payments.create', ['usta' => $deal->performer_id, 'layihe' => $this->project->id], 'finance'));
+        $this->paysMaster($deal, '1000')->assertSessionHasNoErrors()->assertSessionHas('success');
+        $stands('1 440,00', '1 000,00', '440,00');
+        $this->assertSays(['Ona borc, bütün layihələr üzrə 440,00 AZN'], $this->page('performers.show', $deal->performer_id, 'finance'));
+    }
+
+    /** Q07. A salary of 1 500 AZN for a full month and an advance of 600 AZN: 900 are left to be paid for that month, and what the same master is owed in another project stays as it is. */
+    public function test_q07_an_advance_belongs_to_one_month_and_one_project(): void
+    {
+        $this->travelTo('2027-02-01 09:00');
+        $school = $this->opens('Məktəb', customer: $customer = $this->customer());
+        $this->opens(customer: $customer);
+        $deal = $this->deal('Samir', 'month', '1500', more: ['starts_on' => '2027-02-01']);
+        $there = $this->deal($deal->performer, 'fixed', '300', project: $school);
+        $this->accrue($there, who: 'director');
+        $elsewhere = 'Hesablanıb 300,00 AZN Ödənilib 0,00 AZN Borc 300,00 AZN Artıq avans 0,00 AZN';
+        $this->assertSays([$elsewhere], $this->page('deals', $school->id, 'finance'));
+
+        // Nothing has been earned yet, so whoever pays is asked whether they mean an advance.
+        $this->travelTo('2027-02-15 12:00');
+        $this->paysMaster($deal, '600')->assertSessionHasErrors('advance');
+        $asked = $this->followingRedirects()->paysMaster($deal, '600')->assertOk();
+        $this->assertSays(['Ona borc yoxdur: 600,00 AZN avans olacaq.', 'Bəli, 600,00 AZN avans verilir'], $this->said($asked));
+        $this->assertSame(1, preg_match('/name="advance" value="([^"]+)"/', $asked->getContent(), $tick));
+        $this->paysMaster($deal, '600', advance: $tick[1])->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSays(['Hesablanıb 0,00 AZN Ödənilib 600,00 AZN Borc 0,00 AZN Artıq avans 600,00 AZN'], $this->page('deals', $this->project->id, 'finance'));
+        $this->assertSays([$elsewhere], $this->page('deals', $school->id, 'finance'));
+
+        // The month is over and the manager confirms it as a full one.
+        $this->travelTo('2027-03-01 09:00');
+        $month = [$this->project->id, 'ay' => '2027-02'];
+        $this->assertSays(['Fevral 2027', 'Samir Aylıq maaş', '24 / 24'], $this->page('salaries', $month));
+        $form = $this->formOn($this->get(route('salaries', $month)), route('salaries', $month));
+        $this->post(route('salaries', $month), [...$form, 'unmarked' => '1'])->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSays(['Hesablanıb 1 500,00 AZN Ödənilib 600,00 AZN Borc 900,00 AZN Artıq avans 0,00 AZN'], $this->page('deals', $this->project->id, 'finance'));
+        $this->assertSays([$elsewhere], $this->page('deals', $school->id, 'finance'));
+        $this->assertSays(['L-003 Yaşayış binası Aylıq maaş 01.02.2027 tarixindən yoxdur 1 500,00 600,00 900,00 0,00', 'Ona borc, bütün layihələr üzrə 1 200,00 AZN'], $this->page('performers.show', $deal->performer_id, 'finance'));
+        $this->assertSays(['Faktiki maya dəyəri 1 500,00 AZN', 'Ustalar və texnika 600,00 900,00'], $this->page('projects.show', $this->project->id, 'director'));
     }
 
     /** Q09. 40 m² more for 1 000 AZN and 3 days more are asked for. The sum and the last day of the contract change when the director approves it and not before, and what was signed can still be opened. */
@@ -454,9 +522,9 @@ class AcceptanceTest extends TestCase
         $this->saveProject(['status' => 'handed', 'handed_on' => '2027-02-22'], 'manager')->assertSessionHas('success');
         $this->assertSays(['L-002 Təhvil verilib Yaşayış binası', 'Təhvil verilib: 22.02.2027'], $this->page('projects.show', $this->project->id));
         // 700 of the 1 200 are still owed to the supplier, and 700 of the 2 200 by the customer.
-        $this->assertSays(['Alınıb, invoyslar üzrə 1 200,00 AZN', 'Ödənilib 500,00 AZN Borc 700,00 AZN'], $this->page('projects.show', $this->project->id, 'director'));
+        $this->assertSays(['Alınıb, invoyslar üzrə 1 200,00 AZN', 'Təchizatçılar 500,00 700,00'], $this->page('projects.show', $this->project->id, 'director'));
         $this->assertSays(['Yaşayış binası L-002 Təhvil verilib 0% 2 200,00 0,00 500,00 700,00 1 500,00 0'], $this->page('panel', [], 'director'));
-        $this->assertSays(['Təchizatçılara borc L-002 Yaşayış binası Cəmi, AZN 700,00 İnvoys № INV-1, Metal MMC 22.02.2027 700,00'], $this->page('panel.show', [$this->project->id, 'borc'], 'director'));
+        $this->assertSays(['Borc L-002 Yaşayış binası Cəmi, AZN 700,00 Təchizatçılar, AZN 700,00 Ustalar və texnika, AZN 0,00 Əlavə xərclər, AZN 0,00 İnvoys № INV-1, Metal MMC 22.02.2027 700,00'], $this->page('panel.show', [$this->project->id, 'borc'], 'director'));
         $this->assertSays(['İnvoys № INV-1, Metal MMC 22.02.2027, L-002 Yaşayış binası, məbləğ: 1 200,00 AZN, qalıb: 700,00 AZN Qismən ödənilib'], $this->page('invoices', ['hal' => 'aciq'], 'finance'));
         $this->assertSays(['L-002 Yaşayış binası 1 200,00 0,00 500,00 700,00 0,00'], $this->page('suppliers.show', $this->supplier->id, 'finance'));
         $this->assertSays(['Sifarişçidən gəlib 1 500,00 AZN Müqavilə üzrə qalıq 700,00 AZN'], $this->page('contracts.show', $this->project->id, 'finance'));
@@ -605,8 +673,8 @@ class AcceptanceTest extends TestCase
             $this->assertSays(['Tikinti Mağazası', $invoice], $this->said($this->get($paymentPage)->assertOk()));
         }
         // Each project owes only its own part.
-        $this->assertSays(['Alınıb, invoyslar üzrə 2 400,00 AZN', 'Ödənilib 1 000,00 AZN Borc 1 400,00 AZN'], $this->page('projects.show', $projects['A']->id, 'director'));
-        $this->assertSays(['Alınıb, invoyslar üzrə 1 600,00 AZN', 'Ödənilib 500,00 AZN Borc 1 100,00 AZN'], $this->page('projects.show', $projects['B']->id, 'director'));
+        $this->assertSays(['Alınıb, invoyslar üzrə 2 400,00 AZN', 'Təchizatçılar 1 000,00 1 400,00'], $this->page('projects.show', $projects['A']->id, 'director'));
+        $this->assertSays(['Alınıb, invoyslar üzrə 1 600,00 AZN', 'Təchizatçılar 500,00 1 100,00'], $this->page('projects.show', $projects['B']->id, 'director'));
         // Whoever only receives the goods sees the shop without any sum, and the site does not see it at all.
         $this->assertHides(['1 400,00', '1 100,00', '2 500,00', 'Hesablaşma', 'Borc'], $this->switchTo('storekeeper')->get(route('suppliers.show', $this->supplier->id)));
         $this->switchTo('foreman')->get(route('suppliers.show', $this->supplier->id))->assertForbidden();
@@ -876,7 +944,7 @@ class AcceptanceTest extends TestCase
 
         // The invoice of the supplier has both buildings too, and each of them has cost its own part.
         $invoice = $this->invoice([[$one, '60', '12'], [$two, '50', '12']], ['number' => 'INV-29']);
-        $this->assertSays(['Məbləğ 1 320,00 AZN', "{$names[0]} L-002 Yaşayış binası Bu təchizatçı üzrə: invoyslarda 60 m², gəlib 60 m² 60 m² 12,00 720,00", "{$names[1]} L-002 Yaşayış binası Bu təchizatçı üzrə: invoyslarda 50 m², gəlib 50 m² 50 m² 12,00 600,00"], $this->page('invoices.show', $invoice->id, 'finance'));
+        $this->assertSays(['Məbləğ 1 320,00 AZN', "{$names[0]} L-002 Yaşayış binası Bu təchizatçı üzrə: invoyslarda 60 m², gəlib 60 m² Paketi böl 60 m² 12,00 720,00", "{$names[1]} L-002 Yaşayış binası Bu təchizatçı üzrə: invoyslarda 50 m², gəlib 50 m² Paketi böl 50 m² 12,00 600,00"], $this->page('invoices.show', $invoice->id, 'finance'));
         $this->assertSays(['Alınıb 720,00 AZN'], $this->page('stock.item', [$this->project->id, $one->ref()], 'director'));
         $this->assertSays(['Alınıb 600,00 AZN'], $this->page('stock.item', [$this->project->id, $two->ref()], 'director'));
     }
@@ -906,7 +974,7 @@ class AcceptanceTest extends TestCase
         // The invoice of the supplier comes on top, and nothing is counted a second time.
         $this->invoice([[$concrete, '90', '80']], ['number' => 'INV-30']);
         $this->assertSays(['Cəmi, AZN 7 200,00 İşlədilən material, AZN 7 200,00', 'Binalar üzrə işlədilən material, AZN Bina 01 4 800,00 Bina 02 2 400,00', 'UM-001 Beton işlədilib: 90 m³, orta alış qiyməti: 80,00 7 200,00'], $this->page('panel.show', [$this->project->id, 'maya'], 'director'));
-        $this->assertSays(['Alınıb, invoyslar üzrə 7 200,00 AZN Faktiki maya dəyəri 7 200,00 AZN', 'Borc 7 200,00 AZN Qalan materialın dəyəri 0,00 AZN'], $this->page('projects.show', $this->project->id, 'director'));
+        $this->assertSays(['Alınıb, invoyslar üzrə 7 200,00 AZN Faktiki maya dəyəri 7 200,00 AZN Qalan materialın dəyəri 0,00 AZN', 'Təchizatçılar 0,00 7 200,00'], $this->page('projects.show', $this->project->id, 'director'));
         $this->assertSays([
             'Alınıb 7 200,00 AZN İstifadə olunub 7 200,00 AZN', 'Bina 01 0 m³ 0 m³ 60 m³ 4 800,00 AZN Bina 02 0 m³ 0 m³ 30 m³ 2 400,00 AZN', 'İstifadə olunub 90 m³ Qalan ehtiyac 910 m³ Mövcuddur 0 m³ Yoldadır 10 m³',
         ], $this->page('stock.item', [$this->project->id, $concrete->ref()], 'director'));
@@ -1009,27 +1077,89 @@ class AcceptanceTest extends TestCase
         $this->assertSays(['Satış dəyəri 2 200,00 AZN Maya dəyəri 1 700,00 AZN Plan mənfəəti 500,00 AZN', 'B01-014 Dam örtüyü Dam işləri 100 m² 22,00 12,00 5,00 2 200,00 500,00'], $this->page('estimates.show', $this->at('B01-014', $tender)->estimate_id, 'estimator'));
     }
 
-    /** Q34, the part about the material. 100 m² are bought at 12 AZN and 60 of them used up: 1 200 were bought, 480 lie in the store and 720 are the cost, and neither the invoice nor its payment counts anything twice. */
+    /** Q34. 100 m² are bought at 12 AZN, 60 are used up and installed at 5 AZN, and the master is paid 200: the purchase is 1 200, the store 480, what is used up 720, labour 300, the cost 1 020 and the debt to the master 100. Neither the invoice nor a payment makes the project cost more. */
     public function test_q34_what_is_used_up_costs_once(): void
     {
         $this->opens();
         $this->loads([$this->row('014', 'Dam örtüyü', '100')]);
         $roof = $this->at('B01-014');
+        $deal = $this->deal('Elşən', 'volume', '5', $roof);
         $this->receive($this->ordered($roof, '100', '12'), '100');
-        $stands = function (string $bought, string $cost, string $left, string $paid, string $owed): void {
-            $this->assertSays(["Alınıb, invoyslar üzrə {$bought} AZN Faktiki maya dəyəri {$cost} AZN Ödənilib {$paid} AZN Borc {$owed} AZN Qalan materialın dəyəri {$left} AZN"], $this->page('projects.show', $this->project->id, 'director'));
+        $stands = function (string $bought, array $cost, string $left, string $suppliers, string $masters, string $all): void {
+            [$whole, $material, $labour] = $cost;
+            $this->assertSays([
+                "Alınıb, invoyslar üzrə {$bought} AZN Faktiki maya dəyəri {$whole} AZN Qalan materialın dəyəri {$left} AZN", "işlədilən material {$material} AZN, ustalar və texnika {$labour} AZN, əlavə xərclər 0,00 AZN",
+                "Təchizatçılar {$suppliers} Ustalar və texnika {$masters} Əlavə xərclər 0,00 0,00 Cəmi {$all}",
+            ], $this->page('projects.show', $this->project->id, 'director'));
         };
         // What lies in the store has cost nothing yet, and labour has not cost anything either.
-        $stands('0,00', '0,00', '1 200,00', '0,00', '0,00');
+        $stands('0,00', ['0,00', '0,00', '0,00'], '1 200,00', '0,00 0,00', '0,00 0,00', '0,00 0,00');
         $this->move($roof, 'ver', '60')->assertSessionHasNoErrors();
-        $this->approve($this->reported([[$roof, '60']], [[$roof, '60']]))->assertSessionHasNoErrors();
-        $stands('0,00', '720,00', '480,00', '0,00', '0,00');
+        $this->approve($this->reported([[$roof, '60', [$deal->id => '60']]], [[$roof, '60']]))->assertSessionHasNoErrors();
+        $cost = ['1 020,00', '720,00', '300,00'];
+        $stands('0,00', $cost, '480,00', '0,00 0,00', '0,00 300,00', '0,00 300,00');
         $this->invoice([[$roof, '100', '12']], ['number' => 'INV-34']);
-        $stands('1 200,00', '720,00', '480,00', '0,00', '1 200,00');
-        $this->paid($this->opensAccount(), '1200');
-        $stands('1 200,00', '720,00', '480,00', '1 200,00', '0,00');
+        $stands('1 200,00', $cost, '480,00', '0,00 1 200,00', '0,00 300,00', '0,00 1 500,00');
+        $this->paysMaster($deal, '200', $bank = $this->opensAccount())->assertSessionHasNoErrors()->assertSessionHas('success');
+        $stands('1 200,00', $cost, '480,00', '0,00 1 200,00', '200,00 100,00', '200,00 1 300,00');
+        $this->paid($bank, '1200');
+        $stands('1 200,00', $cost, '480,00', '1 200,00 0,00', '200,00 100,00', '1 400,00 100,00');
+        $this->assertSays(['Hesablanıb 300,00 AZN Ödənilib 200,00 AZN Borc 100,00 AZN'], $this->page('deals.show', $deal->id, 'director'));
         $this->assertSays(['Qalığın dəyəri 480,00 AZN Alınıb 1 200,00 AZN İstifadə olunub 720,00 AZN Orta alış qiyməti 12,00 AZN'], $this->page('stock.item', [$this->project->id, $roof->ref()], 'director'));
-        $this->assertSays(['Cəmi, AZN 720,00 İşlədilən material, AZN 720,00', 'B01-014 Dam örtüyü işlədilib: 60 m², orta alış qiyməti: 12,00 720,00'], $this->page('panel.show', [$this->project->id, 'maya'], 'director'));
+        $this->assertSays([
+            'Cəmi, AZN 1 020,00 İşlədilən material, AZN 720,00 Ustalar və texnika, AZN 300,00', 'B01-014 Dam örtüyü işlədilib: 60 m², orta alış qiyməti: 12,00 720,00', 'Elşən, Dam örtüyü (B01-014) Həcm üzrə 300,00',
+        ], $this->page('panel.show', [$this->project->id, 'maya'], 'director'));
+    }
+
+    /** Q35. The customer gives 10 pieces of a material and a master puts them in for 4 AZN each: the company has bought nothing, and the confirmed installation costs 40 AZN. */
+    public function test_q35_material_of_the_customer_costs_only_its_installation(): void
+    {
+        $this->opens();
+        $this->loads([$this->row('021', 'Qapı', '10', ['unit' => 'ədəd', 'purchase_price' => '60', 'labor_price' => '4', 'sale_price' => '90'])]);
+        $door = $this->at('B01-021');
+        $receipt = $this->startReceipt(null, 'customer');
+        $this->post(route('receipts.line', $receipt->id), ['movqe' => $door->ref(), 'quantity' => '10', 'form_key' => $this->key()])->assertSessionHasNoErrors();
+        $this->postReceipt($receipt, ['10'])->assertSessionHasNoErrors();
+        $this->move($door, 'ver', '10', ['owner' => 'customer'])->assertSessionHasNoErrors();
+        $deal = $this->deal('Elşən', 'volume', '4', $door);
+        $report = $this->reported([[$door, '10', [$deal->id => '10']]], [[$door, '10', 'customer']]);
+        $says = fn (string $cost) => $this->assertSays([
+            "Alınıb, invoyslar üzrə 0,00 AZN Faktiki maya dəyəri {$cost} AZN Qalan materialın dəyəri 0,00 AZN", "işlədilən material 0,00 AZN, ustalar və texnika {$cost} AZN", "Təchizatçılar 0,00 0,00 Ustalar və texnika 0,00 {$cost}",
+        ], $this->page('projects.show', $this->project->id, 'director'));
+        $says('0,00');
+        $this->approve($report)->assertSessionHasNoErrors();
+        $says('40,00');
+        $this->assertSays(['Alınıb 0,00 AZN İstifadə olunub 0,00 AZN', 'İstifadə olunub 10 ədəd', 'Sahə, sifarişçinin materialı'], $this->page('stock.item', [$this->project->id, $door->ref()], 'director'));
+        $this->assertSays(['1 ədəd üçün: 4,00 AZN', 'Hesablanıb 40,00 AZN Ödənilib 0,00 AZN Borc 40,00 AZN'], $this->page('deals.show', $deal->id, 'director'));
+    }
+
+    /** Q36. A package of 900 AZN is divided into 600 for the material and 300 for its installation, and then the same installation is tied to it from the side of the masters: the cost and the debt to the supplier are 900, and the 300 are not counted a second time. */
+    public function test_q36_a_package_with_its_installation_is_counted_once(): void
+    {
+        $this->opens();
+        $this->loads([$this->row('031', 'Pəncərə', '10', ['unit' => 'ədəd', 'purchase_price' => '60', 'labor_price' => '30', 'sale_price' => '120'])]);
+        $window = $this->at('B01-031');
+        $this->receive($this->ordered($window, '10', '90'), '10');
+        $invoice = $this->invoice([[$window, '10', '90']], ['number' => 'INV-36']);
+        $this->divide($package = $invoice->lines()->sole(), '300', '10')->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSays(['Məbləğ 900,00 AZN Ödənilib 0,00 AZN Qalıb 900,00 AZN', 'Montaj 300,00 AZN, material 600,00 AZN'], $this->page('invoices.show', $invoice->id, 'finance'));
+
+        // The master of the supplier has put them in, and the report says so. Now the same work stands there twice, and the page says that it may be one.
+        $deal = $this->deal('Pəncərə ustası', 'volume', '30', $window);
+        $this->move($window, 'ver', '10')->assertSessionHasNoErrors();
+        $this->approve($this->reported([[$window, '10', [$deal->id => '10']]], [[$window, '10']]))->assertSessionHasNoErrors();
+        $this->assertSays(['Faktiki maya dəyəri 1 200,00 AZN Təkrar ola bilər: 300,00 AZN'], $this->page('projects.show', $this->project->id, 'director'));
+        $this->assertSays(['Bu işin montajı təchizatçının invoysunda da var: İnvoys № INV-36', 'Eyni işdir?'], $this->page('deals.show', $deal->id));
+
+        $this->sameWork($deal, $package, 'same')->assertSessionHasNoErrors()->assertSessionHas('success');
+        $page = $this->page('projects.show', $this->project->id, 'director');
+        $this->assertSays([
+            'Alınıb, invoyslar üzrə 900,00 AZN Faktiki maya dəyəri 900,00 AZN Qalan materialın dəyəri 0,00 AZN', 'işlədilən material 600,00 AZN, ustalar və texnika 0,00 AZN, invoyslardakı montaj 300,00 AZN',
+            'Təchizatçılar 0,00 900,00 Ustalar və texnika 0,00 0,00 Əlavə xərclər 0,00 0,00 Cəmi 0,00 900,00',
+        ], $page);
+        $this->assertHides(['Təkrar ola bilər'], $page);
+        $this->assertSays(['Cəmi, AZN 900,00'], $this->page('panel.show', [$this->project->id, 'maya'], 'director'));
+        $this->assertSays(['L-002 Yaşayış binası 900,00 0,00 0,00 900,00 0,00'], $this->page('suppliers.show', $this->supplier->id, 'finance'));
     }
 
     /** Q37. The labour of one material costs nothing, of the second nobody knows it and of the third it is 5 AZN, and then a purchase price changes: nothing and unknown look different, the cost is said to be incomplete, the former price stays in the history and the price of the contract is what it was. */
