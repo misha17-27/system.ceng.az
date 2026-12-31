@@ -22,15 +22,19 @@ class CustomerView
     /** One of STATES */
     public readonly string $state;
 
+    /** What the customer has said about the numbers of today, on whatever sheet that was. */
+    public readonly ?ChangeAnswer $said;
+
     /** @param Change $change with its answers */
     public function __construct(public readonly Change $change)
     {
-        $said = $change->lastAnswer();
+        // The company may go back to numbers that were answered before those of the last sheet, see Changes::countedAt().
+        $this->said = $change->answers->last(fn (ChangeAnswer $sheet) => $sheet->answer !== null && $change->counted_at?->equalTo($sheet->answered_at));
         $this->state = match (true) {
             ! $change->isOpen(), $change->status === 'asked' => $change->status,
-            // The company has counted it anew since the last answer, or does so now. Whether the numbers have changed is told with the next sheet.
-            $change->isCounting() || $said === null || $change->counted_at?->isAfter($said->answered_at) => 'counting',
-            default => $said->answer,
+            // It is being counted, or was counted anew. Whether the numbers have changed is told with the next sheet.
+            $change->isCounting() || $this->said === null => 'counting',
+            default => $this->said->answer,
         };
     }
 
@@ -46,7 +50,7 @@ class CustomerView
     {
         $meant = match ($this->state) {
             'approved' => $this->change,
-            'yes', 'no' => $this->change->lastAnswer(),
+            'yes', 'no' => $this->said,
             default => $this->change->lastSheet(),
         };
 
@@ -70,12 +74,12 @@ class CustomerView
         }
         $meant = match ($this->state) {
             'asked' => $this->change->lastSheet(),
-            'yes' => $this->change->lastAnswer(),
-            'approved' => $this->change->answers->last(fn (ChangeAnswer $one) => $one->answer === 'yes'),
+            'yes' => $this->said,
+            'approved' => $this->change->answers->last(fn (ChangeAnswer $one) => $one->in_force),
             default => null,
         };
 
-        return $meant?->isLike($sheet) === true && ($this->state !== 'approved' || $this->change->days === $sheet->days && BigDecimal::of($this->change->amount)->isEqualTo($sheet->amount));
+        return $meant?->isLike($sheet) === true;
     }
 
     /**

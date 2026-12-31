@@ -6,6 +6,7 @@ use App\Models\Approval;
 use App\Models\ApprovalItem;
 use App\Models\ApprovalOption;
 use App\Models\Attachment;
+use App\Models\ChangeLine;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
@@ -365,11 +366,7 @@ class Approvals
             if ($items->isEmpty()) {
                 throw ValidationException::withMessages(['project' => 'Bu material üzrə sorğu artıq var, № '.reset($taken)->number.'. Davamını orada yazın.']);
             }
-            // What has left the estimate is not asked about any more, unless there is nothing else: then the site still needs that very material.
-            $present = $items->reject(fn (ApprovalItem $row) => $row->item() instanceof EstimateLine && $row->item()->isRemoved());
-            $items = $present->isEmpty() ? $items : $present;
-            // The estimate may have got more of it since, and before the customer has agreed to that nobody can order it.
-            $positions = $items->map(fn (ApprovalItem $row) => [$row->item(), $row->item() instanceof EstimateLine ? (string) BigDecimal::max($row->quantity, $row->item()->plan()) : $row->quantity])->values()->all();
+            $positions = $this->positions($project, $items);
             $this->mustBeFree($project, array_column($positions, 0), $last->number);
             $next = Approval::create([
                 'project_id' => $project->id, 'number' => $last->number, 'version' => $last->version + 1, 'status' => 'draft', 'user_id' => $user->id, 'effect' => $last->effect, 'note' => $last->note,
@@ -385,6 +382,40 @@ class Approvals
 
             return $next;
         });
+    }
+
+    /**
+     * What the next version asks about: what the last one did, and as much of it as is needed today.
+     *
+     * @param  Collection<int, ApprovalItem>  $rows  of the last version, not none
+     * @return list<array{EstimateLine|ExtraMaterial, string}>
+     */
+    private function positions(Project $project, Collection $rows): array
+    {
+        $rows = $rows->keyBy(fn (ApprovalItem $row) => $row->ref());
+        $others = array_diff(Clearance::meant($project, $rows->values()->toBase())[$rows->first()->approval_id], array_map(strval(...), $rows->keys()->all()));
+        // A change of the contract has given a part of it a line of its own. That part stands in the former quantity already.
+        $parts = $others ? Items::many($project, $others)->toBase()->reject(fn (EstimateLine $line) => $line->isRemoved() || $line->kind === 'work')->values() : collect();
+        $origins = $parts->isEmpty() ? [] : ChangeLine::origins([$project->id]);
+        $moved = [];
+        foreach ($parts as $line) {
+            for ($from = $line->ref(); isset($origins[$from]) && ! $rows->has($from); $from = $origins[$from]);
+            $moved[$from] = ($moved[$from] ?? BigDecimal::zero())->plus($line->plan());
+        }
+        $positions = $gone = [];
+        foreach ($rows as $ref => $row) {
+            [$item, $rest] = [$row->item(), BigDecimal::of($row->quantity)->minus($moved[$ref] ?? 0)];
+            // The estimate may have got more of it since, and before the customer has agreed to that nobody can order it.
+            $rest = $item instanceof EstimateLine ? BigDecimal::max($rest, $item->plan()) : $rest;
+            if ($item instanceof EstimateLine && $item->isRemoved()) {
+                $gone[] = [$item, (string) $rest];
+            } elseif ($rest->isPositive()) {
+                $positions[] = [$item, (string) $rest];
+            }
+        }
+
+        // What has left the estimate is not asked about any more, unless there is nothing else: then the site still needs that very material.
+        return [...$positions, ...$parts->map(fn (EstimateLine $line) => [$line, (string) $line->plan()])->all()] ?: $gone;
     }
 
     /**

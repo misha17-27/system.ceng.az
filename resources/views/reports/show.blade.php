@@ -28,7 +28,7 @@
 <td class="code">{{ $line->code() }}</td>
 <td class="what"><strong>{{ $line->name }}</strong><span class="hint">{{ $line->hint() }}</span>@if ($over->isPositive())<span class="tag preparing">Smetadan artıq: {{ qty($over) }} {{ $line->unit }}</span>@php([$loose, $next] = [$beyond[$line->id] ?? null, $following[$line->id] ?? null])
 <span class="hint">{{ $beyond === null || $loose || $report->isReplaced() ? 'Artıq hissə ayrıca saxlanır, icra faizinə daxil olmur.' : 'Bu hissə indi smetanın həcminə sığır və icra faizinə daxildir.' }}</span>
-@if ($next && $loose)<span>Hesabatı düzəldin: artıq hissəni <span class="code">{{ $next->code() }}</span> mövqeyinə yazın.</span>
+@if ($next && $loose)<span>@if (auth()->user()->writesReports())Hesabatı düzəldin: artıq hissəni <span class="code">{{ $next->code() }}</span> mövqeyinə yazın.@else{{ 'Hesabat düzəldilməlidir: artıq hissə' }} <span class="code">{{ $next->code() }}</span> mövqeyinə yazılmalıdır.@endif</span>
 @elseif ($next)<span>Bu mövqenin həcmi bitib, davamı @if ($edits)<a class="code" href="{{ route('reports.work', [$report->id, 'movqe' => $next->ref()]) }}">{{ $next->code() }}</a>@else<span class="code">{{ $next->code() }}</span>@endif. Artıq hissəni oraya yazın.</span>
 @elseif ($loose)@include('changes.from', ['source' => $loose->source, 'change' => $loose->change, 'mayAsk' => $asks])@endif @endif
 @foreach ($doers[$work->id] ?? [] as $about)@include('reports.done')@endforeach</td>

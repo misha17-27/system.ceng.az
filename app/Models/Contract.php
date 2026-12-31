@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Support\Schedule\Workdays;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonInterface;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -82,10 +83,14 @@ class Contract extends Model
         return $days === 0 ? $signed : Workdays::day(Workdays::number($signed) + $days);
     }
 
-    /** The last approved change that has touched the estimate: since that day the percent is counted from another one, and may be less than the day before. */
-    public function lastInEstimate(): ?Change
+    /**
+     * The last approved change that has touched the estimate: since that day the percent is counted from another one, and may be less than the day before.
+     *
+     * @param  bool  $isAgreed  only one that the customer has agreed to: they know nothing of what the company has decided for itself, and their contract is not changed by it
+     */
+    public function lastInEstimate(bool $isAgreed = false): ?Change
     {
-        return $this->approvedChanges->isEmpty() ? null : $this->approvedChanges()->has('lines')->reorder()->orderByDesc('decided_at')->orderByDesc('id')->first();
+        return $this->approvedChanges->isEmpty() ? null : $this->approvedChanges()->has('lines')->when($isAgreed, fn (Builder $changes) => $changes->whereHas('answers', fn (Builder $sheets) => $sheets->where('in_force', true)))->reorder()->orderByDesc('decided_at')->orderByDesc('id')->first();
     }
 
     /** What was signed less what the accepted offer came to, or the estimates where there was no tender. Null if there was nothing to compare with. */

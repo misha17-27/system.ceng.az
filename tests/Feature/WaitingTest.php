@@ -537,9 +537,9 @@ class WaitingTest extends TestCase
         $this->people['manager']->forceFill(['is_active' => false])->save();
         $this->assertSame([['director'], ['director']], [$this->asked('Dəyişiklik № 1'), $this->next($change)]);
         $this->people['manager']->forceFill(['is_active' => true])->save();
-        // As soon as something stands there it is counted like every other.
         $this->changeDays($change, 3);
-        $this->assertSame([['estimator'], ['estimator']], [$this->asked('Dəyişiklik № 1'), $this->next($change)]);
+        $this->assertSame([['manager'], ['manager']], [$this->asked('Dəyişiklik № 1'), $this->next($change)]);
+        // As soon as there is something to count, it is counted like every other.
         $this->changesBy('manager')->setDays($change, $this->people['manager'], 0, null, [], fn () => null);
         $this->changeRow($change->refresh(), $this->roof, '40');
         $this->assertSame([['estimator'], ['estimator']], [$this->asked('Dəyişiklik № 1'), $this->next($change)]);

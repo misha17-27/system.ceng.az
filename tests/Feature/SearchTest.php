@@ -302,6 +302,10 @@ class SearchTest extends TestCase
         $this->find('borc sement')->assertOk()->assertSee('B01-103 Sement');
         $this->find('təchizatçı sement')->assertOk()->assertSee('B01-103 Sement');
         $this->find('borc')->assertOk()->assertSee('heç nə tapılmadı');
+        // Whoever types a whole question here reads where it is answered, if they may ask there.
+        $question = 'Anbarda nə qədər suvaq qalıb?';
+        $this->find($question, 'director')->assertSee('heç nə tapılmadı')->assertSee('Axtarış bütöv sualları başa düşmür')->assertSee(route('assistant'), false);
+        $this->find($question, 'foreman')->assertSee('heç nə tapılmadı')->assertDontSee('bütöv sualları');
         // A word that names a page may be a part of a name.
         $this->line('30', '1', more: ['name' => 'Smeta lövhəsi']);
         $this->find('smeta lövhəsi')->assertOk()->assertSee('B01-030 Smeta lövhəsi');

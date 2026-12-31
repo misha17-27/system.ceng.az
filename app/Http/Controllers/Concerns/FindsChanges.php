@@ -34,23 +34,53 @@ trait FindsChanges
     {
         $change = $this->openChange($request, $id);
         if (! $change->isOpen()) {
-            throw new HttpResponseException($this->back($change)->with('warning', 'Sorğunun vəziyyəti: “'.Change::STATUSES[$change->status].'”. Onu indi dəyişmək olmaz.'));
+            throw new HttpResponseException($this->back($change)->with('warning', 'Sorğunun vəziyyəti: “'.Change::STATUSES[$change->status].'”. Onu indi dəyişmək olmaz.'.$this->typedLine($request)));
         }
 
         return $change;
     }
 
-    /** With "Dəyişmir" chosen, the number that the form itself has put into the box is only left over there. Another one was typed, and then one of the two is a mistake. */
+    /** With "Dəyişmir" or the sum of the rows chosen, the number that the form itself has put into the box is only left over there. Another one was typed, and then one of the two is a mistake. */
     private function dropLeftOver(Request $request, string $box, BigDecimal|int|null $shown): void
     {
-        if ($shown !== null && $request->input('way') === 'same' && Amount::parse($request->input($box))?->isEqualTo($shown)) {
+        if ($shown !== null && in_array($request->input('way'), ['same', 'rows'], true) && Amount::parse($request->input($box))?->isEqualTo($shown)) {
             $request->merge([$box => null]);
         }
+    }
+
+    /** What was typed while a colleague was quicker: a new line, or another sum with its reason. Of a line that is there already only a number is lost. */
+    private function typedLine(Request $request): string
+    {
+        $typed = $request->isMethod('get') ? $request->old() : $request->all();
+        $sum = blank($typed['amount'] ?? null) ? '' : (['more' => '+', 'less' => '-'][$typed['way'] ?? ''] ?? '')."{$typed['amount']} AZN";
+
+        return match (true) {
+            filled($typed['name'] ?? null) => $this->unsaved($request),
+            $sum !== '' => " Yazdığınız məbləğ saxlanılmadı: {$sum}".(blank($typed['amount_reason'] ?? null) ? '' : ", “{$typed['amount_reason']}”").'.',
+            default => '',
+        };
     }
 
     private function back(Change $change): RedirectResponse
     {
         return redirect()->route('changes.show', $change->id);
+    }
+
+    /**
+     * Gives it back or ends it, for a reason. While somebody was typing that, the customer may have answered: then they have to look again.
+     *
+     * @param  string  $action  giveBack, refuse or withdraw, see Changes
+     */
+    private function sayWhy(Request $request, Change $change, string $action, string $bag): bool
+    {
+        $reason = $this->reason($request, $bag);
+        $unchanged = function () use ($request, $change): void {
+            if ($request->input('version') !== Changes::stands($change)) {
+                throw ValidationException::withMessages(['reason' => 'Siz yazarkən sorğunun vəziyyəti dəyişib və ya sifarişçi cavab verib. Yuxarıda indiki vəziyyətə baxın, lazımdırsa, yenidən basın.']);
+            }
+        };
+
+        return $this->inBag($bag, fn () => $this->changes->{$action}($change, $request->user(), $reason, $unchanged));
     }
 
     /** Whoever sends it to the customer or puts it into force has to have seen what that is. */

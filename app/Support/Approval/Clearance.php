@@ -5,6 +5,7 @@ namespace App\Support\Approval;
 use App\Models\Approval;
 use App\Models\ApprovalItem;
 use App\Models\ApprovalRule;
+use App\Models\ChangeLine;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\MaterialRequest;
@@ -20,6 +21,7 @@ use Illuminate\Support\Facades\DB;
 /**
  * Which positions the customer has to agree to before they are bought, and how far that has come.
  * What the customer has agreed to last is in force. A newer question, whatever is said to it, does not take that agreement away.
+ * The rest of a line at another price is the same material: whatever was asked and said about the line counts for it too, until the customer is asked about it alone. See ChangeLine::origins().
  */
 class Clearance
 {
@@ -40,6 +42,9 @@ class Clearance
         'refused' => 'Sifarişçi bu məhsulu rədd edib. Başqa məhsulla yeni versiya hazırlayın.',
         'changes' => 'Sifarişçi düzəliş istəyib. Yeni versiya hazırlayın.',
     ];
+
+    /** @var array<int, string> by the line the position that it goes on with */
+    private array $origins = [];
 
     /** @var array<int, array{whole: bool, sections: array<string, true>, refs: array<string, true>}> by project */
     private array $rules = [];
@@ -76,6 +81,7 @@ class Clearance
         if ($items->isEmpty()) {
             return;
         }
+        $this->origins = ChangeLine::origins($this->projectIds);
         $rules = ApprovalRule::leftJoin('estimate_lines', 'estimate_lines.id', '=', 'approval_rules.estimate_line_id')->whereIntegerInRaw('project_id', $this->projectIds)->get(['approval_rules.*', 'kind'])->toBase();
         foreach ($rules->groupBy('project_id') as $id => $its) {
             $this->rules[$id] = [
@@ -90,6 +96,49 @@ class Clearance
         }
         $this->readWorks($rules->where('kind', 'work')->pluck('estimate_line_id'), $extras);
         $this->readApprovals($items->map(fn (EstimateLine|ExtraMaterial $item) => $item->ref())->unique()->values()->all());
+    }
+
+    /** @return list<string> this position and those that it goes on with, the closest first */
+    private static function way(array $origins, string $ref): array
+    {
+        for ($way = [$ref]; isset($origins[$ref]); $way[] = $ref) {
+            $ref = $origins[$ref];
+        }
+
+        return $way;
+    }
+
+    /**
+     * @param  list<string>  $refs
+     * @return list<string> these positions and all that go on with them
+     */
+    private static function withHeirs(array $origins, array $refs): array
+    {
+        $heirs = array_filter(array_map(strval(...), array_keys($origins)), fn (string $ref) => array_intersect(self::way($origins, $ref), $refs));
+
+        return array_values(array_unique([...$refs, ...$heirs]));
+    }
+
+    /**
+     * Which question each of these positions goes by: its own, or that of what it goes on with.
+     *
+     * @param  list<string>  $refs
+     * @param  array<int|string, int>  $own  the question about this very position
+     * @return array<int, list<string>> by question
+     */
+    private static function share(array $origins, array $refs, array $own): array
+    {
+        $shares = [];
+        foreach ($refs as $ref) {
+            foreach (self::way($origins, $ref) as $one) {
+                if (isset($own[$one])) {
+                    $shares[$own[$one]][] = $ref;
+                    break;
+                }
+            }
+        }
+
+        return $shares;
     }
 
     /** @param iterable<EstimateLine|ExtraMaterial> $items */
@@ -134,6 +183,7 @@ class Clearance
         if ($works->isEmpty()) {
             return;
         }
+        $works = array_map(intval(...), self::withHeirs($this->origins, $works->map(strval(...))->all()));
         $this->ofWorks = DB::table('schedule_materials')->join('schedule_tasks', 'schedule_tasks.id', '=', 'schedule_materials.task_id')->whereIntegerInRaw('schedule_tasks.estimate_line_id', $works)->whereNull('schedule_tasks.removed_in')->whereNotNull('schedule_tasks.quantity')
             ->get(['schedule_materials.estimate_line_id', 'schedule_materials.extra_material_id'])->mapWithKeys(fn (object $row) => [Supply::ref($row) => true])->all();
         foreach ($extras->whereIn('parent_line_id', $works) as $extra) {
@@ -144,11 +194,14 @@ class Clearance
     /** @param list<string> $refs */
     private function readApprovals(array $refs): void
     {
+        $ways = array_map(fn (string $ref) => self::way($this->origins, $ref), $refs);
         $rows = DB::table('approval_items')->join('approvals', 'approvals.id', '=', 'approval_items.approval_id')->whereIntegerInRaw(aside('project_id'), $this->projectIds)
-            ->tap(fn (Builder $query) => Supply::only($query, 'approval_items', $refs))
-            ->orderByRaw('case when answer is null then 0 else 1 end')->orderByDesc('decided_at')->orderByDesc('approval_id')->get(['approval_id', 'estimate_line_id', 'extra_material_id', 'status', 'answer']);
-        foreach ($rows->groupBy(Supply::ref(...)) as $ref => $questions) {
-            foreach ($questions as $question) {
+            ->tap(fn (Builder $query) => Supply::only($query, 'approval_items', array_values(array_unique(array_merge(...$ways)))))
+            ->orderByRaw('case when answer is null then 0 else 1 end')->orderByDesc('decided_at')->orderByDesc('approval_id')->get(['approval_id', 'estimate_line_id', 'extra_material_id', 'status', 'answer'])->groupBy(Supply::ref(...));
+        foreach ($ways as $way) {
+            // What was said about it alone goes before what was said about the line that it goes on with.
+            foreach (array_merge(...array_map(fn (string $one) => $rows->get($one, collect())->all(), $way)) as $question) {
+                $ref = $way[0];
                 // Whatever the customer has once said about it, from then on it is not bought without them. A question that was taken back before the answer asks for nothing.
                 if ($question->answer !== null || $question->status === 'sent') {
                     $this->asked[$ref] = true;
@@ -182,7 +235,7 @@ class Clearance
         $rules = $this->rules[$this->projectIds->count() === 1 ? $this->projectIds[0] : ($isLine ? $item->estimate->project_id : $item->project_id)] ?? null;
         $section = $isLine ? $item->section : $this->sections[$item->parent_line_id ?? 0] ?? null;
 
-        return $rules && ($rules['whole'] || isset($rules['sections'][$section ?? '']) || isset($rules['refs'][$item->ref()]) || isset($this->ofWorks[$item->ref()]));
+        return $rules && ($rules['whole'] || isset($rules['sections'][$section ?? '']) || array_filter(self::way($this->origins, $item->ref()), fn (string $ref) => isset($rules['refs'][$ref]) || isset($this->ofWorks[$ref])));
     }
 
     public function isNeeded(EstimateLine|ExtraMaterial $item): bool
@@ -270,7 +323,7 @@ class Clearance
     {
         $ids = collect($items)->map(fn (EstimateLine|ExtraMaterial $item) => $this->inForce[$item->ref()] ?? null)->filter()->unique();
 
-        return $ids->isEmpty() ? [] : DB::table('approval_items')->whereIntegerInRaw('approval_id', $ids)->get(['estimate_line_id', 'extra_material_id'])->map(Supply::ref(...))->unique()->values()->all();
+        return $ids->isEmpty() ? [] : self::withHeirs($this->origins, DB::table('approval_items')->whereIntegerInRaw('approval_id', $ids)->get(['estimate_line_id', 'extra_material_id'])->map(Supply::ref(...))->unique()->values()->all());
     }
 
     /** Where this position stands now: the last question about it. */
@@ -316,7 +369,7 @@ class Clearance
                 $problems["lines.{$id}.former"] = 'Sifarişçiyə yeni versiya göndərilib, cavab hələ yoxdur. Əvvəl təsdiqlənmiş məhsulu alırsınızsa, bunu qeyd edin.';
             }
         }
-        foreach (self::usage($project, collect(array_keys($ordered))->map($this->approval(...))) as $id => $use) {
+        foreach (self::usage($project, collect(array_keys($ordered))->map($this->approval(...)), $this->origins) as $id => $use) {
             if ($use->left->isGreaterThanOrEqualTo($ordered[$id])) {
                 continue;
             }
@@ -341,7 +394,26 @@ class Clearance
     {
         $inForce = $items === null ? collect($this->inForce) : collect($items)->map(fn (EstimateLine|ExtraMaterial $item) => $this->inForce[$item->ref()] ?? null)->filter();
 
-        return array_map(fn (object $use) => BigDecimal::max($use->left, 0), self::usage($project, $inForce->unique()->values()->map($this->approval(...))));
+        return array_map(fn (object $use) => BigDecimal::max($use->left, 0), self::usage($project, $inForce->unique()->values()->map($this->approval(...)), $this->origins));
+    }
+
+    /**
+     * What an open question is about: its positions, and what goes on with them since a change of the contract and has no question of its own.
+     *
+     * @param  Collection<int, ApprovalItem>  $rows  of one or more questions
+     * @return array<int, list<string>> by question
+     */
+    public static function meant(Project $project, Collection $rows): array
+    {
+        $origins = ChangeLine::origins([$project->id]);
+        $own = $rows->mapWithKeys(fn (ApprovalItem $row) => [$row->ref() => $row->approval_id])->all();
+        $refs = self::withHeirs($origins, $asked = array_map(strval(...), array_keys($own)));
+        if ($heirs = array_values(array_diff($refs, $asked))) {
+            $own += DB::table('approval_items')->whereIn('approval_id', Approval::living()->where('project_id', $project->id)->select('id'))->tap(fn (Builder $query) => Supply::only($query, 'approval_items', $heirs))
+                ->get(['approval_id', 'estimate_line_id', 'extra_material_id'])->mapWithKeys(fn (object $row) => [Supply::ref($row) => $row->approval_id])->all();
+        }
+
+        return array_intersect_key(self::share($origins, $refs, $own), $rows->groupBy('approval_id')->all());
     }
 
     /** What has been bought for the places of this question or is on its way there already, whatever it is. The customer has to know: only the rest will be the product in question. */
@@ -363,27 +435,29 @@ class Clearance
      * but not those that the customer has agreed to something else for since then.
      *
      * @param  Collection<int, Approval>  $approvals  of this project
-     * @return array<int, object{agreed: BigDecimal, bought: BigDecimal, coming: BigDecimal, left: BigDecimal, rows: Collection<int, ApprovalItem>}> by approval. "rows": the positions that count
+     * @param  ?array<int, string>  $origins  see ChangeLine::origins(), if they have been read already
+     * @return array<int, object{agreed: BigDecimal, bought: BigDecimal, coming: BigDecimal, left: BigDecimal, rows: Collection<int, ApprovalItem>, refs: list<string>}> by approval. "rows": the positions that count, "refs": the same and what goes on with them
      */
-    public static function usage(Project $project, Collection $approvals): array
+    public static function usage(Project $project, Collection $approvals, ?array $origins = null): array
     {
         if ($approvals->isEmpty()) {
             return [];
         }
+        $origins ??= ChangeLine::origins([$project->id]);
         $rows = ApprovalItem::whereIntegerInRaw('approval_id', $approvals->pluck('id'))->get()->toBase();
+        $refs = self::withHeirs($origins, $rows->map(fn (ApprovalItem $row) => $row->ref())->unique()->values()->all());
         $last = DB::table('approval_items')->join('approvals', 'approvals.id', '=', 'approval_items.approval_id')->where(aside('project_id'), $project->id)->where('answer', 'approved')
-            ->tap(fn (Builder $query) => Supply::only($query, 'approval_items', $rows->map(fn (ApprovalItem $row) => $row->ref())->unique()->values()->all()))
+            ->tap(fn (Builder $query) => Supply::only($query, 'approval_items', $refs))
             ->orderBy('decided_at')->orderBy('approval_id')->get(['approval_id', 'estimate_line_id', 'extra_material_id'])->mapWithKeys(fn (object $row) => [Supply::ref($row) => $row->approval_id]);
-        $rows = $rows->filter(fn (ApprovalItem $row) => $last->get($row->ref()) === $row->approval_id);
-        $refs = $rows->map(fn (ApprovalItem $row) => $row->ref())->unique()->values()->all();
-        [$bought, $coming] = [Supply::bought($project->id, $refs), Supply::onWay($project->id, $refs)];
-        [$use, $rows] = [[], $rows->groupBy('approval_id')];
+        $rows = $rows->filter(fn (ApprovalItem $row) => $last->get($row->ref()) === $row->approval_id)->groupBy('approval_id');
+        $places = array_intersect_key(self::share($origins, $refs, $last->all()), $rows->all());
+        [$bought, $coming] = [Supply::bought($project->id, $refs = array_merge(...array_values($places))), Supply::onWay($project->id, $refs)];
+        $use = [];
         foreach ($approvals as $approval) {
-            [$agreed, $came, $comes] = array_fill(0, 3, BigDecimal::zero());
-            foreach ($rows->get($approval->id, []) as $row) {
-                [$agreed, $came, $comes] = [$agreed->plus($row->quantity), $came->plus($bought[$row->ref()] ?? 0), $comes->plus($coming[$row->ref()] ?? 0)];
-            }
-            $use[$approval->id] = (object) ['agreed' => $agreed, 'bought' => $came, 'coming' => $comes, 'left' => $agreed->minus($came)->minus($comes), 'rows' => $rows->get($approval->id, collect())];
+            $sum = fn (array $of) => array_reduce($places[$approval->id] ?? [], fn (BigDecimal $sum, string $ref) => $sum->plus($of[$ref] ?? 0), BigDecimal::zero());
+            [$its, $came, $comes] = [$rows->get($approval->id, collect()), $sum($bought), $sum($coming)];
+            $agreed = $its->reduce(fn (BigDecimal $sum, ApprovalItem $row) => $sum->plus($row->quantity), BigDecimal::zero());
+            $use[$approval->id] = (object) ['agreed' => $agreed, 'bought' => $came, 'coming' => $comes, 'left' => $agreed->minus($came)->minus($comes), 'rows' => $its, 'refs' => $places[$approval->id] ?? []];
         }
 
         return $use;

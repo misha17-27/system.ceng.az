@@ -43,7 +43,8 @@ class ChangeDaysController extends Controller
             'change' => $change, 'project' => $change->project, 'contract' => $change->project->contract, 'days' => $days, 'works' => $works, 'lines' => self::lines($check, $editable, $works->getCollection()),
             // Only on the first page: with every page of the works it would be asked again.
             'isTyped' => $change->isCounting() && $works->onFirstPage(), 'proposal' => $days->contractDays(), 'offered' => self::offered($change, $days),
-            'newLines' => $check->sums->rows->filter(fn (ChangeLine $row) => $row->isNew())->count(),
+            // A line that comes back may have its work there still.
+            'newLines' => $check->sums->rows->filter(fn (ChangeLine $row) => $row->isNew() && ! $days->schedule->tasks->contains('estimate_line_id', $row->estimate_line_id))->count(),
             'leaving' => $own->diffKeys($editable), 'dropped' => $days->dropped(), 'followers' => $days->schedule->tasks->only(array_keys(array_diff_key($foreseen, $own->all())))->sortBy(fn (ScheduleTask $task) => $foreseen[$task->id][1])->values(),
             'version' => self::mark($check, $works->getCollection()),
         ]);

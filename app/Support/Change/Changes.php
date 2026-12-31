@@ -26,6 +26,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -40,7 +41,7 @@ class Changes
     public const UNSIGNED = 'Əvvəlcə müqaviləni yazın.';
 
     /** The customer has got a sheet, or has to get one first. */
-    public const UNANSWERED = 'Sifarişçi hələ razılıq verməyib. Müqavilənin məbləği və ya müddəti yalnız onun razılığı ilə dəyişir.';
+    public const UNANSWERED = 'Sifarişçi hələ razılıq verməyib. Bu dəyişiklik yalnız onun razılığı ilə qüvvəyə minir.';
 
     /** Whoever decides has looked at other numbers. */
     public const MOVED = 'Siz baxarkən rəqəmlər dəyişib. Səhifə yenilənib: yoxlayın və düyməni yenidən basın.';
@@ -246,7 +247,7 @@ class Changes
     {
         $this->step($change, function () use ($change, $user, $file) {
             self::mustBe($change, $change->canBeDescribedBy($user));
-            if ($file->visible_to_customer) {
+            if ($change->wasShown($file->refresh())) {
                 throw ValidationException::withMessages(['files' => 'Bu faylı sifarişçi görüb, ona görə silmək olmaz.']);
             }
             $file->delete();
@@ -474,10 +475,11 @@ class Changes
                 return false;
             }
             self::mustBe($change, $change->isCounting() && $user->countsChanges());
-            (new ChangeCheck($change))->mustHold('countsChanges');
-            $change->forceFill(['counted_at' => now()])->save();
+            ($check = new ChangeCheck($change))->mustHold('countsChanges');
+            $change->forceFill(['counted_at' => self::countedAt($check->sums)])->save();
             journal("{$change->title()}: hesab hazırdır", $change->project);
-            $this->hand($change, $change->project->inCharge(Role::Manager), "{$change->title()}: hesab hazırdır. Yoxlayın və şirkət rəhbərinə göndərin");
+            // Where nobody manages the project, that is the director already.
+            $this->hand($change, $change->project->inCharge(Role::Manager), "{$change->title()}: hesab hazırdır. ".($change->project->hasPerson(Role::Manager) ? 'Yoxlayın və şirkət rəhbərinə göndərin' : 'Qərarınızı gözləyir'));
 
             return true;
         });
@@ -487,17 +489,20 @@ class Changes
      * From the manager to the director.
      *
      * @param  ?string  $note  what the manager thinks of it. Neither the customer nor the foreman reads it
+     * @param  (callable(ChangeCheck): void)|null  $unchanged  refuses if these are not the numbers that the manager has seen
      * @return bool false if it is there already
      */
-    public function forward(Change $change, User $user, ?string $note): bool
+    public function forward(Change $change, User $user, ?string $note, ?callable $unchanged = null): bool
     {
-        return $this->step($change, function () use ($change, $user, $note) {
+        return $this->step($change, function () use ($change, $user, $note, $unchanged) {
             if ($change->status === 'deciding') {
                 return false;
             }
             self::mustBe($change, $change->isCounting() && $change->isCounted() && $user->editsProjects());
-            (new ChangeCheck($change))->mustHold();
-            $change->forceFill(['status' => 'deciding', 'counted_at' => $change->counted_at ?? now(), 'note' => $note, 'return_reason' => null])->save();
+            $check = new ChangeCheck($change);
+            $unchanged && $unchanged($check);
+            $check->mustHold();
+            $change->forceFill(['status' => 'deciding', 'counted_at' => $change->counted_at ?? self::countedAt($check->sums), 'note' => $note, 'return_reason' => null])->save();
             journal("{$change->title()} şirkət rəhbərinə göndərildi", $change->project);
             $this->hand($change, $change->project->inCharge(Role::Director), "{$change->title()} qərarınızı gözləyir: {$change->what}");
 
@@ -505,18 +510,32 @@ class Changes
         });
     }
 
+    /** The numbers stand from now on, or since the customer has spoken about just these: then nothing was counted anew for them, see CustomerView. */
+    private static function countedAt(ChangeSums $sums): Carbon
+    {
+        return $sums->answer()?->answered_at ?? now();
+    }
+
+    /** How the request stands and what the customer has said: whoever gives it back or ends it has to have seen that. */
+    public static function stands(Change $change): string
+    {
+        return seen([$change->status, $change->answers->map(fn (ChangeAnswer $sheet) => [$sheet->id, $sheet->answer])->all()]);
+    }
+
     /**
      * Back to those who count. What the customer has agreed to stays there, and holds again if the numbers come out the same.
      *
+     * @param  ?callable(): void  $unchanged  refuses if it stands in another way than on the page, see stands()
      * @return bool false if it is with them already: the button was pressed twice
      */
-    public function giveBack(Change $change, User $user, string $reason): bool
+    public function giveBack(Change $change, User $user, string $reason, ?callable $unchanged = null): bool
     {
-        return $this->step($change, function () use ($change, $user, $reason) {
+        return $this->step($change, function () use ($change, $user, $reason, $unchanged) {
             if ($change->isCounting() && $change->counted_at === null && $change->return_reason === $reason) {
                 return false;
             }
             self::mustBe($change, $user->editsProjects() && $change->isOpen() && ! ($change->isCounting() && $change->counted_at === null));
+            $unchanged && $unchanged();
             $this->mustWarnIfAsked($change);
             $change->forceFill(['status' => 'counting', 'counted_at' => null, 'return_reason' => $reason])->save();
             journal("{$change->title()} yenidən hesablanır: {$reason}", $change->project);
@@ -526,28 +545,38 @@ class Changes
         });
     }
 
-    /** @return bool false if it was taken back before: the button was pressed twice */
-    public function withdraw(Change $change, User $user, string $reason): bool
+    /**
+     * @param  ?callable(): void  $unchanged  see giveBack()
+     * @return bool false if it was taken back before: the button was pressed twice
+     */
+    public function withdraw(Change $change, User $user, string $reason, ?callable $unchanged = null): bool
     {
-        return $this->step($change, function () use ($change, $user, $reason) {
+        return $this->step($change, function () use ($change, $user, $reason, $unchanged) {
             if ($change->status === 'withdrawn') {
                 return false;
             }
             self::mustBe($change, $change->canBeWithdrawnBy($user));
+            $unchanged && $unchanged();
             $this->end($change, $user, 'withdrawn', $reason);
 
             return true;
         });
     }
 
-    /** The director says no. @return bool false if that was said before */
-    public function refuse(Change $change, User $user, string $reason): bool
+    /**
+     * The director says no.
+     *
+     * @param  ?callable(): void  $unchanged  see giveBack()
+     * @return bool false if that was said before
+     */
+    public function refuse(Change $change, User $user, string $reason, ?callable $unchanged = null): bool
     {
-        return $this->step($change, function () use ($change, $user, $reason) {
+        return $this->step($change, function () use ($change, $user, $reason, $unchanged) {
             if ($change->status === 'refused') {
                 return false;
             }
             self::mustBe($change, $user->isDirector() && in_array($change->status, ['counting', 'deciding'], true));
+            $unchanged && $unchanged();
             $this->end($change, $user, 'refused', $reason);
 
             return true;
@@ -559,7 +588,7 @@ class Changes
     {
         $change = $sums->change;
 
-        return ['what' => $change->what, 'lines' => $sums->sheet(), 'amount' => (string) $sums->amount(), 'amount_reason' => $change->amount_reason, 'days' => $change->days, 'days_reason' => $change->days_reason];
+        return ['what' => $change->what, 'lines' => $sums->sheet(), 'amount' => (string) $sums->amount(), 'vat' => $change->project->contract->vat, 'amount_reason' => $change->amount_reason, 'days' => $change->days, 'days_reason' => $change->days_reason];
     }
 
     /** The sheet as it would be sent now, to be looked at before that or to be signed on paper. Nothing is written. */
@@ -595,7 +624,8 @@ class Changes
                 throw ValidationException::withMessages(['project' => $check->sums->needsConsent() ? self::AGREED : self::UNASKED]);
             }
             $change->attachments()->whereKey($files)->update(['visible_to_customer' => true]);
-            $sheet = $change->answers()->make([...self::sheet($check->sums), 'answer_by' => $answerBy, 'form_key' => $formKey]);
+            $shown = $change->attachments()->where('visible_to_customer', true)->pluck('id')->all();
+            $sheet = $change->answers()->make([...self::sheet($check->sums), 'files' => $shown, 'answer_by' => $answerBy, 'form_key' => $formKey]);
             $sheet->forceFill(['sent_by' => $user->id, 'sent_at' => now()])->save();
             $change->forceFill(['status' => 'asked', 'counted_at' => $change->counted_at ?? now(), 'return_reason' => null])->save();
             Notices::settle($change->subject(), 'change');
@@ -632,7 +662,11 @@ class Changes
                 throw ValidationException::withMessages(['project' => "Artıq cavab verilib: {$sheet->answeredText()}. Səhvdirsə, şirkətə xəbər verin."]);
             }
             if ($change->status !== 'asked' || $change->lastSheet()->isNot($sheet)) {
-                throw ValidationException::withMessages(['project' => $change->isOpen() ? 'Bu sorğu yenidən hesablanır. Yeni vərəq göndərildikdə cavab verə bilərsiniz.' : 'Bu sorğu bağlanıb, cavab lazım deyil.']);
+                throw ValidationException::withMessages(['project' => match (true) {
+                    $change->status === 'asked' => 'Bu, köhnə vərəqdir: sonra yenisi göndərilib. Yeni vərəqi oxuyun və ona cavab verin.',
+                    $change->isOpen() => 'Bu sorğu yenidən hesablanır. Yeni vərəq göndərildikdə cavab verə bilərsiniz.',
+                    default => 'Bu sorğu bağlanıb, cavab lazım deyil.',
+                }]);
             }
             // The right may have been taken away while the page was open.
             if (! $user->mayAgree($change->project)) {
@@ -662,7 +696,7 @@ class Changes
             self::mustBe($change, $user->editsProjects() && ($isInForce || $change->isOpen()));
             $keep = fn (ChangeAnswer $sheet) => count(array_filter($files, fn (UploadedFile $file) => Attachment::keep($file, $sheet->setRelation('change', $change), $user)));
             foreach (array_filter([$known, $change->lastAnswer()]) as $sheet) {
-                if ($sheet->isOnPaper() && [$sheet->answer, $sheet->name, $sheet->dated_on->format('Y-m-d'), $sheet->comment] === [$said['answer'], $said['name'], $said['dated_on'], $said['comment']] && ($isInForce || $sums->isSame($sheet))) {
+                if ($sheet->isOnPaper() && [$sheet->answer, $sheet->name, $sheet->dated_on->format('Y-m-d'), $sheet->comment] === [$said['answer'], $said['name'], $said['dated_on'], $said['comment']] && ($isInForce ? $sheet->in_force : $sums->isSame($sheet))) {
                     // The same answer once more may bring another page of it.
                     return $keep($sheet) > 0;
                 }
@@ -671,17 +705,36 @@ class Changes
             if (! $files) {
                 throw ValidationException::withMessages(['files' => self::PAPERLESS]);
             }
-            // What was sent is what was signed, and what is in force was agreed to as it stood in the last sheet with a yes.
+            // What was sent is what was signed, and what is in force was agreed to as it stood in the sheet by which it came into force.
             // Whoever goes back in the browser to put a slip of the pen right sends another answer with the same form.
             $sheet = $change->status === 'asked' ? $change->lastSheet()
-                : $change->answers()->make([...$isInForce ? $sums->answer()->only(['what', 'lines', 'amount', 'amount_reason', 'days', 'days_reason']) : self::sheet($sums), 'form_key' => $known ? (string) Str::uuid() : $said['form_key']]);
+                : $change->answers()->make([...$isInForce ? $sums->answer()->only(['what', 'lines', 'amount', 'vat', 'amount_reason', 'days', 'days_reason']) : self::sheet($sums), 'form_key' => $known ? (string) Str::uuid() : $said['form_key']]);
             if ($unchanged && ! $isInForce) {
                 $unchanged($sheet);
             }
-            $this->write($change, $sheet, $user, Arr::only($said, ['answer', 'comment', 'name', 'dated_on']));
+            $this->write($change, $sheet, $user, [...Arr::only($said, ['answer', 'comment', 'name', 'dated_on']), 'in_force' => $isInForce]);
             $keep($sheet);
 
             return true;
+        });
+    }
+
+    /** A paper that was put there by mistake goes away, for the customer too. What they have agreed to on paper always has one, so the right one has to be there before. */
+    public function dropPaper(Change $change, User $user, int $id, string $reason): void
+    {
+        $this->step($change, function () use ($change, $user, $id, $reason) {
+            self::mustBe($change, $user->editsProjects());
+            [$sheets, $holds] = [$change->answers->load('attachments'), (new ChangeSums($change))->answer()];
+            if (! $sheet = $sheets->first(fn (ChangeAnswer $one) => $one->attachments->contains($id))) {
+                return;
+            }
+            $isMeant = fn (ChangeAnswer $one) => $one->answer === $holds->answer && $one->isLike($holds);
+            if ($holds?->isOnPaper() && $isMeant($sheet) && $sheets->filter($isMeant)->flatMap->attachments->count() === 1) {
+                throw ValidationException::withMessages(['reason' => 'Sifarişçinin cavabı yalnız bu sənədlə təsdiqlənir. Əvvəlcə düzgün sənədi əlavə edin, sonra bunu silin.']);
+            }
+            $file = $sheet->attachments->find($id);
+            $file->delete();
+            journal("{$change->title()}: cavabın sənədi silindi: {$file->original_name}. Səbəb: {$reason}", $change->project);
         });
     }
 
@@ -692,9 +745,12 @@ class Changes
         $sheet->load('user');
         $text = "{$change->title()}: ".($sheet->answer === 'yes' ? 'sifarişçi razıdır' : 'sifarişçi razı deyil');
         journal("{$text} ({$sheet->answeredText()})".($sheet->comment ? ". {$sheet->comment}" : ''), $change->project);
-        if ($change->status === 'asked') {
-            $change->forceFill(['status' => 'deciding'])->save();
+        if ($isAsked = $change->status === 'asked') {
             Project::mustWarn();
+        }
+        // It is about the numbers as they stand now, see countedAt().
+        if ($change->isOpen() && $change->counted_at !== null) {
+            $change->forceFill(['status' => $isAsked ? 'deciding' : $change->status, 'counted_at' => $sheet->answered_at])->save();
         }
         // As long as it is counted, the paper lies there for the director to come.
         if ($change->status === 'deciding') {
@@ -721,6 +777,7 @@ class Changes
             self::mustBe($change, $user->isDirector() && $change->isOpen());
             $unchanged($check);
             $check->mustHold();
+            $check->sums->needsConsent() && $check->sums->answer()->forceFill(['in_force' => true])->save();
             (new Enactment($check, $user, $this->planning))->run();
 
             return true;
@@ -770,7 +827,8 @@ class Changes
     private function hand(Change $change, iterable $people, string $text): void
     {
         Notices::settle($change->subject(), 'change');
-        Notices::tell('change', $change->subject(), $change->project, $people, $text);
+        // The words are for these people. The others keep what they were told when it was their turn.
+        Notices::tellOf('change', [$change->subject() => $text], $change->project, $people);
     }
 
     /** @return list<User> whoever counts it, and the manager, who answers for the project. No director stands in for an estimator: such a team has one step less */

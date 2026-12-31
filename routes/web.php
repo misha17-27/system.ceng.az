@@ -255,6 +255,7 @@ Route::middleware('auth')->group(function () {
         Route::post('deyisiklik/{id}/rehbere', [ChangeAnswerController::class, 'forward'])->name('changes.forward');
         Route::post('deyisiklik/{id}/geri', [ChangeAnswerController::class, 'giveBack'])->name('changes.back');
         Route::post('deyisiklik/{id}/kagiz', [ChangeAnswerController::class, 'paper'])->name('changes.paper');
+        Route::post('deyisiklik/{id}/kagiz/fayl/{line}/sil', [ChangeAnswerController::class, 'detach'])->name('changes.paper.drop');
         Route::post('deyisiklik/{id}/fayl/{line}/gizlet', [ChangeAnswerController::class, 'hide'])->name('changes.file.hide');
     });
     Route::middleware('can:direct')->group(function () {

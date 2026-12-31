@@ -292,6 +292,8 @@ class Estimates
                 $new[] = ['estimate_id' => $estimate->id, 'position' => ++$position, 'seq' => $seq, ...$row->only(ChangeLine::LINE)];
             } elseif ($line->isRemoved()) {
                 $seq = isset($taken["{$line->site_id} {$line->seq}"]) ? (string) $last[$line->site_id] = $last[$line->site_id] + 1 : $line->seq;
+                // Another line that had the same number may come back with it.
+                $taken["{$line->site_id} {$seq}"] = true;
                 $line->forceFill(['removed_in' => null, 'removed_after' => null, 'seq' => $seq, 'position' => ++$position, 'quantity' => $row->quantity, 'sale_price' => $row->sale_price]);
                 $made[$row->id] = $line->id;
             } else {

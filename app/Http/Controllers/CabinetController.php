@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Support\Change\CustomerView;
 use App\Support\Control\Cabinet;
 use App\Support\Report\Progress;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 
 /** The customer's page. The director and the manager open the very same page and see exactly what the customer does. */
@@ -34,7 +35,7 @@ class CabinetController extends Controller
 
         return view('cabinet.index', [
             'projects' => $projects, 'asked' => Approval::whereIntegerInRaw('project_id', $open)->where('status', 'sent')->pluck('project_id')->countBy(),
-            'changes' => Change::whereIntegerInRaw('project_id', $open)->where('status', 'asked')->pluck('project_id')->countBy(),
+            'changes' => $request->user()->seesAgreedPrices() ? Change::whereIntegerInRaw('project_id', $open)->where('status', 'asked')->pluck('project_id')->countBy() : collect(),
         ]);
     }
 
@@ -46,13 +47,14 @@ class CabinetController extends Controller
     private function page(User $user, Project $project)
     {
         $files = fn (string $type) => Attachment::forCabinet($project, $type)->where('visible_to_customer', true);
-        $changes = CustomerView::sent($project)->simplePaginate(self::CHANGES, pageName: 'deyisiklik')->withQueryString()->fragment('deyisiklikler');
+        // Prices of the sale stand on every sheet.
+        $changes = CustomerView::sent($project)->when(! $user->seesAgreedPrices(), fn (Builder $changes) => $changes->whereRaw('1 = 0'))->simplePaginate(self::CHANGES, pageName: 'deyisiklik')->withQueryString()->fragment('deyisiklikler');
 
         return view('cabinet.show', [
             'project' => $project, 'changes' => $changes, 'changesFirst' => $changes->isNotEmpty() && (! $changes->onFirstPage() || $changes->first()->status === 'asked'), 'agrees' => $changes->isNotEmpty() && $user->mayAgree($project),
             'asked' => $project->isClosed() ? collect() : CabinetApprovalController::questions($project)->where('status', 'sent')->get(), 'answers' => $user->mayApprove($project),
             'hasApprovals' => Approval::where('project_id', $project->id)->whereNotNull('sent_at')->exists(),
-            'percent' => (new Progress($project))->percent(), 'changed' => $project->contract?->lastInEstimate(),
+            'percent' => (new Progress($project))->percent(), 'changed' => $project->contract?->lastInEstimate(isAgreed: true),
             'documents' => $files('project')->orderBy('original_name')->orderBy('id')->get(),
             'photos' => $this->photos($files('report')),
         ]);

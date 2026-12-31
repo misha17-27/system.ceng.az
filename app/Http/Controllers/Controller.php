@@ -94,7 +94,7 @@ abstract class Controller
     }
 
     /** What was typed about a line of the estimate and has no form to go back to. */
-    private function unsaved(Request $request): string
+    protected function unsaved(Request $request): string
     {
         $typed = $request->isMethod('get') ? $request->old() : $request->all();
         $said = collect([$typed['name'] ?? '', $typed['spec'] ?? '', trim(($typed['quantity'] ?? '').' '.($typed['unit'] ?? ''))])->filter()->implode(', ');

@@ -2,6 +2,9 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\ChangeLine;
+use App\Models\EstimateLine;
+use App\Models\ExtraMaterial;
 use App\Models\MaterialRequestLine;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
@@ -15,8 +18,10 @@ use App\Support\Supply\Kept;
 use App\Support\Supply\Purchasing;
 use App\Support\Supply\Supply;
 use App\Support\Supply\Surplus;
+use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Validation\ValidationException;
 
 class PurchaseController extends Controller
@@ -34,18 +39,34 @@ class PurchaseController extends Controller
         // The schedule of a project says what is first, so it is counted once for both lists.
         [$undecided, $toBuy] = $this->purchasing->inOrder($new->concat($this->purchasing->toOrder($decided)->filter(fn ($line) => $line->left->isPositive())))->partition($isNew);
         $waiting = $undecided->take(self::UNDECIDED);
-        $kept = Kept::of($projects = $waiting->pluck('request.project_id')->unique()->all(), Supply::amounts($projects, $waiting->map->ref()->unique()->all()));
 
         return view('purchases.index', [
-            'clearance' => Clearance::ofRequests($toBuy), 'waiting' => $waiting->each(function (MaterialRequestLine $line) use ($kept) {
-                $line->part = $kept[$line->ref()] ?? new Kept(new ItemStock);
-                $line->here = $line->part->forRequest($line->building());
-            }),
+            'clearance' => Clearance::ofRequests($toBuy), 'waiting' => $this->inStore($waiting),
             'undecided' => $undecided->count(),
             'toBuy' => $toBuy->groupBy('request.project_id'),
             'orders' => PurchaseOrder::with(['project', 'supplier', 'lines'])->whereIn('project_id', $request->user()->visibleProjects()->select('projects.id'))
                 ->when(! $decides, fn (Builder $query) => $query->whereNotNull('ordered_at'))->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()->fragment('sifarisler'),
         ]);
+    }
+
+    /** What lies in the store for each of these lines: "part" and "here", and where there is nothing "alike", the same material under other codes, see ChangeLine::alike(). */
+    private function inStore(Collection $lines): Collection
+    {
+        $alike = ChangeLine::alike($projects = $lines->pluck('request.project_id')->unique()->all());
+        $kept = Kept::of($projects, Supply::amounts($projects, $lines->flatMap(fn (MaterialRequestLine $line) => [$line->ref(), ...$alike[$line->ref()] ?? []])->unique()->values()->all()));
+        foreach ($lines as $line) {
+            $line->part = $kept[$line->ref()] ?? new Kept(new ItemStock);
+            $line->here = $line->part->forRequest($line->building());
+            $others = $line->here->isPositive() ? [] : array_intersect_key($kept, array_flip($alike[$line->ref()] ?? []));
+            $line->alike = array_filter(array_map(fn (Kept $other) => $other->forRequest($line->building()), $others), fn (BigDecimal $quantity) => $quantity->isPositive());
+        }
+        if ($refs = array_keys(array_replace([], ...$lines->pluck('alike')))) {
+            [$extras, $known] = collect($refs)->partition(fn (int|string $ref) => str_starts_with((string) $ref, 'e'));
+            $codes = EstimateLine::with('site')->findMany($known)->toBase()->concat(ExtraMaterial::with('site')->findMany($extras->map(fn (string $ref) => (int) substr($ref, 1))))->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => $item->code()]);
+            $lines->each(fn (MaterialRequestLine $line) => $line->alike = collect($line->alike)->mapWithKeys(fn (BigDecimal $quantity, int|string $ref) => [$codes[$ref] => $quantity])->all());
+        }
+
+        return $lines;
     }
 
     public function decide(Request $request, int $line)

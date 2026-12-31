@@ -15,6 +15,7 @@ use App\Support\Change\ChangeSums;
 use App\Support\Change\ChangeTable;
 use App\Support\Change\Entry;
 use App\Support\Drawing\DrawingCheck;
+use App\Support\Role;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use App\Support\Text;
@@ -45,7 +46,7 @@ class ChangeLineController extends Controller
     {
         $change = $this->undecidedChange($request, $id);
         if (! $change->isCounting()) {
-            throw new HttpResponseException($this->back($change)->with('warning', 'Bu sorğunun hesabı bitib. Rəqəmləri dəyişmək üçün onu əvvəlcə yenidən hesablamağa qaytarmaq lazımdır.'));
+            throw new HttpResponseException($this->back($change)->with('warning', 'Bu sorğunun hesabı bitib. Rəqəmləri dəyişmək üçün onu əvvəlcə yenidən hesablamağa qaytarmaq lazımdır.'.$this->typedLine($request)));
         }
 
         return $change;
@@ -348,10 +349,9 @@ class ChangeLineController extends Controller
         $isWritten = $this->inBag('mebleg', function () use ($request, $change): bool {
             $data = $request->validate([
                 'way' => ['required', Rule::in(['rows', 'more', 'less', 'same'])],
-                // With the sum of the rows chosen, what stands in the box is only what stood there before.
-                'amount' => $request->input('way') === 'rows' ? 'nullable' : [Rule::when($request->input('way') === 'same', 'nullable|prohibited', 'required'), new Amount(scale: 2)], 'amount_reason' => 'nullable|string|max:300',
+                'amount' => [Rule::when(in_array($request->input('way'), ['same', 'rows'], true), 'nullable|prohibited', 'required'), new Amount(scale: 2)], 'amount_reason' => 'nullable|string|max:300',
             ], [
-                'way.required' => 'Müqavilənin məbləği necə dəyişir? Seçin.', 'amount.required' => 'Nə qədər? Məbləği yazın.', 'amount.prohibited' => 'Məbləğ dəyişmirsə, bu xananı boşaldın. Dəyişirsə, “Artır” və ya “Azalır” seçin.',
+                'way.required' => 'Müqavilənin məbləği necə dəyişir? Seçin.', 'amount.required' => 'Nə qədər? Məbləği yazın.', 'amount.prohibited' => $request->input('way') === 'rows' ? 'Yuxarıda mövqelərin cəmi seçilib. Başqa məbləğ lazımdırsa, “Artır” və ya “Azalır” seçin, yoxsa bu xananı boşaldın.' : 'Məbləğ dəyişmirsə, bu xananı boşaldın. Dəyişirsə, “Artır” və ya “Azalır” seçin.',
             ]);
             $sum = match ($data['way']) {
                 'rows' => null,
@@ -390,6 +390,12 @@ class ChangeLineController extends Controller
     {
         $change = $this->openChange($request, $id);
 
-        return $this->back($change)->with(...$this->changes->ready($change, $request->user()) ? ['success', 'Hesab hazırdır. İndi növbə layihə rəhbərindədir.'] : ['warning', 'Bu artıq qeyd olunub.']);
+        if (! $this->changes->ready($change, $request->user())) {
+            return $this->back($change)->with('warning', 'Bu artıq qeyd olunub.');
+        }
+        $next = $change->turn();
+
+        // The page itself says so to whoever goes on with it.
+        return $this->back($change)->with('success', 'Hesab hazırdır.'.($request->user()->hasRole($next) ? '' : ' İndi növbə '.($next === Role::Manager ? 'layihə' : 'şirkət').' rəhbərindədir.'));
     }
 }

@@ -2,6 +2,7 @@
 
 namespace App\Support\Change;
 
+use App\Models\ChangeLine;
 use App\Models\ChangeTask;
 use App\Models\ScheduleTask;
 use App\Support\Schedule\Planning;
@@ -78,6 +79,12 @@ class ChangeDays
         return $this->sums->rows->where('what', 'remove')->pluck('estimate_line_id', 'estimate_line_id')->all();
     }
 
+    /** Whether the line of this work has left the estimate and does not come back with the request: then its days say nothing any more. */
+    private function isOver(ScheduleTask $task): bool
+    {
+        return $task->line->isRemoved() && ! $this->sums->rows->contains(fn (ChangeLine $row) => $row->isNew() && $row->estimate_line_id === $task->estimate_line_id);
+    }
+
     /**
      * What follows for the works if nobody writes anything about them. The only work of a line takes its new volume at its own speed, and with a line that is taken out its works go. Between several works of one line only a person can divide it.
      *
@@ -99,7 +106,9 @@ class ChangeDays
                     // It may be only a part of the line, and then the rest is not planned yet.
                     $volume = $now->isEqualTo($plan) ? $new : BigDecimal::min($now, $new);
                     if ($volume->isPositive() && ! $volume->isEqualTo($now)) {
-                        $this->byItself[$task->id] = [$volume->minus($now), 0, self::propose($task, $volume, $this->schedule->now)];
+                        // What the reports have on top of the plan is done, and takes no day any more. Most requests are about just that.
+                        $left = BigDecimal::max(BigDecimal::min($now, $volume), $volume->minus($this->schedule->line($line)->loose()));
+                        $this->byItself[$task->id] = [$volume->minus($now), 0, self::propose($task, $left, $this->schedule->now)];
                     }
                 }
             }
@@ -148,6 +157,18 @@ class ChangeDays
             $new[$task->id] === null => [BigDecimal::zero(), $starts, $ends],
             default => [decimal($new[$task->id][0]), $new[$task->id][1], $new[$task->id][2]],
         };
+    }
+
+    /**
+     * What is done of a work. A report that waits for the manager is about work that is done as well.
+     *
+     * @param  bool  $isAlone  no other work is on this line: what went over the plan belongs to it too
+     */
+    public function done(ScheduleTask $task, bool $isAlone): BigDecimal
+    {
+        $work = $this->schedule->works[$task->id];
+
+        return $work->done->plus($work->waiting)->plus($isAlone ? $this->schedule->line($task->estimate_line_id)->loose() : 0);
     }
 
     /**
@@ -251,7 +272,7 @@ class ChangeDays
     public function endsOn(): ?Carbon
     {
         $new = $this->foreseen();
-        $last = $this->tasks->reject(fn (ScheduleTask $task) => $task->line->isRemoved())->map(fn (ScheduleTask $task, int $id) => array_key_exists($id, $new) ? $new[$id][2] ?? null : $task->day('ends_on'))->filter()->max();
+        $last = $this->tasks->reject($this->isOver(...))->map(fn (ScheduleTask $task, int $id) => array_key_exists($id, $new) ? $new[$id][2] ?? null : $task->day('ends_on'))->filter()->max();
 
         return $last ? Carbon::parse($last) : null;
     }
@@ -261,9 +282,10 @@ class ChangeDays
     {
         $last = $this->endsOn();
         if ($this->sums->change->source === 'schedule') {
-            // Somebody was about to approve a schedule that ends too late, and has asked for these days first.
-            $wanted = $this->schedule->tasks->reject(fn (ScheduleTask $task) => $task->is_leaving || $task->line->isRemoved())->map(fn (ScheduleTask $task) => $task->wantedDay('ends_on'))->max();
-            $last = $wanted ? Carbon::parse(max($wanted, $last?->format('Y-m-d') ?? '')) : $last;
+            // Somebody was about to approve a schedule that ends too late, and has asked for these days first. A work that the request itself moves will end as the request says.
+            $new = $this->foreseen();
+            $wanted = $this->schedule->tasks->reject(fn (ScheduleTask $task) => $task->is_leaving || $this->isOver($task))->map(fn (ScheduleTask $task, int $id) => array_key_exists($id, $new) ? $new[$id][2] ?? null : $task->wantedDay('ends_on'))->filter()->max();
+            $last = $wanted ? Carbon::parse($wanted) : $last;
         }
         $contract = $this->sums->change->project->contract;
 

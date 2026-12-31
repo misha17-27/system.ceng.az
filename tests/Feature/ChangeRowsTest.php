@@ -557,7 +557,8 @@ class ChangeRowsTest extends TestCase
         $this->typeSum($change, ['way' => 'same', 'amount' => '', 'amount_reason' => 'Səhv bizdədir'])->assertSessionHasNoErrors();
         $this->assertSame('0.00', $change->refresh()->amount);
         $this->switchTo('manager')->get($url)->assertSee('value="same" required checked', false);
-        // Back to what the rows say. What stands in the other boxes does not matter then.
+        // Back to what the rows say. The number that the form itself has put into the box does not matter then.
+        $this->typeSum($change, ['way' => 'more', 'amount' => '950', 'amount_reason' => 'Endirim'])->assertSessionHasNoErrors();
         $this->typeSum($change, ['way' => 'rows', 'amount' => '950', 'amount_reason' => 'Endirim'])->assertSessionHasNoErrors()->assertSessionHas('success');
         $this->assertSame([null, null], [$change->refresh()->amount, $change->amount_reason]);
     }
@@ -575,6 +576,8 @@ class ChangeRowsTest extends TestCase
             [['way' => 'more', 'amount' => '1,555'], ['amount' => 'Vergüldən sonra ən çox 2 rəqəm yazın.']],
             [['way' => 'less', 'amount' => '0'], ['amount' => 'Sıfırdan böyük rəqəm yazın.']],
             [['way' => 'same', 'amount' => '5'], ['amount' => 'Məbləğ dəyişmirsə, bu xananı boşaldın. Dəyişirsə, “Artır” və ya “Azalır” seçin.']],
+            // This choice is ticked from the beginning and easily overlooked.
+            [['way' => 'rows', 'amount' => '900', 'amount_reason' => 'On faiz endirim'], ['amount' => 'Yuxarıda mövqelərin cəmi seçilib. Başqa məbləğ lazımdırsa, “Artır” və ya “Azalır” seçin, yoxsa bu xananı boşaldın.']],
             [['way' => 'more', 'amount' => '900'], ['amount_reason' => 'Məbləğ niyə mövqelərin cəmindən fərqlidir? Səbəbini yazın.']],
             [['way' => 'more', 'amount' => '900', 'amount_reason' => str_repeat('a', 301)], ['amount_reason']],
         ] as [$typed, $wrong]) {
@@ -591,7 +594,9 @@ class ChangeRowsTest extends TestCase
         // What the director reads does not change any more.
         $this->changeForwarded($change);
         $this->switchTo('director')->get($url)->assertDontSee('Məbləği dəyiş');
-        $this->post(route('changes.amount', $change->id), ['way' => 'less', 'amount' => '5'])->assertRedirect($url)->assertSessionHas('warning');
+        // Whoever was writing it meanwhile reads what is not saved, for instance to tell it to the director.
+        $this->post(route('changes.amount', $change->id), ['way' => 'less', 'amount' => '900', 'amount_reason' => 'On faiz endirim'])->assertRedirect($url)
+            ->assertSessionHas('warning', fn (string $text) => str_ends_with($text, 'Yazdığınız məbləğ saxlanılmadı: -900 AZN, “On faiz endirim”.'));
     }
 
     /** A discount needs no line at all. */

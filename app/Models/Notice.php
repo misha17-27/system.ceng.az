@@ -22,7 +22,7 @@ class Notice extends Model
         'handout' => 'Material sahəyə verilməlidir',
         'transfer_ask' => 'Material köçürməsini təsdiqləyin', 'transfer_answer' => 'Material köçürməsinin nəticəsi',
         'reserve' => 'Rezervi dəyişmək lazımdır',
-        'change' => 'Dəyişiklik sizi gözləyir', 'change_ask' => 'Dəyişikliyə cavab verin', 'change_due' => 'Dəyişikliyə cavab gözlənilir', 'change_result' => 'Dəyişikliyin nəticəsi',
+        'change' => 'Müqavilə dəyişikliyi', 'change_ask' => 'Dəyişikliyə cavab verin', 'change_due' => 'Dəyişikliyə cavab gözlənilir', 'change_result' => 'Dəyişikliyin nəticəsi',
         'change_work' => 'İş qrafiki dəyişib', 'change_stock' => 'Materialın həcmi dəyişib',
         'terms' => Undone::KINDS['terms'], 'wage_price' => Undone::KINDS['wage_price'], 'accrual' => Undone::KINDS['accrual'], 'salary' => Undone::KINDS['salary'], 'package' => Undone::KINDS['package'], 'montage' => Undone::KINDS['montage'], 'wage_over' => Undone::KINDS['wage_over'],
         'accrual_back' => 'Hesablama rədd edilib', 'montage_off' => 'Montajı olan invoys ləğv edilib', 'wages' => 'Maaşlar təsdiqlənib',
@@ -87,7 +87,8 @@ class Notice extends Model
             'contract' => route('contracts.show', $id),
             'difference' => route('gaps.show', explode('/', $id)),
             'preparations' => route('preparations', explode('/', $id)[0]),
-            'schedule' => route('schedule', $id),
+            // Which request has changed it stands behind the project, see Enactment::tell().
+            'schedule' => route('schedule', explode('/', $id)[0]),
             'materials' => route('schedule', [$id, 'gorunus' => 'materiallar']),
             'order' => route('orders.show', $id),
             'approval' => route('approvals.show', $id),
@@ -97,8 +98,8 @@ class Notice extends Model
             'transfer' => route('transfers.show', $id),
             'change' => route('changes.show', $id),
             'agreement' => route('cabinet.change', explode('/', $id)),
-            // One material, or the whole list if there are several of them.
-            'stock' => str_contains($id, '/') ? route('stock.item', explode('/', $id)) : route('stock', $id),
+            // The project, one material or nothing if there are several of them, and the request that has changed it.
+            'stock' => ([$project, $item] = explode('/', $id)) && $item !== '' ? route('stock.item', [$project, $item]) : route('stock', $project),
             'workers' => route('deals', explode('/', $id)[0]).'#ne-etmeli',
             // Not every page of the masters is there yet, and then the nearest one is.
             'salaries' => Route::has('salaries') ? route('salaries', $id) : route('deals', $id),

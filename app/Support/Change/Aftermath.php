@@ -88,14 +88,21 @@ class Aftermath
         return "{$item->code()} {$item->name}";
     }
 
-    /** @param Collection<int, ApprovalItem> $rows @return array{BigDecimal, BigDecimal} how much the customer was asked about, and how much of it the estimate has now */
+    /**
+     * @param  Collection<int, ApprovalItem>  $rows
+     * @param  Collection<string, EstimateLine|ExtraMaterial>  $items  what these rows are about today: a change of the contract may have given a part of it a line of its own
+     * @return array{BigDecimal, BigDecimal} how much the customer was asked about, and how much of it the estimate has now
+     */
     private static function volumes(Collection $rows, Collection $items): array
     {
-        [$asked, $needed] = [BigDecimal::zero(), BigDecimal::zero()];
+        [$asked, $needed] = [BigDecimal::zero(), $items->whereInstanceOf(EstimateLine::class)->reduce(fn (BigDecimal $sum, EstimateLine $line) => $sum->plus($line->plan()), BigDecimal::zero())];
         foreach ($rows as $row) {
+            $asked = $asked->plus($row->quantity);
             $item = $items->get($row->ref());
             // Nobody has said how much is needed of what is not in the estimate.
-            [$asked, $needed] = [$asked->plus($row->quantity), $needed->plus($item instanceof EstimateLine ? $item->plan() : $row->quantity)];
+            if ($item instanceof ExtraMaterial && $item->line_id === null) {
+                $needed = $needed->plus($row->quantity);
+            }
         }
 
         return [$asked, $needed];
@@ -119,8 +126,10 @@ class Aftermath
         $agreed = $lines->map($clearance->inForce(...))->filter()->unique('id')->values();
         // The last question matters as long as it is not answered, and also what was said to it.
         $newer = $lines->map($clearance->newer(...))->filter()->unique('id')->values();
-        $counted = array_map(fn (object $use) => $use->rows, Clearance::usage($this->project, $agreed)) + ApprovalItem::whereIntegerInRaw('approval_id', $newer->pluck('id'))->get()->toBase()->groupBy('approval_id')->all();
-        $items = Items::many($this->project, collect($counted)->flatten(1)->map(fn (ApprovalItem $row) => $row->ref())->unique()->all())->toBase()->keyBy(fn (EstimateLine|ExtraMaterial $item) => $item->ref());
+        [$use, $asked] = [Clearance::usage($this->project, $agreed), ApprovalItem::whereIntegerInRaw('approval_id', $newer->pluck('id'))->get()->toBase()];
+        $counted = array_map(fn (object $one) => $one->rows, $use) + $asked->groupBy('approval_id')->all();
+        $places = array_map(fn (object $one) => $one->refs, $use) + ($asked->isEmpty() ? [] : Clearance::meant($this->project, $asked));
+        $items = Items::many($this->project, collect($places)->flatten()->unique()->values()->all())->toBase()->keyBy(fn (EstimateLine|ExtraMaterial $item) => $item->ref());
         $open = Approval::visibleTo($this->user)->whereIntegerInRaw('id', [...$agreed->pluck('id'), ...$newer->pluck('id')])->pluck('id')->flip();
         $new = $this->rows->filter(fn (ChangeLine $row) => $row->isNew())->pluck('estimate_line_id')->flip();
 
@@ -128,7 +137,8 @@ class Aftermath
         foreach ($lines as $id => $line) {
             [$inForce, $last, $state] = [$clearance->inForce($line), $clearance->newer($line), Clearance::STATES[$clearance->state($line)]];
             $asks = $last !== null && ($last->isInside() || $last->isWaiting());
-            [$has, $needs] = self::volumes($counted[($inForce ?? $last)?->id] ?? collect(), $items);
+            $by = ($inForce ?? $last)?->id;
+            [$has, $needs] = self::volumes($counted[$by] ?? collect(), $items->only($places[$by] ?? []));
             $why = match (true) {
                 $line->isRemoved() => $asks ? 'Mövqe smetadan çıxıb, təsdiq sorğusu isə hələ açıqdır. '.Clearance::STATES[$clearance->stateOfMore($line)] : null,
                 $inForce !== null => $needs->isGreaterThan($has) ? "Sifarişçi cəmi {$this->amount($has, $line)} təsdiq edib, indi {$this->amount($needs, $line)} lazımdır. Yeni versiya".($last === null ? ' lazımdır' : ': '.Text::lower(Clearance::STATES[$clearance->stateOfMore($line)])) : null,
@@ -224,10 +234,14 @@ class Aftermath
 
     private function surplus(): array
     {
-        return array_map(fn (object $one) => [
-            self::called($one->item), $this->amount($one->quantity, $one->item).' artıqdır'.($this->user->seesCosts() && $one->money ? ', alış qiyməti ilə '.azn($one->money).' AZN' : ''),
-            route('stock.item', [$this->project->id, $one->item->ref()]),
-        ], $this->check->surplus());
+        $worth = fn (object $one) => match (true) {
+            $one->own->isZero() => ', hamısını sifarişçi gətirib',
+            ! $this->user->seesCosts() || $one->money === null => '',
+            $one->own->isLessThan($one->quantity) => ", şirkətin payı ən çoxu {$this->amount($one->own, $one->item)}, alış qiyməti ilə ".azn($one->money).' AZN',
+            default => ', alış qiyməti ilə '.azn($one->money).' AZN',
+        };
+
+        return array_map(fn (object $one) => [self::called($one->item), $this->amount($one->quantity, $one->item).' artıqdır'.$worth($one), route('stock.item', [$this->project->id, $one->item->ref()])], $this->check->surplus());
     }
 
     /** What a supplier still has to bring of it. */
