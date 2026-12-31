@@ -10,7 +10,7 @@
 @if ($worked->isNotEmpty())<div><dt>Cəmi işləyib</dt><dd>{{ $worked->map(fn ($sum, $unit) => qty($sum)." {$unit}")->implode(', ') }}</dd></div>@endif</dl>
 <section id="layiheler"><h2>Harada olub?</h2>
 @if ($isElsewhereNow)<p class="note">İndi başqa layihədədir.</p>@endif
-@if ($stays->isEmpty())<p class="empty">{{ $isElsewhere ? 'Sizin layihələrdə olmayıb, amma başqa layihədə olub.' : 'Hələ heç bir layihədə yazılmayıb. Layihədə “Texnika gəldi” düyməsini basın.' }}</p>
+@if ($stays->isEmpty())<p class="empty">{{ $isElsewhere ? 'Sizin layihələrdə olmayıb, amma başqa layihədə olub.' : 'Hələ heç bir layihədə yazılmayıb. '.App\Support\Labour\Machines::begin($user) }}</p>
 @else
 <table class="grid"><thead><tr><th>Layihə</th><th>Bina</th><th>Gəlib</th><th>Gedib</th><th class="n">İşləyib</th></tr></thead><tbody>
 @foreach ($stays as $deal)@php($time = $times[$deal->id])<tr><td class="what"><strong><a href="{{ route('deals.show', $deal->id) }}">{{ $deal->project->title() }}</a></strong>@if ($deal->performer)<span class="hint">{{ $whose[$deal->id] }}</span>@endif</td><td data-l="Bina">{{ $deal->site?->code ?? $deal::EVERYWHERE }}</td>

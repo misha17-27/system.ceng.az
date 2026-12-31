@@ -133,6 +133,12 @@ class Machines
         return $deal->labours()->exists() || $deal->accruals()->exists();
     }
 
+    /** How a machine comes into the list, for whoever reads that there is none, see Performers::begin(). */
+    public static function begin(User $user): string
+    {
+        return $user->marksWorkers() ? 'Layihədə “Texnika gəldi” düyməsini basın.' : 'Texnika gələndə onu prorab yazır.';
+    }
+
     /** Those that stand in a project now, whoever has come first at the top. @return Collection<int, Deal> */
     public static function here(int $projectId): Collection
     {

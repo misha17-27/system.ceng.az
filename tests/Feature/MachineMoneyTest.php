@@ -274,7 +274,7 @@ class MachineMoneyTest extends TestCase
         $this->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertSee('<a href="'.route('deals', $this->project->id).'#texnika">Texnika hələ ərazidədir', false);
         $this->closeProject()->assertSessionHasNoErrors();
         $this->assertSame(['18.12.2026 18:00', '21.12.2026 18:01', '21.12.2026 18:16'], array_map(fn (Deal $one) => $one->refresh()->gone(), [$gone, $deal, $crane]));
-        $said = fn (string $names): string => "Layihə bağlananda bu texnikaya “Getdi” yazılıb: {$names}. Hələ ərazidədirsə, “Gedən texnika” siyahısında onu açın, “Düzəliş et” düyməsini basın, getdiyi günü və saatı silin.";
+        $said = fn (string $names): string => "Layihə bağlananda bu texnikaya “Getdi” yazılıb: {$names}. Hələ ərazidədirsə, “Ustalar və texnika” bölməsində, “Gedən texnika” siyahısında onu açın, “Düzəliş et” düyməsini basın, getdiyi günü və saatı silin.";
         $this->travel(3)->days();
         $this->reopenProject()->assertSessionHas('success', 'Layihə yenidən açıldı. '.$said(self::LABEL.'; Kran, KK-1'));
         // Just that is done, and it goes on working.
