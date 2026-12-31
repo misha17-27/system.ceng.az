@@ -179,6 +179,15 @@ class SpeedTest extends TestCase
             'usta/{id}' => [$deal->performer_id], 'razilasma/{id}' => [$gate->id],
             'smeta/{id}' => [$estimate->id, 1], 'layihe/{id}/smeta/yeni' => [$tender->id], 'smeta/{id}/duzelis' => [$written->id], 'smeta/{id}/setir' => [$written->id, $written->lines()->sole()->id], 'smeta/yoxlama' => [$draftEstimate->id],
         ];
+        // One stage waits for the manager and one for the director, and a whole sum is divided between a work and a building.
+        foreach (['foreman', 'manager'] as $at => $who) {
+            $this->switchTo($who)->post(route('deals.stage', [$gate->id, $gate->stages[$at]->id]), ['form_key' => $this->key()])->assertSessionHas('success');
+        }
+        $pay = $this->accrue($this->deal("Hasarçı {$number}", 'fixed', '300'), who: 'director');
+        $this->post(route('accruals.divide', $pay->id), ['rows' => ["is{$line->id}" => '100', "bina{$other->site_id}" => '150'], 'version' => $this->versionOf(route('accruals.divide', $pay->id))])->assertSessionHas('success');
+        $wall = $this->deal("Bənna {$number}", 'volume', '6', $other, ['starts_on' => $day(-$number)]);
+        $this->fill($draftReport, [[$other, '1', [$wall->id => '1']]]);
+        $this->places += ['hesablama/{id}' => [$pay->id], 'razilasma/{id}/hesabla' => [$deal->id], 'razilasma/{id}/bizimkiler' => [$deal->id]];
     }
 
     /** Every line of it is used up the moment it comes. */

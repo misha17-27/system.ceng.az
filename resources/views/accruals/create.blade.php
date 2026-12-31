@@ -10,7 +10,7 @@
 @if ($isVolume)@include('partials.input', ['name' => 'quantity', 'label' => "Neçə {$deal->unit} hesablansın?", 'value' => $quantity, 'hint' => "Ən çox {$most}.", 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
 @else<p class="note">Bütün iş bir dəfəyə hesablanacaq.</p>@endif
 @include('partials.input', ['name' => 'day', 'label' => $isVolume ? 'İş hansı gün görülüb?' : 'İş hansı gün bitib?', 'type' => 'date', 'value' => $day->format('Y-m-d'), 'extra' => ['max' => today()->format('Y-m-d')], 'hint' => $isVolume ? 'Qiymət bu günə görə götürülür.' : null])
-@include('partials.input', ['name' => 'note', 'label' => 'Qeyd', 'optional' => true, 'extra' => ['maxlength' => 500], 'hint' => 'Bunu qiymətləri görməyənlər də oxuyur, ona görə məbləğ yazmayın.'])
+@include('partials.input', ['name' => 'note', 'label' => 'Qeyd', 'optional' => true, 'extra' => ['maxlength' => 300], 'hint' => 'Bunu qiymətləri görməyənlər də oxuyur, ona görə məbləğ yazmayın.'])
 @if ($waits)<p class="hint">Şirkət rəhbəri təsdiqləyəndən sonra sayılacaq.</p>@endif
 <button class="btn wide">Hesabla</button></form></div>
 @endsection

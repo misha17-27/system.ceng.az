@@ -26,6 +26,7 @@ class OldFormTest extends TestCase
 
     /** Forms with a mark in which nobody can make such a mistake, or which say it in another way. */
     private const ELSEWHERE = [
+        'accruals.show' => 'has only buttons, see AccrualPagesTest::test_a_sum_that_has_changed_is_looked_at_again',
         'approvals.rules' => 'has only ticks',
         'drawings.table' => 'takes a file, and in it stands what it was made from',
         'preparations.pick' => 'see test_works_chosen_from_an_old_list',
@@ -191,6 +192,19 @@ class OldFormTest extends TestCase
                 return ['manager', route('deals.edit', $deal->id), ['quantity' => '120'], ['quantity' => 'yüz'], ['quantity' => '110']];
             },
             'deals.show' => fn () => ['finance', route('deals.show', $this->deal('Vaqif', 'day', '35')->id), ['price' => '40'], ['price' => 'on'], ['price' => '45']],
+            'accruals.ours' => function () {
+                $deal = $this->deal('Samir', 'volume', '8', $line = $this->line('81', '100'));
+                $this->accepted($line, '60');
+
+                return ['manager', route('deals.settle', $deal->id), ['quantity' => '10'], ['quantity' => 'yüz'], ['quantity' => '20']];
+            },
+            'accruals.divide' => function () {
+                $accrual = $this->accrue($this->deal('Natiq', 'fixed', '900'), who: 'director');
+                $line = $this->line('82', '100');
+                $rows = fn (string $typed) => ['rows' => ["is{$line->id}" => $typed]];
+
+                return ['finance', route('accruals.divide', [$accrual->id, 'movqe' => $line->ref()]), $rows('100'), $rows('yüz'), $rows('200')];
+            },
         ];
     }
 

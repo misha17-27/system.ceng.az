@@ -167,7 +167,7 @@ class Doers
      * What the page of the report says about it. Of a work that nobody is paid for by volume there is nothing.
      *
      * @param  DailyReport  $report  with its works and their answers
-     * @return array<int, list<object{title: ?string, deal: Deal, done: array<int, string>, names: array<int, string>, own: ?string, unsaid: ?string}>> by the work, one for every job. done: who did how much, by the terms; own: what our own people did; unsaid: how much nobody has been asked about, '' for all of it
+     * @return array<int, list<object{title: ?string, deal: Deal, done: array<int, string>, names: array<int, string>, own: ?string, unsaid: ?string}>> by the work, one for every job. deal: whoever was not asked, or the first one; done: who did how much, by the terms; own: what our own people did; unsaid: how much nobody has been asked about, '' for all of it
      */
     public static function in(DailyReport $report): array
     {
@@ -199,8 +199,10 @@ class Doers
         $done = $volumes->filter(fn (?BigDecimal $volume) => $volume?->isPositive())->map($amount)->all();
         // Of another unit nobody can say what is left, and of a job somebody was not asked about nobody knows whose it is.
         $left = $first->isCompared() && $rest->isPositive() ? $amount($rest) : null;
-        $isOpen = $volumes->containsStrict(null);
+        // Whoever was not asked is most likely the one who has to be paid for it.
+        $missed = $job->first(fn (Deal $deal) => $volumes[$deal->id] === null);
+        $isOpen = $missed !== null;
 
-        return (object) ['deal' => $first, 'done' => $done, 'names' => self::names($job), 'own' => $isOpen ? null : $left, 'unsaid' => $isOpen && $left !== null ? ($done ? $left : '') : null];
+        return (object) ['deal' => $missed ?? $first, 'done' => $done, 'names' => self::names($job), 'own' => $isOpen ? null : $left, 'unsaid' => $isOpen && $left !== null ? ($done ? $left : '') : null];
     }
 }

@@ -114,6 +114,16 @@ class Accrual extends Model
         };
     }
 
+    /** How much of the work it is, for a list that says no sums: "100 m²", "Mərhələ: Qapı", "bütün iş". */
+    public function what(): string
+    {
+        return match (true) {
+            $this->stage_id !== null || $this->isMonth() => $this->about(),
+            $this->quantity !== null => qty($this->quantity).' '.($this->deal->unit ?? 'gün'),
+            default => 'bütün iş',
+        };
+    }
+
     /** "Dekabr 2026" */
     public static function monthName(int $month, int $year): string
     {

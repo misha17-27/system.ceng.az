@@ -11,6 +11,7 @@ use App\Models\ReportLabour;
 use App\Support\Labour\Accruing;
 use App\Support\Labour\Deals;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
 use Tests\TestCase;
@@ -313,6 +314,8 @@ class LabourReportsTest extends TestCase
         $partner = $this->terms('Rauf', more: ['job' => (string) $deal->id]);
         $this->assertSame('20', $left());
         $this->assertStringContainsString('Görüb: Elşən 40 m² 20 m² kimin gördüyü yazılmayıb Haqqı hesabla', $this->seen($report));
+        // It leads to him: he was not asked, and Elşən has his pay.
+        $this->switchTo('manager')->get(route('reports.show', $report->id))->assertSee('<a href="'.route('deals.show', $partner->id).'">Haqqı hesabla</a>', false);
         // Once it is decided the page of the report asks for nothing more.
         $accrual = $this->accrue($partner, '20');
         $this->assertSame('0', $left());
@@ -400,6 +403,58 @@ class LabourReportsTest extends TestCase
     }
 
     /** Five of a crew, a master for half a day and three more: nine. Another report has five of them, so four are left for this one. */
+    /** Four people on each of four works are asked about, written down and paid with the same questions to the database as two on each of two. */
+    public function test_more_people_and_works_do_not_ask_the_database_more_often(): void
+    {
+        $asked = 0;
+        DB::listen(function () use (&$asked): void {
+            $asked++;
+        });
+        $counts = [];
+        // The first time some things are asked that are not asked again.
+        foreach ([1, 2, 4] as $size) {
+            $this->project = $this->makeProject("Körpü {$size}");
+            $this->project->members()->attach(array_column($this->people, 'id'));
+            $works = [];
+            foreach (range(1, $size) as $number) {
+                $line = $this->line((string) $number, '500', more: ['name' => "İş {$number}", 'kind' => 'work', 'purchase_price' => null]);
+                $first = null;
+                $volumes = [];
+                foreach (range(1, $size) as $at) {
+                    $deal = $this->terms("Usta {$number}-{$at}", more: $first ? ['job' => (string) $first->id] : [], line: $line);
+                    $first ??= $deal;
+                    $volumes[$deal->id] = '10';
+                }
+                $works[] = [$line, '60', $volumes];
+            }
+            $report = $this->report();
+            $this->fill($report, $works);
+            $steps = [
+                'the page of a work' => fn () => $this->switchTo('foreman')->get($this->page($report, $works[0][0]))->assertOk()->assertSee("Usta 1-{$size}"),
+                'the work is written' => fn () => $this->post(route('reports.work', $report->id), ['movqe' => $works[0][0]->ref(), 'quantity' => '70', 'rows' => $works[0][2]])->assertSessionHasNoErrors()->assertSessionHas('success'),
+                'the report of the foreman' => fn () => $this->get(route('reports.show', $report->id))->assertOk()->assertSee("Usta {$size}-{$size}"),
+                'another day' => fn () => $this->put(route('reports.edit', $report->id), ['site_id' => $report->site_id, 'work_date' => '2026-12-19', 'weather' => 'clear', 'workers' => '12', 'version' => $this->versionOf(route('reports.edit', $report->id))])->assertSessionHasNoErrors(),
+                'it is sent' => fn () => $this->post(route('reports.send', $report->id))->assertSessionHasNoErrors(),
+                'it is approved' => fn () => $this->approve($report->refresh())->assertSessionHasNoErrors(),
+                'the report of the manager' => fn () => $this->get(route('reports.show', $report->id))->assertOk()->assertSee("Usta {$size}-{$size}"),
+                'it is corrected' => fn () => $this->switchTo('foreman')->post(route('reports.correct', $report->id), ['reason' => 'Səhv'])->assertSessionHasNoErrors(),
+                'the correction is approved' => function () use ($report) {
+                    $copy = $report->corrections()->sole();
+                    $this->post(route('reports.send', $copy->id))->assertSessionHasNoErrors();
+                    $this->approve($copy->refresh())->assertSessionHasNoErrors();
+                },
+            ];
+            foreach ($steps as $what => $step) {
+                $asked = 0;
+                $step();
+                // The copy of a report writes its works one by one.
+                $counts[$what][] = $asked - ($what === 'it is corrected' ? $size : 0);
+            }
+            $this->assertSame([$size * $size, $size * $size], [Accrual::where('project_id', $this->project->id)->where('status', 'confirmed')->count(), Accrual::where('project_id', $this->project->id)->where('status', 'cancelled')->count()]);
+        }
+        $this->assertSame(array_map(fn (array $asked) => $asked[1], $counts), array_map(fn (array $asked) => $asked[2], $counts));
+    }
+
     public function test_how_many_people_were_there(): void
     {
         $box = fn () => $this->formOn($this->switchTo('foreman')->get(route('reports.create', $this->project->id)), route('reports.create', $this->project->id))['workers'];

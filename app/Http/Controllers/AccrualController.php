@@ -88,7 +88,7 @@ class AccrualController extends Controller
     {
         $deal = $this->deal($request, $id);
         $data = $request->validate([
-            'quantity' => $deal->kind === 'volume' ? ['required', new Amount] : 'exclude', 'day' => ['required', ...explode('|', self::DAY), 'before:2100-01-01'], 'note' => 'nullable|string|max:500', 'form_key' => 'required|uuid',
+            'quantity' => $deal->kind === 'volume' ? ['required', new Amount] : 'exclude', 'day' => ['required', ...explode('|', self::DAY), 'before:2100-01-01'], 'note' => 'nullable|string|max:300', 'form_key' => 'required|uuid',
         ], ['quantity.required' => 'Həcmi yazın.', 'day.required' => 'Günü yazın.', 'day.before' => 'İli düzgün yazın.']);
         $quantity = isset($data['quantity']) ? (string) Amount::parse($data['quantity']) : null;
         $accrual = $this->accruing->byHand($deal, $request->user(), [...$data, 'quantity' => $quantity, 'note' => isset($data['note']) ? Text::clean($data['note']) : null]);
