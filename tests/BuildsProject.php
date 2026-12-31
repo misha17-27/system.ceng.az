@@ -159,13 +159,24 @@ trait BuildsProject
     {
         $card = $this->switchTo($who)->project->refresh();
 
-        return [...$card->only(['name', 'customer_id', 'address', 'status']), ...array_map(fn ($day) => $day?->format('Y-m-d'), $card->only(['handed_on', 'starts_on', 'ends_on'])), 'version' => $this->versionOf(route('projects.edit', $card->id)), ...$typed];
+        return [...$card->only(['name', 'customer_id', 'address', 'status']), ...array_map(fn ($day) => $day?->format('Y-m-d'), $card->only(['starts_on', 'ends_on'])), 'version' => $this->versionOf(route('projects.edit', $card->id)), ...$typed];
     }
 
     /** Opens the card first, as a person does. */
     protected function saveProject(array $typed, string $who = 'director'): TestResponse
     {
         return $this->put(route('projects.update', $this->project->id), $this->projectForm($typed, $who));
+    }
+
+    /** On the page "Təhvil və bağlanış", where the day of today stands already. */
+    protected function handOver(?string $day = null, User|string $who = 'director', array $more = []): TestResponse
+    {
+        return $this->switchTo($who)->post(route('projects.finish', $this->project->id), ['handed_on' => $day ?? today()->format('Y-m-d'), ...$more]);
+    }
+
+    protected function takeHandoverBack(string $reason = 'İş davam edir', User|string $who = 'director'): TestResponse
+    {
+        return $this->switchTo($who)->post(route('projects.unhand', $this->project->id), ['reason' => $reason]);
     }
 
     /** What the page "Təhvil və bağlanış" says that is not finished or not paid yet, row by row as it is read. @return array<string, ?string> and where each of them leads */

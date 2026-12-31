@@ -33,7 +33,6 @@ use App\Support\Text;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\ValidationException;
 
 class ProjectController extends Controller
 {
@@ -121,27 +120,15 @@ class ProjectController extends Controller
 
     private function validated(Request $request, Project $project): array
     {
-        $data = $request->validate([
+        return $request->validate([
             'name' => 'required|string|max:200',
             'customer_id' => 'required|integer|exists:customers,id',
             'address' => 'nullable|string|max:250',
-            'status' => ['required', Rule::in(array_keys(Project::STAGES))],
-            'handed_on' => 'nullable|required_if:status,handed|'.self::DAY.'|before_or_equal:today',
+            // A building that is handed over has nothing to choose here: its day is written and taken back on the page "Təhvil və bağlanış".
+            'status' => $project->status === 'handed' ? 'exclude' : ['required', Rule::in(array_keys(Project::STAGES))],
             'starts_on' => 'nullable|'.self::DAY,
             'ends_on' => 'nullable|'.self::DAY.($request->filled('starts_on') ? '|after_or_equal:starts_on' : ''),
-        ], [
-            'status.in' => 'Siyahıdan seçin. Layihəni bağlamaq üçün onun səhifəsində “Layihəni bağla” düyməsini basın.',
-            'handed_on.required_if' => 'Obyektin təhvil verildiyi günü yazın.',
-        ]);
-        if ($data['status'] === 'handed') {
-            return $data;
-        }
-        // When work goes on, the box still has the old day. A new one was typed for something.
-        if (isset($data['handed_on']) && $data['handed_on'] !== $project->handed_on?->format('Y-m-d')) {
-            throw ValidationException::withMessages(['handed_on' => 'Obyekt təhvil verilibsə, statusu da “Təhvil verilib” seçin. Verilməyibsə, bu günü silin.']);
-        }
-
-        return [...$data, 'handed_on' => null];
+        ], ['status.in' => 'Siyahıdan seçin. Obyekti təhvil vermək və ya layihəni bağlamaq üçün onun səhifəsində “Təhvil və bağlanış” sözünə basın.']);
     }
 
     public function store(Request $request)

@@ -17,10 +17,10 @@ use Illuminate\Validation\ValidationException;
 
 class Project extends Model
 {
-    /** What the card offers. To close a project and to open it again are actions of their own, see App\Support\Projects. */
-    public const STAGES = ['preparing' => 'Hazırlıq', 'active' => 'İcrada', 'handed' => 'Təhvil verilib'];
+    /** What the card offers. To hand a building over, to close its project and to take either back are actions of their own, see App\Support\Projects. */
+    public const STAGES = ['preparing' => 'Hazırlıq', 'active' => 'İcrada'];
 
-    public const STATUSES = [...self::STAGES, 'closed' => 'Bağlanıb'];
+    public const STATUSES = [...self::STAGES, 'handed' => 'Təhvil verilib', 'closed' => 'Bağlanıb'];
 
     /** Until there is a contract the card belongs to the tenders, and no other page shows it, see User::visibleProjects(). */
     public const TENDERS = ['tender' => 'Tender', 'lost' => 'Tender arxivi'];
@@ -30,8 +30,8 @@ class Project extends Model
     /** Two actions have waited for each other, and the database has broken this one off. */
     public const BUSY = 'Eyni anda başqa əməkdaş da yazırdı, ona görə heç nə saxlanılmadı. Yenidən basın.';
 
-    // The code is given once by the system and is never editable.
-    protected $fillable = ['name', 'customer_id', 'address', 'status', 'starts_on', 'ends_on', 'handed_on', 'form_key'];
+    // The code is given once by the system and is never editable. The day of the handover has a page of its own.
+    protected $fillable = ['name', 'customer_id', 'address', 'status', 'starts_on', 'ends_on', 'form_key'];
 
     protected $attributes = ['status' => 'preparing'];
 

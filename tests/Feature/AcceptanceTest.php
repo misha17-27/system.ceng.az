@@ -556,7 +556,7 @@ class AcceptanceTest extends TestCase
         $this->paid($bank, '500');
         $this->income($bank, '1500');
 
-        $this->saveProject(['status' => 'handed', 'handed_on' => '2027-02-22'], 'manager')->assertSessionHas('success');
+        $this->handOver('2027-02-22', 'manager')->assertSessionHas('success');
         $this->assertSays(['L-002 Təhvil verilib Təhvil və bağlanış Yaşayış binası', 'Təhvil verilib: 22.02.2027'], $this->page('projects.show', $this->project->id));
         // 700 of the 1 200 are still owed to the supplier, and 700 of the 2 200 by the customer. The roofing still lies in the store, so of the 2 200 only 1 000 are expected to stay.
         $this->assertSays(['Alınıb, invoyslar üzrə 1 200,00 AZN', 'Təchizatçılar 500,00 700,00'], $this->page('projects.show', $this->project->id, 'director'));

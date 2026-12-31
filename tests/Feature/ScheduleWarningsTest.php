@@ -601,7 +601,7 @@ class ScheduleWarningsTest extends TestCase
         $order = $this->buy([[$this->decided($line, '50'), '50', '10']], ['expected_on' => '2027-03-01']);
         $this->travelTo('2027-03-08 08:00');
         $this->assertNotSame([], $this->told('foreman'));
-        $this->saveProject(['status' => 'handed', 'handed_on' => '2027-03-08'])->assertSessionHas('success');
+        $this->handOver('2027-03-08')->assertSessionHas('success');
         $this->assertSays(['Tamamlanmayıb'], $page = $this->schedule());
         $this->assertStringNotContainsString('gözlənilən bitmə', $page);
         $this->assertStringNotContainsString('plan üzrə', $this->page('projects.show', $this->project->id));
@@ -609,7 +609,7 @@ class ScheduleWarningsTest extends TestCase
         $this->assertSame([[], ["delivery: Sifariş № {$order->number}, Metal MMC: 01.03.2027 tarixində gəlməli idi"]], [$this->told('foreman'), $this->told('storekeeper')]);
         $this->assertStringNotContainsString('Diqqət tələb edir', $this->schedule());
         $this->assertSame([0, 0], [(new Schedule($this->project->fresh()))->delay(), (new Schedule($this->project->fresh()))->late()->count()]);
-        $this->saveProject(['status' => 'active'])->assertSessionHas('success');
+        $this->takeHandoverBack()->assertSessionHas('success');
         $this->assertNotSame([], $this->told('foreman'));
         MaterialRequestLine::query()->update(['status' => 'cancelled']);
         $this->project->forceFill(['status' => 'closed'])->save();

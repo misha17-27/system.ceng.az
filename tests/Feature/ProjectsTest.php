@@ -93,43 +93,41 @@ class ProjectsTest extends TestCase
 
     public function test_a_project_is_handed_over_on_a_day_that_everybody_can_read(): void
     {
-        foreach (['' => 'Obyektin təhvil verildiyi günü yazın.', '2026-12-24' => 'Tarix bugündən sonra ola bilməz.', '0026-12-20' => 'Tarixi yoxlayın: ili dörd rəqəmlə yazın.'] as $day => $refusal) {
-            $this->saveProject(['status' => 'handed', 'handed_on' => $day], who: 'manager')->assertSessionHasErrors(['handed_on' => $refusal]);
+        foreach (['' => 'Obyektin təhvil verildiyi günü yazın.', '2026-12-24' => 'Bu gün hələ gəlməyib.', '0026-12-20' => 'Tarixi yoxlayın: ili dörd rəqəmlə yazın.'] as $day => $refusal) {
+            $this->handOver($day, 'manager')->assertSessionHasErrors(['handed_on' => $refusal]);
         }
         $this->assertSame('active', $this->project->refresh()->status);
 
         $said = fn (): string => LogEntry::latest('id')->value('text');
-        $this->saveProject(['status' => 'handed', 'handed_on' => '2026-12-20'], who: 'manager')->assertSessionHas('success');
-        $this->assertSame('Layihə dəyişdirildi. Status: Təhvil verilib, 20.12.2026. Əvvəl: İcrada', $said());
+        $this->handOver('2026-12-20', 'manager')->assertSessionHas('success', 'Obyekt təhvil verildi: 20.12.2026.');
+        $this->assertSame('Layihə təhvil verildi. Status: Təhvil verilib, 20.12.2026. Əvvəl: İcrada', $said());
         $this->switchTo('foreman')->get(route('projects.show', $this->project->id))->assertSee('Təhvil verilib: 20.12.2026');
-        // The day was wrong, then only a name.
-        $this->saveProject(['handed_on' => '2026-12-21'])->assertSessionHas('success');
-        $this->assertSame('Layihə dəyişdirildi. Status: Təhvil verilib, 21.12.2026. Əvvəl: Təhvil verilib, 20.12.2026', $said());
-        $this->saveProject(['name' => 'Yeni məktəb'])->assertSessionHas('success');
-        $this->assertSame(['Layihə dəyişdirildi', '2026-12-21'], [$said(), $this->project->refresh()->handed_on->format('Y-m-d')]);
-
-        // Work goes on, and the day in the box is still the old one: it goes away by itself.
-        $this->saveProject(['status' => 'active'])->assertSessionHas('success');
+        // The day was wrong: only with a reason.
+        $this->takeHandoverBack('', 'manager')->assertSessionHasErrorsIn('geri', ['reason' => 'Səbəbi yazın.']);
+        $this->takeHandoverBack('Gün səhvdir', 'manager')->assertSessionHas('success', 'Təhvil geri alındı, layihə yenidən icradadır.');
+        $this->assertSame('Təhvil geri alındı. Status: İcrada. Əvvəl: Təhvil verilib, 20.12.2026. Səbəb: Gün səhvdir', $said());
         $this->assertSame(['active', null], [$this->project->refresh()->status, $this->project->handed_on]);
-        $this->assertSame('Layihə dəyişdirildi. Status: İcrada. Əvvəl: Təhvil verilib, 21.12.2026', $said());
         $this->get(route('projects.show', $this->project->id))->assertDontSee('Təhvil verilib');
+        $this->takeHandoverBack()->assertSessionHas('warning', 'Bu obyekt onsuz da təhvil verilməyib.');
     }
 
-    public function test_a_day_of_the_handover_that_was_just_typed_does_not_disappear_without_a_word(): void
+    public function test_the_card_does_not_hand_over_and_does_not_close_a_project(): void
     {
-        $form = $this->projectForm(['handed_on' => '2026-12-20']);
-        $this->from(route('projects.edit', $this->project->id))->followingRedirects()->put(route('projects.update', $this->project->id), $form)
-            ->assertSee('Obyekt təhvil verilibsə, statusu da “Təhvil verilib” seçin. Verilməyibsə, bu günü silin.')->assertSee('value="2026-12-20"', false);
-        $this->assertSame(['active', null], [$this->project->refresh()->status, $this->project->handed_on]);
-    }
-
-    public function test_the_card_does_not_close_a_project(): void
-    {
-        $refusal = ['status' => 'Siyahıdan seçin. Layihəni bağlamaq üçün onun səhifəsində “Layihəni bağla” düyməsini basın.'];
-        $this->saveProject(['status' => 'closed'], who: 'manager')->assertSessionHasErrors($refusal);
-        $this->get(route('projects.edit', $this->project->id))->assertOk()->assertDontSee('value="closed"', false);
-        $this->post(route('projects.store'), ['name' => 'Bağça', 'customer_id' => $this->project->customer_id, 'status' => 'closed', 'form_key' => $this->key()])->assertSessionHasErrors($refusal);
+        $refusal = ['status' => 'Siyahıdan seçin. Obyekti təhvil vermək və ya layihəni bağlamaq üçün onun səhifəsində “Təhvil və bağlanış” sözünə basın.'];
+        foreach (['handed', 'closed'] as $status) {
+            $this->saveProject(['status' => $status, 'handed_on' => '2026-12-20'], who: 'manager')->assertSessionHasErrors($refusal);
+            $this->get(route('projects.edit', $this->project->id))->assertOk()->assertDontSee("value=\"{$status}\"", false);
+            $this->post(route('projects.store'), ['name' => 'Bağça', 'customer_id' => $this->project->customer_id, 'status' => $status, 'form_key' => $this->key()])->assertSessionHasErrors($refusal);
+        }
         $this->assertSame([1, 'active'], [Project::count(), $this->project->refresh()->status]);
+
+        // Handed over while the card was open: whoever saves it now does not bring the project back to work.
+        $old = $this->projectForm(['name' => 'Yeni məktəb', 'handed_on' => '2026-12-01']);
+        $this->handOver('2026-12-20');
+        $this->put(route('projects.update', $this->project->id), $old)->assertSessionHasErrors('project');
+        $this->get(route('projects.edit', $this->project->id))->assertSeeInOrder(['Təhvil günü', '20.12.2026', route('projects.finish', $this->project->id)])->assertDontSee('name="status"', false);
+        $this->saveProject(['name' => 'Yeni məktəb', 'status' => 'active', 'handed_on' => '2026-12-01'])->assertSessionHas('success');
+        $this->assertSame(['Yeni məktəb', 'handed', '2026-12-20', 'Layihə dəyişdirildi'], [$this->project->refresh()->name, $this->project->status, $this->project->handed_on->format('Y-m-d'), LogEntry::latest('id')->value('text')]);
     }
 
     public function test_the_page_of_closing_names_what_is_still_open_and_refuses_nothing(): void
@@ -325,7 +323,7 @@ class ProjectsTest extends TestCase
         [$page, $finish] = [route('projects.show', $this->project->id), route('projects.finish', $this->project->id)];
         // Where the day of the handover is known, the work is over all the same.
         foreach ([['2026-12-20', 'handed', 'Təhvil verilib, 20.12.2026'], [null, 'active', 'İcrada']] as [$day, $status, $stage]) {
-            $this->project->refresh()->update(['status' => $day ? 'handed' : 'preparing', 'handed_on' => $day]);
+            $this->project->refresh()->forceFill(['status' => $day ? 'handed' : 'preparing', 'handed_on' => $day])->save();
             $this->closeProject()->assertSessionHas('success');
             $this->get($finish)->assertSee('Layihəni yenidən aç');
             $this->reopenProject('')->assertSessionHasErrorsIn('ac', ['reason' => 'Səbəbi yazın.']);

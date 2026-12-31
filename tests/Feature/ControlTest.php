@@ -90,7 +90,7 @@ class ControlTest extends TestCase
         $nobody = 'Həmin gün üçün hesabat gözlənilmirdi.';
         $this->travelTo('2026-12-14 09:00');
         $account = fn (array $more = []) => ['full_name' => 'Elvin', 'username' => 'elvin', 'is_active' => 1, 'roles' => ['foreman'], 'projects' => [], ...$more];
-        $status = fn (string $status) => $this->saveProject(['status' => $status, 'handed_on' => $status === 'handed' ? today()->format('Y-m-d') : null])->assertSessionHas('success');
+        $status = fn (string $status) => $this->saveProject(['status' => $status])->assertSessionHas('success');
         $this->people['foreman']->forceFill(['is_active' => false])->save();
         $status('preparing');
         $this->switchTo('admin')->post(route('users.store'), $account())->assertOk();
@@ -105,8 +105,8 @@ class ControlTest extends TestCase
         $this->travelTo('2026-12-17 09:00');
         $this->control()->assertSeeInOrder(['Hesabat verməyənlər, 16.12.2026', 'Elvin']);
         // Changes back and forth within a day leave no trace.
-        $status('handed');
-        $status('active');
+        $this->handOver()->assertSessionHas('success');
+        $this->takeHandoverBack()->assertSessionHas('success');
         $this->travelTo('2026-12-19 09:00');
         $save(['roles' => ['storekeeper'], 'projects' => [$this->project->id]]);
         $this->travelTo('2026-12-21 09:00');

@@ -607,10 +607,10 @@ class ScheduleReservesTest extends TestCase
         $this->bring($this->cement, '30');
         $this->putAside(['B01' => '30'])->assertSessionHasNoErrors();
         $this->assertCount(1, $this->toldOf());
-        $this->saveProject(['status' => 'handed', 'handed_on' => '2027-02-22'])->assertSessionHas('success');
+        $this->handOver('2027-02-22')->assertSessionHas('success');
         $this->assertSame([], $this->toldOf());
         $this->assertStringNotContainsString('çatmır', $this->reservePage());
-        $this->saveProject(['status' => 'active'])->assertSessionHas('success');
+        $this->takeHandoverBack()->assertSessionHas('success');
         $this->assertCount(1, $this->toldOf());
         $this->closeProject()->assertSessionHasNoErrors();
         $this->assertSame([], $this->toldOf());

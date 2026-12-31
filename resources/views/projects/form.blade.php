@@ -6,8 +6,8 @@
 @include('partials.input', ['name' => 'name', 'label' => 'Layihənin adı', 'value' => $project->name])
 @include('partials.input', ['name' => 'customer_id', 'label' => 'Sifarişçi', 'value' => $project->customer_id, 'options' => ['' => 'Seçin'] + $customers->all()])
 @include('partials.input', ['name' => 'address', 'label' => 'Obyektin ünvanı', 'value' => $project->address, 'optional' => true])
-@include('partials.input', ['name' => 'status', 'label' => 'Status', 'value' => $project->status, 'options' => $project::STAGES, 'hint' => $project->exists ? 'Layihəni bağlamaq üçün düymə layihə səhifəsinin sonundadır.' : null])
-@include('partials.input', ['name' => 'handed_on', 'label' => 'Təhvil günü', 'type' => 'date', 'value' => $project->handed_on?->format('Y-m-d'), 'optional' => true, 'extra' => ['max' => today()->format('Y-m-d')], 'hint' => 'Yalnız “Təhvil verilib” statusu üçün yazılır.'])
+@if ($project->status === 'handed')<dl class="sums small"><div><dt>Təhvil günü</dt><dd>{{ $project->handed_on?->format('d.m.Y') ?? 'günü yazılmayıb' }}</dd></div></dl><p><a href="{{ route('projects.finish', $project->id) }}">Təhvil və bağlanış</a></p>
+@else @include('partials.input', ['name' => 'status', 'label' => 'Status', 'value' => $project->status, 'options' => $project::STAGES, 'hint' => $project->exists ? 'Obyekti təhvil vermək və ya layihəni bağlamaq üçün layihənin səhifəsində “Təhvil və bağlanış” sözünə basın.' : null])@endif
 @include('partials.input', ['name' => 'starts_on', 'label' => 'Başlanğıc', 'type' => 'date', 'value' => $project->starts_on?->format('Y-m-d'), 'optional' => true])
 @include('partials.input', ['name' => 'ends_on', 'label' => 'Bitmə', 'type' => 'date', 'value' => $project->ends_on?->format('Y-m-d'), 'optional' => true,
   'hint' => $project->contract ? "Müqavilə üzrə son gün: {$project->contract->endsOn()->format('d.m.Y')}. Burada yazılan gün müqaviləni dəyişmir." : null])

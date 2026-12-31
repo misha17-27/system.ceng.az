@@ -502,11 +502,11 @@ class NoticesTest extends TestCase
         Duties::sync();
         $this->switchTo('new')->get(route('home'))->assertOk();
         $this->assertSame(['foreman'], array_keys($this->missing()));
-        foreach (['handed' => fn () => $this->saveProject(['status' => 'handed', 'handed_on' => today()->format('Y-m-d')]), 'closed' => fn () => $this->closeProject()] as $status => $stop) {
+        foreach (['handed' => fn () => $this->handOver(), 'closed' => fn () => $this->closeProject()] as $status => $stop) {
             $begin();
             $stop()->assertSessionHasNoErrors();
             $this->assertSame([], $this->missing(), $status);
-            $status === 'closed' ? $this->reopenProject() : $this->saveProject(['status' => 'active', 'handed_on' => '']);
+            $status === 'closed' ? $this->reopenProject() : $this->takeHandoverBack();
             Duties::sync();
         }
     }
