@@ -648,6 +648,17 @@ class AssistantTest extends TestCase
         $second->members()->detach($this->people['foreman']);
         $this->assertStringNotContainsString('L-002', $this->asks('foreman', 'changes'));
         $this->assertStringContainsString('“bağça” adlı layihə tapılmadı', $this->unclear('foreman', 'changes', ['project' => 'bağça']));
+
+        // However many younger projects there are, nobody is told that all is well while the oldest one has something. What does not fit is counted.
+        foreach (range(1, 26) as $number) {
+            ($young = $this->makeProject("Ev {$number}"))->members()->syncWithoutDetaching([$this->people['manager']->id]);
+            $this->signed(['number' => "E-{$number}"], $young);
+        }
+        $this->assertStringContainsString("\n- L-001 Məktəb. Razılaşdırılmamış iş: 1 mövqe, 110,00 AZN\n", $this->asks('director', 'changes'));
+        Change::insert(Project::where('id', '>', $open->id)->pluck('id')->map(fn (int $id) => [...Change::firstOrFail()->only(['number', 'status', 'what', 'asked_by', 'user_id']), 'project_id' => $id, 'form_key' => $this->key(), 'created_at' => now(), 'updated_at' => now()])->all());
+        $told = $this->asks('director', 'changes');
+        $this->assertStringContainsString("- {$young->title()}. Gözləyən müqavilə dəyişiklikləri: hesablanır: 1\n", $told);
+        $this->assertStringContainsString("\nvə daha 3\n", $told);
     }
 
     public function test_nothing_is_told_about_the_projects_of_others(): void

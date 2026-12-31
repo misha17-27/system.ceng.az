@@ -14,6 +14,9 @@ use Illuminate\Support\Facades\DB;
 /** How much of the estimate is done, in sale prices. Counted from approved reports and never stored. */
 class Progress
 {
+    /** More is done than the estimate has now; a line that is gone has nothing. SQLite adds up floats: what is less than half of the last decimal is only that. */
+    private const OVER = 'volume - (case when removed_in is null then quantity else 0 end) > 0.00005';
+
     public BigDecimal $plan;
 
     public BigDecimal $done;
@@ -36,8 +39,7 @@ class Progress
         $this->plan = ($estimates ?? Totals::of($project))->sale;
         $volumes = self::approved($project->id, null)->groupBy('estimate_line_id')->select('estimate_line_id')->selectRaw('sum(quantity + extra_quantity) as volume');
         // What went over the estimate does not count in the percent. Work on a line that is not in the estimate any more is all of it beyond.
-        // SQLite adds up floats: what is less than half of the last decimal is only that.
-        $isOver = 'volume - (case when removed_in is null then quantity else 0 end) > 0.00005';
+        $isOver = self::OVER;
         $sites = DB::query()->fromSub($volumes, 'works')->join('estimate_lines', 'estimate_lines.id', '=', 'works.estimate_line_id')->groupBy('site_id')->get(['site_id',
             Exact::money('case when removed_in is not null then 0 when volume < quantity then volume else quantity end', 'sale_price', 'done'),
             Exact::money('case when removed_in is not null then volume when volume > quantity then volume - quantity else 0 end', 'sale_price', 'beyond'),
@@ -93,9 +95,19 @@ class Progress
         $volumes = self::approved($projectId, $lineIds)->groupBy('estimate_line_id')->select('estimate_line_id', Exact::sum('quantity + extra_quantity', 'total'))->selectRaw('sum(quantity + extra_quantity) as volume');
 
         return DB::query()->fromSub($volumes, 'works')->join('estimate_lines', 'estimate_lines.id', '=', 'works.estimate_line_id')
-            // The same measure as in $beyond: SQLite adds up floats here.
-            ->whereRaw('volume - (case when removed_in is null then quantity else 0 end) > 0.00005')->get(['estimate_lines.id', 'total', 'quantity', 'removed_in'])
+            ->whereRaw(self::OVER)->get(['estimate_lines.id', 'total', 'quantity', 'removed_in'])
             ->mapWithKeys(fn (object $line) => [$line->id => decimal($line->total)->minus($line->removed_in === null ? decimal($line->quantity) : 0)])->all();
+    }
+
+    /**
+     * @param  list<int>  $projectIds
+     * @return list<int> those of them where anything is done beyond the estimate, asked in one go
+     */
+    public static function exceeding(array $projectIds): array
+    {
+        $volumes = self::approved($projectIds, null)->groupBy('project_id', 'estimate_line_id')->select('project_id', 'estimate_line_id')->selectRaw('sum(quantity + extra_quantity) as volume');
+
+        return DB::query()->fromSub($volumes, 'works')->join('estimate_lines', 'estimate_lines.id', '=', 'works.estimate_line_id')->whereRaw(self::OVER)->distinct()->pluck('project_id')->all();
     }
 
     /** @return array<int, list<object{id: int, day: string, volume: BigDecimal}>> the approved volumes report by report, by line of the estimate, the first day first */
@@ -109,7 +121,7 @@ class Progress
         return $found;
     }
 
-    private static function approved(int $projectId, ?array $lineIds, ?int $except = null): Builder
+    private static function approved(int|array $projectId, ?array $lineIds, ?int $except = null): Builder
     {
         return self::works($projectId, 'approved', $lineIds, $except)
             ->whereNotExists(fn (Builder $query) => $query->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'));
@@ -150,13 +162,13 @@ class Progress
         return self::works($projectId, 'sent', $lineIds, $except)->whereNull('daily_reports.corrects_id');
     }
 
-    private static function works(int $projectId, string $status, ?array $lineIds, ?int $except): Builder
+    private static function works(int|array $projectId, string $status, ?array $lineIds, ?int $except): Builder
     {
         // Thousands of reports are approved, and SQLite would ask every one of them for each of the lines: so the lines choose. Only a few reports wait.
-        $byLine = $lineIds !== null && $status === 'approved';
+        $project = aside('daily_reports.project_id', $byLine = $lineIds !== null && $status === 'approved');
 
         return DB::table('report_works')->join('daily_reports', 'daily_reports.id', '=', 'report_works.report_id')
-            ->where(aside('daily_reports.project_id', $byLine), $projectId)->where('daily_reports.status', $status)
+            ->when(is_array($projectId), fn (Builder $query) => $query->whereIn($project, $projectId), fn (Builder $query) => $query->where($project, $projectId))->where('daily_reports.status', $status)
             ->when($lineIds !== null, fn (Builder $query) => $query->whereIntegerInRaw(aside('estimate_line_id', ! $byLine), $lineIds))
             ->when($except, fn (Builder $query) => $query->where('daily_reports.id', '!=', $except));
     }

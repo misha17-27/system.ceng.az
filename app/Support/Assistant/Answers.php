@@ -169,13 +169,13 @@ class Answers
             return $this->changed($among->first());
         }
         $open = $among->filter(fn (Project $project) => $project->contract && ! $project->isClosed())->toBase();
-        $waiting = Changes::waiting($open->pluck('id')->all());
-        $parts = Totals::parts($open->take(self::LINES)->pluck('id')->all())->groupBy('project_id');
-        // First where somebody waits for a decision.
-        $told = $open->sortBy(fn (Project $project) => isset($waiting[$project->id]) ? 0 : 1)->take(self::LINES)
-            ->map(fn (Project $project) => ['project' => $project, 'facts' => array_filter($this->undecided($waiting[$project->id] ?? null, new Progress($project, Totals::sum($parts->get($project->id, [])))))])->filter(fn (array $row) => $row['facts'] !== [])->values();
+        $ids = $open->pluck('id')->all();
+        [$waiting, $over] = [Changes::waiting($ids), array_flip(Progress::exceeding($ids))];
+        // First where somebody waits for a decision. Nobody asks for the percent here, so what the estimates come to is not counted.
+        $told = $open->filter(fn (Project $project) => isset($waiting[$project->id]) || isset($over[$project->id]))->sortBy(fn (Project $project) => isset($waiting[$project->id]) ? 0 : 1)->values();
+        $facts = fn (Project $project) => array_filter($this->undecided($waiting[$project->id] ?? null, new Progress($project, Totals::sum([]))));
 
-        return self::answer(route('home'), self::part('Müqavilə dəyişiklikləri', $told, fn (array $row) => $row['project']->title().'. '.implode('. ', $row['facts']), 'Gözləyən müqavilə dəyişikliyi və razılaşdırılmamış iş yoxdur.'));
+        return self::answer(route('home'), self::part('Müqavilə dəyişiklikləri', $told, fn (Project $project) => $project->title().'. '.implode('. ', $facts($project)), 'Gözləyən müqavilə dəyişikliyi və razılaşdırılmamış iş yoxdur.'));
     }
 
     private function changed(Project $project): string
