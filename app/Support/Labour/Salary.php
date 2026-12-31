@@ -178,6 +178,31 @@ class Salary
         return [$holidays, $leave];
     }
 
+    /**
+     * The days that a confirmed salary of another project has left out because he was marked here. Without the mark nobody would pay him for them.
+     *
+     * @param  list<string>  $days  on which he was marked in this project
+     * @return list<string>
+     */
+    public static function reliedOn(int $projectId, int $performerId, array $days): array
+    {
+        if ($days === []) {
+            return [];
+        }
+        [$from, $to] = [min($days), max($days)];
+        $salaries = DB::table('accruals')->join('deals', 'deals.id', '=', 'accruals.deal_id')->where('deals.performer_id', $performerId)->where('accruals.project_id', '!=', $projectId)->where('deals.month_rule', 'workdays')->whereNotNull('accruals.month_days')->whereIn('accruals.status', Accrual::LIVE)
+            ->where('accruals.from_on', '<', day_after($to))->where('accruals.to_on', '>=', $from)->get(['accruals.project_id', 'accruals.from_on', 'accruals.to_on']);
+        if ($salaries->isEmpty()) {
+            return [];
+        }
+        $marked = DB::table('attendances')->where('performer_id', $performerId)->where('project_id', '!=', $projectId)->where('work_date', '>=', $from)->where('work_date', '<', day_after($to))->get(['project_id', 'work_date'])->keyBy(fn (object $mark) => $mark->project_id.' '.substr($mark->work_date, 0, 10));
+        [$holidays, $leave] = self::daysOff([$performerId], $from, $to);
+
+        // Where he was marked in both places each project has counted its own mark. Of a leave it has paid what the other one has not.
+        return array_values(array_filter($days, fn (string $day) => Workdays::isWorkday($day) && ! isset($holidays[$day])
+            && $salaries->contains(fn (object $salary) => substr($salary->from_on, 0, 10) <= $day && substr($salary->to_on, 0, 10) >= $day && (isset($leave[$performerId][$day]) || ! $marked->has("{$salary->project_id} {$day}")))));
+    }
+
     /** How much of the day he was marked for in other projects. @param array<int, object> $places his marks of the day by project */
     private static function there(array $places, int $projectId): BigDecimal
     {

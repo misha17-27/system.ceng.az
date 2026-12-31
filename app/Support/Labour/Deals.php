@@ -142,6 +142,7 @@ class Deals
             }
             $said = $deal->loadMissing(Deal::NAMED)->said();
             $marked = self::marked($deal);
+            $this->mustStay($deal, $marked?->days ?? [], 'project', 'Razılaşma silinsə, onları heç kim ödəməz.');
             if ($marked !== null && $marked->mark !== $taken) {
                 throw ValidationException::withMessages(['project' => "{$deal->performer->name} ".self::onDays($marked->days).' ərazidə qeyd olunub. Razılaşma səhvən yazılıbsa, aşağıda silinmə sualında bu günlərə də işarə qoyun. İşləyibsə, razılaşmanı silməyin, düzəldin.', 'taken' => $marked->mark]);
             }
@@ -161,6 +162,20 @@ class Deals
     public static function marked(Deal $deal): ?object
     {
         return $deal->performer_id === null ? null : self::seenDays(self::uncovered($deal, isGone: true)->where('share', '>', 0));
+    }
+
+    /** Whether the terms can go: nothing was done by them, and nobody has counted on the days on which he was here. */
+    public static function canGo(Deal $deal): bool
+    {
+        return ! self::isUsed($deal) && ($deal->performer_id === null || Salary::reliedOn($deal->project_id, $deal->performer_id, self::marked($deal)?->days ?? []) === []);
+    }
+
+    /** Refuses to take marks away that the salary of another project counts on. @param list<string> $days the marks that would go @param string $rest what would come of it */
+    private function mustStay(Deal $deal, array $days, string $field, string $rest): void
+    {
+        if ($days !== [] && $kept = Salary::reliedOn($deal->project_id, $deal->performer_id, $days)) {
+            $this->refuse($field, "{$deal->performer->name} ".self::onDays($kept).' burada qeyd olunub, ona görə başqa layihədə '.(count($kept) === 1 ? 'bu günün' : 'bu günlərin')." maaşı hesablanmayıb. {$rest} Qeyd səhvdirsə, əvvəlcə orada həmin ayın maaşı ləğv edilməlidir.");
+        }
     }
 
     private static function seenDays(Query $marks): ?object
@@ -528,6 +543,7 @@ class Deals
             // Nobody was paid for these days, so they may be a mistake: he went along with the others every morning.
             $marks = DB::table('attendances')->where('project_id', $project->id)->where('performer_id', $performer->id)->where('share', '>', 0)->where('work_date', '>=', day_after($day->format('Y-m-d')));
             $came = self::seenDays(clone $marks);
+            $this->mustStay($deals()->first()->setRelation('performer', $performer), $came?->days ?? [], 'day', 'Son gün bundan əvvəl ola bilməz.');
             if ($came !== null && $came->mark !== $taken) {
                 throw ValidationException::withMessages(['day' => "{$performer->name} ".self::onDays($came->days).' ərazidə qeyd olunub. İşləyibsə, son günü düzəldin. İşləməyibsə, aşağıda işarə qoyun.', 'taken' => $came->mark]);
             }

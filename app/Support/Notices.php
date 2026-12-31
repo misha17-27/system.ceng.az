@@ -410,6 +410,9 @@ class Notices
             return;
         }
         self::remind(Notice::where('project_id', $project->id)->whereIn('type', $withLabour ? self::WARNINGS : array_diff(self::WARNINGS, self::LABOUR)), self::worded($project, $project->isClosed() ? [] : self::warned($project, $withLabour)));
+        if ($withLabour) {
+            self::wagesPaid($project->id);
+        }
         DB::table('projects')->where('id', $project->id)->update(['reminded_on' => today()->format('Y-m-d')]);
     }
 
