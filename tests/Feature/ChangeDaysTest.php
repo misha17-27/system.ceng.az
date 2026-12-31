@@ -969,6 +969,24 @@ class ChangeDaysTest extends TestCase
         $this->assertSame(['100 01.03–17.03', '100 18.03–30.03'], [$this->plan($first), $this->plan($second)]);
     }
 
+    /** Two works share a line. The request leaves the first one less than is done already, so the rest of that belongs to the second: it has begun, and nothing holds it up any more. */
+    public function test_a_work_that_has_begun_by_the_new_division_waits_for_no_edit(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        [$tiles, $paint] = [$this->line('1', '100', more: ['name' => 'Kafel', 'kind' => 'work']), $this->line('2', '100', more: ['name' => 'Boya', 'kind' => 'work'])];
+        $before = $this->inForce($tiles, '100', '2027-03-01', '2027-03-06');
+        [$first, $second] = [$this->inForce($paint, '50', '2027-03-01', '2027-03-06', ['title' => 'Boya, giriş']), $this->inForce($paint, '50', '2027-03-08', '2027-03-13', ['title' => 'Boya, zal'])];
+        $this->after($second, $before)->assertSessionHasNoErrors();
+        $url = route('schedule.edit', $before->id);
+        $this->switchTo('manager')->put($url, [...$this->scheduleForm($tiles, '100', '2027-03-01', '2027-03-17'), 'version' => $this->versionOf($url)])->assertSessionHasNoErrors();
+        $this->travelTo('2027-03-04 09:00');
+        $this->approve($this->reported([[$paint, '40']]))->assertSessionHasNoErrors();
+        $this->assertSame([false, '50 18.03–24.03'], [$this->going($second)->hasBegun(), $this->wanted($second)]);
+        $this->changeApproved($this->changeDays($this->changeRow($this->changeAsked(), $paint, '10'), 0, [$first->id => ['30', '2027-03-01', '2027-03-06'], $second->id => ['80', '2027-03-08', '2027-03-20']]));
+        $this->assertSame([true, '80 08.03–20.03', null], [$this->going($second)->hasBegun(), $this->plan($second), $this->wanted($second)]);
+        $this->assertSame('100 01.03–17.03', $this->wanted($before));
+    }
+
     /** A line was taken out before the contract was signed, and its work still stands in the schedule. A request brings the line back, and its work with it. */
     public function test_the_work_of_a_line_that_comes_back_counts_again(): void
     {

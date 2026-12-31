@@ -583,9 +583,11 @@ class Planning
                 return $change;
             })->values()->all();
             self::saveAll($tasks);
-            // Works and edits that nobody has approved yet wait for these as well, see change().
-            $this->arrange($schedule);
             LineProgress::keep($schedule, $settled);
+            // Works and edits that nobody has approved yet wait for these as well, see change(). What is done may belong to another work of its line now, and that one has begun.
+            if ($schedule->changed()->isNotEmpty()) {
+                $this->arrange(new Schedule($project));
+            }
 
             return $this->write($project, $user, $number, $reason, $said, $formKey);
         }, warns: false);
