@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Approval;
+use App\Models\Change;
 use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
@@ -12,17 +13,20 @@ use App\Models\Offer;
 use App\Models\Project;
 use App\Models\Transfer;
 use App\Models\User;
+use App\Support\Change\ChangeCheck;
+use App\Support\Change\ChangeTurn;
 use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Tests\BuildsProject;
+use Tests\ChecksChanges;
 use Tests\TestCase;
 
 /** What waits for the decision of one person, on top of the tasks. It names the same people as the notifications do. */
 class WaitingTest extends TestCase
 {
-    use BuildsProject, RefreshDatabase;
+    use BuildsProject, ChecksChanges, RefreshDatabase;
 
     private EstimateLine $roof;
 
@@ -333,5 +337,142 @@ class WaitingTest extends TestCase
         $this->assertStringContainsString("Gündəlik hesabatlar: 1 Hesabat 28.12.2026, B01 Foreman, göndərib: 29.12.2026 10:00, {$second->title()}", $of('manager', $second));
         $this->assertSame(['', ''], [$of('estimator', $first), $of('director', $first)]);
         $this->assertStringContainsString('Bolt', $of('estimator', $second));
+    }
+
+    // ---- step 21: requests to change the contract
+
+    /** @return list<string> everybody who has to go on with this request, by the page of the request itself */
+    private function next(Change $change): array
+    {
+        $turn = fn (User $person) => new ChangeTurn(new ChangeCheck($change->refresh()->unsetRelations()), $person->unsetRelations());
+
+        return array_keys(array_filter($this->people, fn (User $person) => $person->refresh()->is_active && $person->seesChanges() && $turn($person)->role && $person->hasRole($turn($person)->role)
+            && ($person->isDirector() || $this->project->members()->whereKey($person->id)->exists())));
+    }
+
+    /** From the site to the estimator, to the manager, to the director, to the customer and back again. */
+    public function test_a_request_to_change_the_contract_waits_for_whoever_has_the_next_step(): void
+    {
+        $this->signed();
+        $this->mayAgree('customer');
+        $change = $this->changeAsked();
+        $row = fn (string $step) => "Sizin təsdiqinizi gözləyir Müqavilə dəyişiklikləri: 1 Sifarişçi ikinci mərtəbədə daha 40 m² istəyir Dəyişiklik № 1, {$step}, Foreman, yazıb: 29.12.2026 10:00, {$this->project->title()}";
+        $waits = function (array $people, string $step) use ($change, $row): void {
+            $this->assertSame([$people, $people], [$this->asked('Dəyişiklik № 1'), $this->next($change)], $step);
+            foreach ($people as $who) {
+                $this->assertSame($row($step), $this->said($this->part($who)), $who);
+                $this->assertStringContainsString('href="'.route('changes.show', $change->id).'"', $this->part($who));
+            }
+        };
+        $waits(['estimator'], 'hesablanmalıdır');
+        $this->changeRow($change, $this->roof, '40');
+        $waits(['estimator'], 'hesablanmalıdır');
+        $this->changeCounted($change);
+        $waits(['manager'], 'hesab hazırdır');
+        $this->changeForwarded($change);
+        $waits(['director'], 'qərar gözlənilir');
+        $sheet = $this->changeSent($change->refresh());
+        $waits([], 'the customer');
+        $this->changeAnswered($sheet, 'no', 'Bahadır');
+        $waits(['director'], 'qərar gözlənilir');
+        $this->changesBy('director')->giveBack($change->refresh(), $this->people['director'], 'Qiyməti azaldın');
+        $waits(['estimator'], 'yenidən hesablanmalıdır');
+        $this->changeCounted($change);
+        $this->changeApproved($this->changeForwarded($change));
+        $waits([], 'in force');
+    }
+
+    /** Nobody stands in for an estimator, and the director does for a manager. */
+    public function test_a_smaller_team_has_fewer_steps_to_wait_for(): void
+    {
+        $this->signed();
+        $change = $this->changeRow($this->changeAsked(), $this->roof, '40');
+        $is = fn (array $expected) => $this->assertSame([$expected, $expected], [$this->asked('Dəyişiklik № 1'), $this->next($change)]);
+        $is(['estimator']);
+        // Somebody who has left counts nothing any more.
+        $this->people['estimator']->forceFill(['is_active' => false])->save();
+        $is(['manager']);
+        $this->project->members()->detach($this->people['manager']->id);
+        $is(['director']);
+        // An estimator of another project has nothing to do with it.
+        $this->people['guest'] = $this->person('guest', [Role::Estimator]);
+        $is(['director']);
+        $this->project->members()->attach($this->people['guest']->id);
+        $is(['guest']);
+        $this->changeCounted($change, 'guest');
+        $is(['director']);
+        // One person with both roles has both steps, and reads it once.
+        $this->people['both'] = $this->person('both', [Role::Manager, Role::Estimator]);
+        $this->project->members()->attach($this->people['both']->id);
+        $is(['both']);
+        $this->assertSame(1, substr_count($this->part('both'), 'class="row"'));
+        $change->refresh()->forceFill(['counted_at' => null])->save();
+        $is(['guest', 'both']);
+    }
+
+    /** What the schedule asks for are the days, and these are for the manager to write. */
+    public function test_a_request_from_the_schedule_waits_for_the_manager(): void
+    {
+        $this->signed();
+        $change = $this->changeAsked(['what' => 'Qrafik müqavilədən gec bitir'], 'manager');
+        $change->forceFill(['source' => 'schedule'])->save();
+        $this->assertSame([['manager'], ['manager']], [$this->asked('Dəyişiklik № 1'), $this->next($change)]);
+        $this->people['manager']->forceFill(['is_active' => false])->save();
+        $this->assertSame([['director'], ['director']], [$this->asked('Dəyişiklik № 1'), $this->next($change)]);
+        $this->people['manager']->forceFill(['is_active' => true])->save();
+        // As soon as something stands there it is counted like every other.
+        $this->changeDays($change, 3);
+        $this->assertSame([['estimator'], ['estimator']], [$this->asked('Dəyişiklik № 1'), $this->next($change)]);
+        $this->changesBy('manager')->setDays($change, $this->people['manager'], 0, null, [], fn () => null);
+        $this->changeRow($change->refresh(), $this->roof, '40');
+        $this->assertSame([['estimator'], ['estimator']], [$this->asked('Dəyişiklik № 1'), $this->next($change)]);
+    }
+
+    public function test_a_request_that_is_over_or_of_others_waits_for_nobody(): void
+    {
+        $this->signed();
+        [$first, $second] = [$this->changeAsked(), $this->changeAsked()];
+        $this->assertSame('', $this->part($this->person('stranger', [Role::Manager, Role::Estimator])));
+        $this->assertStringContainsString('Müqavilə dəyişiklikləri: 2 ', $this->said($this->part('estimator')));
+        $this->changesBy('foreman')->withdraw($first, $this->people['foreman'], 'Lazım deyil');
+        $this->assertSame([[], ['estimator']], [$this->asked('Dəyişiklik № 1'), $this->asked('Dəyişiklik № 2')]);
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->assertSame(['withdrawn', []], [$second->refresh()->status, $this->asked('Dəyişiklik № 2')]);
+        // What waits in one project only.
+        $other = $this->makeProject('Körpü');
+        $other->members()->attach(array_column($this->people, 'id'));
+        $this->line('1', '100', project: $other);
+        $this->signed(project: $other);
+        $this->changeAsked(project: $other);
+        $this->assertSame(['', 1], [$this->part('estimator', "?layihe={$this->project->id}"), substr_count($this->part('estimator', "?layihe={$other->id}"), 'Dəyişiklik № 1')]);
+    }
+
+    public function test_many_requests_are_asked_about_once(): void
+    {
+        $this->signed();
+        $counts = function (): array {
+            foreach (['manager', 'director', 'estimator'] as $who) {
+                $this->part($who);
+                DB::flushQueryLog();
+                DB::enableQueryLog();
+                $this->get(route('tasks'))->assertOk();
+                $asked[$who] = count(DB::getQueryLog());
+            }
+
+            return $asked;
+        };
+        // For each of the three there is one, and then there are two.
+        $some = function (): void {
+            $this->changeAsked();
+            $this->changeCounted($this->changeRow($this->changeAsked(), $this->roof, '1'));
+            $this->changeForwarded($this->changeRow($this->changeAsked(), $this->other, '1'));
+        };
+        $some();
+        $few = $counts();
+        $some();
+        $this->assertSame($few, $counts());
+        foreach (['manager', 'director', 'estimator'] as $who) {
+            $this->assertStringContainsString('Müqavilə dəyişiklikləri: 2 ', $this->said($this->part($who)), $who);
+        }
     }
 }

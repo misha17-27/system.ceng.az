@@ -13,6 +13,7 @@ use App\Rules\Amount;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Report\Progress;
 use App\Support\Supply\Items;
+use App\Support\Supply\Need;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -44,8 +45,11 @@ class ChangeCheck
     /** @var ?list<object{row: ChangeLine, lines: list<int>, field: string, text: string}> see wrong() */
     private ?array $wrong = null;
 
-    /** @var ?list<object{text: string, url: string}> see touched() */
+    /** @var ?list<object{text: string, url: string, what: string}> see touched() */
     private ?array $touched = null;
+
+    /** @var ?list<object{items: list<EstimateLine|ExtraMaterial>, need: Need, more: BigDecimal, row: ?ChangeLine}> see heaps() */
+    private ?array $heaps = null;
 
     /** @var ?list<object{item: EstimateLine|ExtraMaterial, quantity: BigDecimal, money: ?BigDecimal}> see surplus() */
     private ?array $surplus = null;
@@ -197,11 +201,16 @@ class ChangeCheck
     /**
      * What stands in the way of sending it further, and where it is put right.
      *
-     * @return list<object{text: string, url: string, right: string}> "right": the method of User that says who can do that
+     * @return list<object{text: string, url: string, right: string, what: string}> "right": the method of User that says who can do that; "what": the same for ChangeTurn::may(), which knows as well whether it can be done now
      */
     public function problems(): array
     {
-        $say = fn (string $text, string $url, string $right = 'countsChanges') => (object) ['text' => $text, 'url' => $url, 'right' => $right];
+        $say = fn (string $text, string $url, string $right = 'countsChanges') => (object) ['text' => $text, 'url' => $url, 'right' => $right, 'what' => match (true) {
+            $right === 'editsSchedule' => 'days',
+            str_ends_with($url, '#artiq') => 'surplus',
+            str_ends_with($url, '#mebleg') => 'amount',
+            default => 'line',
+        }];
         [$page, $days] = [route('changes.show', $this->change->id), route('changes.days', $this->change->id)];
         if ($this->sums->isEmpty()) {
             return [$say('Nə dəyişir? Mövqe əlavə edin və ya müddəti yazın.', route('changes.line', $this->change->id))];
@@ -212,7 +221,7 @@ class ChangeCheck
             $found[] = $say("{$wrong->row->title()}. {$wrong->text}", $wrong->field === 'price' && ! $wrong->row->isNew() ? "{$page}#mebleg" : self::urlOf($wrong->row));
         }
         foreach ($this->unplanned() as [$row, $planned, $volume]) {
-            $found[] = $say("{$row->title()}. Qrafikdə ".qty($planned)." {$row->unit} iş var, yeni həcm ".qty($volume)." {$row->unit}-dir. İşləri bölün.", $days, 'editsSchedule');
+            $found[] = $say("{$row->title()}. Qrafikdə ".qty($planned)." {$row->unit} iş var, yeni həcm isə ".qty($volume)." {$row->unit}. İşləri bölün.", $days, 'editsSchedule');
         }
         foreach ($this->days()->impossible() as $text) {
             $found[] = $say($text, $days, 'editsSchedule');
@@ -255,7 +264,7 @@ class ChangeCheck
     /**
      * What is not any more as it was when the request was counted, and matters for it. Other requests, reports, purchase prices and versions of the schedule do not stand in its way as long as they leave its own lines and works alone.
      *
-     * @return list<object{text: string, url: string}>
+     * @return list<object{text: string, url: string, what: string}> "what": see problems()
      */
     public function touched(): array
     {
@@ -279,13 +288,13 @@ class ChangeCheck
                 default => null,
             };
             if ($why !== null) {
-                $this->touched[] = (object) ['text' => "{$row->title()}: {$why}", 'url' => self::urlOf($row)];
+                $this->touched[] = (object) ['text' => "{$row->title()}: {$why}", 'url' => self::urlOf($row), 'what' => 'line'];
             }
         }
         $written = $this->change->tasks->pluck('task_id');
         $gone = $written->isEmpty() ? $written : $written->diff($this->days()->schedule->tasks->filter(fn (ScheduleTask $task) => $task->isInForce())->keys());
         foreach ($gone->isEmpty() ? [] : ScheduleTask::findMany($gone, ['id', 'title']) as $task) {
-            $this->touched[] = (object) ['text' => "“{$task->title}” işi qrafikdən çıxarılıb", 'url' => route('changes.days', $this->change->id)];
+            $this->touched[] = (object) ['text' => "“{$task->title}” işi qrafikdən çıxarılıb", 'url' => route('changes.days', $this->change->id), 'what' => 'days'];
         }
 
         return $this->touched;
@@ -311,6 +320,31 @@ class ChangeCheck
     }
 
     /**
+     * The materials that the request is about. A line and its part at another price are one heap, and so is a line with what was bought before there was one.
+     *
+     * @return list<object{items: list<EstimateLine|ExtraMaterial>, need: Need, more: BigDecimal, row: ?ChangeLine}> "items": what the request names of it; "need": as it is today; "more": by how much the need changes; "row": what makes a line out of something that was bought outside the estimate
+     */
+    public function heaps(): array
+    {
+        if ($this->heaps !== null) {
+            return $this->heaps;
+        }
+        [$heaps, $more, $project] = [[], $this->sums->positions(), $this->change->project];
+        $outside = $this->sums->rows->whereNotNull('extra_material_id')->mapWithKeys(fn (ChangeLine $row) => [$this->change->status === 'approved' ? $row->estimate_line_id : "e{$row->extra_material_id}" => $row]);
+        $items = $more ? Items::many($project, array_keys($more))->reject(fn (EstimateLine|ExtraMaterial $item) => $item instanceof EstimateLine && $item->kind === 'work')->values() : collect();
+        $needs = $items->isEmpty() ? [] : Supply::needs($project, $items);
+        foreach ($items as $item) {
+            // Two lines of the request may be about one heap.
+            $codes = [$ref = $item->ref(), ...array_map(strval(...), array_keys($needs[$ref]->others))];
+            sort($codes, SORT_STRING);
+            $heap = $heaps[$codes[0]] ??= (object) ['items' => [], 'need' => $needs[$ref], 'more' => BigDecimal::zero(), 'row' => $outside[$ref] ?? null];
+            [$heap->items[], $heap->more] = [$item, $heap->more->plus($more[$ref])];
+        }
+
+        return $this->heaps = array_values($heaps);
+    }
+
+    /**
      * Material that is used, here or on its way, and that nobody needs once the request is in force. If the drawings need more than the estimate, nothing is called left over.
      * Of a request that is in force already it is what is still too much today.
      *
@@ -321,27 +355,17 @@ class ChangeCheck
         if ($this->surplus !== null) {
             return $this->surplus;
         }
-        [$this->surplus, $heaps, $more, $project, $isInForce] = [[], [], $this->sums->positions(), $this->change->project, $this->change->status === 'approved'];
-        $outside = $this->sums->rows->whereNotNull('extra_material_id')->mapWithKeys(fn (ChangeLine $row) => [$isInForce ? $row->estimate_line_id : "e{$row->extra_material_id}" => $row]);
-        $items = $more ? Items::many($project, array_keys($more))->reject(fn (EstimateLine|ExtraMaterial $item) => $item instanceof EstimateLine && $item->kind === 'work')->values() : collect();
-        $needs = $items->isEmpty() ? [] : Supply::needs($project, $items);
-        foreach ($items as $item) {
-            // Two lines of the request may be about one heap.
-            $codes = [$ref = $item->ref(), ...array_map(strval(...), array_keys($needs[$ref]->others))];
-            sort($codes, SORT_STRING);
-            $heaps[$codes[0]] ??= [$item, $needs[$ref], BigDecimal::zero()];
-            $heaps[$codes[0]][2] = $heaps[$codes[0]][2]->plus($more[$ref]);
-        }
-        foreach ($heaps as [$item, $need, $volume]) {
+        [$this->surplus, $isInForce] = [[], $this->change->status === 'approved'];
+        foreach ($this->heaps() as $heap) {
             // What was too much before is not made by a request that needs more of it. What was bought outside the estimate was never needed for anything else.
-            $row = $outside[$item->ref()] ?? null;
-            if ($need->beyond !== null || ! $row && ! $volume->isNegative()) {
+            [$item, $need] = [$heap->items[0], $heap->need];
+            if ($need->beyond !== null || ! $heap->row && ! $heap->more->isNegative()) {
                 continue;
             }
-            $needed = ($need->plan ?? BigDecimal::zero())->plus($isInForce ? 0 : $volume);
+            $needed = ($need->plan ?? BigDecimal::zero())->plus($isInForce ? 0 : $heap->more);
             $left = $need->provided()->plus($need->elsewhere())->minus(BigDecimal::max($needed, 0));
             if ($left->isPositive()) {
-                $price = $item instanceof EstimateLine ? $item->purchase_price : $row?->purchase_price;
+                $price = $item instanceof EstimateLine ? $item->purchase_price : $heap->row?->purchase_price;
                 $this->surplus[] = (object) ['item' => $item, 'quantity' => $left, 'money' => $price === null ? null : $left->multipliedBy($price)->toScale(2, RoundingMode::HalfUp)];
             }
         }

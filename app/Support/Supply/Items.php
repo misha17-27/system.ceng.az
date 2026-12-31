@@ -25,9 +25,9 @@ class Items
     }
 
     /** @param array<int|string> $also lines to offer even though they are not in the estimate any more */
-    private static function present(Project $project, array $also): Builder
+    private static function present(Project $project, array $also, bool $withRemoved = false): Builder
     {
-        return self::lines($project)->where(fn (Builder $query) => $query->whereNull('removed_in')->orWhereIn('id', $also))->orderBy('estimate_id')->orderBy('position');
+        return self::lines($project)->when(! $withRemoved, fn (Builder $query) => $query->where(fn (Builder $query) => $query->whereNull('removed_in')->orWhereIn('id', $also)))->orderBy('estimate_id')->orderBy('position');
     }
 
     /** @return array<int> lines that left the estimate after their material was asked for or received: its invoice can still come */
@@ -81,11 +81,12 @@ class Items
      * @param  ?User  $withExtrasFor  also the materials outside the estimate, those that this person may know of
      * @param  array<int>  $also
      * @param  bool  $withWorks  also the lines that have no material of their own
+     * @param  bool  $withRemoved  also all lines that are not in the estimate any more: a change of the contract can bring them back
      */
-    public static function search(Project $project, string $site, string $text, ?User $withExtrasFor = null, array $also = [], bool $withWorks = false): Collection
+    public static function search(Project $project, string $site, string $text, ?User $withExtrasFor = null, array $also = [], bool $withWorks = false, bool $withRemoved = false): Collection
     {
         $inSite = fn (Builder $query) => $query->whereHas('site', fn (Builder $query) => $query->where('code', $site));
-        $found = self::present($project, $also)->when(! $withWorks, fn (Builder $query) => $query->where('kind', '!=', 'work'))->when($site !== '', $inSite)->get()->toBase();
+        $found = self::present($project, $also, $withRemoved)->when(! $withWorks, fn (Builder $query) => $query->where('kind', '!=', 'work'))->when($site !== '', $inSite)->get()->toBase();
         if ($withExtrasFor) {
             $found = $found->concat(ExtraMaterial::visibleTo($withExtrasFor)->with('site')->where('project_id', $project->id)->when($site !== '', $inSite)->orderBy('id')->get());
         }

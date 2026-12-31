@@ -363,7 +363,7 @@ class Clearance
      * but not those that the customer has agreed to something else for since then.
      *
      * @param  Collection<int, Approval>  $approvals  of this project
-     * @return array<int, object{agreed: BigDecimal, bought: BigDecimal, coming: BigDecimal, left: BigDecimal}> by approval
+     * @return array<int, object{agreed: BigDecimal, bought: BigDecimal, coming: BigDecimal, left: BigDecimal, rows: Collection<int, ApprovalItem>}> by approval. "rows": the positions that count
      */
     public static function usage(Project $project, Collection $approvals): array
     {
@@ -383,7 +383,7 @@ class Clearance
             foreach ($rows->get($approval->id, []) as $row) {
                 [$agreed, $came, $comes] = [$agreed->plus($row->quantity), $came->plus($bought[$row->ref()] ?? 0), $comes->plus($coming[$row->ref()] ?? 0)];
             }
-            $use[$approval->id] = (object) ['agreed' => $agreed, 'bought' => $came, 'coming' => $comes, 'left' => $agreed->minus($came)->minus($comes)];
+            $use[$approval->id] = (object) ['agreed' => $agreed, 'bought' => $came, 'coming' => $comes, 'left' => $agreed->minus($came)->minus($comes), 'rows' => $rows->get($approval->id, collect())];
         }
 
         return $use;
