@@ -48,7 +48,9 @@ class Expected
         $found = (object) [
             'isSigned' => ($signed = $this->sums->settled($project->id)->now) !== null, 'contract' => $signed ?? $row->sale, 'cost' => $money->cost() ?? Debts::sum([]), 'hand' => $money->stockValue() ?? Debts::sum([]),
             'purchase' => $row->purchase, 'work' => $row->work, 'owing' => $row->owing->minus($loose)->toScale(2), 'loose' => $loose, 'out' => $this->out($project->id),
-            'unknown' => count($unpriced = $this->unpriced[$project->id] ?? []), 'unknownSale' => Debts::sum($unpriced), 'isPart' => $unpriced !== [] || $money->usedUnknown() + $money->stockUnknown() > 0,
+            'unknown' => count($unpriced = $this->unpriced[$project->id] ?? []), 'unknownSale' => Debts::sum($unpriced), 
+            // Work that nobody has been charged for is "owing". In a closed project there is no such part any more, so there it is missing.
+            'isPart' => $unpriced !== [] || $money->usedUnknown() + $money->stockUnknown() > 0 || $project->isClosed() && $money->isPart(),
         ];
         $found->result = array_reduce(['cost', 'hand', 'purchase', 'work', 'owing', 'out'], fn (BigDecimal $rest, string $part) => $rest->minus($found->{$part}), $found->contract);
 

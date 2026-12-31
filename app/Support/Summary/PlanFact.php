@@ -37,6 +37,9 @@ class PlanFact
     /** @var array<int, EstimateLine> what is not in the estimate any more and has cost something */
     private array $removed = [];
 
+    /** @var list<string> of BELOW, where the price of some of it is not known */
+    public array $lacking = [];
+
     /**
      * @param  ?Sums  $sums  null: for somebody who may not see what it costs. Then nothing of that is counted at all
      * @param  string  $text  words of the code, the name or the mark
@@ -155,16 +158,16 @@ class PlanFact
         return (object) [...$sums, 'unknown' => $unknown, 'parts' => $parts];
     }
 
-    /** @return list<object{line: EstimateLine, fact: BigDecimal}> what the estimate does not have any more, and has cost something all the same */
+    /** @return list<object{line: EstimateLine, fact: BigDecimal, isPart: bool}> what the estimate does not have any more, and has cost something all the same */
     public function removed(): array
     {
         $this->rows();
-        $rows = array_map(fn (EstimateLine $line) => (object) ['line' => $line, 'fact' => isset($this->spent[$line->id]) ? $this->spent[$line->id]->material->plus($this->spent[$line->id]->work)->plus($this->spent[$line->id]->other) : Debts::sum([])], array_values($this->removed));
+        $rows = array_map(fn (EstimateLine $line) => (object) ['line' => $line, 'fact' => isset($this->spent[$line->id]) ? $this->spent[$line->id]->material->plus($this->spent[$line->id]->work)->plus($this->spent[$line->id]->other) : Debts::sum([]), 'isPart' => $this->spent[$line->id]->isPart ?? false], array_values($this->removed));
 
-        return array_values(array_filter($rows, fn (object $row) => ! $row->fact->isZero()));
+        return array_values(array_filter($rows, fn (object $row) => ! $row->fact->isZero() || $row->isPart));
     }
 
-    /** @return array<string, BigDecimal> the costs that belong to no line, by the key of BELOW, only where there is something */
+    /** @return array<string, BigDecimal> the costs that belong to no line, by the key of BELOW, only where there is something. See $lacking */
     public function below(): array
     {
         if ($this->sums === null || ! $this->isWhole()) {
@@ -172,8 +175,9 @@ class PlanFact
         }
         $spent = new Spent($this->project->id, $this->sums);
         $spent->lines();
+        $this->lacking = array_values(array_filter(array_keys(self::BELOW), $spent->lacks(...)));
         $sums = ['outside' => $spent->outside, ...(array) $spent->loose(), 'beside' => (new ProjectMoney($this->project, $this->sums))->beside];
 
-        return array_filter(array_replace(self::BELOW, $sums), fn (BigDecimal $sum) => ! $sum->isZero());
+        return array_filter(array_replace(self::BELOW, $sums), fn (BigDecimal $sum, string $whose) => ! $sum->isZero() || in_array($whose, $this->lacking, true), ARRAY_FILTER_USE_BOTH);
     }
 }

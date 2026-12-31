@@ -6,6 +6,7 @@ use App\Models\Contract;
 use App\Models\DailyReport;
 use App\Models\Deal;
 use App\Models\EstimateLine;
+use App\Models\ExtraMaterial;
 use App\Support\Control\Cabinet;
 use App\Support\Money\ProjectMoney;
 use App\Support\Money\Wages;
@@ -15,6 +16,8 @@ use App\Support\Summary\Overspent;
 use App\Support\Summary\Statement;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Testing\TestResponse;
+use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\BuildsProject;
 use Tests\TestCase;
 
@@ -305,6 +308,138 @@ class SummaryMistakesTest extends TestCase
                 }
             }
         }
+    }
+
+    /** The cells of the first row that has this name, as they are read on the page. @return array<string, string> */
+    private function cells(string $name): array
+    {
+        $page = $this->switchTo('director')->get(route('summary.plan', ['layihe' => $this->project->id]))->assertOk()->getContent();
+        $this->assertSame(1, preg_match('/<tr[^>]*>(?:(?!<\/tr>).)*?'.preg_quote($name, '/').'.*?<\/tr>/su', $page, $row), $name);
+        preg_match_all('/<td[^>]*data-l="([^"]+)"[^>]*>(.*?)<\/td>/su', $row[0], $found);
+
+        return array_combine($found[1], array_map(fn (string $cell) => trim(preg_replace('/\s+/u', ' ', strip_tags($cell))), $found[2]));
+    }
+
+    /** Whether a price is missing of goods or of work, the difference and the result are no more complete than the cost they follow from. */
+    public function test_whatever_follows_from_an_unknown_price_says_so(): void
+    {
+        $line = $this->line('1', '100', more: ['name' => 'Kərpic', 'purchase_price' => '10', 'labor_price' => '5', 'sale_price' => '30']);
+        $work = $this->line('2', '100', more: ['name' => 'Suvaq', 'kind' => 'work', 'purchase_price' => null, 'labor_price' => '8', 'sale_price' => '12']);
+        $this->bring($line, '50', null);
+        $this->move($line, 'ver', '50')->assertSessionHasNoErrors();
+        $deal = $this->deal('Elşən', 'volume', null, $work);
+        $this->approve($this->reported([[$line, '50'], [$work, '40', [$deal->id => '40']]], [[$line, '50']]))->assertSessionHasNoErrors();
+        $of = fn (string $name) => array_values(array_intersect_key($this->cells($name), ['Faktiki' => 1, 'Fərq' => 1, 'Görülən işin nəticəsi' => 1]));
+        $this->assertSame(['0,00 natamam', '750,00 natamam', '1 500,00 natamam'], $of('Kərpic'));
+        $this->assertSame(['0,00 natamam', '320,00 natamam', '480,00 natamam'], $of('Suvaq'));
+        $page = fn () => str_replace("\u{A0}", ' ', $this->said($this->get(route('summary.plan', ['layihe' => $this->project->id]))->assertOk()));
+        foreach (['Mövqelər üzrə faktiki 0,00 natamam', 'Fərq 1 070,00 natamam', 'Görülən işin nəticəsi 1 980,00 natamam', 'Natamam: 2 mövqedə materialın və ya işin qiyməti məlum deyil.'] as $said) {
+            $this->assertStringContainsString($said, $page());
+        }
+        // The same on paper, where the sums are the last row, and in Excel, where a number stays a number.
+        $paper = str_replace("\u{A0}", ' ', $this->said($this->get(route('summary.print', ['plan-fakt', 'layihe' => $this->project->id]))->assertOk()));
+        $this->assertStringContainsString('0,00 natamam 1 070,00 natamam 1 980,00 1 980,00 natamam', $paper);
+        $rows = $this->rowsOf($this->get(route('summary.excel', ['plan-fakt', 'layihe' => $this->project->id]))->assertOk());
+        $this->assertSame(['natamam', 'natamam', 'natamam'], array_map(fn (string $name) => $this->noteOf($rows, $name), ['Kərpic', 'Suvaq', 'Smeta mövqeləri, cəmi']));
+
+        $this->price($deal, '7', '2026-12-01')->assertSessionHasNoErrors();
+        $this->invoice([[$line, '50', '14']]);
+        $this->assertSame(['700,00', '50,00', '800,00'], $of('Kərpic'));
+        $this->assertSame(['280,00', '40,00', '200,00'], $of('Suvaq'));
+        $this->assertStringNotContainsStringIgnoringCase('natamam', $page());
+    }
+
+    /** A sum of what has a price is not the sum of everything. */
+    public function test_the_sum_of_outside_materials_says_that_a_price_is_missing(): void
+    {
+        $line = $this->line('1', '100');
+        $make = fn (string $name) => tap(ExtraMaterial::forceCreate(['project_id' => $this->project->id, 'site_id' => $line->site_id, 'name' => $name, 'unit' => 'ədəd', 'reason' => 'Çertyojda var', 'user_id' => $this->people['foreman']->id, 'approved_at' => now()]))->load('project', 'site');
+        [$valve, $cable] = [$make('Ventil'), $make('Kabel')];
+        $this->receive($this->ordered($valve, '20', '5'), '20');
+        $this->receive($this->ordered($cable, '30', null), '30');
+        foreach ([[$valve, '9'], [$cable, '30']] as $ago => [$item, $used]) {
+            $this->move($item, 'ver', $used)->assertSessionHasNoErrors();
+            $this->approve($this->reported([[$line, '1']], [[$item, $used]], $ago))->assertSessionHasNoErrors();
+        }
+        $said = fn (string $route, array $of = []) => str_replace("\u{A0}", ' ', $this->said($this->switchTo('director')->get(route($route, $of))->assertOk()));
+        $list = $said('extras', [$this->project->id]);
+        foreach (['Smetadan kənar material, AZN 45,00 natamam', 'Smetada yoxdur: 2 45,00 natamam', 'Natamam: 1 materialın alış qiyməti məlum deyil.'] as $words) {
+            $this->assertStringContainsString($words, $list);
+        }
+        $this->assertStringContainsString('Smetadan kənar material 45,00 natamam', $said('summary.plan', ['layihe' => $this->project->id]));
+        $rows = $this->rowsOf($this->get(route('extras.excel', $this->project->id))->assertOk());
+        $this->assertSame('natamam', $this->noteOf($rows, 'Smetada yoxdur: 2'));
+        $this->invoice([[$cable, '30', '2']]);
+        $this->assertStringContainsString('Smetadan kənar material, AZN 105,00', $list = $said('extras', [$this->project->id]));
+        $this->assertStringNotContainsStringIgnoringCase('natamam', $list);
+    }
+
+    /** Approval has cut both days at the 100 of the estimate. */
+    public function test_the_customer_reads_as_much_of_a_day_as_he_has_agreed_to(): void
+    {
+        $line = $this->line('1', '100');
+        $other = $this->line('2', '10', more: ['name' => 'Suvaq']);
+        $this->openReports();
+        foreach ([[3, [[$line, '80'], [$other, '4']]], [2, [[$line, '40']]], [1, [[$line, '30'], [$other, '5']]]] as [$ago, $works]) {
+            $this->approve($reports[] = $this->reported($works, daysAgo: $ago))->assertSessionHasNoErrors();
+            $this->noteLater(end($reports)->refresh(), true, null);
+        }
+        $volumes = function (): array {
+            preg_match_all('/(Dam örtüyü|Suvaq) ([\d,]+) m²/u', $this->customerReads(), $found);
+
+            return $found[2];
+        };
+        // The newest day first. On that one nothing of the roof was in the estimate.
+        $this->assertSame(['5', '20', '80', '4'], $volumes());
+        // He agrees to 30 more.
+        DB::table('estimate_lines')->where('id', $line->id)->update(['quantity' => '130']);
+        $this->assertSame(['10', '5', '40', '80', '4'], $volumes());
+        // The first day was measured wrong.
+        $this->switchTo('foreman')->post(route('reports.correct', $reports[0]->id), ['reason' => 'Səhv ölçülüb'])->assertSessionHasNoErrors();
+        $new = DailyReport::where('corrects_id', $reports[0]->id)->sole();
+        $this->fill($new, [[$line, '50'], [$other, '4']]);
+        $this->post(route('reports.send', $new->id))->assertSessionHasNoErrors();
+        $this->told($new->refresh(), true, null);
+        $this->assertSame(['30', '5', '40', '50', '4'], $volumes());
+        // The line is not in the estimate any more: what he has read he goes on reading.
+        DB::table('estimate_lines')->where('id', $line->id)->update(['removed_in' => 2]);
+        $this->assertSame(['5', '20', '50', '4'], $volumes());
+    }
+
+    /** Until it is closed, the work without a price is expected as "Görülüb, hələ hesablanmayıb". Then there is no such part any more. */
+    public function test_a_closed_project_says_that_work_without_a_price_is_missing_in_the_result(): void
+    {
+        $line = $this->line('1', '100', more: ['kind' => 'work', 'purchase_price' => null, 'labor_price' => '5', 'sale_price' => '20']);
+        $deal = $this->deal('Elşən', 'volume', null, $line);
+        $this->approve($this->reported([[$line, '100', [$deal->id => '100']]]))->assertSessionHasNoErrors();
+        $result = function (): string {
+            $page = $this->said($this->switchTo('director')->get(route('projects.result', $this->project->id))->assertOk());
+
+            return str_replace("\u{A0}", ' ', mb_substr($page, mb_strrpos($page, 'Gözlənilən nəticə'), 40));
+        };
+        $this->assertStringStartsWith('Gözlənilən nəticə 1 500,00', $result());
+        $this->assertStringNotContainsString('natamam', $result());
+        $this->handOver()->assertSessionHas('success');
+        $this->assertStringStartsWith('Gözlənilən nəticə 1 500,00', $result());
+        $this->closeProject()->assertSessionHas('success');
+        $this->assertStringStartsWith('Gözlənilən nəticə natamam 2 000,00', $result());
+    }
+
+    /** @return list<array<string, mixed>> what an Excel book has, row by row and column by column */
+    private function rowsOf(TestResponse $answer): array
+    {
+        file_put_contents($path = $this->tempFile(), $answer->streamedContent());
+
+        return array_values(IOFactory::load($path)->getActiveSheet()->toArray(null, false, false, true));
+    }
+
+    /** What stands in "Qeyd" beside the row with this name. */
+    private function noteOf(array $rows, string $name): string
+    {
+        $head = array_values(array_filter($rows, fn (array $row) => in_array('Qeyd', $row, true)))[0];
+        $row = array_values(array_filter($rows, fn (array $row) => in_array($name, $row, true)))[0];
+
+        return (string) $row[array_search('Qeyd', $head, true)];
     }
 
     /** General material: the first building has used 60 in November, the second one 10 in December, 10,00 each. */

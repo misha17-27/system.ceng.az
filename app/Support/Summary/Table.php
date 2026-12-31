@@ -125,7 +125,7 @@ class Table
         $table = new LongTable($book, $plain);
         $numbers = array_filter($columns, fn (array $column) => self::isNumber($column[1]));
         $add = function (object $row) use ($table, $columns, $numbers, $letters, $plain, $sum): void {
-            $cells = $this->isNoted ? [$letters['note'] => implode(', ', array_unique(array_intersect_key($row->hints, $numbers)))] : [];
+            $cells = $this->isNoted ? [$letters['note'] => implode(', ', array_unique(explode(', ', implode(', ', array_intersect_key($row->hints, $numbers)))))] : [];
             if (isset($row->cells['code']) && ! isset($letters['code'])) {
                 $row->cells['name'] = "{$row->cells['code']} {$row->cells['name']}";
             }

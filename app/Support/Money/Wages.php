@@ -458,8 +458,9 @@ class Wages
     /**
      * Where the cost of work belongs: all of it is "accrued" and "montage" of of(), to the last qəpik.
      *
-     * @return object{lines: array<int, BigDecimal>, ahead: array<int, list<object{volume: BigDecimal, amount: BigDecimal}>>, people: BigDecimal, machines: BigDecimal} "lines": by the line of the estimate, installation of suppliers included;
-     *     "ahead": for how much of the line some of that stands, where it is not the reports that say so (installation in an invoice, a finished stage); "people" and "machines": what belongs to no line
+     * @return object{lines: array<int, BigDecimal>, ahead: array<int, list<object{volume: BigDecimal, amount: BigDecimal}>>, people: BigDecimal, machines: BigDecimal, unknown: array<int|string, true>} "lines": by the line of the estimate, installation of suppliers included;
+     *     "ahead": for how much of the line some of that stands, where it is not the reports that say so (installation in an invoice, a finished stage); "people" and "machines": what belongs to no line;
+     *     "unknown": the lines, "people" or "machines" where the price of some of it is not known, so there it is more than that
      */
     public function split(int $projectId): object
     {
@@ -471,7 +472,7 @@ class Wages
     private function divide(): array
     {
         $zero = Debts::sum([]);
-        $split = array_map(fn () => (object) ['lines' => [], 'ahead' => [], 'people' => $zero, 'machines' => $zero], array_flip($this->projectIds));
+        $split = array_map(fn () => (object) ['lines' => [], 'ahead' => [], 'people' => $zero, 'machines' => $zero, 'unknown' => []], array_flip($this->projectIds));
         $add = function (int $project, int $line, BigDecimal $amount) use ($split): void {
             $split[$project]->lines[$line] = $amount->plus($split[$project]->lines[$line] ?? 0);
         };
@@ -485,15 +486,21 @@ class Wages
             $add($this->deals[$row->deal_id]->project_id, $row->estimate_line_id, $amount);
         }
         foreach ($this->deals as $deal) {
+            $whose = $deal->machine_id === null ? 'people' : 'machines';
+            if ($deal->unpriced) {
+                $split[$deal->project_id]->unknown[$deal->estimate_line_id ?? $whose] = true;
+            }
             if ($deal->estimate_line_id !== null) {
                 $add($deal->project_id, $deal->estimate_line_id, $deal->counted);
             } else {
-                $whose = $deal->machine_id === null ? 'people' : 'machines';
                 $split[$deal->project_id]->{$whose} = $split[$deal->project_id]->{$whose}->plus($deal->counted)->minus($shared[$deal->id] ?? 0);
             }
         }
         $mounted = [];
         foreach ($this->montage as $row) {
+            if ($row->amount === null) {
+                $split[$row->project_id]->unknown[$row->line ?? 'people'] = true;
+            }
             if ($row->line === null) {
                 // Installation of something that was never in the estimate, and nobody has said which work it is.
                 $split[$row->project_id]->people = $split[$row->project_id]->people->plus($row->amount ?? 0);

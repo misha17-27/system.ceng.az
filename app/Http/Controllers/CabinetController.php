@@ -8,6 +8,7 @@ use App\Models\Change;
 use App\Models\DailyReport;
 use App\Models\MoneyOperation;
 use App\Models\Project;
+use App\Models\ReportWork;
 use App\Models\Site;
 use App\Models\User;
 use App\Support\Change\CustomerView;
@@ -80,7 +81,7 @@ class CabinetController extends Controller
         return view("cabinet.{$section}", ['project' => $project, 'title' => Cabinet::SECTIONS[$section], ...match ($section) {
             // Only the plan in force. Who answers for a work, what it waits for and how far it is behind is nobody's business outside.
             'qrafik' => ['works' => $this->paged($this->planned($project))],
-            'hesabatlar' => ['reports' => DailyReport::forCustomer($project)->with(['site', 'works' => fn ($query) => $query->where('quantity', '>', 0)->with('line'), 'attachments' => fn ($query) => $query->where('visible_to_customer', true)])->orderByDesc('work_date')->orderByDesc('id')->simplePaginate(20, pageName: 'sehife')],
+            'hesabatlar' => ['reports' => $reports = DailyReport::forCustomer($project)->with(['site', 'works.line', 'attachments' => fn ($query) => $query->where('visible_to_customer', true)])->orderByDesc('work_date')->orderByDesc('id')->simplePaginate(20, pageName: 'sehife'), 'volumes' => Progress::within($id, ReportWork::newModelInstance()->newCollection($reports->getCollection()->flatMap->works->all()))],
             'odenisler' => ['settled' => (new Settled([$id]))->of($id), 'contract' => $project->contract, 'money' => MoneyOperation::whereIn('kind', Settled::KINDS)->where('project_id', $id)->whereNull('reverses_id')->whereDoesntHave('reversal')->orderBy('happened_on')->orderBy('id')->get()],
         }]);
     }

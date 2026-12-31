@@ -397,7 +397,7 @@ class ReportController extends Controller
         // Whoever was not asked says nothing about it, and a correction takes over what stands in the old report.
         $told = $request->has('customer_note') && $this->tells($request->user(), $report->project) ? $this->told($request) : [];
         $this->inBag('materiallar', fn () => $this->reporting->approve($report, $request->user(), function () use ($request, $report, $told) {
-            if ($request->input('version') !== self::version($this->full($report)).($told ? self::notedBefore($report) : '')) {
+            if ($request->input('version') !== self::version($this->full($report)).($request->has('customer_note') ? self::notedBefore($report) : '')) {
                 throw ValidationException::withMessages(['project' => 'Siz baxandan sonra hesabat dəyişib. Yenidən yoxlayın və təsdiqləyin.']);
             }
         }, $told));

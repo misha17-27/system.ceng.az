@@ -83,7 +83,7 @@ class ReportsFrameTest extends TestCase
                 /** @var DOMElement $cell */
                 $numbers[$cell->getAttribute('data-l')] = trim(preg_replace('/\s+/u', ' ', $cell->textContent));
             }
-            $rows[] = array_filter([...$numbers, 'Qeyd' => implode(', ', array_unique($said))], filled(...));
+            $rows[] = array_filter([...$numbers, 'Qeyd' => implode(', ', array_unique(explode(', ', implode(', ', $said))))], filled(...));
             $names[] = trim(preg_replace('/\s+/u', ' ', $find->query('./td', $row)->item(0)->textContent));
         }
 

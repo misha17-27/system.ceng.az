@@ -67,11 +67,14 @@ class PlanReport implements Report
         }
         $rows = $this->facts->rows();
         $total = $this->facts->total();
-        $lines = Table::row([...array_map(fn (mixed $sum) => $sum instanceof BigDecimal ? $sum : '', (array) $total), 'name' => $this->facts->isWhole() ? 'Smeta mövqeləri, cəmi' : 'Cəmi, yalnız seçilən mövqelər'], hints: ['difference' => $total->ahead->isPositive() ? 'qabaqcadan hesablanıb: '.azn($total->ahead) : ''], isSum: true);
+        $lines = Table::row([...array_map(fn (mixed $sum) => $sum instanceof BigDecimal ? $sum : '', (array) $total), 'name' => $this->facts->isWhole() ? 'Smeta mövqeləri, cəmi' : 'Cəmi, yalnız seçilən mövqelər'], hints: self::lacking($total->parts > 0, $total->ahead->isPositive() ? 'qabaqcadan hesablanıb: '.azn($total->ahead) : ''), isSum: true);
         // What belongs to no line has no plan either, so the difference is that of the lines alone, and the cost of the project is a sum of its own.
         $below = ($others = $this->below()) ? [$lines, ...$others] : [];
         $money = $this->sums && $this->facts->isWhole() ? new ProjectMoney($this->choice->project, $this->sums) : null;
         $isPart = $money?->isPart() === true;
+        if ($isPart && ! $below) {
+            $lines->hints['fact'] = 'natamam';
+        }
         $all = $below ? Table::row(['name' => 'Faktiki maya dəyəri', 'fact' => Debts::sum([$total->fact, ...array_map(fn (object $row) => $row->cells['fact'], $others)])], hints: ['fact' => $isPart ? 'natamam' : ''], isSum: true) : $lines;
         $top = $costs ? ['Görülən işin planı' => $total->planned, 'Mövqelər üzrə faktiki' => $total->fact, ...$total->ahead->isPositive() ? ['Qabaqcadan hesablanıb' => $total->ahead] : [], 'Fərq' => $total->difference, 'Görülən işin satışı' => $total->sold, 'Görülən işin nəticəsi' => $total->result, ...$this->facts->isWhole() ? ['Faktiki maya dəyəri' => $all->cells['fact']] : []] : ['Satış' => $total->sale, 'Görülən işin satışı' => $total->sold];
 
@@ -81,9 +84,9 @@ class PlanReport implements Report
             }
             yield from array_slice($below, max(0, $from - count($rows)), $many === null ? null : max(0, $from + $many - max($from, count($rows))));
         }, $all, array_values(array_filter([
-            $total->unknown ? "Qiyməti yazılmamış mövqelər: {$total->unknown}. Onların planı məlum deyil, fərqə daxil edilməyib." : null, $total->parts ? "Natamam: {$total->parts} mövqedə materialın qiyməti məlum deyil." : null,
+            $total->unknown ? "Qiyməti yazılmamış mövqelər: {$total->unknown}. Onların planı məlum deyil, fərqə daxil edilməyib." : null, $total->parts ? "Natamam: {$total->parts} mövqedə materialın və ya işin qiyməti məlum deyil." : null,
             'Hesabatda olmayan materialın işlədilən miqdarı görülmüş sayılır.', $costs ? 'Ümumi material binalara bölünür, işlərə bölünmür.' : null,
-        ])), $top, partial: [...$total->parts ? ['Mövqelər üzrə faktiki'] : [], ...$isPart ? ['Faktiki maya dəyəri'] : []], isNoted: $costs, reasons: $isPart ? $money->reasons($this->choice->user) : []);
+        ])), $top, partial: [...$total->parts ? ['Mövqelər üzrə faktiki', 'Fərq', 'Görülən işin nəticəsi'] : [], ...$isPart ? ['Faktiki maya dəyəri'] : []], isNoted: $costs, reasons: $isPart ? $money->reasons($this->choice->user) : []);
     }
 
     /** @param bool $isExcel the unit and the prices have columns of their own there */
@@ -103,8 +106,14 @@ class PlanReport implements Report
             'price' => $line->kind === 'work' ? '' : $price($line->purchase_price), 'bought' => $row->bought ?? '', 'fact' => $row->fact, 'ahead' => $row->ahead->isZero() ? '' : $row->ahead, 'difference' => $row->difference, 'result' => $row->result,
         ], ['fact' => $this->costs(['movqe' => $line->ref()])], [
             'name' => $isExcel ? '' : collect([$line->unit, $row->bought !== null ? 'alış: smetada '.($line->purchase_price === null ? 'məlum deyil' : price($line->purchase_price)).', faktiki '.price($row->bought->toScale(2, RoundingMode::HalfUp)) : null])->filter()->implode(', '),
-            'fact' => $row->isPart ? 'natamam' : '', 'difference' => $row->note ?? (! $row->ahead->isZero() ? 'qabaqcadan hesablanıb: '.azn($row->ahead) : ($row->difference?->isNegative() ? 'artıq xərc' : '')),
+            ...self::lacking($row->isPart, $row->note ?? (! $row->ahead->isZero() ? 'qabaqcadan hesablanıb: '.azn($row->ahead) : ($row->difference?->isNegative() ? 'artıq xərc' : ''))),
         ]);
+    }
+
+    /** Where a price is missing it has cost more than that, and so nothing that follows from it is known to the end. @return array<string, string> */
+    private static function lacking(bool $isPart, string $note): array
+    {
+        return ['fact' => $isPart ? 'natamam' : '', 'difference' => implode(', ', array_filter([$note, $isPart ? 'natamam' : ''])), 'result' => $isPart ? 'natamam' : ''];
     }
 
     /** All that the figure is made of, and nothing but that: whatever was chosen for the other report would make it another sum. */
@@ -116,11 +125,11 @@ class PlanReport implements Report
     /** @return list<object> what belongs to no line. Only for the whole project: a building has a report of its own costs */
     private function below(): array
     {
-        $row = fn (string $name, BigDecimal $sum, array $opens, array $links = []) => Table::row(['name' => $name, 'fact' => $sum], ['fact' => $this->costs($opens), ...$links]);
+        $row = fn (string $name, BigDecimal $sum, bool $isPart, array $opens, array $links = []) => Table::row(['name' => $name, 'fact' => $sum], ['fact' => $this->costs($opens), ...$links], ['fact' => $isPart ? 'natamam' : '']);
         $list = $this->choice->user->seesStock() ? ['outside' => ['name' => route('extras', $this->choice->project->id)]] : [];
-        $rows = array_map(fn (string $key, BigDecimal $sum) => $row(PlanFact::BELOW[$key], $sum, ['movqesiz' => array_search($key, CostsReport::LOOSE, true)], $list[$key] ?? []), array_keys($below = $this->facts->below()), $below);
-        $removed = $this->facts->isWhole() ? array_column($this->facts->removed(), 'fact') : [];
+        $rows = array_map(fn (string $key, BigDecimal $sum) => $row(PlanFact::BELOW[$key], $sum, in_array($key, $this->facts->lacking, true), ['movqesiz' => array_search($key, CostsReport::LOOSE, true)], $list[$key] ?? []), array_keys($below = $this->facts->below()), $below);
+        $removed = $this->facts->isWhole() ? $this->facts->removed() : [];
 
-        return [...$rows, ...$removed ? [$row('Smetadan çıxarılmış mövqelər', Debts::sum($removed), ['movqe' => CostsReport::REMOVED])] : []];
+        return [...$rows, ...$removed ? [$row('Smetadan çıxarılmış mövqelər', Debts::sum(array_column($removed, 'fact')), in_array(true, array_column($removed, 'isPart'), true), ['movqe' => CostsReport::REMOVED])] : []];
     }
 }

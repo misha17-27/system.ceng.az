@@ -17,10 +17,13 @@ class Spent
     /** Outside material without a line that it belongs to. */
     public BigDecimal $outside;
 
+    /** The price of some of it is not known. */
+    private bool $isOutsidePart = false;
+
     public function __construct(private readonly int $projectId, private readonly Sums $sums) {}
 
     /**
-     * What every line has cost: its material and the outside material that belongs to it, work and machines, other expenses. "isPart": the price of some of its material is not known.
+     * What every line has cost: its material and the outside material that belongs to it, work and machines, other expenses. "isPart": the price of some of its material or its work is not known.
      *
      * @return array<int, object{material: BigDecimal, work: BigDecimal, other: BigDecimal, isPart: bool}>
      */
@@ -57,7 +60,7 @@ class Spent
             $one = $lines[$line] ??= (object) ['material' => $zero, 'work' => $zero, 'other' => $zero, 'isPart' => false];
             [$one->{$what}, $one->isPart] = [$one->{$what}->plus($amount), $one->isPart || $isPart];
         };
-        $this->outside = $zero;
+        [$this->outside, $this->isOutsidePart] = [$zero, false];
         [$became, $parents] = [$this->sums->became($this->projectId), $this->sums->parents($this->projectId)];
         $materials = $this->sums->materials($this->projectId);
         foreach ($only === null ? $materials : array_intersect_key($materials, $only + $became + $parents) as $ref => $item) {
@@ -66,10 +69,15 @@ class Spent
                 continue;
             }
             $line = str_starts_with((string) $ref, 'e') ? $became[$ref] ?? $parents[$ref] ?? null : (int) $ref;
-            $line === null ? $this->outside = $this->outside->plus($cost) : $add($line, 'material', $cost, $isPart);
+            if ($line === null) {
+                [$this->outside, $this->isOutsidePart] = [$this->outside->plus($cost), $this->isOutsidePart || $isPart];
+            } else {
+                $add($line, 'material', $cost, $isPart);
+            }
         }
-        foreach ($this->sums->work()->split($this->projectId)->lines as $line => $amount) {
-            $add($line, 'work', $amount);
+        $work = $this->sums->work()->split($this->projectId);
+        foreach ($work->lines as $line => $amount) {
+            $add($line, 'work', $amount, isset($work->unknown[$line]));
         }
         foreach ($this->sums->expenses($this->projectId) as $one) {
             if ($one->line !== null) {
@@ -97,6 +105,12 @@ class Spent
         }
 
         return (object) $sums;
+    }
+
+    /** Whether the price of some of it is not known: of outside material, or of what loose() has. Asked after lines(). */
+    public function lacks(string $whose): bool
+    {
+        return $whose === 'outside' ? $this->isOutsidePart : isset($this->sums->work()->split($this->projectId)->unknown[$whose]);
     }
 
     /** Used up and written off. What has no known price adds nothing, and the page says that something is missing. */

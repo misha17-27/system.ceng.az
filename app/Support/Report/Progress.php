@@ -3,6 +3,7 @@
 namespace App\Support\Report;
 
 use App\Models\Project;
+use App\Models\ReportWork;
 use App\Support\Estimate\Totals;
 use App\Support\Exact;
 use Brick\Math\BigDecimal;
@@ -122,6 +123,30 @@ class Progress
         $found = [];
         foreach (self::approved($projectId, $lineIds)->orderBy('work_date')->orderBy('daily_reports.id')->get(['daily_reports.id', 'estimate_line_id', 'work_date', 'quantity', 'extra_quantity']) as $row) {
             $found[$row->estimate_line_id][] = (object) ['id' => $row->id, 'day' => substr($row->work_date, 0, 10), 'volume' => decimal($row->quantity)->plus(decimal($row->extra_quantity))];
+        }
+
+        return $found;
+    }
+
+    /**
+     * How much of some rows of approved reports is in the estimate as it stands today. Approval splits a volume once and for all, see ReportWork::over(), but later the customer agrees to more, or an earlier day is corrected.
+     * What a row has had once it does not lose.
+     *
+     * @param  Collection<int, ReportWork>  $works  of one project, with their lines
+     * @return array<int, BigDecimal> by the id of the row
+     */
+    public static function within(int $projectId, Collection $works): array
+    {
+        $found = $works->mapWithKeys(fn (ReportWork $work) => [$work->id => BigDecimal::of($work->quantity)])->all();
+        $cut = $works->filter(fn (ReportWork $work) => $work->over(null)->isPositive());
+        if ($cut->isEmpty()) {
+            return $found;
+        }
+        $all = self::approved($projectId, $cut->pluck('estimate_line_id')->unique()->values()->all())->select('estimate_line_id', 'work_date', 'daily_reports.id', 'quantity', 'extra_quantity');
+        $before = DB::query()->fromSub($all, 'earlier')->join('report_works as mine', 'mine.estimate_line_id', '=', 'earlier.estimate_line_id')->join('daily_reports as day', 'day.id', '=', 'mine.report_id')->whereIntegerInRaw('mine.id', $cut->modelKeys())
+            ->whereRaw('(earlier.work_date < day.work_date or earlier.work_date = day.work_date and earlier.id < day.id)')->groupBy('mine.id')->get(['mine.id', Exact::sum('earlier.quantity + earlier.extra_quantity', 'volume')])->pluck('volume', 'id');
+        foreach ($cut as $work) {
+            $found[$work->id] = BigDecimal::max($found[$work->id], $work->whole()->minus($work->over(decimal($before[$work->id] ?? 0))));
         }
 
         return $found;
