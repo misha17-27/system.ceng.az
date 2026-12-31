@@ -27,14 +27,13 @@
 @elseif ($works->isEmpty() && $leaving->isEmpty())<p class="empty">Bu sorğunun mövqeləri üzrə qrafikdə dəyişən iş yoxdur.</p>@endif
 @if ($works->isNotEmpty())<p>Yeni həcm və son gün indiki sürətlə hesablanıb. Lazımdırsa, düzəldin. İş artıq lazım deyilsə, həcminə 0 yazın: təsdiqdən sonra o, qrafikdən çıxacaq.</p>
 @if ($errors->has('works.*'))<p class="note error" role="alert">Qırmızı xanaları düzəldin.</p>@endif
-<table class="grid"><thead><tr><th>İş</th><th>İndiki plan</th><th class="n">Yeni həcm</th><th class="n">İlk gün</th><th class="n">Son gün</th></tr></thead><tbody>
+<table class="grid"><thead><tr><th>İş</th><th class="n">Yeni həcm</th><th class="n">İlk gün</th><th class="n">Son gün</th></tr></thead><tbody>
 @php($last = null)
 @foreach ($works as $task)@php([$line, $unit, $of, [$volume, $starts, $ends], $done] = [$task->line, $task->line->unit, $lines[$task->estimate_line_id], $days->shown($task), $days->schedule->works[$task->id]->done])
-@if ($of->count > 1 && $last !== $line->id)<tr><td class="what" colspan="5"><strong><span class="code">{{ $line->code() }}</span> {{ $line->name }}</strong><span class="hint">Mövqenin yeni həcmi: {{ qty($of->volume) }} {{ $unit }}. Onun {{ $of->count }} işi var, cəmi {{ qty($of->planned) }} {{ $unit }}.</span>
+@if ($of->count > 1 && $last !== $line->id)<tr><td class="what" colspan="4"><strong><span class="code">{{ $line->code() }}</span> {{ $line->name }}</strong><span class="hint">Mövqenin yeni həcmi: {{ qty($of->volume) }} {{ $unit }}. Onun {{ $of->count }} işi var, cəmi {{ qty($of->planned) }} {{ $unit }}.</span>
 @if ($of->planned->isGreaterThan($of->volume))<span class="wrong">{{ qty($of->planned->minus($of->volume)) }} {{ $unit }} artıqdır: yeni həcmi işlər arasında özünüz bölün.</span>@elseif ($of->planned->isLessThan($of->volume))<span class="hint">{{ qty($of->volume->minus($of->planned)) }} {{ $unit }} hələ heç bir işə yazılmayıb: onu işlər arasında bölün.</span>@endif</td></tr>@endif
 @php($last = $line->id)<tr><td class="what"><strong>{{ $task->title }}</strong>@if ($of->count === 1)<span class="hint"><span class="code">{{ $line->code() }}</span>{{ $line->name === $task->title ? '' : " {$line->name}" }}. Mövqenin yeni həcmi: {{ qty($of->volume) }} {{ $unit }}</span>@endif
-@if ($done->isPositive())<span class="hint">Görülüb: {{ qty($done) }} {{ $unit }}</span>@endif @error("works.{$task->id}")<p class="wrong" role="alert">{{ $message }}</p>@enderror</td>
-<td data-l="İndiki plan"><span class="hint">{{ qty($task->quantity) }} {{ $unit }}, {{ $task::days($task->starts_on, $task->ends_on) }}</span></td>
+<span class="hint">İndiki plan: {{ qty($task->quantity) }} {{ $unit }}, {{ $task::days($task->starts_on, $task->ends_on) }}</span>@if ($done->isPositive())<span class="hint">Görülüb: {{ qty($done) }} {{ $unit }}</span>@endif @error("works.{$task->id}")<p class="wrong" role="alert">{{ $message }}</p>@enderror</td>
 <td class="n edit">@include('partials.cell', ['key' => "works.{$task->id}.quantity", 'label' => "Yeni həcm, {$unit}", 'value' => $volume->isZero() ? '0' : box($volume)])</td>
 <td class="n edit">@include('partials.cell', ['key' => "works.{$task->id}.starts_on", 'label' => 'İlk gün', 'value' => $starts, 'isDay' => true])</td>
 <td class="n edit">@include('partials.cell', ['key' => "works.{$task->id}.ends_on", 'label' => 'Son gün', 'value' => $ends, 'isDay' => true])</td></tr>@endforeach</tbody></table>
