@@ -391,6 +391,39 @@ class ChangeFileTest extends TestCase
         $this->assertSame([1, 1], [$this->estimate->refresh()->version, ImportDraft::count()]);
     }
 
+    /** Whoever opens the estimate reads what changes it now, and which request has made the version that he is looking at. */
+    public function test_the_estimate_says_what_changes_it_after_the_contract(): void
+    {
+        $line = $this->line('1', '100');
+        $page = fn (string $who, ?int $version = null) => $this->switchTo($who)->get($version === null ? route('estimates.show', $this->estimate->id) : route('estimates.version', [$this->estimate->id, $version]))->assertOk()->getContent();
+        $link = '<a href="'.route('changes', $this->project->id).'">Müqavilə dəyişiklikləri</a>';
+        $this->assertStringNotContainsString('Müqavilə var', $page('estimator'));
+        $this->signed(['amount' => '2200']);
+        foreach (['director', 'manager', 'estimator', 'foreman', 'finance', 'buyer'] as $who) {
+            $this->assertStringContainsString(Estimate::AGREED, $page($who), $who);
+            // Only those who may open the list are led to it.
+            $this->assertSame($who !== 'buyer', str_contains($page($who), $link), $who);
+        }
+
+        $change = $this->changeInForce($line, '20');
+        $request = '<a href="'.route('changes.show', $change->id).'">'.e($change->title()).'</a>';
+        [$now, $before] = [$page('director'), $page('director', 1)];
+        $this->assertStringContainsString("Nə dəyişib:</strong> {$request}", $now);
+        $this->assertStringContainsString('Dəyişikliyi təsdiqlədi: Director', $this->said($now));
+        // The last file has other volumes: it belongs to the version before.
+        $this->assertStringNotContainsString('Excel faylı', $now);
+        $this->assertStringContainsString('Excel faylı', $before);
+        // Of a former estimate nothing is changed any more.
+        $this->assertStringNotContainsString('Müqavilə var', $before);
+        $this->assertStringContainsString("<strong>Nə dəyişib:</strong> {$change->title()}", $page('buyer'));
+
+        // Then a file with another number: the version that the change has made is a former one, and still leads to it.
+        $this->compared([$this->row('5', 'Dam örtüyü', '120')]);
+        $this->press('save')->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertStringNotContainsString($request, $page('director'));
+        $this->assertStringContainsString($request, $page('director', 2));
+    }
+
     public function test_after_the_contract_no_further_estimate_is_taken(): void
     {
         $this->line('1', '100');
