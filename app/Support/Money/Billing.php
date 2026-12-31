@@ -239,8 +239,10 @@ class Billing
             $refuse($unknown->mapWithKeys(fn (InvoiceLine $line) => ["lines.{$line->id}.price" => 'Qiyməti yazın.'])->all());
         }
         // The price or the quantity may have been corrected since somebody has said how much of it is installation.
-        foreach ($lines as $line) {
-            Mounting::mustBeLess($line, $line->labour?->amount, "lines.{$line->id}.price");
+        if (($wrong = $lines->reject(fn (InvoiceLine $line) => Mounting::leavesGoods($line, $line->labour?->amount)))->isNotEmpty()) {
+            $refuse($wrong->mapWithKeys(fn (InvoiceLine $line) => [
+                "lines.{$line->id}.price" => 'Bu qiymətdə '.azn($line->labour->amount).' AZN montaj yazılıb, sətrin məbləği isə '.azn($line->total()).' AZN-dir. Qiyməti düzəldin və ya “Montajı dəyiş” düyməsini basın.',
+            ])->all());
         }
         $sum = Debts::sum($lines->map(fn (InvoiceLine $line) => $line->total()));
         if ($sum->isLessThan($invoice->discount)) {

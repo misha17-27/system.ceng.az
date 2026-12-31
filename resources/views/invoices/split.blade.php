@@ -14,7 +14,7 @@
 <input type="hidden" name="movqe" value="{{ $work?->ref() }}">
 @include('partials.input', ['name' => 'amount', 'label' => 'Bunun nə qədəri montajdır, AZN', 'optional' => true, 'value' => $known ? box($last->amount) : '', 'hint' => 'Hələ bilmirsinizsə, boş saxlayın. Onda bütün məbləğ material sayılır.', 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
 @include('partials.input', ['name' => 'quantity', 'label' => 'Nə qədər quraşdırılıb, '.($work ?? $item)->unit, 'optional' => true, 'value' => $last?->quantity === null ? '' : box($last->quantity), 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
-@if ($isPosted && $last && $last->amount !== null)@include('partials.input', ['name' => 'reason', 'label' => 'Niyə dəyişir?', 'hint' => 'Əvvəl yazılanı dəyişirsinizsə, səbəbini yazın.', 'extra' => ['maxlength' => 300]])@endif
+@if ($isPosted && ($last?->amount !== null || $errors->has('reason')))@include('partials.input', ['name' => 'reason', 'label' => 'Niyə dəyişir?', 'hint' => 'Əvvəl yazılanı dəyişirsinizsə, səbəbini yazın.', 'extra' => ['maxlength' => 300]])@endif
 <button class="btn wide">Yadda saxla</button></form>
 @if ($row->hasLabour())<hr>@include('partials.danger', ['bag' => 'yoxdur', 'action' => route('invoices.unsplit', [$invoice->id, $row->id]), 'text' => 'Montaj yoxdur', 'question' => 'Bu qiymətdə montaj yoxdur, səhvən yazılıb? Onda bütün məbləğ yenə materialın qiyməti olacaq.', 'yes' => 'Bəli, montaj yoxdur', 'mark' => $version, 'noReason' => ! $isPosted])@endif</div>
 @endsection

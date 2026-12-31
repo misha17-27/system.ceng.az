@@ -48,7 +48,9 @@ class Mounting
                 return false;
             }
             $unchanged($row);
-            self::mustBeLess($row, $data['amount']);
+            if (! self::leavesGoods($row, $data['amount'])) {
+                throw ValidationException::withMessages(['amount' => 'Montaj sətrin məbləğindən ('.azn($row->total() ?? '0').' AZN) az olmalıdır: qalanı materialın öz qiymətidir.']);
+            }
             $isPosted = ! $row->invoice->isDraft();
             if ($isPosted && $last && $data['reason'] === null && self::changes($last, $data)) {
                 throw ValidationException::withMessages(['reason' => 'Əvvəl yazılanı dəyişirsiniz. Səbəbini yazın.']);
@@ -74,15 +76,18 @@ class Mounting
     /** Whether something that was known is different now. Whoever adds what nobody knew before has no reason to give. */
     private static function changes(InvoiceLineLabour $last, array $data): bool
     {
-        return $last->amount !== null && ! self::isSaid($last, [...$data, 'quantity' => $last->quantity === null ? null : $data['quantity']]);
+        // Until the sum is known, the line of the goods themselves stands there because nobody has chosen another one.
+        $chosen = $last->amount !== null || $last->estimate_line_id !== null;
+
+        return ! self::isSaid($last, [
+            'amount' => $last->amount === null ? null : $data['amount'], 'quantity' => $last->quantity === null ? null : $data['quantity'], 'estimate_line_id' => $chosen ? $data['estimate_line_id'] : null,
+        ]);
     }
 
-    /** The goods have cost something, too. What is nothing but installation is a line of its own. */
-    public static function mustBeLess(InvoiceLine $row, ?string $amount, string $box = 'amount'): void
+    /** Whether the goods have cost something, too. What is nothing but installation is a line of its own. */
+    public static function leavesGoods(InvoiceLine $row, ?string $amount): bool
     {
-        if ($amount !== null && BigDecimal::of($amount)->isPositive() && ! BigDecimal::of($amount)->isLessThan($row->total() ?? 0)) {
-            throw ValidationException::withMessages([$box => 'Montaj sətrin məbləğindən ('.azn($row->total() ?? '0').' AZN) az olmalıdır: qalanı materialın öz qiymətidir.']);
-        }
+        return $amount === null || BigDecimal::of($amount)->isZero() || BigDecimal::of($amount)->isLessThan($row->total() ?? 0);
     }
 
     /** A mark of what stood in the form: the sum of the line, and what was known of the installation in it. */

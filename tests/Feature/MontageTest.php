@@ -266,7 +266,7 @@ class MontageTest extends TestCase
         $this->assertSame([2, 0], [InvoiceLineLabour::count(), LogEntry::where('text', 'like', '%montaj%')->count()]);
         // The price is corrected afterwards, and then the installation is more than all of it.
         $page = $this->from(route('invoices.show', $invoice->id))->followingRedirects()->post(route('invoices.save', $invoice->id), ['action' => 'post', 'lines' => [$row->id => ['quantity' => '100', 'price' => '2,5']]]);
-        $this->assertStringContainsString('Montaj sətrin məbləğindən (250,00 AZN) az olmalıdır: qalanı materialın öz qiymətidir.', $this->said($page));
+        $this->assertStringContainsString('Bu qiymətdə 250,00 AZN montaj yazılıb, sətrin məbləği isə 250,00 AZN-dir. Qiyməti düzəldin və ya “Montajı dəyiş” düyməsini basın.', $this->said($page));
         $this->assertSame(['draft', 'draft'], [$invoice->refresh()->status, $row->invoice->refresh()->status]);
         $this->post(route('invoices.save', $invoice->id), ['action' => 'keep', 'lines' => [$row->id => ['quantity' => '100', 'price' => '2,5']]])->assertSessionHasNoErrors();
         $this->assertStringContainsString('montaj sətrin məbləğindən az olmalıdır', $this->said($this->get(route('invoices.show', $invoice->id))));
@@ -276,6 +276,14 @@ class MontageTest extends TestCase
         $this->post(route('invoices.save', $invoice->id), ['action' => 'keep', 'lines' => [$row->id => ['quantity' => '100', 'price' => '10']]])->assertSessionHasNoErrors();
         $this->post(route('invoices.unsplit', [$invoice->id, $row->id]), ['version' => $this->versionOf($url)])->assertSessionHasNoErrors()->assertRedirect(route('invoices.show', $invoice->id));
         $this->get(route('invoices.show', $invoice->id))->assertDontSee('Montaj 250,00');
+        // Every line that is wrong is named at once.
+        $two = $this->invoice([[$this->line, '10', '9'], [$this->line('15', '40'), '10', '9']], post: false);
+        $prices = [];
+        foreach ($two->lines()->get() as $line) {
+            $this->divide($line, '50')->assertSessionHasNoErrors();
+            $prices[$line->id] = ['quantity' => '10', 'price' => '4'];
+        }
+        $this->post(route('invoices.save', $two->id), ['action' => 'post', 'lines' => $prices])->assertSessionHasErrors(array_map(fn (int $id) => "lines.{$id}.price", array_keys($prices)));
         $this->postInvoice($invoice)->assertSessionHasNoErrors();
         $this->assertSame('0.00', (string) $this->wages()->of($this->project->id)->montage);
     }
@@ -285,8 +293,12 @@ class MontageTest extends TestCase
     {
         $row = $this->invoice([[$this->line, '100', '9']])->lines()->sole();
         $entries = fn () => LogEntry::where('text', 'like', '%montaj%')->orderBy('id')->pluck('text')->all();
+        $link = fn () => preg_match('#/bol/\d+">([^<]*)</a>#', $this->get(route('invoices.show', $row->invoice_id))->assertOk()->getContent(), $found) ? $found[1] : null;
+        $this->assertSame('Paketi böl', $link());
         $this->divide($row, null)->assertSessionHasNoErrors();
+        $this->assertSame('Paketi böl', $link());
         $this->divide($row, '300')->assertSessionHasNoErrors();
+        $this->assertSame('Montajı dəyiş', $link());
         $this->divide($row, '300', '100')->assertSessionHasNoErrors();
         $this->assertSame([3, 3], [InvoiceLineLabour::count(), count($entries())]);
         foreach ([['250', '100'], ['300', '90'], ['300', null], [null, '100']] as [$amount, $quantity]) {
@@ -324,6 +336,29 @@ class MontageTest extends TestCase
         $this->assertSame(0, InvoiceLineLabour::count());
         $this->divide($row, '899,99')->assertSessionHasNoErrors();
         $this->assertSame('899.99', InvoiceLineLabour::sole()->amount);
+    }
+
+    /** While the sum is not known, whatever is added is news. But what somebody has written about the volume or the work is not changed in silence. */
+    public function test_what_was_written_before_the_sum_was_known(): void
+    {
+        $hang = $this->line('16', '500', more: ['name' => 'Panellərin quraşdırılması', 'kind' => 'work']);
+        $row = $this->invoice([[$this->line, '100', '9']])->lines()->sole();
+        $url = route('invoices.split', [$row->invoice_id, $row->id]);
+        $this->divide($row, null)->assertSessionHasNoErrors();
+        $this->divide($row, null, '100')->assertSessionHasNoErrors();
+        $this->divide($row, null, '100', ['movqe' => $hang->ref()])->assertSessionHasNoErrors();
+        $this->get($url)->assertOk()->assertDontSee('Niyə dəyişir?');
+        foreach ([['80', $hang], [null, $hang], ['100', $this->line]] as [$quantity, $work]) {
+            $this->divide($row, '300', $quantity, ['movqe' => $work->ref()])->assertSessionHasErrors(['reason' => 'Əvvəl yazılanı dəyişirsiniz. Səbəbini yazın.']);
+        }
+        // Then the page asks for it, and keeps what was typed.
+        $form = ['amount' => '300', 'quantity' => '80', 'version' => $this->versionOf($url), 'form_key' => $this->key()];
+        $page = $this->from($url)->followingRedirects()->post($url, $form);
+        $this->assertStringContainsString('Niyə dəyişir? Əvvəl yazılanı dəyişirsinizsə, səbəbini yazın. Əvvəl yazılanı dəyişirsiniz. Səbəbini yazın.', $this->said($page->assertOk()->assertSee('value="80"', false)->assertSee('value="300"', false)));
+        $this->assertSame(3, InvoiceLineLabour::count());
+        $this->divide($row, '300', '100')->assertSessionHasNoErrors();
+        $this->divide($row, '300', '80', ['reason' => 'Akt üzrə 80'])->assertSessionHasNoErrors();
+        $this->assertSame([$hang->id, '80.0000', 'Akt üzrə 80'], array_values(InvoiceLineLabour::orderByDesc('id')->first()->only(['estimate_line_id', 'quantity', 'reason'])));
     }
 
     /** A colleague has divided it meanwhile. The page from before does not write over that, and says so once. */
@@ -496,6 +531,10 @@ class MontageTest extends TestCase
         $this->assertStringContainsString('Quraşdırılıb: həcm yazılmayıb', $this->said($part('foreman')));
         $this->sameWork($deal, $second, 'shared', 'director')->assertSessionHasNoErrors();
         $this->assertStringNotContainsString('daxil deyil', $this->said($part('finance')));
+        // What the supplier has done is taken out of the volume of the master, and nobody has written how much that is.
+        $this->assertStringContainsString('Təchizatçının nə qədər quraşdırdığı yazılmayıb, ona görə ustanın həcmindən heç nə çıxılmır.', $this->said($part('manager')));
+        $this->divide($second, null, '10')->assertSessionHasNoErrors();
+        $this->assertStringNotContainsString('çıxılmır', str_replace('iki dəfə sayılmır', '', $this->said($part('manager'))));
 
         // A colleague has answered since: his answer stays, and the page says so.
         $old = Mounting::seenAnswer(null);
@@ -613,14 +652,14 @@ class MontageTest extends TestCase
 
         [$row, $gone] = [$this->billed(true), $this->billed(true)];
         $this->switchTo('finance')->post(route('invoices.cancel', $gone->invoice_id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
-        $this->get(route('invoices.show', $gone->invoice_id))->assertOk()->assertDontSee('Paketi böl');
+        $this->get(route('invoices.show', $gone->invoice_id))->assertOk()->assertDontSee('/bol/');
         foreach ([$this->get($url($gone)), $this->post($url($gone), ['amount' => '10', 'form_key' => $this->key()]), $this->post($url($gone, 'unsplit'), ['reason' => 'x'])] as $answer) {
             $answer->assertRedirect(route('invoices.show', $gone->invoice_id))->assertSessionHas('warning', 'Bu invoys ləğv edilib. Onun qiymətləri dəyişmir.');
         }
         $this->switchTo('manager')->from(route('deals.show', $deal->id))->post(route('deals.montage', [$deal->id, $gone->id]), ['answer' => 'same', 'version' => Mounting::seenAnswer(null)])->assertSessionHasErrors('project');
 
         $this->closeProject()->assertSessionHasNoErrors();
-        $this->switchTo('finance')->get(route('invoices.show', $row->invoice_id))->assertOk()->assertSee('Montaj 300,00')->assertDontSee('Paketi böl')->assertDontSee('İnvoysu ləğv et');
+        $this->switchTo('finance')->get(route('invoices.show', $row->invoice_id))->assertOk()->assertSee('Montaj 300,00')->assertDontSee('/bol/')->assertDontSee('İnvoysu ləğv et');
         foreach ([$this->get($url($row)), $this->post($url($row), ['amount' => '10', 'form_key' => $this->key()]), $this->post($url($row, 'unsplit'), ['reason' => 'x']), $this->switchTo('manager')->post(route('deals.montage', [$deal->id, $row->id]), ['answer' => 'same'])] as $answer) {
             $answer->assertRedirect(route('projects.show', $this->project->id));
         }

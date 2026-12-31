@@ -14,6 +14,7 @@
  *        ... order <quantity>:<request line>, answer <question to the customer>:<answer, or "cancelled">
  *        ... give <quantity>:<from line>:<to line>[:<form key>], confirm <transfer>, withdraw <transfer>, undo <transfer>
  *        ... reserve <quantity>:<position>:<building>[:<form key>], provide <quantity>:<line of a request> (what the buyer takes from the store)
+ *        ... divide <installation in the price>:<invoice line>, met <answer to "Eyni işdir?">:<terms>:<invoice line>
  *        ... terms <project>:<phone of somebody new>[:<form key>], hire <card of a master>, forget <card of a master>, accrue <quantity>:<terms>, stage <stage>, salary <any day of the month>, wage <amount>:<account>:<terms>[:<form key>]
  */
 
@@ -28,8 +29,10 @@ use App\Models\EstimateLine;
 use App\Models\Expense;
 use App\Models\ImportDraft;
 use App\Models\Invoice;
+use App\Models\InvoiceLine;
 use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
+use App\Models\MontageAnswer;
 use App\Models\Offer;
 use App\Models\Performer;
 use App\Models\PreparationTemplate;
@@ -44,6 +47,7 @@ use App\Support\Estimate\EstimateChanges;
 use App\Support\Estimate\Estimates;
 use App\Support\Labour\Accruing;
 use App\Support\Labour\Deals;
+use App\Support\Labour\Mounting;
 use App\Support\Labour\Performers;
 use App\Support\Labour\Salary;
 use App\Support\Mobilization\Preparations;
@@ -270,6 +274,18 @@ $prepare = [
         $paper = $user->isOutsider() ? null : ['decided_name' => 'x', 'decided_on' => today()->format('Y-m-d')];
 
         return fn () => $answer === 'cancelled' ? app(Approvals::class)->cancel($approval, 'x', 'sent') : app(Approvals::class)->answer($approval, $user, $answer, $approval->options->first()->id, 'x', $paper);
+    },
+    'divide' => function (string $what) use ($user): Closure {
+        [$amount, $id] = explode(':', $what);
+        $seen = Mounting::version($row = InvoiceLine::with(['invoice', 'labour'])->findOrFail($id));
+
+        return fn () => app(Mounting::class)->put($row, $user, ['amount' => $amount, 'quantity' => null, 'estimate_line_id' => $row->estimate_line_id, 'form_key' => (string) Str::uuid()], fn (InvoiceLine $now) => Mounting::version($now) === $seen || throw ValidationException::withMessages(['project' => 'x']));
+    },
+    'met' => function (string $what) use ($user): Closure {
+        [$answer, $id, $line] = explode(':', $what);
+        [$deal, $row] = [Deal::with(['project', ...Deal::NAMED])->findOrFail($id), InvoiceLine::with('invoice')->findOrFail($line)];
+
+        return fn () => app(Mounting::class)->answer($deal, $row, $user, $answer, fn () => MontageAnswer::where('deal_id', $id)->where('invoice_line_id', $line)->doesntExist() || throw ValidationException::withMessages(['project' => 'x']));
     },
     'terms' => function (string $what) use ($user): Closure {
         [$id, $phone, $key] = [...explode(':', $what), (string) Str::uuid()];
