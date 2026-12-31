@@ -106,7 +106,9 @@ class ChangeDays
                     // It may be only a part of the line, and then the rest is not planned yet.
                     $volume = $now->isEqualTo($plan) ? $new : BigDecimal::min($now, $new);
                     if ($volume->isPositive() && ! $volume->isEqualTo($now)) {
-                        $this->byItself[$task->id] = [$volume->minus($now), 0, self::propose($task, $volume, $this->schedule->now)];
+                        // What the reports have on top of the plan is done, and takes no day any more. Most requests are about just that.
+                        $left = BigDecimal::max(BigDecimal::min($now, $volume), $volume->minus($this->schedule->line($line)->loose()));
+                        $this->byItself[$task->id] = [$volume->minus($now), 0, self::propose($task, $left, $this->schedule->now)];
                     }
                 }
             }
@@ -155,6 +157,18 @@ class ChangeDays
             $new[$task->id] === null => [BigDecimal::zero(), $starts, $ends],
             default => [decimal($new[$task->id][0]), $new[$task->id][1], $new[$task->id][2]],
         };
+    }
+
+    /**
+     * What is done of a work. A report that waits for the manager is about work that is done as well.
+     *
+     * @param  bool  $isAlone  no other work is on this line: what went over the plan belongs to it too
+     */
+    public function done(ScheduleTask $task, bool $isAlone): BigDecimal
+    {
+        $work = $this->schedule->works[$task->id];
+
+        return $work->done->plus($work->waiting)->plus($isAlone ? $this->schedule->line($task->estimate_line_id)->loose() : 0);
     }
 
     /**

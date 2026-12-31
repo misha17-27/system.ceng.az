@@ -183,7 +183,7 @@ class ChangeSheetTest extends TestCase
         Contract::whereKey($this->project->contract()->value('id'))->update(['vat' => 'ƏDV-siz']);
         $this->assertSame([false, true], [$isAgreed($change), $isAgreed($days)]);
         $this->assertStringContainsString('Məbləğ ƏDV ilə 200 000,00 AZN 201 000,00 AZN +1 000,00 AZN', $this->openSheet($sheet));
-        $this->assertSame(['project' => Changes::MOVED], $this->refusal(fn () => app(Changes::class)->approve($change, $this->people['director'], fn () => null)));
+        $this->assertSame(['project' => Changes::UNANSWERED], $this->refusal(fn () => app(Changes::class)->approve($change, $this->people['director'], fn () => null)));
         $new = $this->changeSent($change->refresh());
         $this->assertSame(['ƏDV-siz', '1000.00'], [$new->vat, $new->amount]);
         $this->changeAnswered($new);

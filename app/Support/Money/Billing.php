@@ -353,10 +353,13 @@ class Billing
         foreach (Coverage::load($projectIds, $invoice->supplier_id, draft: $invoice->isDraft() ? $invoice->id : null, refs: $refs) as $coverage) {
             $left += array_filter($coverage->open, fn (BigDecimal $quantity) => $quantity->isPositive());
         }
-        $goods = ReceiptLine::with(ReceiptLine::ITEM)->findMany(array_keys($left))->groupBy(fn (ReceiptLine $line) => $line->ref());
+        $goods = [];
+        foreach (ReceiptLine::with(ReceiptLine::ITEM)->findMany(array_keys($left)) as $came) {
+            [$ref, $code] = [$came->ref(), $came->item()->code()];
+            $goods[$ref][$code] = $left[$came->id]->plus($goods[$ref][$code] ?? 0);
+        }
 
-        return $lines->mapWithKeys(fn (InvoiceLine $line) => [$line->id => $goods->only($alike[$line->ref()] ?? [])
-            ->mapWithKeys(fn (Collection $came) => [$came->first()->item()->code() => $came->reduce(fn (BigDecimal $sum, ReceiptLine $one) => $sum->plus($left[$one->id]), BigDecimal::zero())])->all()])->all();
+        return $lines->mapWithKeys(fn (InvoiceLine $line) => [$line->id => array_replace([], ...array_values(array_intersect_key($goods, array_flip($alike[$line->ref()] ?? []))))])->all();
     }
 
     /** @return array<string, array<string, string>> the price in the last order of this supplier, by "project.position" */

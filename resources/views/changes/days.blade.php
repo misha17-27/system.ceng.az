@@ -29,7 +29,7 @@
 @if ($errors->has('works.*'))<p class="note error" role="alert">Qırmızı xanaları düzəldin.</p>@endif
 <table class="grid"><thead><tr><th>İş</th><th class="n">Yeni həcm</th><th class="n">İlk gün</th><th class="n">Son gün</th></tr></thead><tbody>
 @php($last = null)
-@foreach ($works as $task)@php([$line, $unit, $of, [$volume, $starts, $ends], $done] = [$task->line, $task->line->unit, $lines[$task->estimate_line_id], $days->shown($task), $days->schedule->works[$task->id]->done])
+@foreach ($works as $task)@php([$line, $unit, $of, [$volume, $starts, $ends], $done] = [$task->line, $task->line->unit, $lines[$task->estimate_line_id], $days->shown($task), $days->done($task, $lines[$task->estimate_line_id]->count === 1)])
 @if ($of->count > 1 && $last !== $line->id)<tr><td class="what" colspan="4"><strong><span class="code">{{ $line->code() }}</span> {{ $line->name }}</strong><span class="hint">Mövqenin yeni həcmi: {{ qty($of->volume) }} {{ $unit }}. Onun {{ $of->count }} işi var, cəmi {{ qty($of->planned) }} {{ $unit }}.</span>
 @if ($of->planned->isGreaterThan($of->volume))<span class="wrong">{{ qty($of->planned->minus($of->volume)) }} {{ $unit }} artıqdır: yeni həcmi işlər arasında özünüz bölün.</span>@elseif ($of->planned->isLessThan($of->volume))<span class="hint">{{ qty($of->volume->minus($of->planned)) }} {{ $unit }} hələ heç bir işə yazılmayıb: onu işlər arasında bölün.</span>@endif</td></tr>@endif
 @php($last = $line->id)<tr><td class="what"><strong>{{ $task->title }}</strong>@if ($of->count === 1)<span class="hint"><span class="code">{{ $line->code() }}</span>{{ $line->name === $task->title ? '' : " {$line->name}" }}. Mövqenin yeni həcmi: {{ qty($of->volume) }} {{ $unit }}</span>@endif

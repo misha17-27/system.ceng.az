@@ -231,6 +231,8 @@ class ChangeMaterialTest extends TestCase
         $this->signed();
         $line = $this->line('2', '100', more: ['name' => 'Kafel']);
         $this->bring($line, '100');
+        $this->move($line, 'ver', '30')->assertSessionHasNoErrors();
+        $this->approve($this->reported([[$line, '30']], [[$line, '30']]))->assertSessionHasNoErrors();
         $this->changeInForce($line, null, '27');
         $rest = $this->goesOn($line);
         $draft = $this->invoice([[$rest, '100', '12']], post: false);
@@ -321,7 +323,7 @@ class ChangeMaterialTest extends TestCase
         // What is there under its own code is offered as before, and what is nowhere is bought.
         $this->decide($ask, '0')->assertSessionHasNoErrors();
         $this->ask($line, '50', ['excess_reason' => 'Yenə lazımdır']);
-        $this->ask($this->line('3', '10', more: ['name' => 'Lampa', 'unit' => 'ədəd']), '4');
+        $this->ask($this->line('9', '10', more: ['name' => 'Lampa', 'unit' => 'ədəd']), '4');
         $said = $page();
         $this->assertStringNotContainsString('başqa kodla var', $said);
         $this->assertStringContainsString('Anbardan götür, m²', $said);

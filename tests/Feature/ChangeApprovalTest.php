@@ -678,10 +678,12 @@ class ChangeApprovalTest extends TestCase
 
             return [$notice->read_at === null, $notice->data['text']];
         };
-        $this->assertSame([[true, 'D'], [false, 'M'], [false, 'E']], array_map($told, ['director', 'manager', 'estimator']));
-        // It comes back to the estimator, and only then the notice is a new one.
+        $decides = 'Dəyişiklik № 1 qərarınızı gözləyir: Sifarişçi ikinci mərtəbədə daha 40 m² istəyir';
+        $this->assertSame([[true, $decides], [false, 'Dəyişiklik № 1: hesab hazırdır. Yoxlayın və şirkət rəhbərinə göndərin'], [false, 'Dəyişiklik № 1: Sifarişçi ikinci mərtəbədə daha 40 m² istəyir']], array_map($told, ['director', 'manager', 'estimator']));
+        // It comes back to those who count it, and only then theirs is a new one.
         $this->changeEnded('back', $change, 'Bir də baxın', 'director')->assertSessionHasNoErrors();
-        $this->assertSame([[false, 'D'], [false, 'M'], [true, 'E']], array_map($told, ['director', 'manager', 'estimator']));
+        $again = [true, 'Dəyişiklik № 1 yenidən hesablanmalıdır: Bir də baxın'];
+        $this->assertSame([[false, $decides], $again, $again], array_map($told, ['director', 'manager', 'estimator']));
     }
 
     /** On the site nobody writes "m²". What stands in the report already must not be written there a second time only because it is called otherwise. */

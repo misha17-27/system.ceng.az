@@ -327,7 +327,7 @@ class ChangesTest extends TestCase
         $this->assertSame([['Hesab hazırdır' => ''], 'Növbə sizdədir: hesabı yoxlayın, sonra “Hesab hazırdır” düyməsini basın.'], $see('estimator'));
 
         // Two works share a line that gets smaller. That does not stop the estimator: it is for whoever leads the project.
-        $line = $this->line('1', '100');
+        $line = $this->line('12', '100');
         $this->inForce($line, '60', '2027-01-11', '2027-01-16');
         $this->inForce($line, '40', '2027-01-18', '2027-01-23');
         $this->changeRow($change, $line, '-20');
