@@ -621,7 +621,7 @@ class AttendanceTest extends TestCase
         $this->assertSame(['Elşən' => '', 'Rauf' => '', 'Rəşadın dəstəsi' => '', 'Tural' => '', 'Zaur' => ''], $this->shown($page));
         $all = $this->day('2026-12-27').'&hami=1';
         $this->assertSame($all, $this->pageOf($page)->query('//main//a[.="Hamı gəlib"]')->item(0)->getAttribute('href'));
-        $page = $this->get($all)->assertOk()->assertDontSee('Hamı gəlib')->assertSee('“Gəlib” seçilib, amma hələ yadda saxlanılmayıb. Gəlməyəni və yarım gün işləyəni dəyişin. “Neçə nəfər gəlib?” xanasındakı sayı yoxlayın. Sonra aşağıda “Günü yadda saxla” düyməsini basın.');
+        $page = $this->get($all)->assertOk()->assertDontSee('Hamı gəlib')->assertSee('“Gəlib” seçilib, amma hələ yadda saxlanılmayıb. Gəlməyəni və yarım gün işləyəni dəyişin. “Neçə nəfər gəlib?” xanasındakı sayı yoxlayın, boşdursa, yazın. Sonra aşağıda “Günü yadda saxla” düyməsini basın.');
         // Of somebody who is ill or was somewhere else that day nobody has said that he came here.
         $this->assertSame(['Elşən' => '1', 'Rauf' => '1', 'Rəşadın dəstəsi' => '6', 'Tural' => '', 'Zaur' => ''], $this->shown($page));
         $this->assertSame([], $this->marks('2026-12-27'));

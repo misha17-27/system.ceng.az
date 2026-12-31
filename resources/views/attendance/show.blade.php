@@ -13,7 +13,7 @@
 @if ($sheet->rows->isNotEmpty())<p>{{ match (true) {
     $isAll && $edits && $open->isNotEmpty() => implode(' ', array_filter([
         $open->contains('counts', false) ? '“Gəlib” seçilib, amma hələ yadda saxlanılmayıb. Gəlməyəni və yarım gün işləyəni dəyişin.' : null,
-        $open->contains('counts', true) ? '“Neçə nəfər gəlib?” xanasındakı sayı yoxlayın.' : null,
+        $open->contains('counts', true) ? '“Neçə nəfər gəlib?” xanasındakı sayı yoxlayın, boşdursa, yazın.' : null,
         'Sonra aşağıda “Günü yadda saxla” düyməsini basın.',
     ])),
     $sheet->count !== null => "Yadda saxlanılıb: {$sheet->count} nəfər gəlib.".($edits && $open->isNotEmpty() ? ' Səhv varsa, dəyişin və yenidən yadda saxlayın.' : ''),
