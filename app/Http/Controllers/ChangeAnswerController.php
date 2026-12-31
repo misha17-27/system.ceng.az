@@ -90,7 +90,7 @@ class ChangeAnswerController extends Controller
         $sheet = Changes::preview($sums);
 
         return view('changes.send', [
-            'change' => $change, 'project' => $change->project, 'check' => $check, 'sums' => $sums, 'sheet' => $sheet, 'now' => CustomerView::contract($sheet), 'contract' => $change->project->contract,
+            'change' => $change, 'project' => $change->project, 'check' => $check, 'sums' => $sums, 'turn' => new ChangeTurn($check, $request->user()), 'sheet' => $sheet, 'now' => CustomerView::contract($sheet), 'contract' => $change->project->contract,
             'rows' => array_slice($sheet->lines, 0, self::PAGE), 'people' => $change->project->representatives('may_agree'), 'answerBy' => today()->addDays(self::DAYS)->format('Y-m-d'),
         ]);
     }

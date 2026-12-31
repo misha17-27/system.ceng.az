@@ -642,7 +642,8 @@ class ChangeCustomerTest extends TestCase
         $this->switchTo('customer');
         foreach (['x', '0', '-1', '1e9', '99999999999999999999'] as $typed) {
             $this->get("{$url}?page={$typed}")->assertOk();
-            $this->get(route('cabinet.show', [$this->project->id, 'deyisiklik' => $typed]))->assertOk();
+            // Behind the end of a list there is its beginning.
+            $this->followingRedirects()->get(route('cabinet.show', [$this->project->id, 'deyisiklik' => $typed]))->assertOk();
             $this->get(route('changes.print', [$change->id, 'vereq' => $typed]))->assertForbidden();
         }
         $this->pressAnswer($sheet, 'no', $long.'ə')->assertSessionHas('success');
