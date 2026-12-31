@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Support\Change\ChangeSums;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
@@ -14,6 +15,9 @@ class ChangeAnswer extends Model
 {
     /** What the customer may say, and what stands on the button. */
     public const ANSWERS = ['yes' => 'Razıyam', 'no' => 'Razı deyiləm'];
+
+    /** Of a sheet in a list. Its rows are left out: there may be thousands of them. */
+    public const SHORT = ['id', 'change_id', 'what', 'amount', 'days', 'answer_by', 'sent_at', 'seen_by', 'seen_at', 'answer', 'user_id', 'answered_at', 'name', 'dated_on'];
 
     protected $fillable = ['what', 'lines', 'amount', 'amount_reason', 'days', 'days_reason', 'answer_by', 'form_key'];
 
@@ -70,6 +74,17 @@ class ChangeAnswer extends Model
     public function isOverdue(): bool
     {
         return $this->isWaiting() && $this->answer_by->isBefore(today());
+    }
+
+    /** What a signature under this sheet is about: its rows, its sum and its days, see ChangeSums::isSame(). */
+    public function mark(): string
+    {
+        return seen([$this->days, $this->amount, ChangeSums::agreed($this->lines)]);
+    }
+
+    public function isLike(self $other): bool
+    {
+        return $this->mark() === $other->mark();
     }
 
     /** Who has answered, and when: the one who has signed the paper, or the representative in the cabinet. */

@@ -749,13 +749,13 @@ trait BuildsProject
         $this->representIn($this->project, ...$people);
     }
 
-    /** What the customer has to agree to is saved with the same button, and stays as it is. */
+    /** What the customer has to agree to and who may agree to another price are saved with the same button, and stay as they are. */
     protected function representIn(Project $project, User|string ...$people): void
     {
         $version = $this->switchTo('manager')->versionOf($url = route('approvals.rules', $project->id));
         $rules = $project->approvalRules()->get();
         $this->post($url, [
-            'version' => $version, 'named' => '1', 'people' => array_map(fn (User|string $person) => (is_string($person) ? $this->people[$person] : $person)->id, $people),
+            'version' => $version, 'named' => '1', 'people' => array_map(fn (User|string $person) => (is_string($person) ? $this->people[$person] : $person)->id, $people), 'agreed' => $project->representatives('may_agree')->modelKeys(),
             'ticked' => $rules->pluck('section')->filter()->values()->all(), ...$rules->contains(fn (ApprovalRule $rule) => $rule->isWhole()) ? ['whole' => '1'] : [],
         ])->assertSessionHasNoErrors();
     }

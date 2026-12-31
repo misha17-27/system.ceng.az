@@ -71,7 +71,7 @@ class Change extends Model
     /** What the customer was sent, and what was decided on paper. */
     public function answers(): HasMany
     {
-        return $this->hasMany(ChangeAnswer::class)->orderBy('id');
+        return $this->hasMany(ChangeAnswer::class)->orderBy('id')->chaperone();
     }
 
     public function attachments(): MorphMany
@@ -93,6 +93,13 @@ class Change extends Model
     public function scopeOpen(Builder $query): void
     {
         $query->whereIn('status', self::OPEN);
+    }
+
+    /** The customer should have answered by now. Only the sheet that they have got last is waited for. It comes with whoever has opened it. */
+    public function scopeUnanswered(Builder $query): void
+    {
+        $day = ChangeAnswer::select('answer_by')->whereColumn('change_id', 'changes.id')->whereNotNull('sent_at')->latest('id')->limit(1);
+        $query->where('status', 'asked')->where($day, '<', today())->orderBy(clone $day)->with(['answers' => fn (HasMany $sheets) => $sheets->select(ChangeAnswer::SHORT), 'answers.viewer']);
     }
 
     /** What waits for somebody first, and then the newest. */

@@ -15,6 +15,7 @@
  *        ... give <quantity>:<from line>:<to line>[:<form key>], confirm <transfer>, withdraw <transfer>, undo <transfer>
  *        ... reserve <quantity>:<position>:<building>[:<form key>], provide <quantity>:<line of a request> (what the buyer takes from the store)
  *        ... change <change of the contract> (approves it), sheet <what the customer was sent>:<answer, or "back">
+ *        ... send <change of the contract>[:<form key>] (to the customer), signed <change of the contract>:<answer> (on paper, the file is photo.jpg)
  */
 
 use App\Http\Controllers\UserController;
@@ -282,6 +283,23 @@ $prepare = [
         $sheet = ChangeAnswer::with('change.project')->findOrFail($id);
 
         return fn () => $answer === 'back' ? app(Changes::class)->giveBack($sheet->change, $user, 'x') : app(Changes::class)->answer($sheet, $user, $answer, 'x');
+    },
+    'send' => function (string $what) use ($user): Closure {
+        [$id, $key] = [...explode(':', $what), (string) Str::uuid()];
+        $change = Change::with('project')->findOrFail($id);
+        $mark = (new ChangeCheck($change))->mark();
+
+        return fn () => app(Changes::class)->send($change, $user, today()->addWeek()->format('Y-m-d'), [], $key, function (ChangeCheck $now) use ($mark): void {
+            if ($now->mark() !== $mark) {
+                throw ValidationException::withMessages(['project' => 'x']);
+            }
+        });
+    },
+    'signed' => function (string $what) use ($signals, $user): Closure {
+        [$id, $answer] = explode(':', $what);
+        $change = Change::with('project')->findOrFail($id);
+
+        return fn () => app(Changes::class)->paper($change, $user, ['answer' => $answer, 'name' => 'x', 'dated_on' => today()->format('Y-m-d'), 'comment' => 'x', 'form_key' => (string) Str::uuid()], [new UploadedFile("{$signals}/photo.jpg", 'photo.jpg', test: true)]);
     },
 ][$action];
 // Every second round has a pause between reading the balance and writing the movement:

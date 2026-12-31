@@ -16,6 +16,7 @@ use App\Support\Change\Changes;
 use App\Support\Change\ChangeSums;
 use App\Support\Change\ChangeTable;
 use App\Support\Change\ChangeTurn;
+use App\Support\Change\CustomerView;
 use App\Support\Change\Entry;
 use App\Support\Notices;
 use Illuminate\Database\Eloquent\Builder;
@@ -50,9 +51,12 @@ class ChangeController extends Controller
 
     public function show(Request $request, int $id)
     {
-        $change = $this->change($request, $id)->load(['site', 'user', 'decider', 'attachments.user', 'answers.user', 'answers.viewer', 'tasks']);
+        $change = $this->change($request, $id)->load(['site', 'user', 'decider', 'attachments.user', 'answers.user', 'answers.viewer', 'answers.sender', 'answers.attachments', 'tasks']);
         Notices::seen($request->user(), $change->subject());
         $check = new ChangeCheck($change);
+        // The customer has to be asked, or is asked now, and these are the people who can call them or give them the right.
+        $isAsked = $change->isOpen() && $change->isCounted() && $check->sums->needsConsent() && ! $check->sums->isAgreed() && $request->user()->editsProjects();
+
         $rows = $this->paged(ChangeTable::of($check->sums))->fragment('movqeler');
 
         return view('changes.show', [
@@ -60,13 +64,29 @@ class ChangeController extends Controller
             'left' => $this->paged(collect($change->isOpen() ? $check->surplus() : []), 'artiq')->fragment('artiq'),
             'aftermath' => Aftermath::of($check, $request->user()), 'works' => $this->paged(ChangeDays::table($check), 'isler')->fragment('isler'),
             'rows' => $rows, 'signed' => ChangeTable::signed(array_map(fn (Entry $entry) => $entry->row->estimateLine, $rows->items())),
+            'people' => $isAsked ? $change->project->representatives('may_agree') : null,
         ]);
     }
 
-    /** What the customer reads, for paper. */
+    /** What the customer reads, for paper: what is asked for or agreed to now, or one of the former sheets. */
     public function print(Request $request, int $id)
     {
-        return $this->show($request, $id);
+        $change = $this->change($request, $id)->load(['answers.user', 'project.contract', 'project.customer']);
+        [$sums, $one] = [new ChangeSums($change), $this->word($request, 'vereq')];
+        if ($one === '' && ($sums->isEmpty() || $sums->isUnknown())) {
+            return $this->back($change)->with('warning', $sums->isEmpty() ? 'Hələ heç nə hesablanmayıb: çap etməyə bir şey yoxdur.' : 'Müqavilənin məbləğinin nə qədər dəyişdiyi hələ məlum deyil: bəzi mövqelərin satış qiyməti yazılmayıb.');
+        }
+        // After a refusal the paper is for another answer, so the former one is not on it.
+        $agreed = $sums->needsConsent() && $sums->isAgreed() ? $sums->answer() : null;
+        $current = $agreed ?? Changes::current($sums);
+        $sheet = $one === '' ? $current : $change->answers->find((int) $one) ?? abort(404);
+        // Under what the customer has refused nobody signs that they agree.
+        $isCurrent = $sheet->answer !== 'no' && ($change->isOpen() || $change->status === 'approved') && ($sheet->is($current) || $sheet->isLike($current));
+
+        return view('changes.print', [
+            'change' => $change, 'project' => $change->project, 'contract' => $change->project->contract, 'sheet' => $sheet, 'isCurrent' => $isCurrent, 'now' => $isCurrent ? CustomerView::contract($sheet) : null,
+            'isDraft' => $isCurrent && ! $change->isCounted(), 'signs' => $isCurrent && $sums->needsConsent() && ! $change->project->isClosed(),
+        ]);
     }
 
     /** Without a contract there is nothing to change yet. */

@@ -250,8 +250,7 @@ class ChangesTest extends TestCase
         $this->mayAgree('customer');
         $change = $this->changeAsked();
         $line = $this->line('2', '100');
-        // "send" leads to a page of its own.
-        $names = ['line' => 'Mövqe əlavə et', 'days' => 'Müddət və işlər', 'ready' => 'Hesab hazırdır', 'forward' => 'Rəhbərə göndər', 'approve' => 'Təsdiqlə', 'back' => 'Yenidən hesabla'];
+        $names = ['line' => 'Mövqe əlavə et', 'days' => 'Müddət və işlər', 'ready' => 'Hesab hazırdır', 'forward' => 'Rəhbərə göndər', 'send' => 'Sifarişçiyə göndər', 'approve' => 'Təsdiqlə', 'back' => 'Yenidən hesabla'];
         $mains = function (string $step, array $expected) use (&$change, $names) {
             foreach (self::SEES as $who) {
                 $page = $this->switchTo($who)->get(route('changes.show', $change->id))->assertOk()->getContent();
@@ -625,7 +624,7 @@ class ChangesTest extends TestCase
             ['post', route('changes.files', $id), self::ASKS], ['delete', route('changes.file.drop', [$id, $file + 1000]), self::ASKS], ['post', route('changes.withdraw', $id), self::ASKS],
             ['get', route('changes.line', $id), $counts], ['post', route('changes.line', $id), $counts], ['delete', route('changes.line.drop', [$id, 1]), $counts], ['post', route('changes.amount', $id), $counts], ['post', route('changes.surplus', $id), $counts], ['post', route('changes.ready', $id), $counts],
             ['get', route('changes.days', $id), $leads], ['post', route('changes.days', $id), $leads], ['post', route('changes.forward', $id), $leads], ['post', route('changes.back', $id), $leads], ['post', route('changes.paper', $id), $leads],
-            ['get', route('changes.send', $id), $director], ['post', route('changes.send', $id), $director], ['post', route('changes.approve', $id), $director], ['post', route('changes.refuse', $id), $director],
+            ['get', route('changes.send', $id), $director], ['post', route('changes.send', $id), $director], ['post', route('changes.approve', $id), $director], ['post', route('changes.refuse', $id), $director], ['post', route('changes.file.hide', [$id, $file + 1000]), $leads],
             ['get', route('cabinet.change', [$project, $sheet->id]), [...$leads, 'customer']], ['post', route('cabinet.change', [$project, $sheet->id]), [...$leads, 'customer']],
         ];
         // Not one of them is forgotten here.

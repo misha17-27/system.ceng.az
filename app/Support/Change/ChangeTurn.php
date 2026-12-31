@@ -73,8 +73,9 @@ class ChangeTurn
             'approve' => $this->isDecided() && $this->sums->isAgreed(),
             'refuse' => $user->isDirector() && in_array($change->status, ['counting', 'deciding'], true),
             // On paper the customer may agree before anything was sent, and the signed sheet may come after everything is in force.
-            'paper' => $user->editsProjects() && $this->sums->needsConsent() && ($change->isOpen() ? $isCounted : $change->status === 'approved'),
-            'print' => $user->seesSale() && ! $this->sums->isEmpty(),
+            'paper' => $user->editsProjects() && $this->sums->needsConsent() && ! $this->sums->isUnknown() && ($change->isOpen() ? $isCounted : $change->status === 'approved'),
+            // Nobody signs a sum that is not known yet.
+            'print' => $user->seesSale() && ! $this->sums->isEmpty() && ! $this->sums->isUnknown(),
             default => false,
         };
     }
@@ -134,7 +135,11 @@ class ChangeTurn
 
     private function asked(ChangeAnswer $sheet): string
     {
-        return $sheet->isOverdue() ? "Sifarişçi vaxtında cavab verməyib. Cavab {$sheet->answer_by->format('d.m.Y')} tarixinə qədər gözlənilirdi." : "Sifarişçinin cavabı {$sheet->answer_by->format('d.m.Y')} tarixinə qədər gözlənilir.";
+        if (! $sheet->isOverdue()) {
+            return "Sifarişçinin cavabı {$sheet->answer_by->format('d.m.Y')} tarixinə qədər gözlənilir.";
+        }
+
+        return "Sifarişçi vaxtında cavab verməyib. Cavab {$sheet->answer_by->format('d.m.Y')} tarixinə qədər gözlənilirdi.".($this->user->editsProjects() ? ' Ona zəng edin: cavabı kağız üzərində və ya mesajla da almaq olar.' : '');
     }
 
     private function ending(): string
