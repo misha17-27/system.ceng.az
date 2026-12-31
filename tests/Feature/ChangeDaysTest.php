@@ -201,7 +201,7 @@ class ChangeDaysTest extends TestCase
         $this->approveSchedule()->assertSessionHasNoErrors();
         $change = $this->changeRow($this->changeAsked(), $line, '-300');
         // The system does not know which of the floors it is.
-        $this->assertSame([[], ['B01-001 Suvaq. Qrafikdə 500 m² iş var, yeni həcm 200 m²-dir. İşləri bölün.']], [$this->foreseen($change), $this->problemsOf($change)]);
+        $this->assertSame([[], ['B01-001 Suvaq. Qrafikdə 500 m² iş var, yeni həcm isə 200 m². İşləri bölün.']], [$this->foreseen($change), $this->problemsOf($change)]);
         $problem = (new ChangeCheck($change))->problems()[0];
         $this->assertSame(['editsSchedule', route('changes.days', $change->id)], [$problem->right, $problem->url]);
         // The estimator has done his part, and the manager cannot go on yet.
@@ -565,7 +565,7 @@ class ChangeDaysTest extends TestCase
             [['way' => 'longer', 'days' => '3', 'days_reason' => str_repeat('a', 301)], ['days_reason']],
             [$work(['quantity' => '']), ["works.{$task->id}.quantity" => 'Həcmi yazın. İş lazım deyilsə, 0 yazın.']],
             [$work(['quantity' => 'yüz']), ["works.{$task->id}.quantity" => 'Rəqəm yazın. Məsələn: 12,5']],
-            [$work(['quantity' => '111']), ["works.{$task->id}.quantity" => 'Mövqenin yeni həcmi 110 m²-dir, işə bundan çox yazmaq olmaz.']],
+            [$work(['quantity' => '111']), ["works.{$task->id}.quantity" => 'Mövqenin yeni həcmi: 110 m². İşə bundan çox yazmaq olmaz.']],
             [$work(['starts_on' => '']), ["works.{$task->id}.starts_on" => 'İş nə vaxt başlayır? Yazın.']],
             [$work(['ends_on' => '2027-02-27']), ["works.{$task->id}.ends_on" => 'İş başlamazdan əvvəl bitə bilməz.']],
             [$work(['ends_on' => '2027-03-14']), ["works.{$task->id}.ends_on" => 'Bazar günü iş günü deyil. Başqa gün seçin.']],
@@ -637,13 +637,13 @@ class ChangeDaysTest extends TestCase
         $this->approveSchedule()->assertSessionHasNoErrors();
         $change = $this->changeRow($this->changeAsked(), $line, '-300');
         [$show, $url] = [route('changes.show', $change->id), route('changes.days', $change->id)];
-        $this->switchTo('manager')->get($show)->assertSee('<a href="'.$url.'">B01-001 Suvaq. Qrafikdə 500 m² iş var, yeni həcm 200 m²-dir. İşləri bölün.</a>', false);
+        $this->switchTo('manager')->get($show)->assertSee('<a href="'.$url.'">B01-001 Suvaq. Qrafikdə 500 m² iş var, yeni həcm isə 200 m². İşləri bölün.</a>', false);
         // The estimator reads it too, but it is not for him to write.
         $this->switchTo('estimator')->get($show)->assertSee('İşləri bölün.')->assertDontSee($url);
         $page = $this->said($this->switchTo('manager')->get($url));
         $this->assertStringContainsString('B01-001 Suvaq Mövqenin yeni həcmi: 200 m². Onun 2 işi var, cəmi 500 m². 300 m² artıqdır: yeni həcmi işlər arasında özünüz bölün.', $page);
         $volumes = fn (string $one, string $two) => ['works' => [$first->id => ['quantity' => $one], $second->id => ['quantity' => $two]]];
-        $this->typeDays($change, $volumes('150', '80'))->assertSessionHasErrors(["works.{$first->id}.quantity" => 'İşlərin cəmi 230 m², mövqenin yeni həcmi isə 200 m²-dir. 30 m² azaldın.']);
+        $this->typeDays($change, $volumes('150', '80'))->assertSessionHasErrors(["works.{$first->id}.quantity" => 'İşlərin cəmi: 230 m², mövqenin yeni həcmi: 200 m². 30 m² azaldın.']);
         // Nought: that one leaves the schedule, and nobody asks for its days.
         $typed = $volumes('200', '0');
         $typed['works'][$second->id] += ['starts_on' => '', 'ends_on' => ''];
@@ -689,7 +689,7 @@ class ChangeDaysTest extends TestCase
         // Once it is with the director, the days stay as they are and the works can still be put right.
         $this->changeForwarded($change);
         $page = $this->switchTo('manager')->get($url)->assertDontSee('Neçə iş günü?')->assertSee('Sorğunun hesabı bitib, ona görə müddət burada dəyişmir.');
-        $this->typeDays($change, ['way' => 'longer', 'days' => '3', 'days_reason' => 'x', 'works' => [array_key_first($this->formOf($page->getContent())['works']) => ['ends_on' => '2027-03-20']]])->assertSessionHasNoErrors();
+        $this->typeDays($change, ['works' => [array_key_first($this->formOf($page->getContent())['works']) => ['ends_on' => '2027-03-20']]])->assertSessionHasNoErrors();
         $this->assertSame([0, ['Dam örtüyü' => '140 01.03–20.03'], 'deciding'], [$change->refresh()->days, $this->foreseen($change), $change->status]);
         $this->changeForwarded($new);
         $this->switchTo('manager')->get(route('changes.days', $new->id))->assertDontSee('Yadda saxla');
@@ -722,6 +722,29 @@ class ChangeDaysTest extends TestCase
         $seen = $this->versionOf($url);
         $this->changeRow($change, $tiles, '50');
         $this->typeDays($change, ['works' => [$task->id => ['ends_on' => '2027-03-19']]], seen: $seen)->assertSessionHasErrors('project');
+    }
+
+    /** The manager types the days, and meanwhile the director lets the request go on. From then on the days stay, but nobody may find that out by chance. */
+    public function test_days_that_come_too_late_are_not_lost_in_silence(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        $task = $this->inForce($tiles = $this->line('1', '100', more: ['name' => 'Kafel']), '100', '2027-03-01', '2027-03-11');
+        $change = $this->changeRow($this->changeAsked(), $tiles, '40');
+        $url = route('changes.days', $change->id);
+        $form = $this->formOf($this->switchTo('manager')->get($url)->getContent());
+        $this->changeForwarded($change);
+        $mine = [...$form, 'way' => 'longer', 'days' => '5', 'days_reason' => 'Əlavə iş', 'works' => [$task->id => ['quantity' => '140', 'starts_on' => '2027-03-01', 'ends_on' => '2027-03-18']]];
+        $page = $this->switchTo('manager')->from($url)->followingRedirects()->post($url, $mine);
+        $page->assertSee('Siz yazarkən bu sorğunun hesabı bitib, ona görə heç nə saxlanılmadı. Müddəti (+5 iş günü) dəyişmək üçün sorğunu yenidən hesablamağa qaytarın. İşləri aşağıda yoxlayıb saxlaya bilərsiniz.');
+        $this->assertSame([0, 0], [$change->refresh()->days, $change->tasks()->count()]);
+        // What was typed about the work is still there, and can be written: the works are put right until the decision.
+        $again = $this->formOf($page->getContent());
+        $this->assertSame(['2027-03-18', false], [$again['works'][$task->id]['ends_on'], isset($again['way'])]);
+        $this->post($url, $again)->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame([0, 1], [$change->refresh()->days, $change->tasks()->count()]);
+
+        // Whoever has left the days as they are loses nothing.
+        $this->post($url, [...$form, 'way' => 'same', 'days' => '', 'version' => $this->versionOf($url), 'works' => [$task->id => ['quantity' => '140', 'starts_on' => '2027-03-01', 'ends_on' => '2027-03-17']]])->assertSessionHasNoErrors()->assertSessionHas('success');
     }
 
     public function test_a_long_list_of_works_is_put_right_page_by_page(): void

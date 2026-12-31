@@ -17,6 +17,7 @@ use Closure;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -100,6 +101,7 @@ class ChangeDaysController extends Controller
         $check = new ChangeCheck($change);
         $works = $this->paged($editable = $check->days()->editable())->getCollection()->keyBy('id');
         $isTyped = $change->isCounting() && $request->integer('sehife') <= 1;
+        $this->mustNotLoseDays($request, $change, $works->isNotEmpty());
         $data = $this->validated($request, $isTyped, $works, self::offered($change, $check->days())[1]);
         $typed = $works->map(fn (ScheduleTask $task, int $id) => [Amount::parse($data['works'][$id]['quantity']), $data['works'][$id]['starts_on'] ?? $task->day('starts_on'), $data['works'][$id]['ends_on'] ?? $task->day('ends_on')])->all();
         $this->mustFit($check, $editable, $works, $typed);
@@ -120,6 +122,17 @@ class ChangeDaysController extends Controller
         });
 
         return $this->onward($request, $change->load('tasks'), $isWritten, $change->days !== $before);
+    }
+
+    /** The days were typed while the request was counted, and it has gone on since: the form has no boxes for them any more. Nobody should find that out by chance. */
+    private function mustNotLoseDays(Request $request, Change $change, bool $hasWorks): void
+    {
+        $sign = ['longer' => '+', 'shorter' => '-', 'same' => ''][(string) $request->input('way')] ?? null;
+        $number = $sign === '' ? '0' : trim((string) $request->input('days'));
+        if ($sign === null || $change->isCounting() || "{$sign}{$number}" === ($change->days > 0 ? '+' : '').$change->days) {
+            return;
+        }
+        throw ValidationException::withMessages(['project' => 'Siz yazarkən bu sorğunun hesabı bitib, ona görə heç nə saxlanılmadı. Müddəti '.($sign === '' ? '' : "({$sign}".Str::limit($number, 10).' iş günü) ').'dəyişmək üçün sorğunu yenidən hesablamağa qaytarın.'.($hasWorks ? ' İşləri aşağıda yoxlayıb saxlaya bilərsiniz.' : '')]);
     }
 
     /**
@@ -168,8 +181,8 @@ class ChangeDaysController extends Controller
             // A line of which nothing would be left is put right in its own form.
             if ($of->volume->isPositive() && $planned->isGreaterThan($of->volume)) {
                 $unit = $tasks->first()->line->unit;
-                $wrong["works.{$tasks->first()->id}.quantity"] = $of->count === 1 ? 'Mövqenin yeni həcmi '.qty($of->volume)." {$unit}-dir, işə bundan çox yazmaq olmaz."
-                    : 'İşlərin cəmi '.qty($planned)." {$unit}, mövqenin yeni həcmi isə ".qty($of->volume)." {$unit}-dir. ".qty($planned->minus($of->volume))." {$unit} azaldın.";
+                $wrong["works.{$tasks->first()->id}.quantity"] = $of->count === 1 ? 'Mövqenin yeni həcmi: '.qty($of->volume)." {$unit}. İşə bundan çox yazmaq olmaz."
+                    : 'İşlərin cəmi: '.qty($planned)." {$unit}, mövqenin yeni həcmi: ".qty($of->volume)." {$unit}. ".qty($planned->minus($of->volume))." {$unit} azaldın.";
             }
         }
         if ($wrong) {
