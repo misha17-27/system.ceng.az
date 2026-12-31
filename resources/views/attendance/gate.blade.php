@@ -1,0 +1,9 @@
+{{-- "Siyahıda yoxdur": somebody at the gate whom nobody has written down yet. The one button of the page saves him together with the day. A mistake down here gets the cursor, or nobody would see it from the top of the page. --}}
+<details class="more" id="yeni" style="margin-top:20px" @if ($sheet->rows->isEmpty() || $errors->hasAny(['name', 'phone', 'performer_kind', 'came', 'same']) || filled(old('name'))) open @endif><summary class="btn quiet">Siyahıda yoxdur</summary>
+<div class="narrow left" style="margin-bottom:0"><p>Gələn adamı yazın və “Günü yadda saxla” düyməsini basın. O, siyahıya əlavə olunacaq və {{ $day->isToday() ? 'bu gün' : $day->format('d.m.Y') }} üçün “Gəlib” yazılacaq. Haqqının necə hesablandığını sonra layihə rəhbəri yazır.</p>
+@include('partials.cell', ['key' => 'name', 'label' => 'Adı', 'value' => '', 'most' => 150, 'number' => false])
+@if ($errors->has('same') && $alike->isNotEmpty())<fieldset class="field bad"><legend>Bu həmin adamdır?</legend>@foreach ($alike as $known)<label class="check"><input type="radio" name="same" value="{{ $known->id }}" @checked(old('same') === (string) $known->id) @if ($loop->first && $errors->keys()[0] === 'same') autofocus @endif> Bəli: {{ $known->said() }}</label>@endforeach
+<label class="check"><input type="radio" name="same" value="other" @checked(old('same') === 'other')> Xeyr, başqa adamdır</label><p class="wrong" role="alert">{{ $errors->first('same') }}</p></fieldset>@endif
+@include('partials.input', ['name' => 'phone', 'label' => 'Telefon', 'type' => 'tel', 'optional' => true, 'extra' => ['maxlength' => 40, 'autocomplete' => 'off']])
+@include('partials.input', ['name' => 'performer_kind', 'label' => 'Kimdir?', 'options' => App\Models\Performer::KINDS])
+@include('partials.cell', ['key' => 'came', 'label' => 'Briqada və ya podratçıdırsa, neçə nəfər gəlib?', 'value' => '', 'most' => 10])</div></details>

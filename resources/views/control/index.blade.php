@@ -3,10 +3,10 @@
 @section('content')
 @include('partials.tabs')
 @php($days = fn ($from) => (int) $from->copy()->startOfDay()->diffInDays(today()))
-<h1>Nəzarət</h1>
+<div class="head"><h1>Nəzarət</h1><a class="btn quiet" href="{{ route('days-off') }}">İstirahət günləri</a></div>
 <section style="margin-top:16px"><h2>Hesabat verməyənlər, {{ $day->format('d.m.Y') }}</h2>
 @forelse ($missing as $person)<a class="row" href="{{ route('control.show', $person->id) }}"><strong>{{ $person->full_name }}</strong><span class="hint">{{ $person->memberProjects->map->title()->implode(', ') }}</span><b>{{ $person->phone }}</b></a>
-@empty<p class="empty">{{ $expected ? 'Həmin gün üçün hamı hesabat verib.' : 'Həmin gün üçün hesabat gözlənilmirdi. Hesabat icrada olan layihədə iş icraçısından hər iş günü gözlənilir.' }}</p>@endforelse</section>
+@empty<p class="empty">{{ $expected ? 'Həmin gün üçün hamı hesabat verib.' : 'Həmin gün üçün hesabat gözlənilmirdi. Hesabat icrada olan layihədə iş icraçısından hər iş günü gözlənilir, bayram, məzuniyyət və xəstəlik günlərindən başqa.' }}</p>@endforelse</section>
 @if ($abandoned->isNotEmpty())<section><h2>Deaktiv əməkdaşlarda qalan işlər</h2>
 @foreach ($abandoned as $work)@if ($loop->index === 10)<details class="more"><summary class="btn quiet">Digər işlər: {{ $loop->remaining + 1 }}</summary>@endif<a class="row" href="{{ $work->url }}"><strong>{{ $work->title }}</strong><span class="hint">{{ $work->person->full_name }}, {{ $work->kind }}, son tarix: {{ $work->until->format('d.m.Y') }}, {{ $work->project->title() }}</span><span class="tag loss">Başqasına verin</span></a>
 @endforeach @if ($abandoned->count() > 10)</details>@endif</section>@endif
@@ -41,5 +41,5 @@
 <td class="n" data-l="Bal">@if ($points === null)<span class="hint">məlumat azdır</span>@else<strong>{{ $points }}</strong>@endif</td>
 <td class="n" data-l="Hesabat verib"><span class="{{ $numbers['days'] ? '' : 'hint' }}">{{ $row->score->reported() }}</span></td>
 <td class="n" data-l="Vaxtında görülən iş">{{ $numbers['inTime'] }}</td><td class="n" data-l="Gecikən iş"><span class="{{ $numbers['late'] ? 'loss' : '' }}">{{ $numbers['late'] }}</span></td><td class="n" data-l="Geri qaytarılan hesabat">{{ $numbers['returned'] }}</td></tr>@endforeach</tbody></table>
-<p class="hint">Hesabat hər iş günü gözlənilir: bazar ertəsindən şənbəyə qədər. Onu növbəti iş gününün sonuna qədər göndərmək olar, ona görə son iş gününün göndərilməmiş hesabatı hələ sayılmır.</p>@endif</section>
+<p class="hint">Hesabat hər iş günü gözlənilir: bazar ertəsindən şənbəyə qədər, bayram, məzuniyyət və xəstəlik günlərindən başqa. Onu növbəti iş gününün sonuna qədər göndərmək olar, ona görə son iş gününün göndərilməmiş hesabatı hələ sayılmır.</p>@endif</section>
 @endsection

@@ -11,6 +11,7 @@
 @foreach ($report->corrections->where('status', '!=', 'draft') as $new)<p class="note {{ $new->status === 'approved' ? 'warning' : '' }}">{{ $new->status === 'approved' ? 'Bu hesabat düzəldilib və artıq hesaba alınmır.' : 'Bu hesabata düzəliş yazılıb.' }} <a href="{{ route('reports.show', $new->id) }}">Düzəlişə bax</a></p>@endforeach
 
 <dl class="sums small"><div><dt>Hava</dt><dd>{{ $report::WEATHER[$report->weather] }}</dd></div><div><dt>İşçi sayı</dt><dd>{{ $report->workers }}</dd></div>
+<div><dt>{{ $came === null ? 'Davamiyyət' : 'Davamiyyətdə' }}</dt><dd><a href="{{ route('attendance', [$project->id, 'gun' => $report->work_date->format('Y-m-d')]) }}">{{ $came === null ? 'hələ yazılmayıb' : "{$came} nəfər" }}</a></dd>@if ($came !== null && $came !== $report->workers)<span class="hint">bütün layihə üzrə</span>@endif</div>
 @if ($report->lost_hours)<div><dt>İtirilən saat</dt><dd>{{ qty($report->lost_hours) }}</dd></div>@endif</dl>
 @if ($report->idle_reason)<p><strong>İş dayanıb:</strong> {{ $report->idle_reason }}</p>@endif
 @if ($report->plan_tomorrow)<p class="lines"><strong>Sabah üçün plan:</strong> {{ $report->plan_tomorrow }}</p>@endif

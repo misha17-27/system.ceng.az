@@ -1,0 +1,2 @@
+<div class="row"><strong>{{ $off->said() }}</strong><span class="hint">{{ $off->period() }}{{ $off->isForAll() || $off->name === null ? '' : ", {$off->name}" }}</span>
+@include('partials.danger', ['bag' => "sil{$off->id}", 'action' => route('days-off.drop', $off->id), 'text' => 'Sil', 'question' => ($off->isForAll() ? 'Bu günlər hamı üçün yenidən iş günü sayılacaq.' : 'Bu günlər onun üçün yenidən iş günü sayılacaq.').' Təsdiqlənmiş maaşlar dəyişmir.', 'yes' => 'Bəli, sil', 'deletes' => true])</div>

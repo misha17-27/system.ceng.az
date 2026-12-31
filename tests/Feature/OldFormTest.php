@@ -223,6 +223,13 @@ class OldFormTest extends TestCase
                 // The estimator writes another volume while the director reads the sheet.
                 return ['director', route('changes.send', $change->id), fn () => $this->changeRow($change, $line, '20') && $this->switchTo('director'), ['answer_by' => ''], ['answer_by' => '2027-01-15']];
             },
+
+            // Who came, days off, salaries
+            'attendance.show' => function () {
+                [$man, $crew] = [$this->deal('Samir', 'day', '35')->performer_id, $this->deal('Samirin dəstəsi', 'day', '30', more: ['performer_kind' => 'crew'])->performer_id];
+
+                return ['foreman', route('attendance', $this->project->id), ['rows' => [$man => '0'], 'people' => [$crew => '6']], ['people' => [$crew => 'altı']], ['people' => [$crew => '5']]];
+            },
         ];
     }
 

@@ -19,6 +19,7 @@
 @else<b>{{ qty($percent) }}%</b><progress max="100" value="{{ $percent }}" aria-label="İcra faizi"></progress><p class="hint">@can('see-sale')Görülən iş: {{ azn($progress->done) }} AZN, smetalar üzrə: {{ azn($progress->plan) }} AZN. @endcan Təsdiqlənmiş gündəlik hesabatlara görə.</p>@include('changes.since', ['mayOpen' => auth()->user()->seesChanges()])@endif</div></section>
 @can('see-reports')<section><div class="head"><h2>Gündəlik hesabat</h2>@if ($writes)<a class="btn {{ $first === 'report' ? '' : 'quiet' }}" href="{{ route('reports.create', $project->id) }}">Hesabat yaz</a>@endif</div>
 <a class="row" href="{{ route('reports', $project->id) }}"><strong>Gündəlik hesabatlar</strong><span class="hint">Hər gün görülən işlər, material və fotolar</span>@if ($waiting)<span class="tag preparing">{{ $waiting }} təsdiq gözləyir</span>@endif</a>
+<a class="row" href="{{ route('attendance', $project->id) }}"><strong>Kim gəlib?</strong><span class="hint">Davamiyyət: ərazidə kim işləyib, kim gəlməyib</span>@if ($came !== null)<b>bu gün {{ $came }} nəfər</b>@endif</a>
 {{-- The foreman has no section about the contract, and it is the foreman who is asked for more on the site. --}}
 @if ($project->contract && auth()->user()->seesChanges() && ! auth()->user()->seesContracts())@include('changes.link', ['waiting' => $changes, 'progress' => $progress])@endif</section>@endcan
 @can('see-workers')<section><h2>Ustalar və texnika</h2>

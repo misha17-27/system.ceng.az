@@ -5,6 +5,7 @@ use App\Http\Controllers\ApprovalOptionController;
 use App\Http\Controllers\ApprovalRuleController;
 use App\Http\Controllers\AssistantController;
 use App\Http\Controllers\AttachmentController;
+use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CabinetApprovalController;
 use App\Http\Controllers\CabinetChangeController;
@@ -18,6 +19,7 @@ use App\Http\Controllers\CheckController;
 use App\Http\Controllers\ContractController;
 use App\Http\Controllers\ControlController;
 use App\Http\Controllers\CustomerController;
+use App\Http\Controllers\DayOffController;
 use App\Http\Controllers\DealController;
 use App\Http\Controllers\DrawingController;
 use App\Http\Controllers\DrawingLineController;
@@ -541,6 +543,13 @@ Route::middleware('auth')->group(function () {
     Route::post('razilasma/{id}/qiymet', [DealController::class, 'price'])->middleware('can:edit-wages')->name('deals.price');
 
     // Who came, days off, salaries
+    Route::get('layihe/{id}/davamiyyet', [AttendanceController::class, 'show'])->middleware('can:see-workers')->name('attendance');
+    Route::post('layihe/{id}/davamiyyet', [AttendanceController::class, 'save'])->middleware('can:mark-workers');
+    Route::middleware('can:edit-tasks')->group(function () {
+        Route::get('istirahet', [DayOffController::class, 'index'])->name('days-off');
+        Route::post('istirahet', [DayOffController::class, 'store']);
+        Route::delete('istirahet/{id}', [DayOffController::class, 'destroy'])->name('days-off.drop');
+    });
 
     // What is accrued: by hand, by a stage, who decides, how it is divided
 

@@ -24,7 +24,7 @@ class Control
     public const WAITING = 2;
 
     /** Everybody who does some of the work in the projects this person sees. */
-    private static function people(User $viewer): Builder
+    public static function people(User $viewer): Builder
     {
         return User::with('roles')->orderBy('full_name')
             ->whereHas('roles', fn (Builder $query) => $query->whereNotIn('role', [Role::Admin->value, Role::Customer->value]))

@@ -66,10 +66,12 @@ readonly class Score
      */
     public static function of(array $people, string $from, string $to): array
     {
-        // Until the day on which the last report of the period may still come.
-        $duties = array_intersect_key(Duties::days($from, Duties::until($to)), array_flip($people));
+        // Until the day on which the last report of the period may still come: somebody who was away after it has longer than the others.
+        $off = Duties::off($from);
+        $last = max([$to, ...array_map(fn (int $person) => Duties::until($to, $person, $off), $people)]);
+        $duties = array_intersect_key(Duties::days($from, $last, $off), array_flip($people));
         [$marks, $awaited] = [array_fill_keys($people, []), []];
-        foreach ([self::reports($duties, $from, $to), self::works('task', $people, $from, $to), self::works('preparation', $people, $from, $to)] as $found) {
+        foreach ([self::reports($duties, $off, $from, $to), self::works('task', $people, $from, $to), self::works('preparation', $people, $from, $to)] as $found) {
             foreach ($found as $person => $mark) {
                 if ($mark) {
                     $marks[$person][] = $mark;
@@ -91,18 +93,21 @@ readonly class Score
      * One mark for a person and a day, or null as long as a report about that day may still come in time.
      *
      * @param  array<int, array<string, true>>  $duties  by person the days on which there was something to report, see Duties::days()
+     * @param  array<int, array<int, true>>  $off  see Duties::off()
      * @return iterable<int, ?Mark> by person
      */
-    private static function reports(array $duties, string $from, string $to): iterable
+    private static function reports(array $duties, array $off, string $from, string $to): iterable
     {
         [$sent, $moved] = [self::sent(array_keys($duties), $from, $to), self::moved($from, $to)];
         [$today, $until] = [today()->format('Y-m-d'), []];
         foreach ($duties as $person => $days) {
+            // Whoever was never away has the same last days as everybody else.
+            $whose = isset($off[$person]) ? $person : 0;
             foreach (array_keys($days) as $day) {
                 if ($day > $to) {
                     continue;
                 }
-                $last = $until[$day] ??= Duties::until($day);
+                $last = $until[$whose][$day] ??= Duties::until($day, $whose, $off);
                 if (isset($sent[$person][$day])) {
                     yield $person => self::worst($sent[$person][$day], $day, $last);
                 } elseif ($last >= $today) {

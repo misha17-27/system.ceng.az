@@ -16,6 +16,7 @@
  *        ... reserve <quantity>:<position>:<building>[:<form key>], provide <quantity>:<line of a request> (what the buyer takes from the store)
  *        ... change <change of the contract> (approves it), sheet <what the customer was sent>:<answer, or "back">, ask <draft of an estimate>:<form key> (for a change, from the file)
  *        ... send <change of the contract>[:<form key>] (to the customer), signed <change of the contract>:<answer> (on paper, the file is photo.jpg)
+ *        ... attend <project>:<master>:<share of the day, or how many of a crew>:<day>, rest <first day of a holiday>:<last day>[:<form key>]
  *        ... terms <project>:<phone of somebody new>[:<form key>], hire <card of a master>, forget <card of a master>, accrue <quantity>:<terms>, stage <stage>, salary <any day of the month>, wage <amount>:<account>:<terms>[:<form key>]
  */
 
@@ -49,6 +50,8 @@ use App\Support\Change\Changes;
 use App\Support\Estimate\EstimateChanges;
 use App\Support\Estimate\Estimates;
 use App\Support\Labour\Accruing;
+use App\Support\Labour\Attendance;
+use App\Support\Labour\DaysOff;
 use App\Support\Labour\Deals;
 use App\Support\Labour\Performers;
 use App\Support\Labour\Salary;
@@ -300,6 +303,18 @@ $prepare = [
 
         return fn () => $answer === 'back' ? app(Changes::class)->giveBack($sheet->change, $user, 'x') : app(Changes::class)->answer($sheet, $user, $answer, 'x');
     },
+    'attend' => function (string $what) use ($user): Closure {
+        [$where, $performer, $answer, $day] = explode(':', $what);
+        [$where, $day] = [Project::findOrFail($where), Carbon::parse($day)];
+        $sheet = Attendance::sheet($where, $day);
+
+        return fn () => app(Attendance::class)->save($where, $user, $day, ['shares' => [], 'people' => [], $sheet->rows[(int) $performer]->counts ? 'people' : 'shares' => [(int) $performer => $answer]], null, $sheet->version);
+    },
+    'rest' => function (string $what) use ($user): Closure {
+        [$from, $to, $key] = [...explode(':', $what), (string) Str::uuid()];
+
+        return fn () => app(DaysOff::class)->create($user, ['kind' => 'holiday', 'whose' => null, 'starts_on' => $from, 'ends_on' => $to, 'name' => null, 'form_key' => $key]);
+    },
     'terms' => function (string $what) use ($user): Closure {
         [$id, $phone, $key] = [...explode(':', $what), (string) Str::uuid()];
         $where = Project::findOrFail($id);
@@ -359,7 +374,7 @@ $prepare = [
 // without a lock both people then read the same 40, or the same last code of a project. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates|stock_reserves|transfers|performers|deals|accruals|changes|change_lines|change_answers)"|"code" from "projects"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates|stock_reserves|transfers|performers|deals|accruals|changes|change_lines|change_answers|attendances|days_off)"|"code" from "projects"/', $query->sql)) {
         usleep($pause);
     }
 });

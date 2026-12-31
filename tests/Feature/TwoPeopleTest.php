@@ -6,11 +6,13 @@ use App\Models\Accrual;
 use App\Models\Approval;
 use App\Models\AssistantKey;
 use App\Models\Attachment;
+use App\Models\Attendance;
 use App\Models\Change;
 use App\Models\ChangeAnswer;
 use App\Models\ChangeLine;
 use App\Models\Contract;
 use App\Models\Customer;
+use App\Models\DayOff;
 use App\Models\Deal;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
@@ -32,8 +34,10 @@ use App\Models\Transfer;
 use App\Support\Estimate\Estimates;
 use App\Support\Report\Progress;
 use App\Support\Role;
+use App\Support\Schedule\Workdays;
 use App\Support\Supply\Kept;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -790,6 +794,61 @@ class TwoPeopleTest extends TestCase
         $passed = array_fill(0, self::ROUNDS, 'passed');
         $this->assertSame([1 => $passed, 2 => $passed], $this->together(['manager', 'director'], 'salary', $months));
         $this->assertSame([2 * self::ROUNDS, '18000.00'], [Accrual::count(), (string) $this->wages()->of($this->project->id)->accrued]);
+    }
+
+    /** Two foremen open their lists in the morning, and the same man stands on both of them. A day is given to him only once. */
+    public function test_one_man_is_not_marked_in_two_projects_at_once(): void
+    {
+        $bridge = $this->makeProject('Körpü');
+        $bridge->members()->attach([$this->people['foreman']->id, $this->people['manager']->id]);
+        $first = $second = $same = [];
+        foreach (range(1, self::ROUNDS) as $round) {
+            $deal = $this->deal("Usta {$round}", 'day', '35', more: ['starts_on' => '2026-12-01']);
+            $this->deal($deal->performer, 'day', '40', more: ['starts_on' => '2026-12-01'], project: $bridge);
+            // Half a day here and half a day there is possible, a whole one and a half is not.
+            [$first[], $second[]] = ["{$this->project->id}:{$deal->performer_id}:1:2026-12-22", "{$bridge->id}:{$deal->performer_id}:".($round % 3 ? '1' : '0.5').':2026-12-22'];
+            $same[] = "{$this->project->id}:{$deal->performer_id}:0.5:2026-12-21";
+        }
+        $answers = $this->together(['foreman', 'manager'], 'attend', $first, $second);
+        foreach (array_keys($first) as $round) {
+            $this->assertNotSame($answers[1][$round], $answers[2][$round]);
+        }
+        $this->assertSame([self::ROUNDS, self::ROUNDS], [Attendance::count(), Attendance::distinct()->count('performer_id')]);
+        // The same day of the same project, saved by two with the same answer, is one mark, and nobody is told that something went wrong.
+        $passed = array_fill(0, self::ROUNDS, 'passed');
+        $this->assertSame([1 => $passed, 2 => $passed], $this->together(['foreman', 'manager'], 'attend', $same));
+        $this->assertSame(2 * self::ROUNDS, Attendance::count());
+    }
+
+    /** His salary is confirmed here at the moment in which he is marked there. Either the day there comes off it, or it cannot be marked any more. */
+    public function test_a_day_marked_elsewhere_while_the_month_is_confirmed_is_not_paid_twice(): void
+    {
+        $bridge = $this->makeProject('Körpü');
+        $bridge->members()->attach([$this->people['foreman']->id, $this->people['manager']->id]);
+        $months = array_map(fn (int $round) => today()->startOfMonth()->subMonths($round), range(1, self::ROUNDS));
+        $deal = $this->deal('Vaqif', 'month', '1500', more: ['starts_on' => end($months)->format('Y-m-d')]);
+        $this->deal($deal->performer, 'day', '40', more: ['starts_on' => end($months)->format('Y-m-d')], project: $bridge);
+        $days = array_map(fn (Carbon $month) => "{$bridge->id}:{$deal->performer_id}:1:".Workdays::day(Workdays::from($month) + 3)->format('Y-m-d'), $months);
+        $answers = $this->together(['manager', 'foreman'], ['salary', 'attend'], array_map(fn (Carbon $month) => $month->format('Y-m-d'), $months), $days);
+        foreach (array_keys($months) as $round) {
+            $this->assertNotSame($answers[1][$round], $answers[2][$round]);
+        }
+        $this->assertSame(self::ROUNDS, Accrual::count() + Attendance::count());
+        $this->assertSame(['1500.00'], Accrual::pluck('amount')->unique()->values()->all() ?: ['1500.00']);
+    }
+
+    public function test_a_holiday_written_by_two_at_once_stands_there_once(): void
+    {
+        $days = array_map(fn (int $round) => "2027-0{$round}-10:2027-0{$round}-12", range(1, self::ROUNDS));
+        $answers = $this->together(['manager', 'director'], 'rest', $days);
+        foreach (array_keys($days) as $round) {
+            $this->assertNotSame($answers[1][$round], $answers[2][$round]);
+        }
+        $this->assertSame(self::ROUNDS, DayOff::count());
+        // The same button twice is one holiday.
+        $passed = array_fill(0, self::ROUNDS, 'passed');
+        $this->assertSame([1 => $passed, 2 => $passed], $this->together('manager', 'rest', array_map(fn (string $day) => str_replace('2027', '2026', $day).":{$this->key()}", $days)));
+        $this->assertSame(2 * self::ROUNDS, DayOff::count());
     }
 
     /** 100 are owed, and two pay 60 at the same moment. The second one would be an advance, and nobody has said that this is meant. */

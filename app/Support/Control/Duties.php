@@ -9,13 +9,34 @@ use App\Support\Schedule\Workdays;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\DB;
 
-/** From whom and for which days a daily report is expected: every working day from a foreman who has a project in progress. */
+/** From whom and for which days a daily report is expected: every working day from a foreman who has a project in progress, unless there is a holiday, he has leave or is ill. */
 class Duties
 {
-    /** "Yesterday" for the list of missing reports: on Monday it is Saturday. */
+    /** "Yesterday" for the list of missing reports: on Monday it is Saturday, and after a holiday the last day before it. */
     public static function lastWorkday(): string
     {
-        return Workdays::day(Workdays::number(today()->subDay()))->format('Y-m-d');
+        $off = self::off(today()->subYear()->format('Y-m-d'));
+        for ($day = Workdays::number(today()->subDay()); isset($off[0][$day]); $day--);
+
+        return Workdays::day($day)->format('Y-m-d');
+    }
+
+    /**
+     * The days from this one on for which nothing is expected, of everybody in one query. Those of the masters are not among them: they write no reports.
+     *
+     * @return array<int, array<int, true>> by person, 0 for a holiday of the whole company, and by the number of the day, see Workdays
+     */
+    public static function off(string $from): array
+    {
+        $off = [];
+        foreach (DB::table('days_off')->whereNull('performer_id')->where('ends_on', '>=', $from)->get(['person_id', 'starts_on', 'ends_on']) as $row) {
+            $last = Workdays::number($row->ends_on);
+            for ($day = Workdays::from(max($from, substr($row->starts_on, 0, 10))); $day <= $last; $day++) {
+                $off[(int) $row->person_id][$day] = true;
+            }
+        }
+
+        return $off;
     }
 
     /** Called after every change of roles, teams, accounts and project statuses. What was expected on the days before stays as it was. */
@@ -33,26 +54,37 @@ class Duties
     /**
      * Up to today. Whether a report can still come in time says until().
      *
+     * @param  ?array<int, array<int, true>>  $off  see off(), if the page has it already
      * @return array<int, array<string, true>> by person and day
      */
-    public static function days(string $from, string $to): array
+    public static function days(string $from, string $to, ?array $off = null): array
     {
+        $off ??= self::off($from);
         $to = min($to, today()->format('Y-m-d'));
         $days = $named = [];
         foreach (DB::table('report_duties')->where('starts_on', '<=', $to)->where(fn ($query) => $query->whereNull('ends_on')->orWhere('ends_on', '>=', $from))->get() as $duty) {
             $last = Workdays::number(min($to, substr($duty->ends_on ?? $to, 0, 10)));
             for ($day = Workdays::from(max($from, substr($duty->starts_on, 0, 10))); $day <= $last; $day++) {
-                $days[$duty->user_id][$named[$day] ??= Workdays::day($day)->format('Y-m-d')] = true;
+                if (! isset($off[0][$day]) && ! isset($off[$duty->user_id][$day])) {
+                    $days[$duty->user_id][$named[$day] ??= Workdays::day($day)->format('Y-m-d')] = true;
+                }
             }
         }
 
         return $days;
     }
 
-    /** A report comes in time until this day is over: the next one on which work is done. */
-    public static function until(string $day): string
+    /**
+     * A report comes in time until this day is over: the next one on which this person works.
+     *
+     * @param  int  $person  0 for somebody who has had no leave and was not ill
+     * @param  array<int, array<int, true>>  $off  see off()
+     */
+    public static function until(string $day, int $person, array $off): string
     {
-        return Workdays::day(Workdays::number($day) + 1)->format('Y-m-d');
+        for ($next = Workdays::number($day) + 1; isset($off[0][$next]) || isset($off[$person][$next]); $next++);
+
+        return Workdays::day($next)->format('Y-m-d');
     }
 
     /**
