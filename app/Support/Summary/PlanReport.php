@@ -42,6 +42,15 @@ class PlanReport implements Report
         return false;
     }
 
+    public function nothing(): string
+    {
+        return match (true) {
+            $this->facts === null => 'Layihə seçin.',
+            ! $this->facts->isWhole() => 'Seçiminizə uyğun mövqe yoxdur. Başqa bina və ya söz seçin.',
+            default => 'Bu layihədə hələ smeta yoxdur. Smeta yüklənəndə mövqelər burada görünəcək.',
+        };
+    }
+
     public function table(bool $isWhole = false, bool $isExcel = false): Table
     {
         $costs = $this->choice->user->seesCosts();

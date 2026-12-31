@@ -47,6 +47,15 @@ class StatementReport implements Report
         return $this->whom !== null;
     }
 
+    public function nothing(): string
+    {
+        return match (true) {
+            $this->whom !== null => 'Seçdiyiniz dövrdə heç nə yoxdur. Başqa dövr və ya layihə seçin.',
+            $this->choice->has('ad') => 'Bu adla borc və ya avans yoxdur. Başqa ad yazın.',
+            default => 'Bu gün borc və avans yoxdur. İnvoys, hesablama və ya xərc yazılanda burada görünəcək.',
+        };
+    }
+
     public function table(bool $isWhole = false, bool $isExcel = false): Table
     {
         return $this->whom === null ? $this->everybody() : $this->account();

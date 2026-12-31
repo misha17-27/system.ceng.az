@@ -8,6 +8,7 @@ use App\Models\EstimateLine;
 use App\Models\ExpenseCategory;
 use App\Models\ExtraMaterial;
 use App\Models\Invoice;
+use App\Models\Project;
 use App\Support\Role;
 use App\Support\Summary\Table;
 use Brick\Math\BigDecimal;
@@ -360,6 +361,33 @@ class ReportsFrameTest extends TestCase
         $this->get(route('summary.costs', ['bas' => '2026-12-20']))->assertOk()->assertSee('Excel-də götür')->assertSee('120,00');
         $this->get(route('summary.costs', ['son' => '2026-12-20']))->assertOk()->assertSee('Seçdiyiniz dövrdə heç nə yoxdur.');
         $this->get(route('summary.customers', ['gun' => '2027-05-01']))->assertOk()->assertSee('23.12.2026 tarixinə');
+    }
+
+    /** An empty page says why it is empty and what to do, and not something about a period that nobody has chosen. */
+    public function test_an_empty_report_says_what_to_do(): void
+    {
+        $id = $this->project->id;
+        $said = fn (string $report, array $chosen = [], string $who = 'director') => $this->said($this->switchTo($who)->get(route("summary.{$report}", $chosen))->assertOk()->assertDontSee('Excel-də götür'));
+        $other = Project::forceCreate(['code' => 'L-002', 'name' => 'Körpü', 'customer_id' => $this->project->customer_id, 'status' => 'active']);
+        $other->members()->attach($this->people['manager']);
+        $empty = [
+            ['plan', [], 'Layihə seçin.'], ['plan', ['layihe' => $id], 'Bu layihədə hələ smeta yoxdur. Smeta yüklənəndə mövqelər burada görünəcək.'], ['costs', ['layihe' => $id, 'dovr' => 'butun'], 'Seçdiyiniz dövrdə heç nə yoxdur. Başqa dövr və ya layihə seçin.'],
+            ['statement', [], 'Bu gün borc və avans yoxdur. İnvoys, hesablama və ya xərc yazılanda burada görünəcək.'], ['statement', ['kim' => "t{$this->supplier->id}"], 'Seçdiyiniz dövrdə heç nə yoxdur. Başqa dövr və ya layihə seçin.'],
+        ];
+        foreach ($empty as [$report, $chosen, $text]) {
+            $this->assertStringContainsString($text, $said($report, $chosen), $report);
+        }
+        $line = $this->line('1', '100', more: ['name' => 'Beton']);
+        $this->receive($this->ordered($line, '100', '12'), '100');
+        $this->invoice([[$line, '100', '12']]);
+        $this->assertStringContainsString('Seçiminizə uyğun mövqe yoxdur. Başqa bina və ya söz seçin.', $said('plan', ['layihe' => $id, 'q' => 'kərpic']));
+        $this->assertStringContainsString('Bu adla borc və ya avans yoxdur. Başqa ad yazın.', $said('statement', ['ad' => 'Kərpic zavodu']));
+        // Everything is over and nobody owes anything: the project still opens when somebody asks for it.
+        DB::table('projects')->update(['status' => 'handed']);
+        $this->assertStringContainsString('Davam edən və ya ödənişi qalan layihə yoxdur. Təhvil verilmiş və ya bağlanmış layihəni siyahıdan seçin.', $said('customers'));
+        $this->get(route('summary.customers', ['layihe' => $id]))->assertOk()->assertSee('Excel-də götür');
+        // No line has anything left to buy, and the page of the result says so instead of standing there without a word.
+        $this->assertStringContainsString('Alınmalı material Burada mövqe yoxdur.', $this->said($this->get(route('projects.result', [$id, 'hisse' => 'purchase']))->assertOk()));
     }
 
     /** The list of all debts is about today, and somebody is found in it by a part of the name. */

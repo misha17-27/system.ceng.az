@@ -16,6 +16,9 @@ interface Report
     /** Whether it is about a period at this moment. */
     public function hasDays(): bool;
 
+    /** What to say when there is no row: why, and what to do about it. */
+    public function nothing(): string;
+
     /** @param bool $isWhole for Excel and the paper: all rows, and in Excel some more columns */
     public function table(bool $isWhole = false, bool $isExcel = false): Table;
 }

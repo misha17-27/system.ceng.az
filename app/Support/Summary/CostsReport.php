@@ -178,6 +178,11 @@ class CostsReport implements Report
         return true;
     }
 
+    public function nothing(): string
+    {
+        return 'Seçdiyiniz dövrdə heç nə yoxdur. Başqa dövr və ya layihə seçin.';
+    }
+
     public function table(bool $isWhole = false, bool $isExcel = false): Table
     {
         // The mark beside the whole cost asks for all that is known about the pay, see lacks(). So it is read once, and not first without the debts.

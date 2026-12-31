@@ -82,6 +82,14 @@ class CostsTest extends TestCase
         $this->accrual($deal = $this->deal('Elşən', 'volume', '30', $line), '500', '2026-12-20');
         $page = fn (array $more = [], string $who = 'director') => $this->said($this->switchTo($who)->get(route('summary.costs', ['layihe' => $this->project->id, 'dovr' => 'butun', ...$more]))->assertOk());
         $this->assertStringContainsString('Təkrar ola bilər: 300,00 AZN.', $page());
+        // Whoever is asked gets there from here. Finance reads it and is not asked, and neither is anybody about a project that is closed.
+        $asks = fn (string $who, array $chosen = []) => str_contains($this->switchTo($who)->get(route('summary.costs', ['dovr' => 'butun', ...$chosen]))->assertOk()->getContent(), e(route('deals', $this->project->id).'#ne-etmeli').'">“Eyni işdir?” sualına cavab ver');
+        $one = ['layihe' => $this->project->id];
+        $this->people['finance']->forceFill(['can_view_costs' => true])->save();
+        $this->assertSame([true, false, false], [$asks('director', $one), $asks('director', [...$one, 'nov' => 'is']), $asks('finance', $one)]);
+        DB::table('projects')->update(['status' => 'closed']);
+        $this->assertFalse($asks('director', $one));
+        DB::table('projects')->update(['status' => 'active']);
         // Not of a part of the cost, and not to somebody who may not know what masters earn.
         $this->project->members()->attach($this->people['tick'] = $this->person('storekeeper-plus', [Role::Storekeeper], costs: true));
         foreach ([$page(['nov' => 'is']), $page(['yazan' => $this->people['manager']->id]), $page(who: 'tick')] as $said) {

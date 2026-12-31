@@ -37,6 +37,11 @@ class CustomersReport implements Report
         return false;
     }
 
+    public function nothing(): string
+    {
+        return 'Davam edən və ya ödənişi qalan layihə yoxdur. Təhvil verilmiş və ya bağlanmış layihəni siyahıdan seçin.';
+    }
+
     public function table(bool $isWhole = false, bool $isExcel = false): Table
     {
         $chosen = $this->choice->project;
