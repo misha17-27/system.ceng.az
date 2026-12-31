@@ -4,8 +4,10 @@
 @include('partials.input', ['name' => 'note', 'label' => 'Rəy', 'optional' => true, 'textRows' => 3, 'value' => $change->note, 'extra' => ['maxlength' => 1000], 'hint' => 'Şirkət rəhbəri üçün. Sifarişçi və iş icraçısı bunu görmür.'])
 <button class="btn">Rəhbərə göndər</button></form>@endif
 <div class="actions" style="margin-top:28px">
-{{-- Once there are lines, the white one stands below them, and that for the sum below the sum. --}}
+{{-- Once there are lines or works, the white ones stand below them, and that for the sum below the sum. --}}
+@if ($button === 'days')<a class="btn" href="{{ route('changes.days', $change->id) }}">Müddət və işlər</a>@endif
 @if ($button === 'line' || $turn->may('line') && $rows->isEmpty())<a class="{{ $button === 'line' ? 'btn' : 'btn quiet' }}" href="{{ route('changes.line', $change->id) }}">Mövqe əlavə et</a>@endif
+@if ($button !== 'days' && $turn->may('days') && $works->isEmpty())<a class="btn quiet" href="{{ route('changes.days', $change->id) }}">Müddət və işlər</a>@endif
 @includeWhen($turn->may('amount') && $sums->isEmpty(), 'changes.amount', ['opens' => 'Yalnız məbləğ dəyişir'])
 @if ($button === 'ready')<form method="post" action="{{ route('changes.ready', $change->id) }}">@csrf<button class="btn">Hesab hazırdır</button></form>
 @elseif ($turn->may('ready'))<form method="post" action="{{ route('changes.ready', $change->id) }}">@csrf<button class="btn quiet">Hesab hazırdır</button></form>@endif

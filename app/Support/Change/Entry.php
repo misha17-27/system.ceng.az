@@ -65,13 +65,15 @@ readonly class Entry
     /** What is special about it, in the words of the page. Where only the numbers change, they say it all. */
     public function kind(): ?string
     {
+        $isDone = $this->row->isInForce();
+
         return match (true) {
-            $this->row->what === 'remove' => 'smetadan çıxır',
+            $this->row->what === 'remove' => $isDone ? 'smetadan çıxıb' : 'smetadan çıxır',
             ! $this->row->isNew() => null,
             $this->row->from_line_id !== null => "{$this->row->fromLine->code()} mövqeyinin davamı, başqa qiymətlə",
-            $this->row->extra_material_id !== null => 'smetadan kənar material, smetaya daxil olur',
+            $this->row->extra_material_id !== null => 'smetadan kənar material, smetaya daxil '.($isDone ? 'olub' : 'olur'),
             // A line that was taken out has kept its name, and only a new one had to be given one here.
-            $this->row->name === null => 'smetaya qayıdır',
+            $this->row->name === null => $isDone ? 'smetaya qayıdıb' : 'smetaya qayıdır',
             default => 'yeni mövqe',
         };
     }

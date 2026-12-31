@@ -198,6 +198,14 @@ class OldFormTest extends TestCase
 
                 return ['estimator', route('changes.line', [$row->change_id, 'setir' => $row->id]), ['quantity' => '7'], ['name' => ''], ['name' => 'Taxta qapı']];
             },
+            'changes.days' => function () {
+                $line = $this->line('73', '100');
+                $task = $this->inForce($line, '100', '2026-12-28', '2027-01-08');
+                $change = $this->changeRow($this->changeAsked(), $line, '40');
+                $days = fn (string $reason) => ['way' => 'longer', 'days' => '3', 'days_reason' => $reason, 'works' => [$task->id => ['quantity' => '140', 'starts_on' => '2026-12-28', 'ends_on' => '2027-01-15']]];
+
+                return ['manager', route('changes.days', $change->id), $days('Yağış'), $days(''), $days('Əlavə iş')];
+            },
         ];
     }
 

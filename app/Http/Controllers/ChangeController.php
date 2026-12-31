@@ -10,6 +10,7 @@ use App\Models\Project;
 use App\Models\Site;
 use App\Rules\Amount;
 use App\Support\Change\ChangeCheck;
+use App\Support\Change\ChangeDays;
 use App\Support\Change\Changes;
 use App\Support\Change\ChangeSums;
 use App\Support\Change\ChangeTable;
@@ -56,6 +57,7 @@ class ChangeController extends Controller
         return view('changes.show', [
             'change' => $change, 'project' => $change->project, 'contract' => $change->project->contract, 'check' => $check, 'sums' => $check->sums, 'turn' => new ChangeTurn($check, $request->user()),
             'left' => $this->paged(collect($change->isOpen() ? $check->surplus() : []), 'artiq')->fragment('artiq'),
+            'works' => $this->paged(ChangeDays::table($check), 'isler')->fragment('isler'),
             'rows' => $rows, 'signed' => ChangeTable::signed(array_map(fn (Entry $entry) => $entry->row->estimateLine, $rows->items())),
         ]);
     }

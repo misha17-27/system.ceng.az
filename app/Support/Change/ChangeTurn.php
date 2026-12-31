@@ -24,7 +24,7 @@ class ChangeTurn
         [$this->change, $this->sums, $this->role] = [$check->change, $check->sums, $check->change->turn()];
     }
 
-    /** @return ?string "line", "ready", "forward", "send", "approve" or "back". Null: this person has nothing to do with it now */
+    /** @return ?string "line", "days", "ready", "forward", "send", "approve" or "back". Null: this person has nothing to do with it now */
     public function button(): ?string
     {
         $isDirector = $this->user->isDirector();
@@ -32,6 +32,7 @@ class ChangeTurn
         return match (true) {
             $this->change->status === 'deciding' => $isDirector ? $this->decision() : null,
             ! $this->change->isCounting() => null,
+            $this->change->wantsDays() => $this->user->editsSchedule() ? 'days' : null,
             $this->sums->isEmpty() => $this->user->countsChanges() ? 'line' : null,
             // The director need not wait for the others.
             $isDirector => $this->decision(),
@@ -93,6 +94,7 @@ class ChangeTurn
             $this->button() === null => $this->others(),
             default => match ($this->button()) {
                 'line' => 'Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın.',
+                'days' => 'Növbə sizdədir: müqavilənin müddəti neçə iş günü dəyişməlidir? Yazın.',
                 'ready' => 'Növbə sizdədir: hesabı yoxlayın, sonra “Hesab hazırdır” düyməsini basın.',
                 'forward' => 'Növbə sizdədir: hesabı yoxlayın və şirkət rəhbərinə göndərin.',
                 'send' => 'Qərar sizindir. Müqavilənin məbləği və ya müddəti dəyişir, ona görə əvvəlcə sifarişçi razı olmalıdır.',
@@ -109,7 +111,11 @@ class ChangeTurn
         }
         $names = $this->change->project->loadMissing('members.roles')->members->filter(fn (User $person) => $person->is_active && $person->hasRole($this->role))->pluck('full_name')->implode(', ');
 
-        return $this->role === Role::Estimator ? "Smeta mühəndisi hesablayır: {$names}." : "Layihə rəhbəri yoxlayır: {$names}.";
+        return match (true) {
+            $this->role === Role::Estimator => "Smeta mühəndisi hesablayır: {$names}.",
+            $this->change->wantsDays() => "Layihə rəhbəri müddəti yazır: {$names}.",
+            default => "Layihə rəhbəri yoxlayır: {$names}.",
+        };
     }
 
     private function asked(ChangeAnswer $sheet): string

@@ -476,6 +476,24 @@ class ChangeRowsTest extends TestCase
         $this->assertSame('B01-001 Dam örtüyü +5 m² +110,00 AZN', $this->rowOf($dropped, 'B01-001', 'manager'));
     }
 
+    /** As long as it is only asked for, a line "goes" and "comes back". Afterwards it has done so. */
+    public function test_a_line_that_goes_or_comes_back_is_told_in_the_right_tense(): void
+    {
+        $line = $this->line('1', '100');
+        $this->signed();
+        $rows = [];
+        foreach ([fn (Change $change) => $this->changeRow($change, $line->refresh(), isOut: true), fn (Change $change) => $this->changeRow($change, $line->refresh(), '30', '22')] as $write) {
+            $change = $write($this->changeAsked());
+            $rows[] = $this->rowOf($change, 'B01-001', 'foreman');
+            $this->changeApproved($change);
+            $rows[] = $this->rowOf($change, 'B01-001', 'foreman');
+        }
+        $this->assertSame([
+            'B01-001 Dam örtüyü smetadan çıxır 100 m² 100 m² çıxır -100 m²', 'B01-001 Dam örtüyü smetadan çıxıb 100 m² 100 m² çıxıb -100 m²',
+            'B01-001 Dam örtüyü smetaya qayıdır 100 m² yoxdur 30 m² +30 m²', 'B01-001 Dam örtüyü smetaya qayıdıb 100 m² yoxdur 30 m² +30 m²',
+        ], $rows);
+    }
+
     /** The estimate came later than the contract, and there is no version that was signed: it is what stood there before the first change. */
     public function test_an_estimate_that_came_after_the_contract_was_agreed_to_as_it_was_before_the_first_change(): void
     {

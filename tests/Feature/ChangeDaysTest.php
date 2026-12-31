@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Change;
 use App\Models\ChangeTask;
+use App\Models\EstimateLine;
 use App\Models\Notice;
 use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
@@ -16,7 +17,12 @@ use App\Support\Schedule\Schedule;
 use App\Support\Schedule\Workdays;
 use Brick\Math\BigDecimal;
 use Carbon\CarbonInterface;
+use DOMDocument;
+use DOMXPath;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use Illuminate\Testing\TestResponse;
 use Illuminate\Validation\ValidationException;
 use Random\Engine\Mt19937;
 use Random\Randomizer;
@@ -437,5 +443,349 @@ class ChangeDaysTest extends TestCase
         $this->switchTo($keeper)->get($told[0]->url())->assertOk();
         $this->assertFalse($keeper->hasRole(Role::Manager));
         $this->assertNotNull($told[0]->fresh()->read_at);
+    }
+
+    // ---- the page
+
+    /** All that stands in the form of a page, as a browser would send it back. */
+    private function formOf(string $page): array
+    {
+        $document = new DOMDocument;
+        @$document->loadHTML('<?xml encoding="utf-8">'.$page);
+        $sent = [];
+        foreach ((new DOMXPath($document))->query('//main//form[1]//input') as $input) {
+            if ($input->getAttribute('type') !== 'radio' || $input->hasAttribute('checked')) {
+                $sent[] = urlencode($input->getAttribute('name')).'='.urlencode($input->getAttribute('value'));
+            }
+        }
+        parse_str(implode('&', $sent), $form);
+
+        return $form;
+    }
+
+    /** Opens the page, types something else into some of its boxes and presses the button. */
+    private function typeDays(Change $change, array $typed = [], string $who = 'manager', ?string $seen = null, int $page = 1): TestResponse
+    {
+        $url = route('changes.days', [$change->id, ...$page > 1 ? ['sehife' => $page] : []]);
+        $form = $this->formOf($this->switchTo($who)->get($url)->assertOk()->getContent());
+
+        return $this->from($url)->post($url, [...array_replace_recursive($form, $typed), ...$seen ? ['version' => $seen] : []]);
+    }
+
+    /** @return array{0: ?string, 1: string, 2: string} which way, how many days and why, as they stand in the boxes */
+    private function boxes(Change $change): array
+    {
+        $form = $this->formOf($this->switchTo('manager')->get(route('changes.days', $change->id))->assertOk()->getContent());
+
+        return [$form['way'] ?? null, $form['days'], $form['days_reason']];
+    }
+
+    public function test_the_days_of_the_contract_are_typed_with_a_reason(): void
+    {
+        $line = $this->line('1', '500', more: ['sale_price' => '25']);
+        $this->signed(['starts_on' => '2027-02-22']);
+        $change = $this->changeRow($this->changeAsked(), $line, '40', '25');
+        $url = route('changes.show', $change->id);
+        $this->switchTo('manager')->get($url)->assertSee('href="'.route('changes.days', $change->id).'"', false);
+        $this->assertSame(['same', '', ''], $this->boxes($change));
+        $this->typeDays($change, ['way' => 'longer', 'days' => '3', 'days_reason' => 'Əlavə 40 m² vaxt aparır'])->assertSessionHasNoErrors()->assertRedirect("{$url}#mebleg");
+        $page = $this->said($this->get($url)->assertSee('Müddət və işlər yazıldı. Müqavilə və qrafik yalnız təsdiqdən sonra dəyişəcək.'));
+        $this->assertStringContainsString('200 000,00 AZN 201 000,00 AZN +1 000,00 AZN Son gün 30.06.2027 03.07.2027 +3 iş günü', $page);
+        $this->assertStringContainsString('Müddət niyə dəyişir: Əlavə 40 m² vaxt aparır', $page);
+        $this->assertSame(['longer', '3', 'Əlavə 40 m² vaxt aparır'], $this->boxes($change));
+        $this->typeDays($change)->assertSessionHasNoErrors()->assertSessionHas('warning', 'Burada yazılanlar artıq belədir, heç nə dəyişmədi.');
+
+        $day = function (array $typed) use ($change): string {
+            $this->typeDays($change, $typed)->assertSessionHasNoErrors();
+            preg_match('/Bu dəyişikliklə (\S+), (\S+ iş günü)/u', $this->said($this->get(route('changes.days', $change->id))), $found);
+
+            return implode(' ', array_slice($found, 1));
+        };
+        $this->assertSame('06.07.2027 +5 iş günü', $day(['days' => '5']));
+        $this->assertSame('26.06.2027 -3 iş günü', $day(['way' => 'shorter', 'days' => '3']));
+        $this->assertSame(['shorter', '3', 'Əlavə 40 m² vaxt aparır'], $this->boxes($change));
+        // The number that was there before is only left over, whoever chooses that nothing changes need not empty the box.
+        $this->assertSame('', $day(['way' => 'same']));
+        $this->assertSame([0, null], [$change->refresh()->days, $change->days_reason]);
+    }
+
+    /** A contract may end on a Sunday, and without any days it goes on ending then. */
+    public function test_without_days_the_last_day_stays_even_if_it_is_a_sunday(): void
+    {
+        $line = $this->line('1', '500');
+        $this->signed(['starts_on' => '2026-12-01', 'ends_on' => '2027-01-31']);
+        $change = $this->changeRow($this->changeAsked(), $line, '40');
+        $this->assertStringContainsString('Son gün 31.01.2027 31.01.2027 dəyişmir', $this->said($this->switchTo('manager')->get(route('changes.show', $change->id))));
+        $this->typeDays($change, ['way' => 'longer', 'days' => '1', 'days_reason' => 'Yağış'])->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Son gün 31.01.2027 01.02.2027 +1 iş günü', $this->said($this->get(route('changes.show', $change->id))));
+    }
+
+    /** Five working days from the 16th are three more than the contract has. */
+    public function test_the_form_offers_the_days_that_the_schedule_needs(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22', 'ends_on' => '2027-03-12']);
+        $task = $this->inForce($line = $this->line('1', '100', more: ['name' => 'Kafel']), '100', '2027-03-01', '2027-03-11');
+        $change = $this->changeRow($this->changeAsked(), $line, '10');
+        $told = 'İş qrafiki bu dəyişiklikdən sonra 16.03.2027 tarixində bitəcək. Bu, müqavilənin son günündən 3 iş günü gecdir.';
+        // Until the 12th it still fits.
+        $this->assertSame(['same', '', ''], $this->boxes($change));
+        $this->get(route('changes.days', $change->id))->assertDontSee('İş qrafiki bu dəyişiklikdən sonra');
+        $this->changeRow($change, $line, '40');
+        $this->assertSame(['longer', '3', ''], $this->boxes($change));
+        $this->get(route('changes.days', $change->id))->assertSee("{$told} Müddəti uzatmaq lazımdırsa, aşağıda yazın.");
+        // It is only offered: somebody has to say why.
+        $this->typeDays($change)->assertSessionHasErrors(['days_reason' => 'Müddət niyə dəyişir? Səbəbini yazın.']);
+        $this->typeDays($change, ['days_reason' => 'Əlavə iş'])->assertSessionHasNoErrors();
+        $this->assertSame([3, 'Əlavə iş'], [$change->refresh()->days, $change->days_reason]);
+        $this->get(route('changes.days', $change->id))->assertDontSee('İş qrafiki bu dəyişiklikdən sonra');
+        // Whoever does not want it, and has written something here, is not offered it again. That the schedule ends later is still said, here and on the page of the request.
+        $this->typeDays($change, ['way' => 'same', 'works' => [$task->id => ['ends_on' => '2027-03-17']]])->assertSessionHasNoErrors();
+        $this->assertSame(['same', '', ''], $this->boxes($change));
+        $this->get(route('changes.days', $change->id))->assertSee('17.03.2027 tarixində bitəcək. Bu, müqavilənin son günündən 4 iş günü gecdir.');
+        foreach (['manager', 'director'] as $who) {
+            $this->switchTo($who)->get(route('changes.show', $change->id))->assertSee('Qrafik 17.03.2027 tarixində bitəcək, müqavilə isə 12.03.2027 tarixində bitir.');
+        }
+        $this->switchTo('foreman')->get(route('changes.show', $change->id))->assertDontSee('müqavilə isə');
+    }
+
+    public function test_the_form_of_the_days_says_what_is_missing_at_its_box(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22', 'ends_on' => '2027-03-13']);
+        $task = $this->inForce($line = $this->line('1', '100'), '100', '2027-03-01', '2027-03-11');
+        $change = $this->changeRow($this->changeAsked(), $line, '10');
+        $work = fn (array $typed) => ['works' => [$task->id => $typed]];
+        foreach ([
+            [['way' => null], ['way' => 'Müddət uzanır, qısalır, yoxsa dəyişmir? Seçin.']],
+            [['way' => 'longer', 'days' => '', 'days_reason' => ''], ['days' => 'Neçə iş günü? Yazın.', 'days_reason' => 'Müddət niyə dəyişir? Səbəbini yazın.']],
+            [['way' => 'longer', 'days' => 'üç', 'days_reason' => 'x'], ['days' => 'Gün sayını tam rəqəmlə yazın.']],
+            [['way' => 'longer', 'days' => '0', 'days_reason' => 'x'], ['days' => 'Gün sayını 1-dən başlayaraq yazın.']],
+            [['way' => 'longer', 'days' => '1001', 'days_reason' => 'x'], ['days' => 'Ən çox 1000 iş günü yazmaq olar.']],
+            [['way' => 'same', 'days' => '3'], ['days' => 'Müddət dəyişmirsə, bu xananı boşaldın. Dəyişirsə, “Uzanır” və ya “Qısalır” seçin.']],
+            [['way' => 'shorter', 'days' => '30', 'days_reason' => 'x'], ['days' => 'Müqavilənin son günü ilk günündən (22.02.2027) əvvəl ola bilməz.']],
+            [['way' => 'longer', 'days' => '3', 'days_reason' => str_repeat('a', 301)], ['days_reason']],
+            [$work(['quantity' => '']), ["works.{$task->id}.quantity" => 'Həcmi yazın. İş lazım deyilsə, 0 yazın.']],
+            [$work(['quantity' => 'yüz']), ["works.{$task->id}.quantity" => 'Rəqəm yazın. Məsələn: 12,5']],
+            [$work(['quantity' => '111']), ["works.{$task->id}.quantity" => 'Mövqenin yeni həcmi 110 m²-dir, işə bundan çox yazmaq olmaz.']],
+            [$work(['starts_on' => '']), ["works.{$task->id}.starts_on" => 'İş nə vaxt başlayır? Yazın.']],
+            [$work(['ends_on' => '2027-02-27']), ["works.{$task->id}.ends_on" => 'İş başlamazdan əvvəl bitə bilməz.']],
+            [$work(['ends_on' => '2027-03-14']), ["works.{$task->id}.ends_on" => 'Bazar günü iş günü deyil. Başqa gün seçin.']],
+            [$work(['ends_on' => '2207-03-12']), ["works.{$task->id}.ends_on" => 'İli düzgün yazın.']],
+        ] as [$typed, $wrong]) {
+            $this->typeDays($change, $typed)->assertRedirect(route('changes.days', $change->id))->assertSessionHasErrors($wrong);
+        }
+        $this->assertSame([0, 0], [$change->refresh()->days, $change->tasks()->count()]);
+        // What was typed comes back, right and wrong.
+        $this->typeDays($change, ['way' => 'longer', 'days' => '12', 'days_reason' => 'Yağış', ...$work(['quantity' => '105', 'ends_on' => '2027-03-14'])]);
+        $page = $this->get(route('changes.days', $change->id))->assertSee('Bazar günü iş günü deyil. Başqa gün seçin.')->assertSee('Qırmızı xanaları düzəldin.');
+        $form = $this->formOf($page->getContent());
+        $this->assertSame(['longer', '12', 'Yağış', ['quantity' => '105', 'starts_on' => '2027-03-01', 'ends_on' => '2027-03-14']], [$form['way'], $form['days'], $form['days_reason'], $form['works'][$task->id]]);
+    }
+
+    /** The example of the task on the page: 100 m² until 11.03 become 140 until 16.03, and the work that waits for it goes from 12–15.03 to 17–19.03. */
+    public function test_the_page_shows_the_works_as_they_will_be(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        [$tiles, $paint, $doors] = [$this->line('1', '100', more: ['name' => 'Kafel']), $this->line('2', '60', more: ['name' => 'Boya']), $this->line('3', '10', more: ['name' => 'Qapı'])];
+        [$first, $second, $other] = [$this->inForce($tiles, '100', '2027-03-01', '2027-03-11'), $this->inForce($paint, '60', '2027-03-12', '2027-03-15'), $this->inForce($doors, '10', '2027-03-01', '2027-03-06')];
+        $this->after($second, $first)->assertSessionHasNoErrors();
+        $change = $this->changeRow($this->changeAsked(), $tiles, '40');
+        $form = $this->formOf($this->switchTo('manager')->get($url = route('changes.days', $change->id))->assertOk()->getContent());
+        $this->assertSame([$first->id => ['quantity' => '140', 'starts_on' => '2027-03-01', 'ends_on' => '2027-03-16']], $form['works']);
+        $page = $this->said($this->get($url));
+        $this->assertStringContainsString('Kafel B01-001 . Mövqenin yeni həcmi: 140 m² 100 m², 01.03.2027 – 11.03.2027', $page);
+        $this->assertStringContainsString('Boya B01-002 12.03.2027 – 15.03.2027 17.03.2027 – 19.03.2027', $page);
+        $this->assertStringNotContainsString('Qapı', $page);
+        // Nobody has changed anything: nothing is written, and the work goes on following its line.
+        $this->typeDays($change)->assertSessionHasNoErrors()->assertSessionHas('warning')->assertRedirect(route('changes.show', $change->id).'#isler');
+        $this->assertSame(0, $change->tasks()->count());
+
+        // Everybody who sees requests reads the same, and only those who write it get the button.
+        $row = 'Kafel B01-001 100 m², 01.03.2027 – 11.03.2027 140 m², 01.03.2027 – 16.03.2027 Boya B01-002 Başqa işi gözləyir, ona görə sürüşür 60 m², 12.03.2027 – 15.03.2027 60 m², 17.03.2027 – 19.03.2027';
+        foreach (['director' => true, 'manager' => true, 'estimator' => false, 'foreman' => false, 'finance' => false] as $who => $writes) {
+            $page = $this->switchTo($who)->get(route('changes.show', $change->id))->assertOk();
+            $this->assertStringContainsString($row, $this->said($page), $who);
+            $this->assertSame($writes, str_contains($page->getContent(), $url), $who);
+        }
+
+        // Longer than the system thinks, and the other one goes with it.
+        $this->typeDays($change, ['works' => [$first->id => ['ends_on' => '2027-03-18']]])->assertSessionHasNoErrors()->assertRedirect(route('changes.show', $change->id).'#isler');
+        $this->assertSame(['Kafel' => '140 01.03–18.03', 'Boya' => '60 19.03–22.03'], $this->foreseen($change));
+        $this->assertStringContainsString('60 m², 19.03.2027 – 22.03.2027', $this->said($this->get(route('changes.show', $change->id))->assertSee('Müddət və işlər yazıldı.')));
+        // As the system counts it again: then nothing is kept of it.
+        $this->typeDays($change, ['works' => [$first->id => ['ends_on' => '2027-03-16']]])->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame(0, $change->tasks()->count());
+        // The work can also stay as it is, although its line grows.
+        $this->typeDays($change, ['works' => [$first->id => ['quantity' => '100', 'ends_on' => '2027-03-11']]])->assertSessionHasNoErrors();
+        $this->assertSame([[], 1], [$this->foreseen($change), $change->tasks()->count()]);
+
+        // In force it is what came into force with it, whatever happens to the works later.
+        $this->typeDays($change, ['works' => [$first->id => ['quantity' => '140', 'ends_on' => '2027-03-16']]])->assertSessionHasNoErrors();
+        $this->changeApproved($change);
+        $this->changeInForce($tiles->refresh(), '30');
+        $page = $this->switchTo('foreman')->get(route('changes.show', $change->id))->assertSeeInOrder(['İş qrafikində dəyişənlər', 'Əvvəl', 'Oldu']);
+        $this->assertStringContainsString('Kafel B01-001 100 m², 01.03.2027 – 11.03.2027 140 m², 01.03.2027 – 16.03.2027 Boya B01-002 60 m², 12.03.2027 – 15.03.2027 60 m², 17.03.2027 – 19.03.2027', $this->said($page));
+        $this->assertStringNotContainsString('Müddət və işlər', $this->said($this->switchTo('manager')->get(route('changes.show', $change->id))));
+        $this->get($url)->assertRedirect(route('changes.show', $change->id))->assertSessionHas('warning', 'Sorğunun vəziyyəti: “Təsdiqlənib”. Onu indi dəyişmək olmaz.');
+    }
+
+    /** 500 m² in two works, and only 200 of them are left. */
+    public function test_the_manager_divides_the_volume_on_the_page(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        $line = $this->line('1', '500', more: ['name' => 'Suvaq']);
+        [$first, $second] = [$this->planned($line, '300', '2027-03-01', '2027-03-06', ['title' => 'Birinci mərtəbə']), $this->planned($line, '200', '2027-03-08', '2027-03-11', ['title' => 'İkinci mərtəbə'])];
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        $change = $this->changeRow($this->changeAsked(), $line, '-300');
+        [$show, $url] = [route('changes.show', $change->id), route('changes.days', $change->id)];
+        $this->switchTo('manager')->get($show)->assertSee('<a href="'.$url.'">B01-001 Suvaq. Qrafikdə 500 m² iş var, yeni həcm 200 m²-dir. İşləri bölün.</a>', false);
+        // The estimator reads it too, but it is not for him to write.
+        $this->switchTo('estimator')->get($show)->assertSee('İşləri bölün.')->assertDontSee($url);
+        $page = $this->said($this->switchTo('manager')->get($url));
+        $this->assertStringContainsString('B01-001 Suvaq Mövqenin yeni həcmi: 200 m². Onun 2 işi var, cəmi 500 m². 300 m² artıqdır: yeni həcmi işlər arasında özünüz bölün.', $page);
+        $volumes = fn (string $one, string $two) => ['works' => [$first->id => ['quantity' => $one], $second->id => ['quantity' => $two]]];
+        $this->typeDays($change, $volumes('150', '80'))->assertSessionHasErrors(["works.{$first->id}.quantity" => 'İşlərin cəmi 230 m², mövqenin yeni həcmi isə 200 m²-dir. 30 m² azaldın.']);
+        // Nought: that one leaves the schedule, and nobody asks for its days.
+        $typed = $volumes('200', '0');
+        $typed['works'][$second->id] += ['starts_on' => '', 'ends_on' => ''];
+        $typed['works'][$first->id]['ends_on'] = '2027-03-04';
+        $this->typeDays($change, $typed)->assertSessionHasNoErrors()->assertRedirect("{$show}#isler");
+        $this->assertSame([['Birinci mərtəbə' => '200 01.03–04.03', 'İkinci mərtəbə' => null], []], [$this->foreseen($change), $this->problemsOf($change)]);
+        $this->assertStringContainsString('İkinci mərtəbə B01-001 200 m², 08.03.2027 – 11.03.2027 qrafikdən çıxacaq', $this->said($this->get($show)));
+        $this->assertSame(['quantity' => '0', 'starts_on' => '2027-03-08', 'ends_on' => '2027-03-11'], $this->formOf($this->get($url)->getContent())['works'][$second->id]);
+        // More than there is work for: that is said, but it is no mistake.
+        $this->changeRow($change, $line, '40');
+        $this->switchTo('manager');
+        $this->assertStringContainsString('Mövqenin yeni həcmi: 540 m². Onun 2 işi var, cəmi 500 m². 40 m² hələ heç bir işə yazılmayıb: onu işlər arasında bölün.', $this->said($this->get($url)));
+    }
+
+    /** With a line that is taken out its works go by themselves. What somebody else has written about a work of the request goes too, and the page says so before. */
+    public function test_the_page_says_which_works_and_which_edits_go(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        [$tiles, $paint] = [$this->line('1', '100', more: ['name' => 'Kafel']), $this->line('2', '60', more: ['name' => 'Boya'])];
+        [$first, $second] = [$this->inForce($tiles, '100', '2027-03-01', '2027-03-11'), $this->inForce($paint, '60', '2027-03-12', '2027-03-15')];
+        $this->put(route('schedule.edit', $first->id), [...$this->scheduleForm($tiles, '100', '2027-03-03', '2027-03-13'), 'version' => $this->versionOf(route('schedule.edit', $first->id))])->assertSessionHasNoErrors();
+        $change = $this->changeRow($this->changeRow($this->changeAsked(), $tiles, '40'), $paint, isOut: true);
+        $edits = 'Bu işlərin təsdiq gözləyən başqa düzəlişləri var: “Kafel”. Dəyişiklik təsdiqlənəndə həmin düzəlişlər silinəcək.';
+        $this->switchTo('manager')->get(route('changes.show', $change->id))->assertSee($edits)->assertSee('qrafikdən çıxacaq');
+        $page = $this->get(route('changes.days', $change->id))->assertSee($edits)->assertSee('Smetadan çıxan mövqelərin işləri qrafikdən özü çıxacaq: “Boya”.');
+        $this->assertSame([$first->id], array_keys($this->formOf($page->getContent())['works']));
+    }
+
+    public function test_what_the_page_says_when_no_work_changes(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        $line = $this->line('1', '100');
+        $change = $this->changeRow($this->changeAsked(), $line, '40');
+        $url = route('changes.days', $change->id);
+        // Nobody has approved a schedule yet: the days of the contract can be written all the same.
+        $this->planned($line, '100', '2027-03-01', '2027-03-11');
+        $this->switchTo('manager')->get($url)->assertSee('İş qrafiki hələ təsdiqlənməyib, ona görə bu dəyişiklik ona toxunmayacaq.')->assertSee('Neçə iş günü?')->assertDontSee('Yeni həcm və son gün');
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        $this->get($url)->assertSee('Yeni həcm və son gün indiki sürətlə hesablanıb.');
+        // A new line has no work yet, and its time is in none of these numbers.
+        $new = $this->changeNew($this->changeAsked(), 'Qapı', '2', '150')->change;
+        $this->switchTo('manager')->get(route('changes.days', $new->id))->assertSee('Bu sorğunun mövqeləri üzrə qrafikdə dəyişən iş yoxdur.')->assertSee('Yeni mövqelər hələ qrafikdə yoxdur və onların vaxtı burada hesablanmayıb: 1.');
+        // Once it is with the director, the days stay as they are and the works can still be put right.
+        $this->changeForwarded($change);
+        $page = $this->switchTo('manager')->get($url)->assertDontSee('Neçə iş günü?')->assertSee('Sorğunun hesabı bitib, ona görə müddət burada dəyişmir.');
+        $this->typeDays($change, ['way' => 'longer', 'days' => '3', 'days_reason' => 'x', 'works' => [array_key_first($this->formOf($page->getContent())['works']) => ['ends_on' => '2027-03-20']]])->assertSessionHasNoErrors();
+        $this->assertSame([0, ['Dam örtüyü' => '140 01.03–20.03'], 'deciding'], [$change->refresh()->days, $this->foreseen($change), $change->status]);
+        $this->changeForwarded($new);
+        $this->switchTo('manager')->get(route('changes.days', $new->id))->assertDontSee('Yadda saxla');
+    }
+
+    /** The manager reads the form while a colleague writes, and presses the button twice. */
+    public function test_the_days_and_the_works_are_written_by_two_people(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        [$tiles, $doors] = [$this->line('1', '100', more: ['name' => 'Kafel']), $this->line('3', '10', more: ['name' => 'Qapı'])];
+        [$task, $other] = [$this->inForce($tiles, '100', '2027-03-01', '2027-03-11'), $this->inForce($doors, '10', '2027-03-01', '2027-03-06')];
+        $change = $this->changeRow($this->changeAsked(), $tiles, '40');
+        $url = route('changes.days', $change->id);
+        $seen = $this->switchTo('manager')->versionOf($url);
+        // Another work and another request do not matter.
+        $this->changeInForce($doors, '5');
+        $this->assertSame($seen, $this->switchTo('manager')->versionOf($url));
+        $mine = ['way' => 'longer', 'days' => '3', 'days_reason' => 'Əlavə iş', 'works' => [$task->id => ['ends_on' => '2027-03-18']]];
+        $this->typeDays($change, $mine, seen: $seen)->assertSessionHasNoErrors();
+        // The same once more from the same page: that is no colleague.
+        $this->typeDays($change, $mine, seen: $seen)->assertSessionHasNoErrors()->assertSessionHas('warning', 'Burada yazılanlar artıq belədir, heç nə dəyişmədi.');
+        $this->typeDays($change, ['days' => '5'], 'director', $seen)->assertRedirect($url)->assertSessionHasErrors(['project' => 'Siz yazarkən bu sorğu və ya iş qrafiki dəyişib. Yeni rəqəmlərə baxın və yenidən saxlayın.']);
+        $this->assertSame(3, $change->refresh()->days);
+        // The page says so and keeps what was typed. The next press is about what stands there now.
+        $page = $this->from($url)->followingRedirects()->post($url, [...$mine, 'days' => '5', 'version' => $seen, 'works' => [$task->id => ['quantity' => '140', 'starts_on' => '2027-03-01', 'ends_on' => '2027-03-18']]]);
+        $this->assertSame('5', ($form = $this->formOf($page->assertSee('Siz yazarkən bu sorğu və ya iş qrafiki dəyişib.')->getContent()))['days']);
+        $this->post($url, $form)->assertSessionHasNoErrors();
+        $this->assertSame(5, $change->refresh()->days);
+        // The volume of its line is another one now, so what was foreseen for the work is too.
+        $seen = $this->versionOf($url);
+        $this->changeRow($change, $tiles, '50');
+        $this->typeDays($change, ['works' => [$task->id => ['ends_on' => '2027-03-19']]], seen: $seen)->assertSessionHasErrors('project');
+    }
+
+    public function test_a_long_list_of_works_is_put_right_page_by_page(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        for ($seq = 1; $seq <= 53; $seq++) {
+            $this->planned($this->line((string) $seq, '100', more: ['name' => "İş növü {$seq}"]), '100', '2027-03-01', '2027-03-11');
+        }
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        $change = $this->changeAsked();
+        foreach (EstimateLine::with(['site', 'estimate'])->orderBy('id')->get() as $line) {
+            $this->changeRow($change, $line, '40');
+        }
+        $url = route('changes.days', $change->id);
+        $works = fn (int $page) => array_keys($this->formOf($this->switchTo('manager')->get("{$url}?sehife={$page}")->getContent())['works']);
+        [$one, $two] = [$works(1), $works(2)];
+        $this->assertSame([50, 3], [count($one), count($two)]);
+        // Whatever is pressed, what was typed is kept first.
+        $this->typeDays($change, ['action' => 'next', 'works' => [$one[0] => ['ends_on' => '2027-03-20']]])->assertSessionHasNoErrors()->assertRedirect("{$url}?sehife=2");
+        $this->get("{$url}?sehife=2")->assertSee('Müddəti birinci səhifədə yazmaq olar.')->assertDontSee('Neçə iş günü?')->assertSee('method="post" action="'.$url.'?sehife=2"', false);
+        $this->typeDays($change, ['action' => 'back', 'works' => [$two[2] => ['quantity' => '0']]], page: 2)->assertSessionHasNoErrors()->assertRedirect($url);
+        $this->assertSame([$one[0], $two[2]], $change->tasks()->pluck('task_id')->all());
+        $this->typeDays($change, ['way' => 'longer', 'days' => '2', 'days_reason' => 'Əlavə iş'])->assertSessionHasNoErrors();
+        $this->assertSame([2, 2], [$change->refresh()->days, $change->tasks()->count()]);
+        $this->typeDays($change, ['works' => [$two[0] => ['quantity' => 'on']]], page: 2)->assertRedirect("{$url}?sehife=2")->assertSessionHasErrors("works.{$two[0]}.quantity");
+        // Many works, and no more questions to the database than for a few.
+        $asked = function (string $url): int {
+            $this->switchTo('manager');
+            $count = 0;
+            DB::listen(function () use (&$count): void {
+                $count++;
+            });
+            $this->get($url)->assertOk();
+
+            return $count;
+        };
+        $asked($url);
+        $many = $asked($url);
+        $change->lines()->whereNotIn('estimate_line_id', EstimateLine::whereIn('seq', ['1', '2', '3'])->pluck('id'))->delete();
+        $this->assertSame($asked($url), $many);
+        $this->get(route('changes.show', $change->id))->assertOk();
+    }
+
+    /** The manager was about to approve a schedule that ends after the contract, and has opened a request for the days that are missing. The estimator has nothing to count in it yet. */
+    public function test_a_request_opened_from_the_schedule_is_about_the_days(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22', 'ends_on' => '2027-03-13']);
+        $this->planned($line = $this->line('1', '100'), '100', '2027-03-01', '2027-03-16');
+        $change = $this->changeAsked(who: 'manager');
+        $change->forceFill(['source' => 'schedule'])->save();
+        $turn = function (string $who) use ($change): array {
+            $page = $this->switchTo($who)->get(route('changes.show', $change->id))->assertOk()->getContent();
+            preg_match_all('~<(?:a|button|summary) class="btn"[^>]*>([^<]+)<~', Str::between($page, '<main', '</main>'), $buttons);
+            preg_match('~<p class="note">([^<]+)</p>~', $page, $text);
+
+            return [$text[1], $buttons[1]];
+        };
+        $mine = ['Növbə sizdədir: müqavilənin müddəti neçə iş günü dəyişməlidir? Yazın.', ['Müddət və işlər']];
+        $theirs = ["Layihə rəhbəri müddəti yazır: {$this->people['manager']->full_name}.", []];
+        $this->assertSame([$mine, $mine, $theirs, $theirs, $theirs], array_map($turn, ['manager', 'director', 'estimator', 'foreman', 'finance']));
+        $this->assertSame(['longer', '2', ''], $this->boxes($change));
+        $this->typeDays($change, ['days_reason' => 'Qrafik uzanır'])->assertSessionHasNoErrors();
+        // Now there is something to count: do these days cost anything?
+        $this->assertSame(['Növbə sizdədir: hesabı yoxlayın, sonra “Hesab hazırdır” düyməsini basın.', ['Hesab hazırdır']], $turn('estimator'));
+        $this->assertSame([], $turn('manager')[1]);
     }
 }

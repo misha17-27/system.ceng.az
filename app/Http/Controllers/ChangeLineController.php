@@ -43,10 +43,9 @@ class ChangeLineController extends Controller
     /** Its numbers can be written only while it is counted: what the director or the customer reads must not change under their eyes. */
     private function countable(Request $request, int $id): Change
     {
-        $change = $this->openChange($request, $id);
+        $change = $this->undecidedChange($request, $id);
         if (! $change->isCounting()) {
-            throw new HttpResponseException($this->back($change)->with('warning', $change->isOpen()
-                ? 'Bu sorğunun hesabı bitib. Rəqəmləri dəyişmək üçün onu əvvəlcə yenidən hesablamağa qaytarmaq lazımdır.' : 'Sorğunun vəziyyəti: “'.Change::STATUSES[$change->status].'”. Onu indi dəyişmək olmaz.'));
+            throw new HttpResponseException($this->back($change)->with('warning', 'Bu sorğunun hesabı bitib. Rəqəmləri dəyişmək üçün onu əvvəlcə yenidən hesablamağa qaytarmaq lazımdır.'));
         }
 
         return $change;
@@ -192,7 +191,7 @@ class ChangeLineController extends Controller
             return redirect()->route('changes.line', [$change->id, 'movqe' => $line->ref()])->with('warning', ($line->isRemoved() ? 'Bu mövqe artıq smetadan çıxarılıb.' : 'Bu mövqe artıq smetaya qaytarılıb.').' Yazdıqlarınız saxlanılmadı: həcmi yenidən yoxlayın.');
         }
         $sum = $change->amount;
-        $isWritten = $this->changes->put($change, $request->user(), $line, $this->difference($request, $line), function () use ($request, $change, $line): void {
+        $isWritten = $this->changes->put($change, $request->user(), $line, $this->difference($request, $change, $line), function () use ($request, $change, $line): void {
             if ($request->input('version') !== self::mark($change, $line)) {
                 throw ValidationException::withMessages(['project' => 'Siz yazarkən başqa əməkdaş bu mövqeni dəyişib. Sizin yazdıqlarınız aşağıda qalıb: yoxlayın və yenidən saxlayın.']);
             }
@@ -203,7 +202,7 @@ class ChangeLineController extends Controller
     }
 
     /** @return array{quantity?: ?string, price?: ?string, isOut?: bool} what was said about a line that the estimate has or had, see Changes::put() */
-    private function difference(Request $request, EstimateLine $line): array
+    private function difference(Request $request, Change $change, EstimateLine $line): array
     {
         if ($request->query('cixar') !== null) {
             return ['isOut' => true];
@@ -214,6 +213,7 @@ class ChangeLineController extends Controller
 
             return ['quantity' => $number($data, 'quantity'), 'price' => $number($data, 'price')];
         }
+        $this->dropLeftOver($request, 'quantity', ChangeRows::said($change->lines()->where(self::about($line))->get())['quantity']->abs());
         $data = $request->validate([
             'way' => ['required', Rule::in(['more', 'less', 'same'])],
             'quantity' => [Rule::when($request->input('way') === 'same', 'nullable|prohibited', 'required'), new Amount], 'price' => ['nullable', 'required_if:way,same', new Amount(allowZero: true)],
@@ -332,6 +332,7 @@ class ChangeLineController extends Controller
     public function amount(Request $request, int $id)
     {
         $change = $this->countable($request, $id);
+        $this->dropLeftOver($request, 'amount', $change->amount === null ? null : BigDecimal::of($change->amount)->abs());
         $isWritten = $this->inBag('mebleg', function () use ($request, $change): bool {
             $data = $request->validate([
                 'way' => ['required', Rule::in(['rows', 'more', 'less', 'same'])],

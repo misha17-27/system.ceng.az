@@ -195,8 +195,8 @@ class ChangesTest extends TestCase
         $change = $this->changeAsked();
         $line = $this->line('2', '100');
         // "send" leads to a page of its own.
-        $names = ['line' => 'Mövqe əlavə et', 'ready' => 'Hesab hazırdır', 'forward' => 'Rəhbərə göndər', 'approve' => 'Təsdiqlə', 'back' => 'Yenidən hesabla'];
-        $mains = function (string $step, array $expected) use ($change, $names) {
+        $names = ['line' => 'Mövqe əlavə et', 'days' => 'Müddət və işlər', 'ready' => 'Hesab hazırdır', 'forward' => 'Rəhbərə göndər', 'approve' => 'Təsdiqlə', 'back' => 'Yenidən hesabla'];
+        $mains = function (string $step, array $expected) use (&$change, $names) {
             foreach (self::SEES as $who) {
                 $page = $this->switchTo($who)->get(route('changes.show', $change->id))->assertOk()->getContent();
                 preg_match_all('~<(?:a|button|summary) class="btn"[^>]*>([^<]+)<~', Str::between($page, '<main', '</main>'), $found);
@@ -222,6 +222,13 @@ class ChangesTest extends TestCase
         $line->forceFill(['sale_price' => '22'])->save();
         $this->changeApproved($change);
         $mains('it is in force', []);
+
+        // It was opened out of the schedule: there is nothing to count before the manager has written the days.
+        $change = $this->changeAsked(who: 'manager');
+        $change->forceFill(['source' => 'schedule'])->save();
+        $mains('the schedule ends too late', ['director' => 'days', 'manager' => 'days']);
+        $this->changeDays($change, 3);
+        $mains('the days are written', ['estimator' => 'ready', 'director' => 'send']);
     }
 
     public function test_the_director_is_not_told_to_count_where_there_is_no_estimator(): void

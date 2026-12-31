@@ -140,13 +140,19 @@ class Change extends Model
         return ! $this->isCounting() || $this->counted_at !== null || ! $this->project->hasPerson(Role::Estimator);
     }
 
+    /** It was opened because the schedule ends later than the contract, and nothing is written in it yet: what it is about are the days, and these are for the manager to write. */
+    public function wantsDays(): bool
+    {
+        return $this->source === 'schedule' && $this->isCounting() && $this->days === 0 && $this->amount === null && $this->lines->isEmpty();
+    }
+
     /** Whose turn it is. Null if it is the customer's, or nobody's any more. A team without an estimator has one step less, and where nobody manages the project the director does. */
     public function turn(): ?Role
     {
         return match (true) {
             $this->status === 'deciding' => Role::Director,
             ! $this->isCounting() => null,
-            ! $this->isCounted() => Role::Estimator,
+            ! $this->isCounted() && ! $this->wantsDays() => Role::Estimator,
             $this->project->hasPerson(Role::Manager) => Role::Manager,
             default => Role::Director,
         };
