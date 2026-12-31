@@ -60,6 +60,12 @@ class DailyReport extends Model
         return $this->hasMany(ReportMaterial::class, 'report_id')->orderBy('id');
     }
 
+    /** Who did the works of the day, as far as somebody is paid for them by volume. */
+    public function labours(): HasMany
+    {
+        return $this->hasMany(ReportLabour::class, 'report_id')->orderBy('id');
+    }
+
     public function attachments(): MorphMany
     {
         return $this->morphMany(Attachment::class, 'attachable')->orderBy('id');

@@ -12,6 +12,7 @@ use App\Models\Drawing;
 use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\MaterialRequestLine;
+use App\Models\MoneyOperation;
 use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\Receipt;
@@ -88,6 +89,12 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('see-money', fn (User $user) => $user->seesMoney());
         Gate::define('see-cash', fn (User $user) => $user->seesCash());
         Gate::define('edit-money', fn (User $user) => $user->editsMoney());
+        Gate::define('see-workers', fn (User $user) => $user->seesWorkers());
+        Gate::define('see-wages', fn (User $user) => $user->seesWages());
+        Gate::define('mark-workers', fn (User $user) => $user->marksWorkers());
+        Gate::define('edit-deals', fn (User $user) => $user->editsDeals());
+        Gate::define('edit-terms', fn (User $user) => $user->editsTerms());
+        Gate::define('edit-wages', fn (User $user) => $user->editsPrices());
         Gate::define('see-notices', fn (User $user) => $user->seesNotices());
         Gate::define('see-tasks', fn (User $user) => $user->seesTasks());
         Gate::define('edit-tasks', fn (User $user) => $user->editsTasks());
@@ -101,7 +108,7 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('edit-cabinet', fn (User $user) => $user->editsCabinet());
         Gate::define('direct', fn (User $user) => $user->isDirector());
 
-        Relation::morphMap(['receipt' => Receipt::class, 'request_line' => MaterialRequestLine::class, 'report' => DailyReport::class, 'invoice' => Invoice::class, 'expense' => Expense::class, 'project' => Project::class, 'tender' => Tender::class, 'contract' => Contract::class, 'drawing' => Drawing::class, 'visit' => SiteVisit::class, 'preparation' => Preparation::class, 'approval' => Approval::class, 'approval_option' => ApprovalOption::class, 'change' => Change::class, 'change_answer' => ChangeAnswer::class, 'user' => User::class]);
+        Relation::morphMap(['receipt' => Receipt::class, 'request_line' => MaterialRequestLine::class, 'report' => DailyReport::class, 'invoice' => Invoice::class, 'expense' => Expense::class, 'payment' => MoneyOperation::class, 'project' => Project::class, 'tender' => Tender::class, 'contract' => Contract::class, 'drawing' => Drawing::class, 'visit' => SiteVisit::class, 'preparation' => Preparation::class, 'approval' => Approval::class, 'approval_option' => ApprovalOption::class, 'change' => Change::class, 'change_answer' => ChangeAnswer::class, 'user' => User::class]);
         // With a page number out of all bounds the query itself fails.
         Paginator::currentPageResolver(fn (string $name = 'page') => min(max((int) $this->app['request']->query($name), 1), 100000));
         Password::defaults(fn () => Password::min(8)->letters()->numbers());

@@ -289,6 +289,42 @@ class User extends Authenticatable
         return $this->hasRole(Role::Director, Role::Finance);
     }
 
+    /** Masters, crews and contractors: who they are, when they came and how much they have done. What they are paid only with seesWages(). */
+    public function seesWorkers(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Estimator, Role::Foreman, Role::Finance);
+    }
+
+    /** Their prices, what they have earned, been paid and are owed. */
+    public function seesWages(): bool
+    {
+        return $this->seesWorkers() && ($this->seesCosts() || $this->hasRole(Role::Finance));
+    }
+
+    /** Writes who came, who did the work, and somebody new at the gate. */
+    public function marksWorkers(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Foreman);
+    }
+
+    /** Writes the terms: finance only the price, see editsPrices(), and all the rest whoever leads the project, see editsTerms(). */
+    public function editsDeals(): bool
+    {
+        return $this->hasRole(Role::Director, Role::Manager, Role::Finance);
+    }
+
+    /** With whom, for what work, how it is paid and in which days. A manager who does not see prices writes this, too. */
+    public function editsTerms(): bool
+    {
+        return $this->editsDeals() && $this->editsTasks();
+    }
+
+    /** What a master is paid. */
+    public function editsPrices(): bool
+    {
+        return $this->editsDeals() && $this->seesWages();
+    }
+
     /** Everybody who does some of the work. */
     public function seesTasks(): bool
     {

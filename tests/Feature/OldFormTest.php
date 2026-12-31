@@ -189,6 +189,15 @@ class OldFormTest extends TestCase
 
                 return ['foreman', route('changes.edit', $this->changeAsked()->id), ['what' => 'Daha 60 m² lazımdır'], ['what' => ''], ['what' => 'Daha 50 m² lazımdır']];
             },
+            'performers.form' => fn () => ['foreman', route('performers.edit', $this->performer()->id), ['speciality' => 'suvaqçı'], ['name' => ''], ['name' => 'Elşən Məmmədov']],
+            'deals.form' => fn () => ['manager', route('deals.edit', $this->deal('Rauf', 'day', '35')->id), ['title' => 'Çilingər'], ['starts_on' => ''], ['starts_on' => '2026-12-22']],
+            'deals.later' => function () {
+                $deal = $this->deal('Tural', 'volume', '8', $this->line('71', '100'), ['quantity' => '100']);
+                $this->payPerformer($deal, $this->account(), '10', isConfirmed: true);
+
+                return ['manager', route('deals.edit', $deal->id), ['quantity' => '120'], ['quantity' => 'yüz'], ['quantity' => '110']];
+            },
+            'deals.show' => fn () => ['finance', route('deals.show', $this->deal('Vaqif', 'day', '35')->id), ['price' => '40'], ['price' => 'on'], ['price' => '45']],
         ];
     }
 
@@ -202,8 +211,8 @@ class OldFormTest extends TestCase
     public function test_a_mistake_in_a_field_does_not_make_an_old_page_new(): void
     {
         $views = collect(File::allFiles(resource_path('views')))->filter(fn (SplFileInfo $file) => str_contains($file->getContents(), "@include('partials.mark'"))->map(fn (SplFileInfo $file) => str_replace(['.blade.php', DIRECTORY_SEPARATOR], ['', '.'], $file->getRelativePathname()));
-        // The terms of a material are a part of the page where it is chosen.
-        $this->assertEqualsCanonicalizing($views->map(fn (string $view) => $view === 'schedule.terms' ? 'items.form' : $view)->values()->all(), array_keys($forms = $this->forms() + self::ELSEWHERE));
+        // The terms of a material are a part of the page where it is chosen, and the price of a master is a part of his terms.
+        $this->assertEqualsCanonicalizing($views->map(fn (string $view) => ['schedule.terms' => 'items.form', 'deals.price' => 'deals.show'][$view] ?? $view)->values()->all(), array_keys($forms = $this->forms() + self::ELSEWHERE));
 
         foreach (array_filter($forms, is_callable(...)) as $view => $scene) {
             [$who, $url, $theirs, $mistake, $mended] = $scene();

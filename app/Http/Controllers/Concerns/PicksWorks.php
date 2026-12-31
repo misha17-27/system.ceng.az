@@ -20,7 +20,7 @@ trait PicksWorks
     }
 
     /**
-     * @param  array{title: string, intro: string, back: string, backText: string, absent?: string}  $page
+     * @param  array{title: string, intro: string, back: string, backText: string, absent?: string, to?: callable, kept?: array<string, string>}  $page  to: where a line leads, back to this page unless something else is said; kept: what a search must not lose from the address
      * @param  ?callable(EstimateLine): string  $beside  what stands beside a line; how much the estimate has, unless something else is said
      */
     private function pickWork(Request $request, Project $project, array $page, ?callable $beside = null)
@@ -32,7 +32,7 @@ trait PicksWorks
 
         return view('items.lines', [
             ...$page, 'sites' => $sites, 'chosen' => $chosen?->code ?? '', 'query' => $text, 'items' => $found->take(self::OFFERED), 'total' => $found->count(), 'empty' => 'Bu layihənin smetasında hələ mövqe yoxdur.',
-            'to' => fn (EstimateLine $line) => "{$request->url()}?movqe={$line->ref()}", 'beside' => $found->take(self::OFFERED)->mapWithKeys(fn (EstimateLine $line) => [$line->ref() => $beside ? $beside($line) : qty($line->plan())." {$line->unit}"]),
+            'to' => $page['to'] ?? fn (EstimateLine $line) => "{$request->url()}?movqe={$line->ref()}", 'beside' => $found->take(self::OFFERED)->mapWithKeys(fn (EstimateLine $line) => [$line->ref() => $beside ? $beside($line) : qty($line->plan())." {$line->unit}"]),
         ]);
     }
 }

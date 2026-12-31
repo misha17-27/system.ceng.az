@@ -29,7 +29,7 @@ class CashController extends Controller
     {
         $accounts = Account::orderBy('id')->get();
         $chosen = $accounts->find((int) $this->word($request, 'hesab'));
-        $about = ['project', 'supplier', 'allocations.expense.category', 'allocations.project'];
+        $about = ['project', 'supplier', 'performer', 'allocations.expense.category', 'allocations.project'];
 
         return view('cash.index', [
             'accounts' => $accounts, 'balances' => Cash::balances(), 'chosen' => $chosen, 'mine' => $this->mine($request),

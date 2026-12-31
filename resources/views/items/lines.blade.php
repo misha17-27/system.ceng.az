@@ -3,7 +3,7 @@
 @section('content')
 <p class="crumb"><a href="{{ $back }}">{{ $backText }}</a></p>
 <h1>{{ $title }}</h1><p>{{ $intro }}</p>
-<form class="filter {{ isset($sites) ? '' : 'one' }}" method="get" role="search"><input name="q" value="{{ $query }}" placeholder="Ad, kod və ya marka" aria-label="Axtarış">@isset($sites)<select name="bina" aria-label="Bina"><option value="">Bütün binalar</option>@foreach ($sites as $site)<option value="{{ $site->code }}" @selected($site->code === $chosen)>{{ $site->code }} {{ $site->name }}</option>@endforeach</select>@endisset<button class="btn">Axtar</button></form>
+<form class="filter {{ isset($sites) ? '' : 'one' }}" method="get" role="search">@foreach ($kept ?? [] as $name => $value)<input type="hidden" name="{{ $name }}" value="{{ $value }}">@endforeach<input name="q" value="{{ $query }}" placeholder="Ad, kod və ya marka" aria-label="Axtarış">@isset($sites)<select name="bina" aria-label="Bina"><option value="">Bütün binalar</option>@foreach ($sites as $site)<option value="{{ $site->code }}" @selected($site->code === $chosen)>{{ $site->code }} {{ $site->name }}</option>@endforeach</select>@endisset<button class="btn">Axtar</button></form>
 @foreach ($items as $item)
 <a class="row" href="{{ $to($item) }}"><strong><span class="code">{{ $item->code() }}</span> {{ $item->name }}</strong><span class="hint">{{ $item->hint() }}@foreach ($notes[$item->ref()] ?? [] as $note)<br>{{ $note }}@endforeach</span><b>{{ $beside[$item->ref()] }}</b></a>
 @endforeach

@@ -18,6 +18,7 @@ use App\Models\Task;
 use App\Support\Estimate\Totals;
 use App\Support\Money\Debts;
 use App\Support\Money\ProjectMoney;
+use App\Support\Money\Sums;
 use App\Support\Report\Progress;
 use App\Support\Schedule\Warning;
 use App\Support\Schedule\Warnings;
@@ -57,9 +58,10 @@ class Panel
      * Everything is counted when it is asked for: whoever opens one figure does not wait for the other six.
      *
      * @param  ?Overdue  $overdue  if there are other projects on the page, too
-     * @param  ?array  $sources  the same, see Supply::sourcesOf()
+     * @param  ?Sums  $sums  the same for the money
+     * @param  ?array  $sources  the same for the goods, see Supply::sourcesOf()
      */
-    public function __construct(public readonly Project $project, ?Overdue $overdue = null, private readonly ?array $sources = null)
+    public function __construct(public readonly Project $project, ?Overdue $overdue = null, private readonly ?Sums $sums = null, private readonly ?array $sources = null)
     {
         $this->overdue = $overdue ?? new Overdue([$project->id]);
     }
@@ -76,7 +78,7 @@ class Panel
 
     public function money(): ProjectMoney
     {
-        return $this->money ??= new ProjectMoney($this->project, $this->sources);
+        return $this->money ??= new ProjectMoney($this->project, $this->sums, $this->sources);
     }
 
     /** What should have happened already. */
@@ -213,7 +215,9 @@ class Panel
 
     private function payments(): Collection
     {
-        return PaymentAllocation::with(['operation.supplier', 'invoice', 'expense.category'])->where('project_id', $this->project->id)->whereHas('operation', fn ($query) => $query->whereDoesntHave('reversal'))
+        return PaymentAllocation::with(['operation.supplier', 'invoice', 'expense.category'])->where('project_id', $this->project->id)
+            // The figure above does not have what masters were paid yet, see ProjectMoney::$paid, and the rows have to add up to it.
+            ->whereHas('operation', fn ($query) => $query->where('kind', '!=', 'performer_payment')->whereDoesntHave('reversal'))
             ->get()->toBase()->sortByDesc(fn (PaymentAllocation $part) => [$part->operation->happened_on->format('Y-m-d'), $part->id])->values()->map(fn (PaymentAllocation $part) => [
                 'title' => self::hint($part->operation->title(), $part->operation->supplier?->name ?? $part->expense?->payee),
                 'hint' => self::hint($part->operation->happened_on->format('d.m.Y'), $part->invoice?->title() ?? ($part->expense ? "{$part->expense->title()}, {$part->expense->category->name}" : 'Avans')),

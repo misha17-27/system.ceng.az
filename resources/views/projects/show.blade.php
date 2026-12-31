@@ -20,6 +20,8 @@
 <a class="row" href="{{ route('reports', $project->id) }}"><strong>Gündəlik hesabatlar</strong><span class="hint">Hər gün görülən işlər, material və fotolar</span>@if ($waiting)<span class="tag preparing">{{ $waiting }} təsdiq gözləyir</span>@endif</a>
 {{-- The foreman has no section about the contract, and it is the foreman who is asked for more on the site. --}}
 @if ($project->contract && auth()->user()->seesChanges() && ! auth()->user()->seesContracts())@include('changes.link', ['waiting' => $changes])@endif</section>@endcan
+@can('see-workers')<section><h2>Ustalar və texnika</h2>
+<a class="row" href="{{ route('deals', $project->id) }}"><strong>Ustalar, briqadalar və podratçılar</strong><span class="hint">Kim hansı işi görür və haqqı necə hesablanır</span></a></section>@endcan
 @can('see-tasks')<section><div class="head"><h2>Tapşırıqlar</h2>@if (auth()->user()->editsTasks() && ! $project->isClosed())<a class="btn quiet" href="{{ route('tasks.create', $project->id) }}">Tapşırıq ver</a>@endif</div>
 <a class="row" href="{{ route('tasks', ['layihe' => $project->id]) }}"><strong>Layihənin tapşırıqları</strong><span class="hint">Kim nəyi hansı tarixə qədər etməlidir</span>@if ($late)<span class="tag loss">{{ $late }} vaxtı keçib</span>@endif</a></section>@endcan
 @can('see-preparations')<section><h2>Hazırlıq</h2>

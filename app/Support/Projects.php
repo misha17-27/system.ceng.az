@@ -13,6 +13,7 @@ use App\Models\User;
 use App\Support\Change\Changes;
 use App\Support\Control\Duties;
 use App\Support\Estimate\Estimates;
+use App\Support\Labour\Deals;
 use App\Support\Money\Coverage;
 use App\Support\Money\ProjectMoney;
 use App\Support\Supply\ItemStock;
@@ -150,6 +151,7 @@ class Projects
             $was = self::stage($project->refresh());
             $project->update(['status' => 'closed']);
             Duties::sync();
+            Deals::closeAll($project);
             Notices::close($project);
             journal("Layihə bağlandı. Əvvəl: {$was}", $project);
             Changes::close($project);

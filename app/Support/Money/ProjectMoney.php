@@ -2,9 +2,7 @@
 
 namespace App\Support\Money;
 
-use App\Models\Expense;
 use App\Models\Project;
-use App\Support\Exact;
 use App\Support\Supply\ItemStock;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
@@ -37,14 +35,16 @@ class ProjectMoney
     /** @var array<string, array{BigDecimal, int}> */
     private array $worth = [];
 
-    /** @param ?array $sources where the material has come from, if the page has read that for all its projects together, see Supply::sourcesOf() */
-    public function __construct(private readonly Project $project, private readonly ?array $sources = null)
+    /**
+     * @param  ?Sums  $sums  if there are other projects on the page, too
+     * @param  ?array  $sources  where the material has come from, the same, see Supply::sourcesOf()
+     */
+    public function __construct(private readonly Project $project, ?Sums $sums = null, private readonly ?array $sources = null)
     {
-        $debts = collect($this->debts = Debts::totals([$project->id]));
-        $paid = Debts::sum(Debts::paidExpenses([$project->id]));
+        ['debts' => $this->debts, 'expenses' => $this->expenses, 'paid' => $paid] = ($sums ?? new Sums([$project->id]))->of($project->id);
+        $debts = collect($this->debts);
         $this->invoiced = Debts::sum($debts->pluck('invoiced'));
         $this->advance = Debts::sum($debts->pluck('advance'));
-        $this->expenses = decimal(Expense::toBase()->where('project_id', $project->id)->whereNull('cancelled_at')->select(Exact::sum('amount', 'amount'))->value('amount'))->toScale(2);
         $this->paid = Debts::sum($debts->pluck('paid'))->plus($paid);
         $this->owed = Debts::sum($debts->map->debt());
         $this->debt = $this->owed->plus($this->expenses)->minus($paid);

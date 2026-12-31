@@ -30,7 +30,7 @@ class SpeedTest extends TestCase
     private const PER_PROJECT = ['panel' => 55, 'control' => 9, 'purchases' => 27];
 
     /** Every day of work adds to these tables, and after some years most of them have a hundred thousand rows. */
-    private const ENDLESS = ['stock_movements', 'notifications', 'attachments', 'report_works', 'report_materials', 'receipt_lines', 'receipt_uses', 'material_request_lines', 'stock_reserves', 'purchase_order_lines', 'daily_reports'];
+    private const ENDLESS = ['stock_movements', 'notifications', 'attachments', 'report_works', 'report_materials', 'receipt_lines', 'receipt_uses', 'material_request_lines', 'stock_reserves', 'purchase_order_lines', 'daily_reports', 'attendances', 'accruals', 'report_labours'];
 
     /** Nothing that people write is shown there: the pages before signing in and ready files. */
     private const OTHER = ['login', 'setup', 'assistant.program', 'estimates.template', 'files.show', 'files.tile'];
@@ -164,6 +164,17 @@ class SpeedTest extends TestCase
         $question = $this->sendToCustomer($this->askCustomer($other, '80'));
         $draftQuestion = $this->askCustomer($line, '100');
         $this->switchTo('manager')->post(route('approvals.rule', $project->id), ['movqe' => $third->ref()])->assertSessionHasNoErrors();
+
+        // Two share a job, one of them has been paid something, and there is somebody for every other way of paying.
+        $deal = $this->deal("Usta {$number}", 'volume', '8', $line, ['starts_on' => $day(-$number)]);
+        $partner = $this->deal("Köməkçi {$number}", 'volume', '7', $line, ['starts_on' => $day(-$number), 'job' => (string) $deal->id]);
+        $daily = $this->deal("Fəhlə {$number}", 'day', '35');
+        $gate = $this->deal("Dəmirçi {$number}", 'fixed', '900', more: ['lines' => [['name' => 'Dirəklər', 'amount' => '400'], ['name' => 'Qapı', 'amount' => '500']]]);
+        $this->price($daily, '40', $day(1))->assertSessionHasNoErrors();
+        $this->mark($daily, $day(0));
+        $this->accrue($deal, '4');
+        $this->accrue($partner, '3');
+        $this->payPerformer($deal, $this->bank, '20');
         $this->places = [
             '' => [], 'layihe/{id}' => [$project->id], 'panel/{project}' => [$project->id, 'maya'], 'kabinet/{id}' => [$project->id],
             'layihe/{id}/anbar/{item}' => [$project->id, $line->ref(), 'ver'], 'layihe/{id}/anbar/{item}/rezerv' => [$project->id, $cement->ref()], 'layihe/{id}/bina/{line}' => [$project->id, $line->site_id], 'layihe/{id}/ferq' => [$project->id, $gap->ref], 'layihe/{id}/ferq/{ref}/movqe' => [$project->id, "c{$outside->root()}"], 'layihe/{id}/muqavile' => [$signed->id], 'layihe/{id}/muqavile/yeni' => [$won->id],
@@ -175,6 +186,7 @@ class SpeedTest extends TestCase
             'baxis/{id}' => [$visit->id], 'hazirliq/{id}' => [$preparation->id], 'hazirliq/sablonlar' => [PreparationTemplate::value('id')],
             'cizgi/{id}' => [$drawing->id, $volume->id], 'qrafik/{id}' => [$next->id], 'tender/{id}' => [$tender->id], 'teklif/{id}' => [$offer->id],
             'tesdiq/{id}' => [$question->id], 'tesdiq/{id}/duzelis' => [$draftQuestion->id], 'tesdiq/{id}/variant' => [$draftQuestion->id, $draftQuestion->options->sole()->id], 'kabinet/{id}/tesdiq/{line}' => [$project->id, $question->id],
+            'usta/{id}' => [$deal->performer_id], 'razilasma/{id}' => [$gate->id],
             'smeta/{id}' => [$estimate->id, 1], 'layihe/{id}/smeta/yeni' => [$tender->id], 'smeta/{id}/duzelis' => [$written->id], 'smeta/{id}/setir' => [$written->id, $written->lines()->sole()->id], 'smeta/yoxlama' => [$draftEstimate->id],
         ];
     }
@@ -312,6 +324,14 @@ class SpeedTest extends TestCase
             },
             'a task' => fn () => $this->task(),
             'a preparation' => fn () => $this->preparation(),
+            'the terms of a master, his price, a day and an accrual' => function () use ($line, &$deal): void {
+                $deal = $this->deal('Elşən', 'fixed', '900', $line);
+                $this->price($deal, '1000')->assertSessionHasNoErrors();
+                $this->mark($deal, '2026-12-23');
+                $this->accrue($deal);
+                $this->confirmSalaries('2026-12-01');
+                $this->leave($deal)->assertSessionHasNoErrors();
+            },
             'a paper for the customer' => fn () => $this->switchTo('manager')->post(route('cabinet.upload', $this->project->id), ['file' => $this->upload('akt.pdf', '%PDF-1.4 akt')])->assertSessionHasNoErrors(),
         ];
         foreach ($drafts as $what => $write) {

@@ -18,6 +18,7 @@ use App\Http\Controllers\CheckController;
 use App\Http\Controllers\ContractController;
 use App\Http\Controllers\ControlController;
 use App\Http\Controllers\CustomerController;
+use App\Http\Controllers\DealController;
 use App\Http\Controllers\DrawingController;
 use App\Http\Controllers\DrawingLineController;
 use App\Http\Controllers\DrawingTableController;
@@ -31,6 +32,7 @@ use App\Http\Controllers\NoticeController;
 use App\Http\Controllers\OfferController;
 use App\Http\Controllers\PanelController;
 use App\Http\Controllers\PaymentController;
+use App\Http\Controllers\PerformerController;
 use App\Http\Controllers\PreparationController;
 use App\Http\Controllers\PreparationTemplateController;
 use App\Http\Controllers\ProjectController;
@@ -513,6 +515,33 @@ Route::middleware('auth')->group(function () {
         Route::post('hesabat/{id}/tesdiq', [ReportController::class, 'approve'])->name('reports.approve');
         Route::post('hesabat/{id}/geri', [ReportController::class, 'sendBack'])->name('reports.back');
     });
+
+    // Masters, crews and contractors: who they are, and on what terms they work in a project
+    Route::middleware('can:see-workers')->group(function () {
+        Route::get('ustalar', [PerformerController::class, 'index'])->name('performers');
+        Route::get('usta/{id}', [PerformerController::class, 'show'])->name('performers.show');
+        Route::get('layihe/{id}/ustalar', [DealController::class, 'index'])->name('deals');
+        Route::get('razilasma/{id}', [DealController::class, 'show'])->name('deals.show');
+    });
+    Route::middleware('can:mark-workers')->group(function () {
+        Route::get('usta/{id}/duzelis', [PerformerController::class, 'edit'])->name('performers.edit');
+        Route::put('usta/{id}/duzelis', [PerformerController::class, 'update']);
+        Route::delete('usta/{id}', [PerformerController::class, 'destroy'])->name('performers.drop');
+        Route::post('razilasma/{id}/getdi', [DealController::class, 'leave'])->name('deals.leave');
+    });
+    Route::middleware('can:edit-terms')->group(function () {
+        Route::get('layihe/{id}/razilasma/yeni', [DealController::class, 'create'])->name('deals.create');
+        Route::post('layihe/{id}/razilasma/yeni', [DealController::class, 'store']);
+        Route::get('layihe/{id}/razilasma/setir', [DealController::class, 'line'])->name('deals.line');
+        Route::delete('layihe/{id}/razilasma/{line}', [DealController::class, 'destroy'])->name('deals.drop');
+        Route::get('razilasma/{id}/duzelis', [DealController::class, 'edit'])->name('deals.edit');
+        Route::put('razilasma/{id}/duzelis', [DealController::class, 'update']);
+    });
+    Route::post('razilasma/{id}/qiymet', [DealController::class, 'price'])->middleware('can:edit-wages')->name('deals.price');
+
+    // Who came, days off, salaries
+
+    // What is accrued: by hand, by a stage, who decides, how it is divided
 
     // Invoices, payments, expenses, cash
     Route::middleware('can:see-money')->group(function () {

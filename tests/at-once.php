@@ -15,6 +15,7 @@
  *        ... give <quantity>:<from line>:<to line>[:<form key>], confirm <transfer>, withdraw <transfer>, undo <transfer>
  *        ... reserve <quantity>:<position>:<building>[:<form key>], provide <quantity>:<line of a request> (what the buyer takes from the store)
  *        ... change <change of the contract> (approves it), sheet <what the customer was sent>:<answer, or "back">
+ *        ... terms <project>:<phone of somebody new>[:<form key>], hire <card of a master>, forget <card of a master>, accrue <quantity>:<terms>, stage <stage>, salary <any day of the month>, wage <amount>:<account>:<terms>[:<form key>]
  */
 
 use App\Http\Controllers\UserController;
@@ -23,6 +24,8 @@ use App\Models\AssistantKey;
 use App\Models\Change;
 use App\Models\ChangeAnswer;
 use App\Models\DailyReport;
+use App\Models\Deal;
+use App\Models\DealStage;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Expense;
@@ -31,6 +34,7 @@ use App\Models\Invoice;
 use App\Models\MaterialRequestLine;
 use App\Models\MoneyOperation;
 use App\Models\Offer;
+use App\Models\Performer;
 use App\Models\PreparationTemplate;
 use App\Models\Project;
 use App\Models\Receipt;
@@ -43,6 +47,10 @@ use App\Support\Change\ChangeCheck;
 use App\Support\Change\Changes;
 use App\Support\Estimate\EstimateChanges;
 use App\Support\Estimate\Estimates;
+use App\Support\Labour\Accruing;
+use App\Support\Labour\Deals;
+use App\Support\Labour\Performers;
+use App\Support\Labour\Salary;
 use App\Support\Mobilization\Preparations;
 use App\Support\Money\Billing;
 use App\Support\Money\Money;
@@ -62,6 +70,7 @@ use Illuminate\Contracts\Console\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -283,12 +292,49 @@ $prepare = [
 
         return fn () => $answer === 'back' ? app(Changes::class)->giveBack($sheet->change, $user, 'x') : app(Changes::class)->answer($sheet, $user, $answer, 'x');
     },
+    'terms' => function (string $what) use ($user): Closure {
+        [$id, $phone, $key] = [...explode(':', $what), (string) Str::uuid()];
+        $where = Project::findOrFail($id);
+
+        return fn () => app(Deals::class)->create($where, $user, ['whom' => ['name' => "x{$id} {$phone}", 'phone' => $phone], 'kind' => 'day', 'starts_on' => today()->format('Y-m-d'), 'responsible_id' => $user->id, 'form_key' => $key]);
+    },
+    'hire' => function (string $what) use ($project, $user): Closure {
+        return fn () => app(Deals::class)->create($project, $user, ['whom' => ['performer_id' => (int) $what], 'kind' => 'day', 'starts_on' => today()->format('Y-m-d'), 'responsible_id' => $user->id, 'form_key' => (string) Str::uuid()]);
+    },
+    'forget' => function (string $what): Closure {
+        $performer = Performer::findOrFail($what);
+
+        return fn () => app(Performers::class)->drop($performer);
+    },
+    'accrue' => function (string $what) use ($user): Closure {
+        [$quantity, $id] = explode(':', $what);
+        $deal = Deal::with('project')->findOrFail($id);
+
+        return fn () => app(Accruing::class)->byHand($deal, $user, ['quantity' => $quantity, 'day' => today()->format('Y-m-d'), 'form_key' => (string) Str::uuid()]);
+    },
+    'stage' => function (string $what) use ($user): Closure {
+        $stage = DealStage::with('deal.project')->findOrFail($what);
+
+        return fn () => app(Accruing::class)->finishStage($stage, $user, (string) Str::uuid());
+    },
+    'salary' => function (string $what) use ($project, $user): Closure {
+        $month = Carbon::parse($what);
+        $version = Salary::version(Salary::of($project->id, $month));
+
+        return fn () => app(Salary::class)->confirm($project, $user, $month, [], true, $version);
+    },
+    'wage' => function (string $what) use ($user): Closure {
+        [$amount, $account, $id, $key] = [...explode(':', $what), (string) Str::uuid()];
+        $deal = Deal::with(['performer', 'project'])->findOrFail($id);
+
+        return fn () => app(Money::class)->payPerformer($deal->performer, $deal->project, $user, ['from_account_id' => (int) $account, 'amount' => $amount, 'happened_on' => date('Y-m-d'), 'document' => null, 'form_key' => $key], false);
+    },
 ][$action];
 // Every second round has a pause between reading the balance and writing the movement:
 // without a lock both people then read the same 40, or the same last code of a project. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates|stock_reserves|transfers|changes|change_lines|change_answers)"|"code" from "projects"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates|stock_reserves|transfers|performers|deals|accruals|changes|change_lines|change_answers)"|"code" from "projects"/', $query->sql)) {
         usleep($pause);
     }
 });

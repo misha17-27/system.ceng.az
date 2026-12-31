@@ -14,6 +14,7 @@ use App\Models\Expense;
 use App\Models\Invoice;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
+use App\Models\MoneyOperation;
 use App\Models\Preparation;
 use App\Models\Project;
 use App\Models\Receipt;
@@ -86,6 +87,8 @@ class AttachmentController extends Controller
             // The paper shows every project and every price of the invoice.
             $owner instanceof Invoice => $user->seesMoney() && $user->seesOrderPrices() && Invoice::visibleTo($user)->whereKey($owner->id)->exists() && $owner->isWholeFor($user),
             $owner instanceof Expense => $user->seesMoney() && $user->seesOrderPrices() && Expense::visibleTo($user)->whereKey($owner->id)->exists(),
+            // What people earn, and what the customer has paid.
+            $owner instanceof MoneyOperation => match ($owner->kind) { 'performer_payment' => $user->seesMoney() && $user->seesWages(), 'customer_income' => $user->seesCash(), default => false } && $owner->isWithin($user->visibleProjects()->pluck('projects.id')->all()),
             default => false,
         };
         // The names were given by the staff and may say something that is not for the customer: a supplier, a price.
