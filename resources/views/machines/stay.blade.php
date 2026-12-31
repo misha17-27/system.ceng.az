@@ -1,18 +1,18 @@
 @extends('layout')
 @section('title', $deal->said())
 @section('content')
-@php([$user, $open, $machine, $owner] = [auth()->user(), ! $project->isClosed(), $deal->machine, $deal->performer])
+@php([$user, $open, $machine, $owner] = [auth()->user(), ! $project->isClosed() && ! $deal->isNever(), $deal->machine, $deal->performer])
 @php([$sees, $amount] = [$user->seesWages() && $owner !== null, fn ($quantity) => qty($quantity)." {$deal->unit}"])
 @php($rest = array_filter([$time->done->isPositive() ? $amount($time->done) : null, $time->waiting->isPositive() ? "təsdiq gözləyir: {$amount($time->waiting)}" : null]))
 <p class="crumb"><a href="{{ route('deals', $project->id) }}">Ustalar və texnika</a></p>
 <div class="head"><div><h1>{{ $machine->title() }}</h1><p class="hint"><a href="{{ route('machines.show', $machine->id) }}">Texnikanın kartı</a>. <a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p></div>
-@if ($deal->ends_on === null)<span class="tag active">Ərazidədir</span>@else<span class="tag">Gedib</span>@endif</div>
+@if ($deal->isNever())<span class="tag">Silinib</span>@elseif ($deal->ends_on === null)<span class="tag active">Ərazidədir</span>@else<span class="tag">Gedib</span>@endif</div>
 @includeWhen($open && $owner && ! $sees, 'deals.unpriced')
 <dl class="facts"><div><dt>Kimindir?</dt><dd>@if ($owner)<a href="{{ route('performers.show', $owner->id) }}">{{ $owner->name }}</a>@else Bizimdir @endif</dd></div>
 <div><dt>{{ $owner ? 'Haqqı' : 'Vaxtı' }}</dt><dd>{{ $owner ? $deal->kindName() : "{$deal->kindName()} yazılır" }}@if ($edits && ! $isTimed && $owner) <a href="{{ route('deals.edit', $deal->id) }}">Dəyiş</a>@endif</dd></div>
 <div><dt>Bina</dt><dd>{{ $deal->site ? "{$deal->site->code} {$deal->site->name}" : $deal::EVERYWHERE }}</dd></div>
 <div><dt>Gəlib</dt><dd>{{ $deal->came() }}</dd></div>
-<div><dt>Gedib</dt><dd>{{ $deal->gone() ?? 'hələ getməyib' }}</dd></div>
+@if ($deal->isNever())<div><dt>Silinib</dt><dd>Gəlişi səhvən yazılmışdı. Bu səhifə yalnız köhnə sənədlər üçün qalır.</dd></div>@else<div><dt>Gedib</dt><dd>{{ $deal->gone() ?? 'hələ getməyib' }}</dd></div>@endif
 <div><dt>İşləyib</dt><dd>{{ $rest ? implode(', ', $rest) : 'hələ yazılmayıb' }}</dd></div>
 @if ($deal->operator)<div><dt>Operator</dt><dd>{{ $deal->operator }}</dd></div>@endif
 <div><dt>Bizdən cavab verir</dt><dd>{{ $deal->responsible?->full_name ?? 'yazılmayıb' }}</dd></div>
@@ -35,5 +35,5 @@
 @include('partials.pages', ['list' => $days])</section>@endif
 @php($leaves = $open && $user->marksWorkers() && $deal->ends_on === null)
 @if ($leaves || $canDrop)<section><div class="actions">@includeWhen($leaves, 'machines.go')
-@if ($canDrop)@include('partials.danger', ['bag' => 'sil', 'action' => route('deals.drop', [$project->id, $deal->id]), 'text' => 'Sil', 'question' => "Səhvən yazılıb? {$machine->title()} bu layihədən silinəcək. Onun vaxtı hələ yazılmayıb.", 'yes' => 'Bəli, sil', 'mark' => $version, 'deletes' => true])@endif</div></section>@endif
+@if ($canDrop)@include('partials.danger', ['bag' => 'sil', 'action' => route('deals.drop', [$project->id, $deal->id]), 'text' => 'Sil', 'question' => "Səhvən yazılıb? {$machine->title()} bu layihədən silinəcək. ".($isTimed ? 'Onun vaxtı və haqqı geri götürülüb, köhnə sənədlər qalır.' : 'Onun vaxtı hələ yazılmayıb.'), 'yes' => 'Bəli, sil', 'mark' => $version, 'deletes' => true])@endif</div></section>@endif
 @endsection

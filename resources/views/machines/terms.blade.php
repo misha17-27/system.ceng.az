@@ -4,7 +4,8 @@
 <div class="narrow"><p class="crumb"><a href="{{ route('deals.show', $deal->id) }}">{{ $deal->machine->title() }}</a></p>
 <h1>Texnikanı düzəlt</h1><p class="hint">{{ $deal->said() }}. Növü və nömrəsi səhvdirsə, <a href="{{ route('machines.edit', $deal->machine_id) }}">kartını düzəldin</a>.</p>
 <form method="post" action="{{ route('deals.edit', $deal->id) }}">@csrf @method('put')@include('partials.mark')
-@if ($isTimed)<p class="note">İşlədiyi vaxt artıq yazılıb, ona görə kimin olduğu və haqqın necə hesablandığı dəyişmir: {{ $deal->isOwn() ? 'bizimdir' : $deal->performer->name }}, {{ Str::lower($deal->kindName()) }}. Başqa cür razılaşmısınızsa, “Getdi” yazın və “Texnika gəldi” ilə yenidən başlayın.</p>
+@if ($isTimed && $canDrop)<p class="note">Yazılan vaxt geri götürülüb, amma köhnə sənədlərdə qalır, ona görə kimin olduğu və haqqın necə hesablandığı burada dəyişmir: {{ $deal->isOwn() ? 'bizimdir' : $deal->performer->name }}, {{ Str::lower($deal->kindName()) }}. Səhvdirsə, <a href="{{ route('deals.show', $deal->id) }}">texnikanın səhifəsində</a> “Sil” düyməsini basın və “Texnika gəldi” ilə yenidən yazın.</p>
+@elseif ($isTimed)<p class="note">İşlədiyi vaxt artıq yazılıb, ona görə kimin olduğu və haqqın necə hesablandığı dəyişmir: {{ $deal->isOwn() ? 'bizimdir' : $deal->performer->name }}, {{ Str::lower($deal->kindName()) }}. Başqa cür razılaşmısınızsa, “Getdi” yazın və “Texnika gəldi” ilə yenidən başlayın.</p>
 @else
 @if ($isUsed)<p class="note">Bu layihədə {{ $deal->performer->name }} üçün ödəniş yazılıb, ona görə texnikanın kimin olduğu dəyişmir. Səhvdirsə, əvvəlcə ödənişi geri alın.</p>
 @else @include('machines.whose', ['chosen' => $deal->isOwn() ? 'own' : $deal->performer_id, 'isOurs' => true])@endif

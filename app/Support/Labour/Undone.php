@@ -61,7 +61,7 @@ readonly class Undone
      * @param  string  $url  where it is put right
      * @param  string  $page  where everybody can read about it who sees the masters
      * @param  string  $mark  whoever has read of it is told again when this changes. Several things stand between "|", and then only a new one of them is told
-     * @param  bool  $ofMachine  the terms are those of a machine: it stands there before anybody has said how it is paid
+     * @param  bool  $ofMachine  the terms are those of a machine, and the manager may still say how it is paid: it stands there before anybody has said so, and once its time is written that changes no more
      */
     private function __construct(
         public string $kind,
@@ -107,12 +107,16 @@ readonly class Undone
             $found[$kind][] = new self($kind, "{$kind}:{$id}", $name, $hint, $url ?? $page, $page, ! $project->isClosed(), $mark, $accrual, $ofMachine);
         };
 
+        // Paid by the hour is what the system writes at the gate, so whoever knows better has not said it yet.
+        $unsaid = $deals->filter(fn (Deal $deal, int $id) => $deal->machine_id !== null && $deal->kind === 'hour' && Wages::lacksPrice($rows[$id]))->keys()->all();
+        $unsaid = array_flip(array_diff($unsaid, Machines::timed($unsaid)));
+
         foreach (array_intersect_key($rows, $deals->all()) as $id => $row) {
             [$deal, $page] = [$deals[$id], route('deals.show', $id)];
             if (Wages::lacksPrice($row) && $deal->isUnknown()) {
                 $add('terms', $id, $deal->performer->name, $deal->days(), $page, route('deals.edit', $id));
             } elseif (Wages::lacksPrice($row) || $row->unpriced) {
-                $add('wage_price', $id, $deal->said(), $row->rates ? 'bəzi hesablamaların məbləği məlum deyil' : $deal->days(), "{$page}#qiymet", mark: $row->rates ? 'some' : '', ofMachine: $deal->machine_id !== null);
+                $add('wage_price', $id, $deal->said(), $row->rates ? 'bəzi hesablamaların məbləği məlum deyil' : $deal->days(), "{$page}#qiymet", mark: $row->rates ? 'some' : '', ofMachine: isset($unsaid[$id]));
             }
             if (isset($asked[$id])) {
                 $add('montage', $id, $deal->said(), implode(', ', $asked[$id]), "{$page}#montaj");

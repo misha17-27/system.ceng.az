@@ -162,6 +162,18 @@ class Deal extends Model
         $query->where('deals.starts_on', '<', day_after($day))->where(fn (Builder $query) => $query->whereNull('deals.ends_on')->orWhere('deals.ends_on', '>=', $day));
     }
 
+    /** Without those that are in force on no day, see isNever(). */
+    public function scopeStood(Builder $query): void
+    {
+        $query->where(fn (Builder $query) => $query->whereNull('deals.ends_on')->orWhereColumn('deals.ends_on', '>=', 'deals.starts_on'));
+    }
+
+    /** Terms that end before they begin: he left, or the project was closed, before his first day. Of a machine it means that it was written here by mistake, and old papers name it, see Deals::drop(). */
+    public function isNever(): bool
+    {
+        return $this->ends_on !== null && $this->ends_on->isBefore($this->starts_on);
+    }
+
     public function isInForce(CarbonInterface $day): bool
     {
         return $this->starts_on->lessThanOrEqualTo($day) && ($this->ends_on === null || $this->ends_on->greaterThanOrEqualTo($day->copy()->startOfDay()));
@@ -170,7 +182,7 @@ class Deal extends Model
     /** His last day is over, or he never had one. */
     public function hasEnded(): bool
     {
-        return $this->ends_on !== null && ($this->ends_on->isBefore(today()) || $this->ends_on->isBefore($this->starts_on));
+        return $this->isNever() || $this->ends_on?->isBefore(today()) === true;
     }
 
     /** Nobody has said yet how he is paid. This can be written whatever has happened since. */
@@ -271,7 +283,7 @@ class Deal extends Model
     {
         return match (true) {
             $this->ends_on === null => "{$this->starts_on->format('d.m.Y')} tarixindən",
-            $this->ends_on->isBefore($this->starts_on) => 'işə başlamayıb',
+            $this->isNever() => $this->machine_id === null ? 'işə başlamayıb' : 'səhvən yazılmışdı, silinib',
             default => ScheduleTask::days($this->starts_on, $this->ends_on),
         };
     }

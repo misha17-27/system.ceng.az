@@ -14,6 +14,7 @@ use App\Support\Labour\Deals;
 use App\Support\Money\Debts;
 use App\Support\Money\Wages;
 use App\Support\Notices;
+use App\Support\Report\MachineTime;
 use App\Support\Report\Reporting;
 use App\Support\Text;
 use Brick\Math\BigDecimal;
@@ -60,7 +61,7 @@ class AccrualController extends Controller
         $shares = $isDivided ? $accrual->shares()->with(['line.site', 'site'])->get() : collect();
 
         return view('accruals.show', [
-            'accrual' => $accrual, 'deal' => $accrual->deal, 'project' => $accrual->project, 'open' => $open, 'sees' => $user->seesWages(), 'version' => Accruing::version($accrual),
+            'beside' => $open && $waits ? MachineTime::beside($accrual) : [], 'accrual' => $accrual, 'deal' => $accrual->deal, 'project' => $accrual->project, 'open' => $open, 'sees' => $user->seesWages(), 'version' => Accruing::version($accrual),
             'decides' => $open && $waits && $accrual->canBeDecidedBy($user), 'withdraws' => $open && $waits && $accrual->user_id === $user->id, 'cancels' => $open && $accrual->status === 'confirmed' && $user->approvesReports(),
             'shares' => $shares, 'rest' => $isDivided ? BigDecimal::of($accrual->amount)->minus(Debts::sum($shares->pluck('amount')->all())) : null, 'divides' => $isDivided && $open && $accrual->isLive() && $user->editsPrices(),
         ]);
@@ -88,15 +89,18 @@ class AccrualController extends Controller
     {
         $deal = $this->deal($request, $id);
         $data = $request->validate([
-            'quantity' => in_array($deal->kind, Deal::COUNTED, true) ? ['required', new Amount] : 'exclude', 'day' => ['required', ...explode('|', self::DAY), 'before:2100-01-01'], 'note' => 'nullable|string|max:300', 'form_key' => 'required|uuid',
+            'quantity' => in_array($deal->kind, Deal::COUNTED, true) ? ['required', new Amount] : 'exclude', 'day' => ['required', ...explode('|', self::DAY), 'before:2100-01-01'], 'note' => 'nullable|string|max:300', 'way' => 'nullable|string|max:40', 'form_key' => 'required|uuid',
         ], ['quantity.required' => $deal->kind === 'volume' ? 'Həcmi yazın.' : (Deal::TIMES[$deal->kind] ?? '').' Yazın.', 'day.required' => 'Günü yazın.', 'day.before' => 'İli düzgün yazın.']);
         $quantity = isset($data['quantity']) ? (string) Amount::parse($data['quantity']) : null;
         $accrual = $this->accruing->byHand($deal, $request->user(), [...$data, 'quantity' => $quantity, 'note' => isset($data['note']) ? Text::clean($data['note']) : null]);
 
+        $beside = $accrual->wasRecentlyCreated ? MachineTime::beside($accrual->setRelation('deal', $deal)) : [];
+        $same = $beside ? ' Bu texnika üçün həmin gün başqa vaxt da yazılıb: '.MachineTime::said($beside).'. Eyni vaxtdırsa, bu hesablamanı '.($accrual->status === 'waiting' ? 'geri götürün.' : 'ləğv edin.') : '';
+
         return $this->toPart(route('deals.show', $id), 'hesablamalar')->with(...match (true) {
             ! $accrual->wasRecentlyCreated => ['warning', $this->known($accrual, 'Bu hesablama artıq yazılıb, təkrar yazılmadı.', '“Hesabla” düyməsini yenidən basın.')],
-            $accrual->status === 'waiting' => ['success', 'Hesablama yazıldı. Şirkət rəhbəri təsdiqləyəndən sonra sayılacaq.'],
-            $quantity !== null => ['success', 'Hesablandı: '.qty($quantity)." {$deal->unit}."],
+            $accrual->status === 'waiting' => ['success', "Hesablama yazıldı. Şirkət rəhbəri təsdiqləyəndən sonra sayılacaq.{$same}"],
+            $quantity !== null => ['success', 'Hesablandı: '.qty($quantity)." {$deal->unit}.{$same}"],
             default => ['success', 'Bütün işin haqqı hesablandı.'],
         });
     }

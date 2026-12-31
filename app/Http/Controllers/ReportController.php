@@ -107,10 +107,12 @@ class ReportController extends Controller
         $unsaid = $open && $isApproved && ! $report->isReplaced() && $user->editsTerms() && collect($doers)->flatten()->contains(fn (object $about) => $about->unsaid !== null);
 
         $edits = $open && $report->isOpen() && $report->user_id === $user->id;
+        $approves = $open && $report->status === 'sent' && $report->canBeApprovedBy($user);
+        [$machines, $asksMachines] = [MachineTime::in($report, $approves), $edits && MachineTime::isAsked($report)];
 
         return view('reports.show', [
-            'report' => $report, 'project' => $report->project, 'version' => self::version($report), 'edits' => $edits, 'machines' => MachineTime::in($report), 'asksMachines' => $edits && MachineTime::isAsked($report),
-            'approves' => $open && $report->status === 'sent' && $report->canBeApprovedBy($user),
+            'report' => $report, 'project' => $report->project, 'version' => self::version($report), 'edits' => $edits, 'machines' => $machines, 'asksMachines' => $asksMachines, 'elsewhere' => $edits && ! $asksMachines && $machines->isEmpty() ? MachineTime::elsewhere($report) : [],
+            'approves' => $approves,
             'corrects' => $open && ! $report->isReplaced() && $report->canBeCorrectedBy($user),
             // An approved report is history: it does not compare itself with what came later.
             'before' => $before, 'beyond' => $isApproved ? Unagreed::works($report->project, $over) : null, 'asks' => $user->asksChanges() && $report->project->takesChanges(),
@@ -186,7 +188,8 @@ class ReportController extends Controller
 
         $lost = implode(' ', array_filter([
             $again['works'] ? 'Bu tarixdə razılaşması olmayan usta var, ona görə işi kimin gördüyünü yenidən yazın: '.implode(', ', $again['works']).'.' : null,
-            $again['machines'] ? 'Bu tarixdə ərazidə olmayan texnikanın vaxtı silindi: '.implode('; ', $again['machines']).'.' : null,
+            $again['machines']['gone'] ? 'Bu tarixdə ərazidə olmayan texnikanın vaxtı silindi: '.implode('; ', $again['machines']['gone']).'.' : null,
+            $again['machines']['anew'] ? 'Bu tarixdə başqa cür hesablanan texnikanın vaxtını yenidən yazın: '.implode('; ', $again['machines']['anew']).'.' : null,
         ]));
 
         return redirect()->route('reports.show', $id)->with(...$lost !== '' ? ['warning', "Yadda saxlanıldı. {$lost}"] : ['success', 'Yadda saxlanıldı.']);
@@ -268,14 +271,16 @@ class ReportController extends Controller
     {
         $report = $this->editable($request, $id);
 
-        return view('reports.machines', ['report' => $report, 'rows' => MachineTime::asked($report)]);
+        $rows = MachineTime::asked($report);
+
+        return view('reports.machines', ['report' => $report, 'rows' => $rows, 'elsewhere' => $rows->isEmpty() ? MachineTime::elsewhere($report) : []]);
     }
 
     public function saveMachines(Request $request, int $id)
     {
         $report = $this->editable($request, $id);
-        $typed = $request->validate(['rows' => 'nullable|array', 'rows.*' => ['nullable', new Amount(allowZero: true)]])['rows'] ?? [];
-        $this->reporting->putMachines($report, array_map(Amount::parse(...), $typed));
+        $typed = $request->validate(['rows' => 'nullable|array', 'rows.*' => ['nullable', new Amount(allowZero: true)], 'units' => 'nullable|array', 'units.*' => 'nullable|string|max:20']);
+        $this->reporting->putMachines($report, array_map(Amount::parse(...), $typed['rows'] ?? []), $typed['units'] ?? []);
 
         return $this->toPart(route('reports.show', $id), 'texnika')->with('success', 'Texnikanın vaxtı yazıldı.');
     }

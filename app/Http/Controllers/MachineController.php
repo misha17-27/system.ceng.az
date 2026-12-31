@@ -27,11 +27,11 @@ class MachineController extends Controller
     public function show(Request $request, int $id)
     {
         $machine = Machine::findOrFail($id);
-        $mine = fn () => Deal::visibleTo($request->user())->where('machine_id', $id);
+        $mine = fn () => Deal::visibleTo($request->user())->stood()->where('machine_id', $id);
         $stays = $mine()->with([...Deal::NAMED, 'project', 'site'])->orderByDesc('starts_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString();
         $units = $mine()->pluck('unit', 'id');
         $times = MachineTime::totals($units->keys()->all());
-        $others = Deal::where('machine_id', $id)->whereNotIn('project_id', $request->user()->visibleProjects()->select('projects.id'));
+        $others = Deal::stood()->where('machine_id', $id)->whereNotIn('project_id', $request->user()->visibleProjects()->select('projects.id'));
 
         return view('machines.show', [
             'machine' => $machine, 'stays' => $stays, 'times' => $times, 'owner' => Machine::lastStays([$id])->get($id)?->performer, 'isElsewhere' => (clone $others)->exists(), 'isElsewhereNow' => $others->whereNull('ends_on')->exists(),

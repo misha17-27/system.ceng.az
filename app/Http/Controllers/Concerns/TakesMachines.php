@@ -161,7 +161,7 @@ trait TakesMachines
     /** For the page of the masters: what stands in the project now, and what has left it. */
     private function machinesOf(Project $project): array
     {
-        $left = Deal::with([...Deal::NAMED, 'site'])->where('project_id', $project->id)->whereNotNull('machine_id')->whereNotNull('ends_on')->orderByDesc('ends_on')->orderByDesc('id');
+        $left = Deal::with([...Deal::NAMED, 'site'])->where('project_id', $project->id)->whereNotNull('machine_id')->whereNotNull('ends_on')->stood()->orderByDesc('ends_on')->orderByDesc('id');
 
         return ['here' => Machines::here($project->id), 'left' => $left->simplePaginate(self::PAGE, pageName: 'geden')->withQueryString()->fragment('texnika')];
     }
@@ -175,21 +175,26 @@ trait TakesMachines
     /** What stands about a machine in a project. How it is paid changes only until its time is written down, and whose it is only until somebody has been paid for it, too. */
     private function machineTerms(Request $request, Deal $deal)
     {
-        return view('machines.terms', [...$this->choices($request, $deal->project), 'deal' => $deal, 'project' => $deal->project, 'isTimed' => Machines::isTimed($deal), 'isUsed' => Deals::isUsed($deal), 'isPriced' => $deal->rates()->exists(), 'version' => Deals::version($deal), 'elsewhere' => $this->asked($request, $deal->machine, $deal)]);
+        if ($deal->isNever()) {
+            return redirect()->route('deals.show', $deal->id)->with('warning', Machines::DROPPED);
+        }
+
+        return view('machines.terms', [...$this->choices($request, $deal->project), 'deal' => $deal, 'project' => $deal->project, 'isTimed' => Machines::isTimed($deal), 'isUsed' => Deals::isUsed($deal), 'canDrop' => Deals::canGo($deal), 'isPriced' => $deal->rates()->exists(), 'version' => Deals::version($deal), 'elsewhere' => $this->asked($request, $deal->machine, $deal)]);
     }
 
     private function saveMachine(Request $request, Deal $deal): RedirectResponse
     {
-        [$isTimed, $isUsed] = [Machines::isTimed($deal), Deals::isUsed($deal)];
+        // What the page has asked for, even if it cannot be changed any more: Machines says so then, instead of leaving it out in silence.
+        [$asksWay, $asksOwner] = [$request->has('way') || ! Machines::isTimed($deal), $request->hasAny(['whose', 'name']) || ! Deals::isUsed($deal)];
         $typed = $request->validate([
-            ...$isUsed ? [] : self::ownerRules(), ...$isTimed ? [] : ['way' => ['required', Rule::in(array_keys(Deal::OF_MACHINES))]], ...$this->stayRules($deal->project),
+            ...$asksOwner ? self::ownerRules() : [], ...! $asksWay ? [] : ['way' => ['required', Rule::in(array_keys(Deal::OF_MACHINES))]], ...$this->stayRules($deal->project),
             'gone_on' => ['nullable', 'required_with:gone_at', ...array_slice($this->days(), 1), 'before_or_equal:today'], 'gone_at' => 'nullable|required_with:gone_on|date_format:H:i',
         ], self::stayMessages());
-        $whom = $isUsed ? null : self::ownerOf($typed);
-        if (! $isUsed && $whom === null && $typed['way'] === 'fixed') {
+        $whom = $asksOwner ? self::ownerOf($typed) : false;
+        if ($whom === null && ($typed['way'] ?? null) === 'fixed') {
             throw ValidationException::withMessages(['way' => 'Öz texnikamıza haqq hesablanmır: “Saat”, “Gün” və ya “Reys” seçin.']);
         }
-        app(Machines::class)->update($deal, $request->user(), [...self::stayOf($typed), 'whom' => $whom, 'kind' => $typed['way'] ?? $deal->kind, 'ends_on' => $typed['gone_on'] ?? null, 'gone_time' => $typed['gone_at'] ?? null], $this->unchanged($request, $deal));
+        app(Machines::class)->update($deal, $request->user(), [...self::stayOf($typed), 'whom' => $whom, 'kind' => $typed['way'] ?? null, 'ends_on' => $typed['gone_on'] ?? null, 'gone_time' => $typed['gone_at'] ?? null], $this->unchanged($request, $deal));
 
         return redirect()->route('deals.show', $deal->id)->with('success', 'Yadda saxlanıldı.');
     }

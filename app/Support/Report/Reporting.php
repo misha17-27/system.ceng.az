@@ -59,7 +59,7 @@ class Reporting
     /**
      * The report may get another day with that, and not everybody works there on it.
      *
-     * @return array{works: list<string>, machines: list<string>} of which works somebody has to say anew who has done them, see Doers::move(), and whose time is gone, see MachineTime::move()
+     * @return array{works: list<string>, machines: array{gone: list<string>, anew: list<string>}} of which works somebody has to say anew who has done them, see Doers::move(), and whose time is gone, see MachineTime::move()
      */
     public function saveHead(DailyReport $report, array $data): array
     {
@@ -71,7 +71,7 @@ class Reporting
             Notices::reports($report->user_id);
 
             // The machines first: whatever is left belongs to works.
-            return $report->wasChanged('work_date') ? ['machines' => MachineTime::move($report), 'works' => Doers::move($report)] : ['machines' => [], 'works' => []];
+            return $report->wasChanged('work_date') ? ['machines' => MachineTime::move($report), 'works' => Doers::move($report)] : ['machines' => ['gone' => [], 'anew' => []], 'works' => []];
         });
     }
 
@@ -111,10 +111,10 @@ class Reporting
         });
     }
 
-    /** @param array<int|string, ?BigDecimal> $typed how long each machine has worked, see MachineTime::write() */
-    public function putMachines(DailyReport $report, array $typed): void
+    /** @param array<int|string, ?BigDecimal> $typed how long each machine has worked @param array<int|string, ?string> $units in what it was asked for, see MachineTime::write() */
+    public function putMachines(DailyReport $report, array $typed, array $units = []): void
     {
-        $this->change($report, fn () => MachineTime::write($report, $typed));
+        $this->change($report, fn () => MachineTime::write($report, $typed, $units));
     }
 
     public function putMaterial(DailyReport $report, EstimateLine|ExtraMaterial $item, string $owner, string $quantity): void

@@ -64,7 +64,7 @@ class Machine extends Model
     /** The last time that each of these machines was somewhere, whoever's project it was: it says who rents them out. @param list<int> $ids @return Collection<int, Deal> by the machine */
     public static function lastStays(array $ids): Collection
     {
-        return $ids === [] ? collect() : Deal::with('performer')->whereIn('id', Deal::selectRaw('max(id)')->whereIntegerInRaw('machine_id', $ids)->groupBy('machine_id'))->get()->keyBy('machine_id')->toBase();
+        return $ids === [] ? collect() : Deal::with('performer')->whereIn('id', Deal::stood()->selectRaw('max(id)')->whereIntegerInRaw('machine_id', $ids)->groupBy('machine_id'))->get()->keyBy('machine_id')->toBase();
     }
 
     /**
