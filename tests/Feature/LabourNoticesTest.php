@@ -14,13 +14,12 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\BuildsProject;
-use Tests\InstallsGoods;
 use Tests\TestCase;
 
 /** Who hears of what about the masters. A person has one notification for a project and a reason, and it goes away by itself as soon as there is no reason any more. */
 class LabourNoticesTest extends TestCase
 {
-    use BuildsProject, InstallsGoods, RefreshDatabase;
+    use BuildsProject, RefreshDatabase;
 
     private const TYPES = ['terms', 'wage_price', 'accrual', 'accrual_back', 'salary', 'wages', 'package', 'montage', 'montage_off', 'wage_over'];
 

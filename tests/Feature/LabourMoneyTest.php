@@ -13,13 +13,12 @@ use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\AsksAssistant;
 use Tests\BuildsProject;
-use Tests\InstallsGoods;
 use Tests\TestCase;
 
 /** What masters earn is a part of the money of the project: the same figure on every page, and closed to whoever may not know it. */
 class LabourMoneyTest extends TestCase
 {
-    use AsksAssistant, BuildsProject, InstallsGoods, RefreshDatabase;
+    use AsksAssistant, BuildsProject, RefreshDatabase;
 
     private Account $bank;
 

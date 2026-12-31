@@ -15,13 +15,12 @@ use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\BuildsProject;
-use Tests\InstallsGoods;
 use Tests\TestCase;
 
 /** "Nə etmək lazımdır": what nobody has written or decided yet about the masters. The block on their page, the reasons beside "natamam" and the question before closing a project say the same. */
 class LabourUndoneTest extends TestCase
 {
-    use BuildsProject, InstallsGoods, RefreshDatabase;
+    use BuildsProject, RefreshDatabase;
 
     private EstimateLine $plaster;
 
