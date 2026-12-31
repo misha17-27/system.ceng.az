@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Accrual;
 use App\Models\Approval;
 use App\Models\Change;
 use App\Models\DailyReport;
@@ -15,6 +16,7 @@ use App\Models\Transfer;
 use App\Models\User;
 use App\Support\Change\ChangeCheck;
 use App\Support\Change\ChangeTurn;
+use App\Support\Labour\Accruing;
 use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -264,6 +266,73 @@ class WaitingTest extends TestCase
         $this->switchTo('manager')->post(route('tenders.outcome', $tender->id), ['outcome' => 'lost', 'decided_on' => today()->format('Y-m-d'), 'reason' => 'Qiymət baha idi'])->assertSessionHasNoErrors();
         $this->assertSame('sent', $offer->refresh()->status);
         $this->assertSame([], $this->asked('Qiymət təklifi, versiya 1'));
+    }
+
+    /** One row for a project and a month until every salary of it is confirmed. Whoever has left is paid at once, everybody else when the month is over. Nobody reads a sum here. */
+    public function test_a_month_that_is_over_waits_for_whoever_confirms_the_salaries(): void
+    {
+        $title = $this->project->title();
+        $vaqif = $this->deal('Vaqif', 'month', '1500', more: ['starts_on' => '2026-11-16']);
+        $rauf = $this->deal('Rauf', 'day', '35', more: ['starts_on' => '2026-12-01']);
+        $this->deal('Kamran', 'fixed', '900', $this->roof, ['starts_on' => '2026-10-01']);
+        $this->mark($rauf, '2026-12-21', '2026-12-22');
+        $november = "Noyabr 2026, 1 nəfər Vaqif, {$title}";
+        $this->assertSame("Sizin təsdiqinizi gözləyir Maaşlar: 1 {$november}", $this->said($this->part('manager')));
+        $this->leave($rauf, '2026-12-22')->assertSessionHasNoErrors();
+        $this->assertSame("Sizin təsdiqinizi gözləyir Maaşlar: 2 {$november} Dekabr 2026, 1 nəfər Rauf, {$title}", $this->said($this->part('manager')));
+        $this->travelTo('2027-01-04 10:00');
+        $this->assertSame("Sizin təsdiqinizi gözləyir Maaşlar: 2 {$november} Dekabr 2026, 2 nəfər Vaqif; Rauf, {$title}", $this->said($this->part('manager')));
+
+        // The same people are told of it, and nobody else.
+        $this->assertSame([['manager'], ['manager'], ['manager']], [$this->asked('Noyabr 2026'), $this->asked('Dekabr 2026'), $this->told('salary')]);
+        $this->people['manager']->forceFill(['is_active' => false])->save();
+        $this->assertSame(['director'], $this->asked('Dekabr 2026'));
+        $this->people['manager']->forceFill(['is_active' => true])->save();
+
+        // One month is confirmed, the other one is still there.
+        $this->confirmSalaries('2026-11-01', unmarkedWorked: true);
+        $this->assertSame([[], ['manager']], [$this->asked('Noyabr 2026'), $this->asked('Dekabr 2026')]);
+        $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
+        $this->assertSame('', $this->part('manager'));
+        // Another man of the same name is another man, and whoever has two terms in one month is one.
+        $this->deal($this->performer('Rauf'), 'month', '900', more: ['starts_on' => '2026-12-01']);
+        $this->leave($this->deal($rauf->performer, 'month', '800', more: ['starts_on' => '2026-12-24']), '2026-12-25')->assertSessionHasNoErrors();
+        $this->deal($rauf->performer, 'month', '850', more: ['starts_on' => '2026-12-28']);
+        $this->assertSame(['manager'], $this->asked('Dekabr 2026, 2 nəfər Rauf; Rauf'));
+        $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
+        $this->assertSame('', $this->part('manager'));
+        // In a closed project nobody can confirm anything any more, so nobody is asked.
+        app(Accruing::class)->cancel(Accrual::where('deal_id', $vaqif->id)->latest('id')->first(), $this->people['manager'], 'Yanlış ay');
+        $this->assertSame(['manager'], $this->asked('Dekabr 2026, 1 nəfər Vaqif'));
+        Project::whereKey($this->project->id)->update(['status' => 'closed']);
+        $this->assertSame([], $this->asked('Dekabr 2026'));
+    }
+
+    /** The first months of all projects come first, and the page asks as often about many as about few. */
+    public function test_of_many_months_the_oldest_twenty_are_shown(): void
+    {
+        $this->deal('Vaqif', 'month', '1500', more: ['starts_on' => '2025-05-01']);
+        $second = $this->makeProject('Körpü');
+        $second->members()->attach(array_column($this->people, 'id'));
+        $this->deal('Rauf', 'month', '1200', more: ['starts_on' => '2026-11-01'], project: $second);
+        $page = $this->said($this->part('manager'));
+        $this->assertStringContainsString("Maaşlar: 20 May 2025, 1 nəfər Vaqif, {$this->project->title()} İyun 2025", $page);
+        $this->assertStringEndsWith("Noyabr 2026, 1 nəfər Vaqif, {$this->project->title()} Noyabr 2026, 1 nəfər Rauf, {$second->title()}", $page);
+        DB::enableQueryLog();
+        $this->part('manager');
+        $before = count(DB::getQueryLog());
+        foreach (['Elşən', 'Samir', 'Orxan', 'Tural', 'Vüqar', 'Zaur'] as $name) {
+            $this->deal($name, 'month', '1300', more: ['starts_on' => '2025-04-01'], project: $second);
+        }
+        $this->part('manager');
+        DB::flushQueryLog();
+        $page = $this->said($this->part('manager'));
+        $this->assertCount($before, DB::getQueryLog());
+        // April of the second project, then May of both, and so on.
+        $this->assertStringContainsString("Maaşlar: 39 Aprel 2025, 6 nəfər Elşən; Samir; Orxan; Tural; Vüqar və daha 1, {$second->title()} May 2025, 1 nəfər Vaqif, {$this->project->title()} May 2025, 6 nəfər", $page);
+        $this->assertStringEndsWith('Cəmi 39, burada ilk 20-si göstərilir. Qərar verdikcə qalanları da görünəcək.', $page);
+        $this->assertSame(20, substr_count($page, ' nəfər '));
+        $this->assertStringContainsString('Maaşlar: 19 May 2025', $this->said($this->part('manager', "?layihe={$this->project->id}")));
     }
 
     public function test_of_many_the_twenty_that_wait_longest_are_shown_with_the_whole_number(): void

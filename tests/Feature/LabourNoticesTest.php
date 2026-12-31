@@ -14,12 +14,13 @@ use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\BuildsProject;
+use Tests\MakesWorkbook;
 use Tests\TestCase;
 
 /** Who hears of what about the masters. A person has one notification for a project and a reason, and it goes away by itself as soon as there is no reason any more. */
 class LabourNoticesTest extends TestCase
 {
-    use BuildsProject, RefreshDatabase;
+    use BuildsProject, MakesWorkbook, RefreshDatabase;
 
     private const TYPES = ['terms', 'wage_price', 'accrual', 'accrual_back', 'salary', 'wages', 'package', 'montage', 'montage_off', 'wage_over'];
 
@@ -204,6 +205,8 @@ class LabourNoticesTest extends TestCase
     public function test_a_confirmed_month_that_is_cancelled(): void
     {
         $deal = $this->deal('Vaqif', 'month', '1500', more: ['starts_on' => '2026-12-21']);
+        // A machine of the company itself: it is nobody's and nobody is owed anything for it.
+        Deal::create(['project_id' => $this->project->id, 'starts_on' => '2026-12-21', 'kind' => 'day', 'title' => 'Ekskavator', 'user_id' => $this->people['director']->id]);
         $this->travelTo('2027-01-04 10:00');
         $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
         $this->assertSame(['finance, wages: Dekabr 2026: 1 nəfər'], $this->unread());
@@ -246,14 +249,20 @@ class LabourNoticesTest extends TestCase
         $this->assertSame([], $this->unread());
     }
 
-    /** A card is corrected: the notifications name him as he is called now, and nobody is told once more because of that. */
-    public function test_somebody_is_called_otherwise(): void
+    /** A card is corrected, and a new version of the estimate, too: both were typed without the right letters. The notifications say it as it is now, and nobody is told once more because of that. */
+    public function test_somebody_and_his_work_are_called_otherwise(): void
     {
-        $deal = $this->atTheGate('Elsen');
-        $this->opened('manager');
+        $deal = $this->deal('Elsen', 'volume', line: $this->line('2', '100', more: ['name' => 'Boru cekilisi']), who: 'manager');
+        $this->opened('finance');
+        $this->opened('director');
+        $said = fn (): array => Notice::where('type', 'wage_price')->get()->map(fn (Notice $notice) => $notice->data['text'])->unique()->all();
+        $this->assertSame(['Elsen, Boru cekilisi (B01-002): 21.12.2026 tarixindən'], $said());
         $page = route('performers.edit', $deal->performer_id);
         $this->put($page, ['kind' => 'person', 'name' => 'Elşən Quliyev', 'version' => $this->versionOf($page)])->assertSessionHasNoErrors();
-        $this->assertSame([[], 'Elşən Quliyev: 21.12.2026 tarixindən'], [$this->unread(), Notice::sole()->data['text']]);
+        $this->assertSame(['Elşən Quliyev, Boru cekilisi (B01-002): 21.12.2026 tarixindən'], $said());
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+        $this->renewEstimate([$this->row('1', 'Suvaq', '500'), $this->row('2', 'Boru çəkilişi', '100')]);
+        $this->assertSame([['Elşən Quliyev, Boru çəkilişi (B01-002): 21.12.2026 tarixindən'], []], [$said(), $this->unread()]);
     }
 
     /** Other people pay and lead the project from now on. Whoever has left it is not asked any more. */

@@ -9,14 +9,19 @@ use App\Models\Deal;
 use App\Models\ExtraMaterial;
 use App\Models\MontageAnswer;
 use App\Models\Offer;
+use App\Models\Performer;
 use App\Models\Project;
 use App\Models\Transfer;
 use App\Models\User;
 use App\Support\Labour\Mounting;
+use App\Support\Labour\Salary;
+use App\Support\Labour\Undone;
 use App\Support\Role;
+use App\Support\Text;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 
 /**
@@ -42,6 +47,7 @@ class Waiting
 
         return collect([
             'Gündəlik hesabatlar' => $user->approvesReports() ? $waiting->reports() : null,
+            'Maaşlar' => $user->approvesReports() ? $waiting->months() : null,
             'Sifarişçiyə göndəriləcək sorğular' => $user->sendsApprovals() ? $waiting->questions() : null,
             'Binalar arası köçürmələr' => $user->decidesTransfers() ? $waiting->transfers() : null,
             'Təchizatçının montajı' => $user->approvesReports() ? $waiting->montage() : null,
@@ -57,6 +63,44 @@ class Waiting
         $reports = $this->inCharge(DailyReport::where('status', 'sent'), Role::Manager, 'daily_reports.user_id')->with(['site', 'user'])->orderBy('sent_at');
 
         return $this->listed($reports, fn (DailyReport $report) => [$report->title(), "{$report->user->full_name}, göndərib: {$report->sent_at->format('d.m.Y H:i')}", route('reports.show', $report->id)]);
+    }
+
+    /**
+     * A month that is over has one row in every project where a salary of it is not confirmed yet, the oldest first.
+     * It is not written anywhere: Salary::due() finds it from the first and the last day of the terms and from what is confirmed.
+     */
+    private function months(): object
+    {
+        $confirmed = fn (Builder $query) => $query->where('status', 'confirmed');
+        $deals = $this->inCharge(Deal::whereIn('kind', Deal::TIME), Role::Manager)->when($this->project, fn (Builder $query) => $query->where('project_id', $this->project->id))
+            ->withCount(['accruals as confirmed' => $confirmed, 'accruals as earlier' => fn (Builder $query) => $confirmed($query)->where('from_on', '<', today()->startOfMonth()->format('Y-m-d'))])
+            ->orderBy('id')->toBase()->get()->keyBy('id');
+        $people = [];
+        foreach (Salary::due($deals->all()) as $id => $months) {
+            foreach ($months as $month) {
+                $people[$month][$deals[$id]->project_id][$deals[$id]->performer_id] = true;
+            }
+        }
+        ksort($people);
+        $rows = [];
+        foreach ($people as $month => $projects) {
+            ksort($projects);
+            foreach ($projects as $project => $who) {
+                $rows[] = (object) ['month' => $month, 'project' => $project, 'who' => array_keys($who)];
+            }
+        }
+        if ($rows === []) {
+            return (object) ['total' => 0, 'rows' => collect()];
+        }
+        $shown = collect($rows)->take(self::ROWS);
+        $projects = Project::findMany($shown->pluck('project')->unique());
+        $names = Performer::whereIntegerInRaw('id', $shown->flatMap->who->unique())->pluck('name', 'id');
+
+        return (object) ['total' => count($rows), 'rows' => $shown->map(fn (object $row) => (object) [
+            'title' => Undone::monthName($row->month).', '.count($row->who).' nəfər',
+            'hint' => Text::some(array_map(fn (int $id) => $names[$id], $row->who), 5).", {$projects->find($row->project)->title()}",
+            'url' => Route::has('salaries') ? route('salaries', [$row->project, 'ay' => $row->month]) : route('deals', $row->project),
+        ])];
     }
 
     /** The customer gets them only after somebody inside has looked at them. */
