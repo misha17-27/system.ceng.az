@@ -126,11 +126,14 @@ class Search
             ->map(fn (Supplier $supplier) => ['url' => route('suppliers.show', $supplier->id).$place, 'title' => $supplier->name, 'hint' => (string) $supplier->categories, 'value' => $supplier->phone]) : collect();
     }
 
-    /** @param bool $byName  not by what they do: "borc metal" means the supplier, not everybody who works with metal */
+    /** @param bool $byName  not by what they do: "borc metal" means the supplier, not everybody who works with metal. A phone says who is meant, however it is written */
     private function performers(array $words, bool $byName = false): Collection
     {
-        return $this->user->seesWorkers() ? Performer::matching(implode(' ', $words))->with('crew')->get()->toBase()
-            ->filter(fn (Performer $performer) => ! $byName || self::fits($words, Performer::KINDS[$performer->kind]." {$performer->name} {$performer->phone}"))->values()
+        $text = implode(' ', $words);
+        $isAny = ! $byName || Performer::digits($text) !== null;
+
+        return $this->user->seesWorkers() ? Performer::matching($text)->with('crew')->get()->toBase()
+            ->filter(fn (Performer $performer) => $isAny || self::fits($words, Performer::KINDS[$performer->kind]." {$performer->name} {$performer->phone}"))->values()
             ->map(fn (Performer $performer) => ['url' => route('performers.show', $performer->id), 'title' => $performer->name, 'hint' => $performer->trade(), 'value' => $performer->phone]) : collect();
     }
 

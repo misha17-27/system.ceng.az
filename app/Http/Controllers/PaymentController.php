@@ -111,7 +111,7 @@ class PaymentController extends Controller
         if (! $asked || $his->isEmpty()) {
             return redirect()->route('payments.create', $his->count() === 1 ? ['usta' => $performer->id, 'layihe' => $his[0]] : ['q' => $performer->name]);
         }
-        [$project, $sums, $typed] = [$projects[$asked], (new Wages([$asked]))->debt($performer->id, $asked), Amount::parse($request->old('amount'))];
+        [$project, $sums, $typed] = [$projects[$asked], (new Wages([$asked]))->debt($performer->id, $asked), Amount::money($request->old('amount'))];
 
         return view('payments.performer', [
             'performer' => $performer, 'project' => $project, 'sums' => $sums, 'accounts' => Cash::choices(),

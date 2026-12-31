@@ -30,28 +30,29 @@ class PayListController extends Controller
         return view('payments.list', ['project' => $list->project, 'list' => $list, 'accounts' => Cash::choices(), 'advances' => $list->project->isClosed() ? [] : $list->advances(self::sums($request->old('rows')))]);
     }
 
-    /** @return array<int, BigDecimal> the sums above zero, by performer. What is no number is told at its box */
+    /** @return array<int, BigDecimal> what is to be paid, by performer. What is wrong with any other sum is told at its box */
     private static function sums(mixed $rows): array
     {
         return collect(is_array($rows) ? $rows : [])->filter(fn (mixed $typed, int|string $who) => preg_match('/^\d{1,15}$/D', (string) $who) === 1)
-            ->map(fn (mixed $typed) => Amount::parse($typed))->filter(fn (?BigDecimal $sum) => $sum?->isPositive())->all();
+            ->map(fn (mixed $typed) => Amount::money($typed))->filter()->all();
     }
 
     public function store(Request $request, int $id)
     {
         $project = $this->project($request, $id);
+        $rule = new Amount(allowZero: true, scale: 2);
         // One by one: "rows.*" is told after all the other fields, and the browser goes to the first mistake.
         $boxes = array_map(fn (int|string $who) => "rows.{$who}", is_array($request->input('rows')) ? array_keys($request->input('rows')) : []);
-        $rows = array_fill_keys($boxes, ['nullable', new Amount(allowZero: true, scale: 2)]);
+        $rows = array_fill_keys($boxes, ['nullable', $rule]);
         if (in_array($request->input('action'), self::HELPS, true)) {
             $request->validate(['rows' => 'nullable|array', ...$rows]);
 
             return $this->help($request, new PayList($project));
         }
         $data = $request->validate([
-            'rows' => ['bail', 'required', 'array', function (string $field, array $typed, Closure $fail): void {
-                // Whatever is no number has its own text, at its own box.
-                if (self::sums($typed) === [] && ! collect($typed)->contains(fn (mixed $sum) => $sum !== null && Amount::parse($sum) === null)) {
+            'rows' => ['bail', 'required', 'array', function (string $field, array $typed, Closure $fail) use ($rule): void {
+                // Whatever is no sum has its own text, at its own box.
+                if (self::sums($typed) === [] && ! collect($typed)->contains(fn (mixed $sum) => $sum !== null && $rule->problem($sum) !== null)) {
                     $fail(self::NOBODY);
                 }
             }],

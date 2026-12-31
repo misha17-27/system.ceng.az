@@ -135,10 +135,10 @@ class SearchTest extends TestCase
     /** The card says what he is owed, so "borc" opens it for those who may know that. The others find the card without any sum. */
     public function test_debt_and_the_name_of_a_master_open_his_card(): void
     {
-        $deal = $this->deal('Rauf Həsənov', 'fixed', '440');
+        $deal = $this->deal($this->performer('Rauf Həsənov', more: ['phone' => '050 123 45 67']), 'fixed', '440');
         $this->accrue($deal, who: 'director');
         $card = route('performers.show', $deal->performer_id);
-        foreach (['borc Rauf', 'Rauf usta, borcu', 'rauf həsənov borcu'] as $text) {
+        foreach (['borc Rauf', 'Rauf usta, borcu', 'rauf həsənov borcu', 'borc 050 123 45 67', 'borc 0501234567', '+994501234567 borcu'] as $text) {
             $this->find($text, 'finance')->assertRedirect($card);
         }
         $this->get($card)->assertOk()->assertSee('440,00');

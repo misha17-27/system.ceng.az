@@ -220,8 +220,9 @@ class LabourExpensesTest extends TestCase
         $this->writes(['category_id' => self::TOOLS])->assertSessionHasErrors('whom');
         $this->writes(['category_id' => 3])->assertSessionHasNoErrors();
         $send([self::TOOLS => 'gas'], $fresh())->assertSessionHasErrors(['rows.'.self::TOOLS => 'Siyahıdan seçin.']);
-        $send([999 => 'labour'], $fresh())->assertSessionHasNoErrors();
-        $this->assertSame(11, ExpenseCategory::count());
+        // What no category has for its number is nobody's.
+        $send([999 => 'labour', self::WAGES.',5' => '', '00'.self::WAGES => '', 'x' => 'labour'], $fresh())->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame([11, 'labour'], [ExpenseCategory::count(), ExpenseCategory::find(self::WAGES)->covers]);
     }
 
     /** Another director has changed them meanwhile. What was chosen stays, and what he has changed is not overwritten unseen. */

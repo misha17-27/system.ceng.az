@@ -220,8 +220,11 @@ class PerformerPaymentsTest extends TestCase
         $this->pays($deal, '100.01', ['account_id' => $poor->id])->assertSessionHasErrors(['amount' => '«Seyf» hesabında cəmi '.azn('100').' AZN var. Bundan çox çıxmaq olmaz.']);
         $this->pays($deal, '100', ['account_id' => $poor->id, 'happened_on' => '2026-12-22'])->assertSessionHasErrors('happened_on');
         $this->pays($deal, '100', ['happened_on' => '2026-12-29'])->assertSessionHasErrors('happened_on');
-        foreach (['', 'yüz', '0', '-5', '1,234'] as $amount) {
+        foreach (['', 'yüz', '0', '-5', '1,234', '1000,123', '9999999999,9999', '10000000000'] as $amount) {
             $this->pays($deal, $amount)->assertSessionHasErrors('amount');
+            // The page shows it again with what is wrong, and does not ask about an advance of a sum that is none.
+            $this->pays($deal, $amount);
+            $this->get($this->form($deal))->assertOk()->assertSee('value="'.$amount.'"', false)->assertDontSee('name="advance"', false);
         }
         $this->pays($deal, '100', ['account_id' => ''])->assertSessionHasErrors('account_id');
         // Somebody of the list who has nothing to do with this project.
@@ -334,7 +337,11 @@ class PerformerPaymentsTest extends TestCase
         $this->get($url)->assertSee('Heç kimə məbləğ yazılmayıb');
         $this->payList($this->cash, [$who => '0'])->assertSessionHasErrors('rows');
         $this->payList($this->cash, [$who => 'yüz'], ['account_id' => '', 'happened_on' => '2026-12-29'])->assertSessionHasErrors(["rows.{$who}", 'account_id', 'happened_on']);
-        $this->payList($this->cash, [$who => '1,234'])->assertSessionHasErrors("rows.{$who}");
+        foreach (['1,234', '1000,123', '9999999999,9999', '10000000000'] as $amount) {
+            $this->payList($this->cash, [$who => $amount])->assertSessionHasErrors("rows.{$who}")->assertSessionDoesntHaveErrors('rows');
+            $this->payList($this->cash, [$who => $amount]);
+            $this->get($url)->assertOk()->assertSee('value="'.$amount.'"', false)->assertDontSee('name="advance"', false);
+        }
         $this->payList($this->cash, [$who => '100'], ['happened_on' => '2026-11-01'])->assertSessionHasErrors('happened_on');
         $this->payList($this->cash, [$who => '100'], ['photo' => UploadedFile::fake()->create('siyahi.txt', 3, 'text/plain')])->assertSessionHasErrors('photo');
         $this->post($url, ['rows' => 'yüz'])->assertStatus(400);

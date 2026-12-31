@@ -253,7 +253,7 @@ class ExpenseController extends Controller
     public function coverCategories(Request $request)
     {
         $data = $request->validate(['rows' => 'required|array', 'rows.*' => ['nullable', Rule::in(array_keys(ExpenseCategory::COVERS))]]);
-        $this->money->cover($data['rows'], function () use ($request) {
+        $this->money->cover(array_filter($data['rows'], is_int(...), ARRAY_FILTER_USE_KEY), function () use ($request) {
             if ($request->input('version') !== seen(self::covers())) {
                 throw ValidationException::withMessages(['project' => 'Siz yazarkən başqa əməkdaş kateqoriyaları dəyişib. Sizin seçdikləriniz aşağıda qalıb: yoxlayın və yenidən saxlayın.']);
             }
