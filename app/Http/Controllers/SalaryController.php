@@ -37,7 +37,7 @@ class SalaryController extends Controller
     public function confirm(Request $request, int $id, Salary $salary)
     {
         [$project, $month] = [$this->openProject($request, $id), $this->month($this->word($request, 'ay')) ?? abort(404)];
-        $data = $request->validate(['ticked' => 'nullable|array', 'ticked.*' => 'integer|digits_between:1,15', 'unmarked' => 'nullable|boolean', 'version' => 'nullable|string'], ['ticked.*.*' => 'Siyahıdan seçin.']);
+        $data = $request->validate(['ticked' => 'nullable|array', 'ticked.*' => 'integer|digits_between:1,15', 'version' => 'nullable|string'], ['ticked.*.*' => 'Siyahıdan seçin.']);
         $result = $salary->confirm($project, $request->user(), $month, array_map(intval(...), $data['ticked'] ?? []), $request->boolean('unmarked'), $data['version'] ?? '');
 
         return redirect()->route('salaries', [$project->id, 'ay' => $month->format('Y-m')])->with(array_filter([
