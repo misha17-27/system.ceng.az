@@ -68,6 +68,46 @@ class InvoicesTest extends TestCase
 
     // From the paper to the debt
 
+    /** Who pays has to see how much of the debt cannot wait any more. These are the invoices that the list and the panel call overdue, each project with its own part. */
+    public function test_the_card_of_a_supplier_says_how_much_of_the_debt_is_overdue(): void
+    {
+        [$a, $b] = [$this->line('1', '1000'), $this->line('1', '1000', project: $other = $this->secondProject())];
+        $about = fn (string $number, ?int $days) => ['number' => $number, 'dated_on' => today()->subDays(40)->format('Y-m-d'), 'due_on' => $days === null ? '' : today()->addDays($days)->format('Y-m-d')];
+        $this->invoice([[$a, '100', '10']], $about('GEC-1', -1));
+        $this->invoice([[$a, '20', '10']], $about('BU-GUN', 0));
+        $this->invoice([[$a, '5', '10']], $about('GUNSUZ', null));
+        $this->invoice([[$a, '10', '10'], [$b, '10', '16']], $about('GEC-2', -7));
+        $bank = $this->account();
+        $this->paid($bank, '300');
+        $table = function (string $who): string {
+            $said = explode('Hesablaşma', $this->said($this->switchTo($who)->get(route('suppliers.show', $this->supplier->id))->assertOk()), 2)[1];
+
+            return trim(explode('Ödəniş yaz', explode('İnvoyslar İnvoys №', $said)[0])[0]);
+        };
+        $head = 'Layihə İnvoyslar, AZN Qaytarılan material Ödənilib Borc Avans ';
+        // 700 of the first one and both parts of the last one. What is to be paid today is still in time.
+        [$second, $sum] = ['L-002 Xəstəxana 160,00 0,00 0,00 160,00 vaxtı keçib: 160,00 0,00', fn (string $late) => "Cəmi 1 510,00 0,00 300,00 1 210,00 vaxtı keçib: {$late} 0,00"];
+        foreach (['finance', 'director', 'buyer'] as $who) {
+            $this->assertSame("{$head}L-001 Məktəb 1 350,00 0,00 300,00 1 050,00 vaxtı keçib: 800,00 0,00 {$second} {$sum('960,00')}", $table($who), $who);
+        }
+        $list = $this->switchTo('finance')->get(route('invoices', ['hal' => 'gecikir']))->viewData('invoices');
+        $this->assertSame(['960.00', ['GEC-1', 'GEC-2']], [(string) Debts::sum($list->pluck('left')), $list->pluck('invoice.number')->sort()->values()->all()]);
+        foreach ([$this->project->id => ['GEC-2', 'GEC-1'], $other->id => ['GEC-2']] as $project => $numbers) {
+            preg_match_all('/İnvoys № (\S+), Metal MMC Ödəniş vaxtı keçib/u', $this->said($this->switchTo('director')->get(route('panel.show', [$project, 'gecikme']))->assertOk()), $found);
+            $this->assertEqualsCanonicalizing($numbers, $found[1]);
+        }
+        $this->assertSame('Məbləğlər sizə açıq deyil.', $table('manager'));
+
+        // A day later the second one is late too.
+        $this->travel(1)->days();
+        $this->assertStringEndsWith("{$second} {$sum('1 160,00')}", $table('finance'));
+        // Whoever works on one of them only reads about that one, and what is paid is not late.
+        $this->project->members()->detach($this->people['finance']);
+        $this->assertSame($head.$second, $table('finance'));
+        $this->paid($bank, '160');
+        $this->assertSame("{$head}L-002 Xəstəxana 160,00 0,00 160,00 0,00 0,00", $table('finance'));
+    }
+
     public function test_debt_is_counted_apart_for_every_project(): void
     {
         [$a, $b] = [$this->line('1', '1000'), $this->line('1', '1000', project: $other = $this->secondProject())];

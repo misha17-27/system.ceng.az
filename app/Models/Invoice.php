@@ -72,6 +72,12 @@ class Invoice extends Model
         return $this->status === 'draft';
     }
 
+    /** Those that had to be paid by now, as in state(). Whether they are paid the payments say, see InvoiceRows::owed(). */
+    public function scopePastDue(Builder $query): void
+    {
+        $query->where('due_on', '<', today()->format('Y-m-d'));
+    }
+
     /** @param BigDecimal $left what is still to be paid of the amount */
     public function state(BigDecimal $amount, BigDecimal $left): string
     {

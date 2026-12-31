@@ -73,6 +73,17 @@ class InvoiceRows
         return array_values(array_unique(array_merge(...array_values(array_map(fn (SupplierDebt $debt) => array_keys(array_filter($debt->left, fn (BigDecimal $left) => $left->isPositive())), $debts)))));
     }
 
+    /**
+     * @param  array<string, SupplierDebt>  $debts
+     * @return list<int> those of them that had to be paid by now, see SupplierDebt::overdue()
+     */
+    public static function late(array $debts): array
+    {
+        $owed = self::owed($debts);
+
+        return $owed ? Invoice::whereIntegerInRaw('id', $owed)->pastDue()->pluck('id')->all() : [];
+    }
+
     /** Adds, with "or", where an invoice itself may have the word: its number, its date, its supplier. */
     public function orHas(Builder $query, string $word): Builder
     {

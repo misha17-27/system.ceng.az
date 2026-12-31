@@ -40,7 +40,7 @@ class InvoiceController extends Controller
         // Whether an invoice is paid follows from all the payments, so then the debts of everybody are counted, and otherwise only those of the suppliers on the page.
         $debts = in_array($state, ['borc', 'gecikir'], true) ? $rows->debts() : null;
         if ($debts !== null) {
-            $list->whereIntegerInRaw('invoices.id', InvoiceRows::owed($debts))->when($state === 'gecikir', fn (Builder $query) => $query->where('due_on', '<', today()->format('Y-m-d')));
+            $list->whereIntegerInRaw('invoices.id', InvoiceRows::owed($debts))->when($state === 'gecikir', fn (Builder $query) => $query->pastDue());
         }
         foreach (array_filter(explode(' ', Text::fold($query))) as $word) {
             $list->where(fn (Builder $query) => $rows->orOfProject($rows->orHas($query, $word), $word));
