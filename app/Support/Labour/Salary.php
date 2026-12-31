@@ -72,6 +72,50 @@ class Salary
         })->all();
     }
 
+    /**
+     * The months that are over and that nobody has confirmed. Whoever has left is paid at once, everybody else when the month is over. A salary has every month of its terms, a day wage only those with days that nobody has paid yet.
+     *
+     * @param  array<int, object>  $deals  terms by their id: kind, performer_id, starts_on, ends_on, confirmed and earlier (how many months are confirmed already, and how many of them are before this one)
+     * @return array<int, list<string>> by terms, the first month first: "2026-12". Whoever waits for nothing is left out
+     */
+    public static function due(array $deals): array
+    {
+        [$today, $due, $days] = [today()->format('Y-m-d'), [], []];
+        // Months are counted through, so that thousands of terms take no time.
+        $number = fn (string $day) => (int) substr($day, 0, 4) * 12 + (int) substr($day, 5, 2) - 1;
+        foreach ($deals as $id => $deal) {
+            // Our own machines earn nothing, and a project may have been closed before the first day of somebody.
+            if ($deal->performer_id === null || $deal->ends_on !== null && $deal->ends_on < $deal->starts_on) {
+                continue;
+            }
+            if ($deal->kind === 'day') {
+                $days[] = $id;
+            } elseif ($deal->kind === 'month') {
+                // On its last day this month may be confirmed already, and that says nothing about the ones before.
+                [$last, $confirmed] = $deal->ends_on !== null && $deal->ends_on < $today ? [$number($deal->ends_on), $deal->confirmed] : [$number($today) - 1, $deal->earlier];
+                $months = $last < $number($deal->starts_on) ? [] : range($number($deal->starts_on), $last);
+                if (count($months) > $confirmed) {
+                    $due[$id] = array_combine($months, $months);
+                }
+            }
+        }
+        foreach ($due === [] ? [] : DB::table('accruals')->whereIntegerInRaw('deal_id', array_keys($due))->whereNotNull('month_days')->whereIn('status', Accrual::LIVE)->get(['deal_id', 'from_on']) as $done) {
+            unset($due[$done->deal_id][$number($done->from_on)]);
+        }
+        $due = array_map(fn (array $months) => array_map(fn (int $month) => sprintf('%04d-%02d', intdiv($month, 12), $month % 12 + 1), array_values($months)), $due);
+        $unpaid = $days === [] ? [] : DB::table('deals')
+            ->join('attendances', fn ($join) => $join->on('attendances.project_id', '=', 'deals.project_id')->on('attendances.performer_id', '=', 'deals.performer_id')->on('attendances.work_date', '>=', 'deals.starts_on'))
+            ->whereIntegerInRaw('deals.id', $days)->whereNull('attendances.accrual_id')->where('attendances.share', '>', 0)
+            ->where(fn ($end) => $end->whereNull('deals.ends_on')->orWhereColumn('attendances.work_date', '<=', 'deals.ends_on'))
+            ->where(fn ($over) => $over->where('attendances.work_date', '<', today()->startOfMonth()->format('Y-m-d'))->orWhere('deals.ends_on', '<', $today))
+            ->distinct()->orderBy('month')->get(['deals.id', DB::raw('substr(cast(attendances.work_date as varchar(10)), 1, 7) as month')]);
+        foreach ($unpaid as $row) {
+            $due[$row->id][] = $row->month;
+        }
+
+        return $due;
+    }
+
     /** Terms that have some of these days. Those that end before they begin have none. */
     private static function within(string $from, string $to)
     {

@@ -58,7 +58,7 @@
 @if ($project->isClosed())@include('partials.danger', ['bag' => 'ac', 'action' => route('projects.reopen', $project->id), 'text' => 'Layihəni yenidən aç', 'question' => 'Layihənin məlumatlarını yenidən dəyişmək mümkün olacaq. Niyə açırsınız?', 'yes' => 'Bəli, yenidən aç'])
 @elseif ($unfinished === null)<a class="btn quiet" href="{{ route('projects.show', [$project->id, 'bagla' => 1]) }}#bagla">Layihəni bağla</a>
 @else @include('partials.danger', ['bag' => 'bagla', 'action' => route('projects.close', $project->id), 'text' => 'Layihəni bağla', 'yes' => 'Bəli, layihəni bağla', 'noReason' => true, 'isAsked' => true, 'points' => $unfinished,
-  'question' => 'Bağlanmış layihəyə yalnız baxmaq olar: hesabat, sifariş, qəbul, invoys, xərc və tapşırıq yazmaq, hesabatı təsdiqləmək mümkün olmayacaq. Borcu ödəmək, sifarişçidən gələn və təchizatçının qaytardığı pulu yazmaq, invoysa və xərcə fayl əlavə etmək isə olar. Lazım olsa, layihəni yenidən açmaq mümkündür.'.($unfinished ? ' Layihədə hələ açıq qalıb:' : '')])@endif</div>@endcan
+  'question' => 'Bağlanmış layihəyə yalnız baxmaq olar: hesabat, sifariş, qəbul, invoys, xərc və tapşırıq yazmaq, hesabatı və maaşı təsdiqləmək mümkün olmayacaq. Borcu ödəmək, sifarişçidən gələn və təchizatçının qaytardığı pulu yazmaq, invoysa və xərcə fayl əlavə etmək isə olar. Lazım olsa, layihəni yenidən açmaq mümkündür.'.($unfinished ? ' Layihədə hələ açıq qalıb:' : '')])@endif</div>@endcan
 @else
 <p class="empty">Bu layihə üzrə sizə açılmış məlumat hələ yoxdur.</p>
 @endcan

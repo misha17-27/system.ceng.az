@@ -4,9 +4,6 @@ namespace Tests\Feature;
 
 use App\Models\Account;
 use App\Models\Deal;
-use App\Models\InvoiceLine;
-use App\Models\InvoiceLineLabour;
-use App\Models\MontageAnswer;
 use App\Models\Project;
 use App\Support\Control\Panel;
 use App\Support\Labour\Deals;
@@ -16,12 +13,13 @@ use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\AsksAssistant;
 use Tests\BuildsProject;
+use Tests\InstallsGoods;
 use Tests\TestCase;
 
 /** What masters earn is a part of the money of the project: the same figure on every page, and closed to whoever may not know it. */
 class LabourMoneyTest extends TestCase
 {
-    use AsksAssistant, BuildsProject, RefreshDatabase;
+    use AsksAssistant, BuildsProject, InstallsGoods, RefreshDatabase;
 
     private Account $bank;
 
@@ -36,18 +34,6 @@ class LabourMoneyTest extends TestCase
     private function give(Deal $deal, string $amount): void
     {
         $this->payPerformer($deal, $this->bank, $amount, isConfirmed: true);
-    }
-
-    /** "Qiymətə montaj da daxildir": how much of this price it is. Null: nobody knows. */
-    private function split(InvoiceLine $row, ?string $amount, ?string $quantity = null): void
-    {
-        InvoiceLineLabour::create(['invoice_line_id' => $row->id, 'quantity' => $quantity, 'amount' => $amount, 'user_id' => $this->people['finance']->id]);
-    }
-
-    /** "Eyni işdir?" */
-    private function answer(Deal $deal, InvoiceLine $row, string $answer): void
-    {
-        MontageAnswer::create(['deal_id' => $deal->id, 'invoice_line_id' => $row->id, 'answer' => $answer, 'user_id' => $this->people['manager']->id]);
     }
 
     /** The part "Maliyyə" on the page of the project, as this person reads it. */
@@ -166,7 +152,7 @@ class LabourMoneyTest extends TestCase
     {
         $line = $this->line('14', '100');
         $invoice = $this->invoice([[$line, '100', '9']], ['number' => 'A-7']);
-        $this->split($row = $invoice->lines()->sole(), '300', '100');
+        $this->divide($row = $invoice->lines()->sole(), '300', '100');
         $this->assertStringNotContainsString('Təkrar', $this->money());
         $deal = $this->deal('Elşən', 'volume', '3', $line);
         $this->accepted($line, '100', [$deal->id => '100']);
@@ -176,7 +162,7 @@ class LabourMoneyTest extends TestCase
         $this->get(route('panel.show', [$this->project->id, 'maya']))->assertSee('Təkrar ola bilər: 300,00')->assertSeeInOrder([route('deals.show', $deal->id), route('invoices.show', $invoice->id), 'A-7', 'montaj: B01-014 Dam örtüyü, 100 m²']);
         // The question is where the word leads.
         $this->switchTo('director')->get(route('projects.show', $this->project->id))->assertSee('href="'.route('deals', $this->project->id).'#ne-etmeli">Təkrar ola bilər', false);
-        $this->answer($deal, $row, 'same');
+        $this->sameWork($deal, $row, 'same');
         $this->assertStringNotContainsString('Təkrar', $money = $this->money());
         $this->assertStringContainsString('Faktiki maya dəyəri 300,00 AZN', $money);
         // All of his work is in the invoice, so nothing is owed to him, and there is nothing of his to show.
@@ -190,10 +176,10 @@ class LabourMoneyTest extends TestCase
     public function test_of_the_same_work_only_the_rest_is_his(): void
     {
         $line = $this->line('14', '100');
-        $this->split($row = $this->invoice([[$line, '100', '9']])->lines()->sole(), '300', '100');
+        $this->divide($row = $this->invoice([[$line, '100', '9']])->lines()->sole(), '300', '100');
         $deal = $this->deal('Elşən', 'volume', '5', $line);
         $this->accepted($line, '100', [$deal->id => '100']);
-        $this->answer($deal, $row, 'same');
+        $this->sameWork($deal, $row, 'same');
         $this->assertSame([['500,00', '200,00', '300,00'], ['1 100,00', '900,00', '200,00']], [$this->figure('maya'), $this->figure('borc')]);
         $this->get(route('panel.show', [$this->project->id, 'maya']))->assertSeeInOrder(['hesablanıb: 500,00', 'invoysdadır: 300,00']);
     }
@@ -202,12 +188,12 @@ class LabourMoneyTest extends TestCase
     public function test_a_package_that_nobody_has_divided(): void
     {
         $line = $this->line('14', '100');
-        $this->split($row = $this->invoice([[$line, '100', '9']])->lines()->sole(), null);
+        $this->divide($row = $this->invoice([[$line, '100', '9']])->lines()->sole(), null);
         $this->assertSame(['0,00'], $this->figure('maya'));
         $deal = $this->deal('Elşən', 'volume', '3', $line);
         $this->accepted($line, '100', [$deal->id => '100']);
         $this->assertSame([['0,00 natamam'], ['900,00', '900,00']], [$this->figure('maya'), $this->figure('borc')]);
-        $this->split($row, '300', '100');
+        $this->divide($row, '300', '100');
         $this->assertSame([['600,00', '300,00', '300,00'], ['1 200,00', '900,00', '300,00']], [$this->figure('maya'), $this->figure('borc')]);
     }
 

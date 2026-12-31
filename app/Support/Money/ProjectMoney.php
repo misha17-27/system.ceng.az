@@ -4,9 +4,11 @@ namespace App\Support\Money;
 
 use App\Models\Project;
 use App\Models\User;
+use App\Support\Labour\Undone;
 use App\Support\Supply\ItemStock;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
+use Illuminate\Support\Collection;
 
 /** The money of one project. These sums are about different things and are never added to each other. */
 class ProjectMoney
@@ -46,8 +48,10 @@ class ProjectMoney
     /** @var ?array<string, ItemStock> */
     private ?array $materials = null;
 
-    /** @var array<string, array{BigDecimal, int}> */
+    /** @var array<string, array{BigDecimal, list<string>}> */
     private array $worth = [];
+
+    private readonly Sums $sums;
 
     /**
      * @param  ?Sums  $sums  if there are other projects on the page, too
@@ -55,10 +59,10 @@ class ProjectMoney
      */
     public function __construct(private readonly Project $project, ?Sums $sums = null, private readonly ?array $sources = null)
     {
-        $sums ??= new Sums([$project->id]);
-        ['debts' => $this->debts, 'expenses' => $this->expenses, 'paid' => $paid] = $sums->of($project->id);
-        $this->wages = $sums->wages()->of($project->id);
-        $this->hasPerformers = in_array($project->id, array_column($sums->wages()->debts, 'project'), true);
+        $this->sums = $sums ?? new Sums([$project->id]);
+        ['debts' => $this->debts, 'expenses' => $this->expenses, 'paid' => $paid] = $this->sums->of($project->id);
+        $this->wages = $this->sums->wages()->of($project->id);
+        $this->hasPerformers = in_array($project->id, array_column($this->sums->wages()->debts, 'project'), true);
         $debts = collect($this->debts);
         $this->invoiced = Debts::sum($debts->pluck('invoiced'));
         $this->owed = Debts::sum($debts->map->debt());
@@ -92,16 +96,18 @@ class ProjectMoney
 
     /**
      * @param  string  $what  usedValue or value, see ItemStock
-     * @return array{BigDecimal, int} the sum of what is known and how many are not known, or only in part
+     * @return array{BigDecimal, list<string>} the sum of what is known, and the positions that are not known, or only in part
      */
     private function worth(string $what): array
     {
         if (! isset($this->worth[$what])) {
-            [$sum, $unknown] = [Debts::sum([]), 0];
-            foreach ($this->materials() as $item) {
+            [$sum, $unknown] = [Debts::sum([]), []];
+            foreach ($this->materials() as $ref => $item) {
                 $value = $item->{$what}();
                 $sum = $sum->plus($value ?? 0);
-                $unknown += $value === null || $value->isPositive() && $item->hasUnpriced() ? 1 : 0;
+                if ($value === null || $value->isPositive() && $item->hasUnpriced()) {
+                    $unknown[] = (string) $ref;
+                }
             }
             $this->worth[$what] = [$sum, $unknown];
         }
@@ -118,7 +124,7 @@ class ProjectMoney
     /** How many used materials have a delivery whose price is not known. Those with no known price at all are not in the sum. */
     public function usedUnknown(): int
     {
-        return $this->worth('usedValue')[1];
+        return count($this->worth('usedValue')[1]);
     }
 
     /** What was used up, what masters have earned, the installation in the invoices, and the expenses. A payment does not change it. Null as in used(). */
@@ -129,10 +135,22 @@ class ProjectMoney
         return $work->isZero() ? $this->used() : $work->plus($this->used() ?? 0);
     }
 
-    /** Something of the cost is not known yet: the price of a material, or what somebody has earned, see App\Support\Labour\Undone. */
+    /** Something of the cost is not known yet: the price of a material, see unpriced(), or what somebody has earned, see undone(). */
     public function isPart(): bool
     {
         return $this->usedUnknown() > 0 || $this->wages->isPart;
+    }
+
+    /** @return list<string> the positions of which something was used up or is on hand, and nobody knows what all of it has cost */
+    public function unpriced(): array
+    {
+        return array_values(array_unique([...$this->worth('usedValue')[1], ...$this->worth('value')[1]]));
+    }
+
+    /** @return Collection<int, Undone> why something that masters have earned is not in the cost */
+    public function undone(): Collection
+    {
+        return $this->wages->isPart ? Undone::of($this->project, $this->sums->wages())->filter(fn (Undone $one) => $one->isPart())->values() : collect();
     }
 
     /** Material on hand at the average price. Null as in used(). */
@@ -151,6 +169,6 @@ class ProjectMoney
 
     public function stockUnknown(): int
     {
-        return $this->worth('value')[1];
+        return count($this->worth('value')[1]);
     }
 }

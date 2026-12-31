@@ -14,6 +14,7 @@ use App\Support\Control\Tasks;
 use App\Support\Labour\Accruing;
 use App\Support\Labour\Deals;
 use App\Support\Labour\Performers;
+use App\Support\Labour\Undone;
 use App\Support\Money\Wages;
 use App\Support\Role;
 use App\Support\Supply\Items;
@@ -69,10 +70,13 @@ class DealController extends Controller
         [$ended, $present] = $names->keys()->partition(fn (int $who) => $project->isClosed() || array_filter($mine[$who]->deals, fn (object $deal) => ! $deal->never && ($deal->ends_on === null || $deal->ends_on >= today()->format('Y-m-d'))) === []);
         $lists = ['present' => $this->paged($present), 'ended' => $this->paged($ended->sortBy(fn (int $who) => $mine[$who]->debt->isZero())->values(), 'bitib')];
         $shown = [...$lists['present']->items(), ...$lists['ended']->items()];
+        $unwritten = Undone::unwritten($id)->get();
+        $page = $this->paged($unwritten, 'sertsiz')->fragment('sertsiz');
 
         return view('deals.index', [
-            'project' => $project, 'wages' => $wages, ...$lists, 'performers' => Performer::whereIntegerInRaw('id', $shown)->get()->keyBy('id'),
+            'project' => $project, 'wages' => $wages, 'undone' => Undone::of($project, $wages), ...$lists, 'performers' => Performer::whereIntegerInRaw('id', $shown)->get()->keyBy('id'),
             'deals' => Deal::with(Deal::NAMED)->where('project_id', $id)->whereIntegerInRaw('performer_id', $shown)->orderBy('starts_on')->orderBy('id')->get()->groupBy('performer_id'),
+            'unwritten' => $page, 'without' => $unwritten->count(), 'lines' => EstimateLine::with('site')->whereIntegerInRaw('id', $page->pluck('id')->all())->get()->keyBy('id'),
         ]);
     }
 

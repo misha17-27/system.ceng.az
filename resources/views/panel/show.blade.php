@@ -11,6 +11,7 @@
 @if ($what === 'maya' && $wages->twice->isPositive())<p class="note warning">Təkrar ola bilər: {{ azn($wages->twice) }} AZN. Təchizatçının invoysundakı montaj ilə ustanın gördüyü iş eyni ola bilər. <a href="{{ route('deals', $project->id) }}#ne-etmeli">“Eyni işdir?” sualına cavab verin</a>.</p>@endif
 @if ($unknown)<p class="note warning">Natamam hesab: {{ $unknown }} materialın alış qiyməti məlum deyil və cəmə daxil edilməyib.</p>@endif
 @if ($partly)<p class="note warning">{{ $partly }} materialın bəzi qəbullarının qiyməti məlum deyil. Dəyəri qiyməti məlum olan qəbulların orta qiyməti ilə hesablanıb.</p>@endif
+@if ($what === 'maya' && ($reasons = $panel->money()->undone())->isNotEmpty())<div class="note warning" style="margin-bottom:16px">Natamam hesab, çünki:<ul>@include('deals.reasons')</ul></div>@endif
 @if ($buildings->isNotEmpty())<h2>Binalar üzrə işlədilən material, AZN</h2>
 <dl class="sums small">@foreach ($buildings as $building)<div><dt>{{ $building['name'] }}</dt><dd>@if ($building['value'] === null)<span class="unknown">məlum deyil</span>@else{{ azn($building['value']) }}@if ($building['isPartial']) <span class="partial">natamam</span>@endif @endif</dd></div>@endforeach</dl>
 <h2>Nədən yaranıb</h2>@endif
