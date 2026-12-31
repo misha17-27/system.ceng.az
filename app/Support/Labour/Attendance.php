@@ -24,7 +24,7 @@ use Illuminate\Validation\ValidationException;
 class Attendance
 {
     /** Said to whoever has marked a day while a colleague was doing the same. */
-    private const CHANGED = 'Siz qeyd edərkən bu günün siyahısı dəyişib. Fərqli sətirlərin yanında indi nə yazıldığı göstərilir: yoxlayın və yenidən yadda saxlayın.';
+    public const CHANGED = 'Siz qeyd edərkən bu günün siyahısı dəyişib. Fərqli sətirlərin yanında indi nə yazıldığı göstərilir: yoxlayın və yenidən yadda saxlayın.';
 
     public function __construct(private readonly Performers $performers) {}
 
