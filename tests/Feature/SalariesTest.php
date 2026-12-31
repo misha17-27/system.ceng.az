@@ -163,7 +163,7 @@ class SalariesTest extends TestCase
         $this->assertSame([['0.00', '0', 27, 27, true], ['0.00', '0', 27, 27, true]], [$this->pay($here), $this->pay($there)]);
         $done = $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
         $this->assertSame([0, 1], [$done->done, count($done->left)]);
-        $this->assertStringStartsWith('Vaqif: başqa layihədə də maaşı var. Bu günlərdə harada işlədiyini qeyd edin: 01.12.2026', $done->left[0]);
+        $this->assertSame('Vaqif: başqa layihədə də maaşı var. Bu günlərdə harada işlədiyini qeyd edin: 1 – 31 dekabr', $done->left[0]);
         $this->mark($here, '2026-12-01', '2026-12-17');
         $this->mark($there, '2026-12-18', '2026-12-31');
         $this->assertSame([['750.00', '15', 27, 0, true], ['600.00', '12', 27, 0, true]], [$this->pay($here), $this->pay($there)]);
@@ -595,6 +595,8 @@ class SalariesTest extends TestCase
         $this->assertSame([['6', '35,00', '210,00', 'Təsdiq gözləyir'], ['3 gün cəmi 15 nəfər', '30,00 1 nəfər üçün', '450,00', 'Təsdiqlənib']], array_values(array_intersect_key($this->listed(), ['Elşən' => 1, 'Rəşadın dəstəsi' => 1])));
         $this->assertSame(['Günlük', '14.12.2026 – 19.12.2026', 'Təsdiqlənib: 01.12.2026 – 12.12.2026, 10,5 gün, 367,50 AZN'], $this->about($this->get($this->url()), 'Elşən'));
         $this->assertSame(['Briqada', 'Günlük', '01.12.2026 – 03.12.2026'], $this->about($this->get($this->url()), 'Rəşadın dəstəsi'));
+        // One day is one day, not a time that begins and ends with it.
+        $this->assertSame(['Günlük', '19.12.2026'], $this->about($this->get($this->url()), 'Tural'));
         $this->assertSame(['Günlük', '14.12.2026 – 19.12.2026', 'Təsdiqlənib: 01.12.2026 – 12.12.2026, 10,5 gün'], $this->about($this->switchTo('manager')->get($this->url()), 'Elşən'));
         $this->confirm();
         $this->assertSame(['577.50', '30.00', '450.00'], array_map(fn (Deal $deal) => $this->owed($deal)[0], [$deal, $silent, $crew]));
@@ -643,7 +645,7 @@ class SalariesTest extends TestCase
         $this->assertCount(27, $this->unmarked('2026-12'));
         $this->assertSame(['0 / 27', '1 350,00', '0,00 qeyd olunan günlər üçün', 'Qeyd olunmayan gün var'], $this->listed()['Vaqif']);
         $this->switchTo('manager')->post($this->url(), ['unmarked' => '1'])->assertSessionHasNoErrors()->assertSessionMissing('success')
-            ->assertSessionHas('warning', 'Təsdiqlənmədi: Vaqif: başqa layihədə də maaşı var. Bu günlərdə harada işlədiyini qeyd edin: 01.12.2026; 02.12.2026; 03.12.2026; 04.12.2026; 05.12.2026 və daha 22.');
+            ->assertSessionHas('warning', 'Təsdiqlənmədi: Vaqif: başqa layihədə də maaşı var. Bu günlərdə harada işlədiyini qeyd edin: 1 – 31 dekabr.');
         $this->mark($here, '2026-12-01', '2026-12-17');
         $this->mark($there, '2026-12-18', '2026-12-31');
         $this->assertSame([['15 / 27', '1 350,00', '750,00', 'Təsdiq gözləyir'], ['12 / 27', '1 350,00', '600,00', 'Təsdiq gözləyir']], [$this->listed()['Vaqif'], $this->listed(project: $bridge)['Vaqif']]);
@@ -655,6 +657,17 @@ class SalariesTest extends TestCase
         $this->confirm();
         $this->confirm(who: 'director', project: $bridge);
         $this->assertSame(['750.00', '600.00'], Accrual::orderBy('id')->pluck('amount')->all());
+    }
+
+    /** Of two salaries only one pays for a leave or an illness. The other page says why it does not, in words that are true for both. */
+    public function test_a_leave_that_the_other_salary_pays_for(): void
+    {
+        [$here, $there] = [$this->salary('1350'), $this->salary('1350', project: $this->bridge())];
+        $this->dayOff('leave', '2026-12-01', '2026-12-05', $here->performer);
+        $this->dayOff('illness', '2026-12-07', '2026-12-12', $here->performer);
+        $this->mark($there, '2026-12-14', '2026-12-31');
+        $this->assertSame(['11 / 27', '16 / 27'], [$this->listed()['Vaqif'][0], $this->listed(project: $this->bridge())['Vaqif'][0]]);
+        $this->assertSame(['Başqa layihədə: 14 – 31 dekabr', 'İstirahət günü başqa layihədə hesablanır: 1 – 12 dekabr'], array_map(fn (Project $project) => $this->about($this->get($this->url(project: $project)), 'Vaqif')[1], [$this->project, $this->bridge()]));
     }
 
     /** By the calendar nobody looks at the marks, so for him alone somebody says that he is paid in full here as well. */

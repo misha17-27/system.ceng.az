@@ -99,7 +99,8 @@ class AttendanceTest extends TestCase
         $this->assertSame(['Elşən' => '1', 'Rauf' => '1', 'Rəşadın dəstəsi' => '', 'Tural' => '1'], $this->shown());
         // What the page chooses beforehand is no mark until somebody presses the button.
         $this->assertSame([[], null], [$this->marks(), Attendance::present($this->project->id, today())]);
-        $page = $this->get($this->day())->assertOk()->assertSee('Bu gün, 28.12.2026, bazar ertəsi')->assertSee('Hamı üçün “Gəlib” seçilib.');
+        $page = $this->get($this->day())->assertOk()->assertSee('Bu gün, 28.12.2026, bazar ertəsi')
+            ->assertSee('“Gəlib” seçilmiş adamları yoxlayın: gəlməyəni və yarım gün işləyəni dəyişin. “Neçə nəfər gəlib?” xanasına sayı yazın. Sonra aşağıda “Günü yadda saxla” düyməsini basın.');
         $this->assertSame(1, substr_count($page->getContent(), 'class="btn"'));
         $this->save(['Rauf' => '0', 'Tural' => '0.5', 'Rəşadın dəstəsi' => '6'])->assertRedirect($this->day())->assertSessionHas('success', '28.12.2026 yadda saxlanıldı: 8 nəfər gəlib.');
         $this->assertSame(['Elşən' => '1', 'Rauf' => '0', 'Rəşadın dəstəsi' => '6 nəfər', 'Tural' => '0.5'], $this->marks());
@@ -168,6 +169,43 @@ class AttendanceTest extends TestCase
         $this->assertSame($nobody, $this->shown());
         $this->travelTo('2027-01-04 09:00');
         $this->assertSame(['Elşən' => '1', 'Rauf' => '1', 'Rəşadın dəstəsi' => '6'], $this->shown());
+    }
+
+    /** The page asks for no more than there is to do: not everybody is expected, of a crew a number is asked, and what is paid for does not change any more. */
+    public function test_the_page_says_what_there_is_to_do(): void
+    {
+        $this->travelTo('2026-12-31 18:00');
+        $this->switchTo('foreman');
+        $all = ['Hamı üçün “Gəlib” seçilib.', '“Gəlib” seçilmiş adamları yoxlayın: gəlməyəni və yarım gün işləyəni dəyişin.', 'Kim işləyibsə, onu qeyd edin.', '“Neçə nəfər gəlib?” xanasına sayı yazın.', 'onra aşağıda “Günü yadda saxla” düyməsini basın.', 'Səhv varsa, dəyişin və yenidən yadda saxlayın.'];
+        [$everybody, $some, $whoever, $number, $button, $again] = $all;
+        $asks = function (?string $day = null) use ($all): array {
+            $page = $this->said($this->get($this->day($day))->assertOk());
+
+            return array_values(array_filter($all, fn (string $text) => str_contains($page, $text)));
+        };
+        $crew = $this->crew();
+        $this->assertSame([$number, $button], $asks());
+        $vaqif = $this->works('Vaqif');
+        $this->assertSame([$some, $number, $button], $asks());
+        $crew->delete();
+        $this->assertSame([$everybody, $button], $asks());
+        // One is ill, and then the other one was in another project.
+        DayOff::create(['kind' => 'illness', 'starts_on' => '2026-12-31', 'ends_on' => '2026-12-31', 'performer_id' => $this->works('Rauf')->performer_id, 'user_id' => $this->people['manager']->id, 'form_key' => $this->key()]);
+        $this->assertSame([$some, $button], $asks());
+        $this->get($this->day())->assertSee('Xəstədir')->assertDontSee('31.12.2026 – 31.12.2026');
+        $this->mark($vaqif->performer, '2026-12-31', project: $this->bridge());
+        $this->assertSame([$whoever, $button], $asks());
+        $this->mark($vaqif, '2026-12-30');
+        $this->assertSame([$again], $asks('2026-12-30'));
+        $this->get($this->day('2026-12-30'))->assertSee('Hələ qeyd olunmayıb: Rauf. Onu da qeyd edin və günü yadda saxlayın.');
+        $this->works('Tural');
+        $this->get($this->day('2026-12-30'))->assertSee('Hələ qeyd olunmayıb: Rauf, Tural. Onları da qeyd edin və günü yadda saxlayın.');
+        // The month is paid. Somebody new can still be written, but of those on the list nothing changes.
+        $this->assertSame(3, $this->confirmSalaries('2026-12-01', unmarkedWorked: true)->done);
+        foreach (['2026-12-30' => 'Yadda saxlanılıb: 1 nəfər gəlib.', '2026-12-29' => 'Bu gün üçün hələ heç kim qeyd olunmayıb.', '2026-12-27' => 'Bazar günüdür.'] as $day => $text) {
+            $this->assertSame([], $asks($day), $day);
+            $this->get($this->day($day))->assertSee($text)->assertSee('Günü yadda saxla');
+        }
     }
 
     /** One man, one day, in all projects together. The page says that he was elsewhere, but not where. */
@@ -449,8 +487,8 @@ class AttendanceTest extends TestCase
         $this->assertSame(['Elşən' => 'Yarım gün', 'Rauf' => 'Gəlib'], $this->shown($this->switchTo('finance')->get($this->day())->assertSee('Yadda saxlanılıb: 2 nəfər gəlib.')));
         // What the day says about somebody who was not marked, whoever looks.
         $this->works('Tural');
-        $this->switchTo('foreman')->get($this->day())->assertSee('Hələ qeyd olunmayıb: Tural. Onları da qeyd edin və günü yadda saxlayın.');
-        $this->switchTo('finance')->get($this->day())->assertSee('Hələ qeyd olunmayıb: Tural.')->assertDontSee('Onları da qeyd edin');
+        $this->switchTo('foreman')->get($this->day())->assertSee('Hələ qeyd olunmayıb: Tural. Onu da qeyd edin və günü yadda saxlayın.');
+        $this->switchTo('finance')->get($this->day())->assertSee('Hələ qeyd olunmayıb: Tural.')->assertDontSee('da qeyd edin');
         // Another project: only his own.
         $bridge = $this->makeProject('Körpü');
         $this->switchTo('foreman')->get($this->day(project: $bridge))->assertNotFound();

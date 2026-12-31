@@ -99,7 +99,7 @@ class SalaryRows
         $lines = $performer->trade() === Performer::KINDS['person'] ? [] : [$performer->trade()];
         $lines[] = Deal::KINDS[$row->deal->kind].($isDay ? '' : ', '.Text::lower(Deal::MONTH_RULES[$row->deal->month_rule]));
         if ($isDay ? $row->marks !== [] : $row->from > $this->month->copy()->startOfMonth()->format('Y-m-d') || $row->to < $this->month->copy()->endOfMonth()->format('Y-m-d')) {
-            $lines[] = ScheduleTask::days(Carbon::parse($row->from), Carbon::parse($row->to));
+            $lines[] = $row->from === $row->to ? Carbon::parse($row->from)->format('d.m.Y') : ScheduleTask::days(Carbon::parse($row->from), Carbon::parse($row->to));
         } elseif ($isDay && $written && count($written) === 1) {
             $lines[] = $written[0]->about();
         }
@@ -112,17 +112,17 @@ class SalaryRows
         }
         ksort($missed);
         foreach ($missed as $why => $days) {
-            $lines[] = "{$why}: {$this->named($days)}";
+            $lines[] = "{$why}: ".self::named($days);
         }
         if ($row->unmarked !== []) {
-            $lines[] = ($written ? 'Qeyd olunmayıb, işlənmiş sayılıb: ' : 'Qeyd olunmayıb: ').$this->named($row->unmarked);
+            $lines[] = ($written ? 'Qeyd olunmayıb, işlənmiş sayılıb: ' : 'Qeyd olunmayıb: ').self::named($row->unmarked);
         }
 
         return $lines;
     }
 
-    /** "8, 10 – 13, 20 dekabr". A Sunday between two days does not part them. @param list<string> $days */
-    private function named(array $days): string
+    /** "8, 10 – 13, 20 dekabr". A Sunday between two days does not part them. @param list<string> $days all of one month */
+    public static function named(array $days): string
     {
         $runs = [];
         foreach ($days as $day) {
@@ -135,7 +135,7 @@ class SalaryRows
         }
         $number = fn (string $day) => (string) (int) substr($day, 8, 2);
 
-        return implode(', ', array_map(fn (array $run) => count($run) > 2 ? $number($run[0]).' – '.$number(end($run)) : implode(', ', array_map($number, $run)), $runs)).' '.Text::lower(Workdays::MONTHS[$this->month->month]);
+        return implode(', ', array_map(fn (array $run) => count($run) > 2 ? $number($run[0]).' – '.$number(end($run)) : implode(', ', array_map($number, $run)), $runs)).' '.Text::lower(Workdays::MONTHS[(int) substr($days[0], 5, 2)]);
     }
 
     public function has(string ...$states): bool
