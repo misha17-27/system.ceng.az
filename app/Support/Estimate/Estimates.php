@@ -250,6 +250,8 @@ class Estimates
             journal("Smeta {$estimate->number}: versiya {$estimate->version} saxlanıldı. {$changes->summary()}".($about['note'] ? ". {$about['note']}" : ''), $estimate->project);
             Drawings::follow($estimate->project);
             Notices::surplus($estimate->project, $changes->smaller());
+            // What is left to do about the masters is called after their works.
+            Project::labourChanged();
 
             return $changes;
         });

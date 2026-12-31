@@ -90,7 +90,8 @@ readonly class Undone
         }
         // In five years a project has thousands of terms, so nothing is looked for among all of them again and again.
         [$people, $byJob] = [$deals->map(fn (Deal $deal) => $deal->performer->name)->all(), $deals->toBase()->groupBy('job_id')];
-        $names = fn (array $ids): array => array_values(array_unique(array_map(fn (int $id) => $people[$id], $ids)));
+        // Two men may have one name.
+        $names = fn (array $ids): array => array_values(array_combine(array_map(fn (int $id) => $rows[$id]->performer_id, $ids), array_map(fn (int $id) => $people[$id], $ids)));
         // Not every page of the masters is there yet, and then the nearest one is.
         $to = fn (string $route, mixed $what, string $else): string => Route::has($route) ? route($route, $what) : $else;
         $add = function (string $kind, int|string $id, string $name, string $hint, string $page, ?string $url = null, string $mark = '', ?Accrual $accrual = null) use ($project, &$found): void {

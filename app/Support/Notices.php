@@ -466,7 +466,8 @@ class Notices
         }
         $wages = new Wages([$projectId]);
         foreach ($wages->deals as $deal) {
-            if (in_array($deal->kind, Deal::TIME, true) && $wages->debt($deal->performer_id, $projectId)->debt->isPositive()) {
+            // Nobody is owed anything for a machine of the company itself.
+            if ($deal->performer_id !== null && in_array($deal->kind, Deal::TIME, true) && $wages->debt($deal->performer_id, $projectId)->debt->isPositive()) {
                 return;
             }
         }

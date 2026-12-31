@@ -158,6 +158,11 @@ class LabourUndoneTest extends TestCase
         $this->assertSame(['salary: Dekabr 2026 | 1 nəfər: Vaqif'], $this->undone());
         $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
         $this->assertSame([[], false], [$this->undone(), $this->isPart()]);
+        // Another man of the same name is another man, and whoever has two terms in one month is one.
+        $this->deal($this->performer('Rauf'), 'month', '900', more: ['starts_on' => '2026-12-01']);
+        $this->leave($this->deal($rauf->performer, 'month', '800', more: ['starts_on' => '2026-12-01']), '2026-12-10')->assertSessionHasNoErrors();
+        $this->deal($rauf->performer, 'month', '850', more: ['starts_on' => '2026-12-11']);
+        $this->assertSame(['salary: Dekabr 2026 | 2 nəfər: Rauf; Rauf'], $this->undone());
     }
 
     /** 900 for the gate were written by the manager. He does not decide about it himself, somebody else does. */
