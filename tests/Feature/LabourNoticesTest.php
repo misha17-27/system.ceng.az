@@ -192,13 +192,53 @@ class LabourNoticesTest extends TestCase
         $this->switchTo('manager')->get(route('home'))->assertOk();
         $this->assertSame(['manager, salary: Dekabr 2026: 2 nəfər: Vaqif; Rauf'], $this->unread());
         $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
-        $this->assertSame(['finance, wages: Dekabr 2026: 2 nəfər'], $this->unread());
+        $this->assertSame(['finance, wages: Dekabr 2026. Ödəniş gözləyir: 2 nəfər'], $this->unread());
         // It has been dealt with when both of them are paid.
         $bank = $this->account();
         $this->payPerformer($rauf, $bank, $this->owed($rauf)[2]);
-        $this->assertSame(['finance, wages: Dekabr 2026: 2 nəfər'], $this->unread());
+        $this->assertSame(['finance, wages: Dekabr 2026. Ödəniş gözləyir: 1 nəfər'], $this->unread());
         $this->payPerformer($vaqif, $bank, $this->owed($vaqif)[2]);
         $this->assertSame([], $this->unread());
+    }
+
+    /** Confirmed one after another, they all wait for their money, and paid by the list none of them does any more. */
+    public function test_everybody_who_waits_is_counted_until_the_list_is_paid(): void
+    {
+        [$vaqif, $rauf, $orxan] = [$this->deal('Vaqif', 'month', '1500'), $this->deal('Rauf', 'day', '35'), $this->deal('Orxan', 'month')];
+        // He has got more than he will earn, so nobody owes him anything.
+        $this->payPerformer($this->deal('Kamil', 'month', '100'), $bank = $this->account(), '500', isConfirmed: true);
+        $this->mark($rauf, '2026-12-21', '2026-12-22');
+        $this->travelTo('2027-01-04 10:00');
+        $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
+        $waits = fn (int $people) => ["finance, wages: Dekabr 2026. Ödəniş gözləyir: {$people} nəfər"];
+        $wages = fn () => array_values(array_filter($this->unread(), fn (string $one) => str_starts_with($one, 'finance, wages')));
+        $this->assertSame($waits(2), $wages());
+        // His price was written later.
+        $this->price($orxan, '900', '2026-12-21')->assertSessionHasNoErrors();
+        $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
+        $this->assertSame($waits(3), $wages());
+        $payment = $this->payPerformer($rauf, $bank, $this->owed($rauf)[2]);
+        $this->assertSame($waits(2), $wages());
+        $this->reverse($payment)->assertSessionHasNoErrors();
+        $this->assertSame($waits(3), $wages());
+        $this->payList($bank, array_combine(array_column([$vaqif, $rauf, $orxan], 'performer_id'), array_map(fn (Deal $deal) => $this->owed($deal)[2], [$vaqif, $rauf, $orxan])))->assertSessionHasNoErrors();
+        $this->assertSame([], $wages());
+    }
+
+    /** Whoever comes from the menu reads the same as whoever comes from the bell. */
+    public function test_the_page_itself_has_been_read(): void
+    {
+        $vaqif = $this->deal('Vaqif', 'month', '1500');
+        $this->travelTo('2027-01-04 10:00');
+        $this->switchTo('manager')->get(route('home'))->assertOk();
+        $this->assertSame(['manager, salary: Dekabr 2026: 1 nəfər: Vaqif'], $this->unread());
+        $this->get(route('salaries', $this->project->id))->assertOk();
+        $this->assertSame([], $this->unread());
+        $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
+        $this->assertCount(1, $this->unread());
+        $this->account();
+        $this->switchTo('finance')->get(route('payments.list', $this->project->id))->assertOk()->assertSee('Vaqif');
+        $this->assertSame([[], true], [$this->unread(), $this->wages()->debt($vaqif->performer_id, $this->project->id)->debt->isPositive()]);
     }
 
     /** What was confirmed by mistake is cancelled before anybody has paid it. Then nothing is left to pay, and the month waits again. */
@@ -209,14 +249,14 @@ class LabourNoticesTest extends TestCase
         Deal::create(['project_id' => $this->project->id, 'starts_on' => '2026-12-21', 'kind' => 'day', 'title' => 'Ekskavator', 'user_id' => $this->people['director']->id]);
         $this->travelTo('2027-01-04 10:00');
         $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
-        $this->assertSame(['finance, wages: Dekabr 2026: 1 nəfər'], $this->unread());
+        $this->assertSame(['finance, wages: Dekabr 2026. Ödəniş gözləyir: 1 nəfər'], $this->unread());
         app(Accruing::class)->cancel(Accrual::sole(), $this->people['manager'], 'Yanlış ay');
         $this->assertSame(['manager, salary: Dekabr 2026: 1 nəfər: Vaqif'], $this->unread());
         // In a closed project he can still be paid, so whoever pays keeps the notification until then.
         $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
         $this->leave($deal, '2026-12-31');
         $this->closeProject()->assertSessionHasNoErrors();
-        $this->assertSame(['finance, wages: Dekabr 2026: 1 nəfər'], $this->unread());
+        $this->assertSame(['finance, wages: Dekabr 2026. Ödəniş gözləyir: 1 nəfər'], $this->unread());
         $this->payPerformer($deal, $this->account(), $this->owed($deal)[2]);
         $this->assertSame([], $this->unread());
     }
@@ -240,7 +280,11 @@ class LabourNoticesTest extends TestCase
         // The invoice was wrong. What he has earned is a debt again, and the manager has to know that.
         $this->switchTo('finance')->post(route('invoices.cancel', $invoice->id), ['reason' => 'Səhv yazılıb'])->assertSessionHasNoErrors();
         $this->assertSame([['manager, montage_off: İnvoys № A-7, Metal MMC. Bu işlər yenidən maya dəyərinə və borca yazılıb: Elşən, Dam örtüyü (B01-002)'], '300.00'], [$this->unread(), $this->owed($deal)[2]]);
+        $again = Notice::where('type', 'montage_off')->sole();
         $this->assertSame([route('deals', $this->project->id).'#ne-etmeli'], $this->opened('manager'));
+        // Whoever comes from the menu has read it as well.
+        $again->forceFill(['read_at' => null])->save();
+        $this->get(route('deals', $this->project->id))->assertOk();
         // Without an answer nobody's pay depended on it, and there is nothing to tell. The question goes away with the invoice.
         $next = $this->invoice([[$line, '10', '9']], ['number' => 'A-8']);
         $this->divide($next->lines()->sole(), '30', '10');

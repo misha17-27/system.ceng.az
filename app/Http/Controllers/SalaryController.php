@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Accrual;
 use App\Support\Labour\Salary;
 use App\Support\Labour\SalaryRows;
+use App\Support\Notices;
 use App\Support\Text;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -15,6 +16,7 @@ class SalaryController extends Controller
     public function show(Request $request, int $id)
     {
         $project = $this->project($request, $id);
+        Notices::seen($request->user(), "salaries:{$id}");
         [$open, $months, $typed] = [Salary::open($project->id), Salary::months($project->id), $this->month($this->word($request, 'ay'))];
         // Whoever comes without a month finds the last one that waits for him.
         $month = $typed !== null && in_array($typed->format('Y-m-d'), $months, true) ? $typed : Carbon::parse($open[0] ?? $months[0] ?? today()->startOfMonth());

@@ -485,29 +485,36 @@ class Notices
     }
 
     /**
-     * The salaries of a month are confirmed, so whoever pays can pay all of them at once.
+     * The salaries of a month are confirmed, so whoever pays can pay all of them at once. Somebody may still wait from before: how many wait altogether is counted at the end of the operation, see wagesPaid().
      *
-     * @param  int  $people  how many of them
+     * @param  int  $people  how many were confirmed now
      */
     public static function wages(Project $project, string $month, int $people): void
     {
-        self::tell('wages', "wages:{$project->id}", $project, $project->inCharge(Role::Finance), "{$month}: {$people} nəfər");
+        self::tell('wages', "wages:{$project->id}", $project, $project->inCharge(Role::Finance), self::unpaid($month, $people), ['month' => $month]);
     }
 
-    /** That is dealt with once nobody who is paid by the day or by the month is owed anything here, whether he was paid or what he had earned was cancelled. */
+    private static function unpaid(string $month, int $people): string
+    {
+        return "{$month}. Ödəniş gözləyir: {$people} nəfər";
+    }
+
+    /** That is dealt with once nobody who is paid by the day or by the month is owed anything here, whether he was paid or what he had earned was cancelled. Until then it says how many still wait. */
     public static function wagesPaid(int $projectId, ?Wages $wages = null): void
     {
-        if (Notice::where('type', 'wages')->where('subject', "wages:{$projectId}")->whereNull('read_at')->doesntExist()) {
+        $notice = Notice::where('type', 'wages')->where('subject', "wages:{$projectId}")->whereNull('read_at')->first();
+        if ($notice === null) {
             return;
         }
         $wages ??= new Wages([$projectId]);
+        $waiting = [];
         foreach ($wages->deals as $deal) {
             // Nobody is owed anything for a machine of the company itself.
             if ($deal->performer_id !== null && in_array($deal->kind, Deal::TIME, true) && $wages->debt($deal->performer_id, $projectId)->debt->isPositive()) {
-                return;
+                $waiting[$deal->performer_id] = true;
             }
         }
-        self::settle("wages:{$projectId}");
+        $waiting === [] ? self::settle($notice->subject) : self::reword('wages', $notice->subject, self::unpaid($notice->data['month'], count($waiting)), ['month' => $notice->data['month']]);
     }
 
     /**

@@ -23,9 +23,10 @@
 @endforeach</tbody></table>
 <div class="narrow left" style="margin-top:20px">
 @if ($advances)<div class="field noprint @error('advance') bad @enderror">@error('advance')<p class="wrong" role="alert">{{ $message }}</p>@else<p class="hint">Borcdan çox yazılıb: {{ collect($advances)->map(fn ($more, $who) => $list->rows[$who]->performer->name.' '.azn($more).' AZN')->implode(', ') }}.</p>@enderror<label class="check"><input type="checkbox" name="advance" value="{{ $yes }}" @checked(old('advance') === $yes) @error('advance') autofocus @enderror> <span>Bəli, cəmi {{ azn(App\Support\Money\Debts::sum($advances)) }} AZN avans verilir</span></label></div>@endif
-@include('partials.input', ['name' => 'happened_on', 'label' => 'Nə vaxt ödənilib?', 'type' => 'date', 'value' => today()->format('Y-m-d'), 'extra' => ['max' => today()->format('Y-m-d')]])
-<div class="noprint">@include('partials.input', ['name' => 'account_id', 'label' => 'Hansı hesabdan?', 'value' => count($accounts) === 1 ? array_key_first($accounts) : '', 'options' => ['' => 'Seçin'] + $accounts])
+<div class="noprint">@include('partials.input', ['name' => 'happened_on', 'label' => 'Nə vaxt ödənilib?', 'type' => 'date', 'value' => today()->format('Y-m-d'), 'extra' => ['max' => today()->format('Y-m-d')]])
+@include('partials.input', ['name' => 'account_id', 'label' => 'Hansı hesabdan?', 'value' => count($accounts) === 1 ? array_key_first($accounts) : '', 'options' => ['' => 'Seçin'] + $accounts])
 @include('payments.paper', ['label' => 'İmzalanmış siyahının fotosu'])
 <button class="btn wide">Ödənişləri yaz</button></div>
-<p class="paper">Cəmi ödənilib: ______________________ AZN</p><p class="paper">Pulu verdi: ______________________</p></div></form>@endif
+{{-- A browser prints the box of the day in its own order of day and month. --}}
+<p class="paper">Tarix: ______________________</p><p class="paper">Cəmi ödənilib: ______________________ AZN</p><p class="paper">Pulu verdi: ______________________</p></div></form>@endif
 @endsection

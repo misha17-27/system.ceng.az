@@ -1,4 +1,7 @@
-<section id="odenisler"><div class="head"><h2>Ödənişlər</h2>@if (auth()->user()->editsMoney() && $projects->isNotEmpty())<a class="btn" href="{{ route('payments.create', ['usta' => $performer->id]) }}">Ödəniş yaz</a>@endif</div>
+{{-- In a closed project only a debt is paid, so there may be nothing left to write. --}}
+@php([$pays, $isPayable] = [auth()->user()->editsMoney() && $projects->isNotEmpty(), $projects->contains(fn ($project) => ! $project->isClosed() || $wages->debt($performer->id, $project->id)->debt->isPositive())])
+<section id="odenisler"><div class="head"><h2>Ödənişlər</h2>@if ($pays && $isPayable)<a class="btn" href="{{ route('payments.create', ['usta' => $performer->id]) }}">Ödəniş yaz</a>@endif</div>
+@if ($pays && ! $isPayable)<p class="hint">{{ $projects->count() > 1 ? 'Yuxarıdakı layihələr' : 'Yuxarıdakı layihə' }} bağlanıb və ona borc yoxdur, ona görə ödəniş yazılmır.</p>@endif
 <form class="filter dates" method="get" action="{{ route('performers.show', $performer->id) }}#odenisler">
 @include('partials.input', ['name' => 'bas', 'label' => 'Hansı tarixdən', 'type' => 'date', 'value' => $period['bas']])
 @include('partials.input', ['name' => 'son', 'label' => 'Hansı tarixə qədər', 'type' => 'date', 'value' => $period['son']])

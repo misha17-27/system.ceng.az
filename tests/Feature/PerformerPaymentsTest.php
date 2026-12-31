@@ -328,6 +328,26 @@ class PerformerPaymentsTest extends TestCase
         $this->assertSame(0, MoneyOperation::count());
     }
 
+    /** Only counting writes nothing, and a browser gives no file away twice: whoever has chosen the photo of the signed list has to choose it again. */
+    public function test_a_photo_that_was_chosen_too_early_is_asked_for_again(): void
+    {
+        $who = $this->owes('Elşən', '440')->performer_id;
+        foreach (['fill' => '', 'count' => '40'] as $action => $sum) {
+            $this->payList($this->cash, [$who => $sum], ['action' => $action, 'photo' => $this->picture('siyahi.jpg')])->assertSessionHasNoErrors();
+            $this->assertStringContainsString('düyməsini basın. Siyahının fotosunu yenidən seçin.', $this->said($this->get(route('payments.list', $this->project->id))));
+            $this->payList($this->cash, [$who => $sum], ['action' => $action]);
+            $this->get(route('payments.list', $this->project->id))->assertDontSee('yenidən seçin');
+        }
+    }
+
+    /** The list is signed on paper. A browser prints the box of the day in its own order: 01/04/2027 is the fourth of January to one and the first of April to another. */
+    public function test_the_day_on_the_paper_is_written_by_hand(): void
+    {
+        $this->owes('Elşən', '440');
+        $html = $this->switchTo('finance')->get(route('payments.list', $this->project->id))->assertOk()->assertSee('<p class="paper">Tarix: ____', false)->getContent();
+        $this->assertMatchesRegularExpression('/<div class="noprint">\s*<div class="field[^"]*">\s*<label for="happened_on"/', $html);
+    }
+
     public function test_what_is_missing_in_the_list_is_said_at_its_box(): void
     {
         $who = $this->owes('Elşən', '440')->performer_id;
@@ -511,6 +531,28 @@ class PerformerPaymentsTest extends TestCase
         $page = $card();
         $this->assertStringContainsString('120,00 AZN', $this->said($page));
         $page->assertDontSee(route('payments.show', $second), false)->assertDontSee('Ödəniş yaz');
+    }
+
+    /** Where the project is closed, only a debt is paid. Without one the next page would say that nobody of this name was found. */
+    public function test_there_is_no_button_where_nothing_can_be_paid(): void
+    {
+        $bridge = $this->bridge();
+        $here = $this->owes('Rauf', '440');
+        $this->deal('Rauf', 'fixed', '100', project: $bridge);
+        $says = 'Yuxarıdakı layihələr bağlanıb və ona borc yoxdur, ona görə ödəniş yazılmır.';
+        $card = fn (Deal $deal) => $this->switchTo('finance')->get(route('performers.show', $deal->performer_id))->assertOk();
+        $button = '<a class="btn" href="'.route('payments.create', ['usta' => $here->performer_id]).'">';
+        $this->switchTo('director')->post(route('projects.close', $this->project->id))->assertSessionHasNoErrors();
+        $card($here)->assertSee($button, false)->assertDontSee('ona görə ödəniş yazılmır');
+        $this->switchTo('director')->post(route('projects.close', $bridge->id))->assertSessionHasNoErrors();
+        // He is still owed 440.
+        $card($here)->assertSee($button, false)->assertDontSee('ona görə ödəniş yazılmır');
+        $this->payPerformer($here, $this->cash, '440');
+        $card($here)->assertDontSee($button, false)->assertSee($says);
+        // Whoever pays nobody reads nothing of it.
+        $this->switchTo('director')->get(route('performers.show', $here->performer_id))->assertSee($says);
+        $this->people['manager']->forceFill(['can_view_costs' => true])->save();
+        $this->switchTo('manager')->get(route('performers.show', $here->performer_id))->assertOk()->assertDontSee('ona görə ödəniş yazılmır');
     }
 
     /** What a master is paid is told apart from all the rest wherever payments stand. */
