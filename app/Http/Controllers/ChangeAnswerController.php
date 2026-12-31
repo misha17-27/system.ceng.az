@@ -10,6 +10,7 @@ use App\Support\Change\ChangeCheck;
 use App\Support\Change\Changes;
 use App\Support\Change\ChangeTurn;
 use App\Support\Change\CustomerView;
+use App\Support\Control\Cabinet;
 use App\Support\Drawing\DrawingCheck;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -103,6 +104,17 @@ class ChangeAnswerController extends Controller
         $sheet = $this->changes->send($change, $request->user(), $data['answer_by'], array_map(intval(...), array_values($data['ticked'] ?? [])), $data['form_key'], $this->unchanged($request));
 
         return $this->back($change)->with(...$sheet->wasRecentlyCreated ? ['success', "Vərəq sifarişçiyə göndərildi. Cavab {$sheet->answer_by->format('d.m.Y')} tarixinə qədər gözlənilir."] : ['warning', 'Bu vərəq artıq göndərilib, təkrar göndərilmədi.']);
+    }
+
+    /** A tick was put at the wrong file. The customer opens it no longer, and with the next sheet it can be ticked anew. */
+    public function hide(Request $request, Cabinet $cabinet, int $id, int $line)
+    {
+        $change = $this->openChange($request, $id);
+        if ($file = $change->attachments()->find($line)) {
+            $cabinet->show($change->project, $file, false);
+        }
+
+        return $this->toPart(route('changes.show', $id), 'fayllar')->with('success', 'Fayl sifarişçidən gizlədildi.');
     }
 
     public function approve(Request $request, int $id)

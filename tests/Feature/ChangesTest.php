@@ -562,7 +562,7 @@ class ChangesTest extends TestCase
             ['post', route('changes.files', $id), self::ASKS], ['delete', route('changes.file.drop', [$id, $file + 1000]), self::ASKS], ['post', route('changes.withdraw', $id), self::ASKS],
             ['get', route('changes.line', $id), $counts], ['post', route('changes.line', $id), $counts], ['delete', route('changes.line.drop', [$id, 1]), $counts], ['post', route('changes.amount', $id), $counts], ['post', route('changes.surplus', $id), $counts], ['post', route('changes.ready', $id), $counts],
             ['get', route('changes.days', $id), $leads], ['post', route('changes.days', $id), $leads], ['post', route('changes.forward', $id), $leads], ['post', route('changes.back', $id), $leads], ['post', route('changes.paper', $id), $leads],
-            ['get', route('changes.send', $id), $director], ['post', route('changes.send', $id), $director], ['post', route('changes.approve', $id), $director], ['post', route('changes.refuse', $id), $director],
+            ['get', route('changes.send', $id), $director], ['post', route('changes.send', $id), $director], ['post', route('changes.approve', $id), $director], ['post', route('changes.refuse', $id), $director], ['post', route('changes.file.hide', [$id, $file + 1000]), $director],
             ['get', route('cabinet.change', [$project, $sheet->id]), [...$leads, 'customer']], ['post', route('cabinet.change', [$project, $sheet->id]), [...$leads, 'customer']],
         ];
         // Not one of them is forgotten here.

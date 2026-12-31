@@ -7,6 +7,7 @@
 @if ($check->touched() || $check->problems())@include('changes.problems')
 <p><a class="btn quiet" href="{{ route('changes.show', $change->id) }}">Sorğuya qayıt</a></p>
 @else<p>Sifarişçi bu vərəqi öz kabinetində oxuyacaq və “Razıyam” və ya “Razı deyiləm” cavabını verəcək. Göndəriləndən sonra rəqəmlər dəyişmir: onları dəyişmək üçün sorğunu yenidən hesablamaq lazım olacaq.</p>
+@if ($sums->isRefused())@php($said = $sums->answer())<p class="note warning">Sifarişçi bu rəqəmlərə razılıq verməyib: {{ $said->answeredText() }}.@if ($said->comment) “{{ $said->comment }}”@endif Vərəqi göndərsəniz, ondan eyni şeyi bir də soruşacaqsınız.</p>@endif
 @include('changes.who')
 <section class="choice" style="margin-top:22px"><h3>Müqavilə dəyişikliyi № {{ $change->number }}</h3>@include('changes.sheet')</section>
 <form method="post" action="{{ route('changes.send', $change->id) }}">@csrf @include('partials.once')@include('partials.mark', ['version' => $check->mark()])

@@ -251,6 +251,7 @@ Route::middleware('auth')->group(function () {
     Route::middleware('can:direct')->group(function () {
         Route::get('deyisiklik/{id}/gonder', [ChangeAnswerController::class, 'create'])->name('changes.send');
         Route::post('deyisiklik/{id}/gonder', [ChangeAnswerController::class, 'send']);
+        Route::post('deyisiklik/{id}/fayl/{line}/gizlet', [ChangeAnswerController::class, 'hide'])->name('changes.file.hide');
         Route::post('deyisiklik/{id}/tesdiq', [ChangeAnswerController::class, 'approve'])->name('changes.approve');
         Route::post('deyisiklik/{id}/redd', [ChangeAnswerController::class, 'refuse'])->name('changes.refuse');
     });

@@ -13,7 +13,7 @@
 @php($again = ['bag' => 'geri', 'action' => route('changes.back', $change->id), 'text' => 'Yenidən hesabla', 'isMain' => $button === 'back', 'question' => 'Sorğu yenidən hesablanacaq. Nəyi düzəltmək lazımdır?', 'yes' => 'Bəli, qaytar'])
 @includeWhen($button === 'back', 'partials.danger', $again)
 {{-- Whoever has pressed the wrong button in the cabinet gets the same sheet once more. --}}
-@if ($button !== 'send' && $turn->may('send') && $sums->isRefused())<a class="btn quiet" href="{{ route('changes.send', $change->id) }}">Sifarişçiyə yenidən göndər</a>@endif
+@if ($button !== 'send' && $turn->may('send') && $sums->isRefused())<a class="btn quiet" href="{{ route('changes.send', $change->id) }}">{{ $change->lastSheet() ? 'Sifarişçiyə yenidən göndər' : 'Sifarişçiyə göndər' }}</a>@endif
 @if ($turn->may('print'))<a class="btn quiet" href="{{ route('changes.print', $change->id) }}">Çap üçün</a>@endif
 @if ($turn->may('paper') && ! $project->isClosed())@include('changes.paper')@endif
 @includeWhen($button !== 'back' && $turn->may('back'), 'partials.danger', $again)

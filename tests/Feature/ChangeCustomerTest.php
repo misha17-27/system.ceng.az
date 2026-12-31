@@ -191,6 +191,38 @@ class ChangeCustomerTest extends TestCase
         $this->assertStringContainsString("name=\"ticked[]\" value=\"{$prices->id}\"", $page);
     }
 
+    /** The wrong tick, a list with our prices. The director closes it on the page of the request, whoever has read it meanwhile, and with the next sheet it can be ticked anew. */
+    public function test_a_file_ticked_by_mistake_is_closed_again(): void
+    {
+        $this->mayAgree('customer');
+        $change = $this->changeForwarded($this->fortyMore(['files' => $this->threeFiles()]));
+        [$photo, $letter, $prices] = $change->attachments()->get()->all();
+        $sheet = $this->changeSent($change, [$photo->id, $prices->id]);
+        $this->switchTo('customer')->get(route('files.show', $prices->id))->assertOk();
+        // Everybody who sees the request sees what the customer opens, and only the director, who has ticked it, closes it.
+        $url = route('changes.file.hide', [$change->id, $prices->id]);
+        foreach (['manager' => false, 'foreman' => false, 'director' => true] as $who => $closes) {
+            $page = $this->switchTo($who)->get(route('changes.show', $change->id))->assertOk()->getContent();
+            $this->assertSame([2, $closes ? 2 : 0], [substr_count($page, 'Sifarişçi görür</span>'), substr_count($page, 'Sifarişçidən gizlət</button>')], $who);
+            $closes || $this->post($url)->assertForbidden();
+        }
+        $this->post($url)->assertRedirect(route('changes.show', $change->id).'#fayllar')->assertSessionHas('success', 'Fayl sifarişçidən gizlədildi.');
+        $this->assertSame([true, false, false], array_map(fn ($file) => $file->refresh()->visible_to_customer, [$photo, $letter, $prices]));
+        $this->assertStringContainsString('Metal MMC qiymetleri.pdf', LogEntry::latest('id')->first()->text);
+        $this->assertStringNotContainsString('Sənəd 1', $this->said($this->openSheet($sheet)));
+        $this->get(route('files.show', $prices->id))->assertNotFound();
+        $this->get(route('files.show', $photo->id))->assertOk();
+        // Pressed once more nothing happens, and nothing is written down a second time.
+        $entries = LogEntry::count();
+        $this->switchTo('director')->post($url)->assertSessionHas('success');
+        $this->post(route('changes.file.hide', [$change->id, $prices->id + 100]))->assertRedirect();
+        $this->assertSame($entries, LogEntry::count());
+
+        $this->changesBy('director')->giveBack($change->refresh(), $this->people['director'], 'Səhv fayl');
+        $page = $this->sending($change);
+        $this->assertSame([2, 1], [substr_count($page, 'name="ticked[]"'), substr_count($page, 'Sifarişçi görür</span>')]);
+    }
+
     /** @return list<UploadedFile> a photo, a letter, and a list of prices that nobody of the customer may read */
     private function threeFiles(): array
     {
@@ -343,6 +375,8 @@ class ChangeCustomerTest extends TestCase
         $page = $this->switchTo('director')->get(route('changes.show', $change->id))->assertOk();
         $this->assertStringContainsString('Sifarişçi razı deyil. Yenidən hesablayın və ya rədd edin.', $this->said($page));
         $page->assertSee('Sifarişçiyə yenidən göndər');
+        // Nobody asks the same once more without knowing it.
+        $this->assertStringContainsString('Sifarişçi bu rəqəmlərə razılıq verməyib: Customer, 23.12.2026 10:00. “Kafel 23 manat olsun” Vərəqi göndərsəniz, ondan eyni şeyi bir də soruşacaqsınız.', $this->said($this->sending($change)));
         // The wrong button was pressed: the same sheet goes once more and gets another answer.
         $this->pressSend($change->refresh())->assertSessionHas('success');
         $second = $change->answers()->reorder()->latest('id')->first();
@@ -702,6 +736,18 @@ class ChangeCustomerTest extends TestCase
         $this->assertSame('201000.00', (string) $this->project->contract()->sole()->sum());
         // Nothing was ever sent, so the customer has no page of it.
         $this->switchTo('customer')->get(route('cabinet.show', $this->project->id))->assertDontSee('Müqavilə dəyişiklikləri');
+    }
+
+    /** A refusal on paper of what was never sent: then it goes to the cabinet for the first time, not once more. */
+    public function test_after_a_refusal_on_paper_the_sheet_can_still_be_sent(): void
+    {
+        $change = $this->changeForwarded($this->fortyMore());
+        $this->pressPaper($change, ['answer' => 'no', 'comment' => 'Bahadır'])->assertSessionHas('success');
+        $page = $this->switchTo('director')->get(route('changes.show', $change->id))->assertOk();
+        $page->assertSee('>Sifarişçiyə göndər</a>', false)->assertDontSee('Sifarişçiyə yenidən göndər');
+        $this->assertStringContainsString('Sifarişçi razı deyil. Yenidən hesablayın və ya rədd edin.', $this->said($page));
+        $this->pressSend($change->refresh())->assertSessionHas('success');
+        $this->assertSame('asked', $change->refresh()->status);
     }
 
     /** Sent, and then answered by a message: it is written into the sheet that was sent, and nobody is reminded any more. */
