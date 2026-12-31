@@ -274,7 +274,7 @@ class CostsReport implements Report
             foreach ($some as $row) {
                 $item = str_starts_with($row->ref, 'e') ? $extras[(int) substr($row->ref, 1)] : $lines[(int) $row->ref];
                 yield Table::row(['kind' => Costs::KINDS[$row->kind], 'project' => $this->code($row->project_id), 'code' => $item->code(), 'name' => $item->name, 'quantity' => $row->quantity, 'unit' => $item->unit, 'amount' => $row->amount],
-                    $this->choice->user->seesStock() ? ['name' => route('stock.item', [$row->project_id, $row->ref])] : [], ['name' => $hasUnits ? '' : $item->unit, 'amount' => $row->isPart && $row->amount !== null ? 'natamam' : '']);
+                    $this->choice->user->seesStock() ? ['name' => route('stock.item', [$row->project_id, $row->ref])] : [], ['name' => $hasUnits ? '' : $item->unit, 'amount' => $row->quantity->isZero() ? 'yuvarlaqlaşdırma' : ($row->isPart && $row->amount !== null ? 'natamam' : '')]);
             }
         }
     }

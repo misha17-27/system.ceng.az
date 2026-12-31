@@ -9,9 +9,11 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Support\Control\Cabinet;
 use App\Support\Money\ProjectMoney;
+use App\Support\Money\Sums;
 use App\Support\Money\Wages;
 use App\Support\Notices;
 use App\Support\Role;
+use App\Support\Summary\Costs;
 use App\Support\Summary\Overspent;
 use App\Support\Summary\Statement;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -407,6 +409,66 @@ class SummaryMistakesTest extends TestCase
         // The line is not in the estimate any more: what he has read he goes on reading.
         DB::table('estimate_lines')->where('id', $line->id)->update(['removed_in' => 2]);
         $this->assertSame(['5', '20', '50', '4'], $volumes());
+    }
+
+    /** Two bags at 3,3333 are 6,67. The first one alone costs 3,33, and of both together one building has 3,34, although it may have used nothing since. */
+    public function test_buildings_and_months_are_the_whole_to_the_last_qepik(): void
+    {
+        $walls = array_map(fn (string $code) => $this->line('9', '1000', $code, ['name' => 'Hörgü', 'kind' => 'work', 'unit' => 'm³']), ['B01' => 'B01', 'B02' => 'B02']);
+        $sum = fn (EstimateLine $cement, ?string $code, ?string $from, ?string $until) => (new Costs([$this->project->id], new Sums([$this->project->id]), from: $from, until: $until, site: $code === null ? null : $this->project->sites->firstWhere('code', $code), items: ['lines' => [$cement->id], 'extras' => []]))->total();
+        foreach ([['B01', 'B02'], ['B02', 'B01']] as $try => $order) {
+            $this->travelTo('2026-11-02 10:00');
+            $cement = $this->line((string) (5 + $try), '1000', 'UM', ['kind' => 'material', 'name' => "Sement {$try}", 'unit' => 'kisə', 'purchase_price' => '3.3333']);
+            $this->project = $this->project->fresh();
+            $sites = $this->project->sites()->pluck('id', 'code');
+            $this->bring($cement, '2', '3.3333');
+            foreach (["2026-11-1{$try}", "2026-12-1{$try}"] as $at => $day) {
+                $this->travelTo("{$day} 10:00");
+                $this->move($cement, 'ver', '1', ['for_site_id' => $sites[$order[$at]]])->assertSessionHasNoErrors();
+                $this->fill($report = $this->report('foreman', $order[$at]), [[$walls[$order[$at]], '1']], [[$cement, '1']]);
+                $this->post(route('reports.send', $report->id))->assertSessionHasNoErrors();
+                $this->approve($report->refresh())->assertSessionHasNoErrors();
+            }
+            $months = [['2026-11-01', '2026-11-30'], ['2026-12-01', '2026-12-31']];
+            foreach ([...$months, [null, null]] as $month) {
+                $this->assertSame((string) $sum($cement, null, ...$month), (string) $sum($cement, 'B01', ...$month)->plus($sum($cement, 'B02', ...$month)), "{$order[0]} first, {$month[0]}");
+            }
+            foreach (['B01', 'B02'] as $code) {
+                $this->assertSame((string) $sum($cement, $code, null, null), (string) $sum($cement, $code, ...$months[0])->plus($sum($cement, $code, ...$months[1])), "{$order[0]} first, {$code}");
+            }
+        }
+        // Of the second cement B02 has used nothing in December, and the page says why there is something all the same.
+        $page = $this->said($this->switchTo('director')->get(route('summary.costs', ['layihe' => $this->project->id, 'bina' => 'B02', 'bas' => '2026-12-01', 'son' => '2026-12-31', 'nov' => 'material']))->assertOk());
+        $this->assertSame(1, substr_count($page, 'yuvarlaqlaşdırma'));
+        $this->assertStringContainsString('0,01 yuvarlaqlaşdırma', $page);
+    }
+
+    /** The later day was approved first, and so the earlier one was cut. */
+    public function test_all_days_together_never_show_the_customer_more_than_the_estimate(): void
+    {
+        $line = $this->line('1', '100');
+        $this->openReports();
+        [$early, $late] = [$this->reported([[$line, '60']], daysAgo: 3), $this->reported([[$line, '60']], daysAgo: 1)];
+        foreach ([$late, $early] as $report) {
+            $this->approve($report)->assertSessionHasNoErrors();
+            $this->noteLater($report->refresh(), true, null);
+            $this->travel(1)->minutes();
+        }
+        $volumes = function (): array {
+            preg_match_all('/Dam örtüyü ([\d,]+) m²/u', $this->customerReads(), $found);
+
+            return $found[1];
+        };
+        $this->assertSame(['60', '40'], $volumes());
+        // Two more days, both beyond the estimate, and he agrees to 50 more: first to what was approved first, whatever day it was.
+        foreach ([2, 4] as $ago) {
+            $this->approve($report = $this->reported([[$line, '20']], daysAgo: $ago))->assertSessionHasNoErrors();
+            $this->noteLater($report->refresh(), true, null);
+            $this->travel(1)->minutes();
+        }
+        $this->assertSame(['60', '40'], $volumes());
+        DB::table('estimate_lines')->where('id', $line->id)->update(['quantity' => '150']);
+        $this->assertSame(['60', '20', '60', '10'], $volumes());
     }
 
     /** Until it is closed, the work without a price is expected as "Görülüb, hələ hesablanmayıb". Then there is no such part any more. */

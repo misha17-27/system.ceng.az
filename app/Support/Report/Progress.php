@@ -129,8 +129,8 @@ class Progress
     }
 
     /**
-     * How much of some rows of approved reports is in the estimate as it stands today. Approval splits a volume once and for all, see ReportWork::over(), but later the customer agrees to more, or an earlier day is corrected.
-     * What a row has had once it does not lose.
+     * How much of some rows of approved reports is in the estimate as it stands today. Approval splits a volume once and for all, see ReportWork::over(), but later the customer agrees to more, or another day is corrected.
+     * What has become free goes to the rows that were cut, first to the one that was approved first: no row loses what it has had, and all together they are never more than the estimate.
      *
      * @param  Collection<int, ReportWork>  $works  of one project, with their lines
      * @return array<int, BigDecimal> by the id of the row
@@ -142,11 +142,13 @@ class Progress
         if ($cut->isEmpty()) {
             return $found;
         }
-        $all = self::approved($projectId, $cut->pluck('estimate_line_id')->unique()->values()->all())->select('estimate_line_id', 'work_date', 'daily_reports.id', 'quantity', 'extra_quantity');
-        $before = DB::query()->fromSub($all, 'earlier')->join('report_works as mine', 'mine.estimate_line_id', '=', 'earlier.estimate_line_id')->join('daily_reports as day', 'day.id', '=', 'mine.report_id')->whereIntegerInRaw('mine.id', $cut->modelKeys())
-            ->whereRaw('(earlier.work_date < day.work_date or earlier.work_date = day.work_date and earlier.id < day.id)')->groupBy('mine.id')->get(['mine.id', Exact::sum('earlier.quantity + earlier.extra_quantity', 'volume')])->pluck('volume', 'id');
+        $all = self::approved($projectId, $cut->pluck('estimate_line_id')->unique()->values()->all())->select('estimate_line_id', 'approved_at', 'daily_reports.id', 'quantity', 'extra_quantity');
+        $isEarlier = 'others.approved_at < report.approved_at or others.approved_at = report.approved_at and others.id < report.id';
+        $taken = DB::query()->fromSub($all, 'others')->join('report_works as mine', 'mine.estimate_line_id', '=', 'others.estimate_line_id')->join('daily_reports as report', 'report.id', '=', 'mine.report_id')->whereIntegerInRaw('mine.id', $cut->modelKeys())
+            ->groupBy('mine.id')->get(['mine.id', Exact::sum('others.quantity', 'given'), Exact::sum("case when {$isEarlier} then others.extra_quantity else 0 end", 'earlier')])->keyBy('id');
         foreach ($cut as $work) {
-            $found[$work->id] = BigDecimal::max($found[$work->id], $work->whole()->minus($work->over(decimal($before[$work->id] ?? 0))));
+            $free = $work->line->plan()->minus(decimal($taken[$work->id]->given))->minus(decimal($taken[$work->id]->earlier));
+            $found[$work->id] = $found[$work->id]->plus(BigDecimal::max(BigDecimal::min($free, $work->over(null)), 0));
         }
 
         return $found;

@@ -147,12 +147,13 @@ class Costs
             if ($this->site !== null && isset($general["{$row->kind}.{$ref}"])) {
                 [$quantity, $amount, $unknown] = $general["{$row->kind}.{$ref}"];
                 $this->elsewhere[$kind] = $unknown->plus($this->elsewhere[$kind] ?? 0);
-                if ($quantity->isZero()) {
+                // It has used nothing since, but its share of what was used before may be rounded another way now. Without that qəpik the buildings of a month are not the whole month.
+                if ($quantity->isZero() && ($amount === null || $amount->isZero())) {
                     continue;
                 }
             }
             $this->positions[] = (object) [
-                'kind' => $kind, 'project_id' => $row->project_id, 'ref' => $ref, 'quantity' => $quantity, 'amount' => $amount, 'isPart' => $amount === null || $item->hasUnpriced(),
+                'kind' => $kind, 'project_id' => $row->project_id, 'ref' => $ref, 'quantity' => $quantity, 'amount' => $amount, 'isPart' => $amount === null || ! $quantity->isZero() && $item->hasUnpriced(),
             ];
         }
 
