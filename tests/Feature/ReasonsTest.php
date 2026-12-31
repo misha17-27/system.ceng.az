@@ -77,6 +77,7 @@ class ReasonsTest extends TestCase
             $said = $this->read($page);
             $this->assertStringContainsString('Natamam hesab, çünki: '.self::MATERIAL, $said, $route);
             $this->assertMatchesRegularExpression('/Qiymət yazılmayıb: Elşən[^;]*; Rauf/u', $said, $route);
+            $this->assertDoesNotMatchRegularExpression('~</a>\s+[.;]~', $page->getContent(), $route);
             // Whoever sees what things cost and not what people earn hears that something of it is missing, and no name.
             $said = $this->read($this->switchTo('pricer')->get(route($route, $of))->assertOk());
             $this->assertStringContainsString(self::MATERIAL, $said, $route);
@@ -120,7 +121,8 @@ class ReasonsTest extends TestCase
         $page->assertSee(route('summary.costs', ['dovr' => 'butun', 'layihe' => $this->project->id]));
         $id = $this->project->id;
         foreach ([['layihe' => $id, 'bas' => '2026-12-01'], ['layihe' => $id, 'dovr' => 'butun', 'nov' => 'material']] as $of) {
-            $this->assertStringContainsString(self::MATERIAL.'; Boru 3 (B01-003); Boru 4 (B01-004); Boru 5 (B01-005) və daha 2', $this->read($costs($of)), json_encode($of));
+            $this->assertStringContainsString(self::MATERIAL.'; Boru 3 (B01-003); Boru 4 (B01-004); Boru 5 (B01-005) və daha 2', $this->read($page = $costs($of)), json_encode($of));
+            $this->assertDoesNotMatchRegularExpression('~</a>\s+[.;]~', $page->getContent());
         }
         // Nothing of the expenses is missing.
         $this->assertStringNotContainsString('Natamam', $this->read($costs(['layihe' => $id, 'dovr' => 'butun', 'nov' => 'itki'])));
