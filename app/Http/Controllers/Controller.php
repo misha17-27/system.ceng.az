@@ -132,7 +132,7 @@ abstract class Controller
 
     protected function checkPeriod(array $period): Validator
     {
-        return validator($period, ['bas' => self::DAY, 'son' => self::DAY.'|after_or_equal:bas'], ['son.after_or_equal' => 'Dövrün sonu əvvəlindən tez ola bilməz.']);
+        return validator($period, ['bas' => self::DAY, 'son' => self::DAY.'|after_or_equal:bas', 'gun' => self::DAY], ['son.after_or_equal' => 'Dövrün sonu əvvəlindən tez ola bilməz.']);
     }
 
     /**

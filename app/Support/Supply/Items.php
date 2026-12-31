@@ -9,8 +9,11 @@ use App\Models\StockMovement;
 use App\Models\User;
 use App\Support\Estimate\Estimates;
 use App\Support\Text;
+use App\Support\Words;
+use Illuminate\Contracts\Database\Query\Builder as Query;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
 
 /** Finds the positions of a project: lines of its estimates and materials outside them. */
@@ -92,6 +95,40 @@ class Items
         }
 
         return self::matching($found, $text);
+    }
+
+    /**
+     * Whatever has all these words, in all of these projects at once and found by the database. What the estimates do not have any more is there, too: it may have cost something.
+     *
+     * @param  list<int>  $projectIds
+     * @return array{lines: list<int>, extras: list<int>}
+     */
+    public static function called(array $projectIds, string $text, User $user): array
+    {
+        $lines = DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->join('sites', 'sites.id', '=', 'estimate_lines.site_id')->whereIntegerInRaw('estimates.project_id', $projectIds);
+        $extras = ExtraMaterial::visibleTo($user)->whereIntegerInRaw('project_id', $projectIds);
+        foreach (array_filter(explode(' ', Text::fold($text))) as $word) {
+            $lines->where(fn (Query $query) => self::orCalled($query, $word));
+            $extras->where(fn (Query $query) => self::orCalled($query, $word, isExtra: true));
+        }
+
+        return ['lines' => $lines->pluck('estimate_lines.id')->all(), 'extras' => $extras->pluck('id')->all()];
+    }
+
+    /**
+     * Adds, with "or", where a position may have the word: its code, its name, its mark or its section. Finds what str_contains() finds in "{$line->code()} {$line->name} {$line->spec} {$line->section}".
+     *
+     * @param  Query  $query  of lines with their buildings joined, or of materials outside the estimate
+     */
+    public static function orCalled(Query $query, string $word, bool $isExtra = false): Query
+    {
+        if ($isExtra) {
+            return $query->orWhereRaw(...Words::in("((select code from sites where sites.id = extra_materials.site_id) || '-ƏM' || extra_materials.id || ' ' || name)", $word));
+        }
+        // As EstimateLine::codeOf() shows it: 14 in the building B01 is B01-014. The zeros matter only if a number is looked for.
+        $shown = preg_match('/\d/', $word) ? "case when length(seq) < 3 and ltrim(seq, '0123456789') = '' then substr('00' || seq, length(seq)) else seq end" : 'seq';
+
+        return $query->orWhereRaw(...Words::in("(estimate_lines.name || ' ' || coalesce(spec, '') || ' ' || section)", $word))->orWhereRaw(...Words::in("(sites.code || '-' || {$shown})", $word));
     }
 
     /**

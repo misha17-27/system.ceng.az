@@ -5,6 +5,7 @@ namespace App\Support\Money;
 use App\Models\Accrual;
 use App\Support\Exact;
 use App\Support\Labour\Salary;
+use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Query\Builder;
@@ -46,15 +47,29 @@ class Wages
     /** @var array<int, array<int, BigDecimal>> how much of what is deducted is taken off which line of an invoice, by that line and by the terms */
     private array $taken = [];
 
-    /** @param list<int> $projectIds */
-    public function __construct(private readonly array $projectIds)
+    /** @var array<string, list<object>> the installation of $montage by "project.line" */
+    private array $mounted = [];
+
+    /** @var ?array<int, object> see split() */
+    private ?array $split = null;
+
+    /**
+     * @param  list<int>  $projectIds
+     * @param  bool  $hasDebts  false where nobody asks what is owed: the cost has nothing to do with that
+     * @param  bool  $hasJobs  false where nobody asks what has been paid to nobody yet, and so whether something is missing. It takes as long as all the rest
+     */
+    public function __construct(private readonly array $projectIds, bool $hasDebts = true, bool $hasJobs = true)
     {
         $this->readDeals();
-        $this->countMonths();
         $this->readMontage();
         $this->compare();
-        $this->countJobs();
-        $this->countDebts();
+        if ($hasDebts) {
+            $this->countDebts();
+        }
+        if ($hasJobs) {
+            $this->countMonths();
+            $this->countJobs();
+        }
     }
 
     private function readDeals(): void
@@ -98,13 +113,13 @@ class Wages
 
     private function readMontage(): void
     {
-        $rows = DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')
+        $rows = DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')->join('suppliers', 'suppliers.id', '=', 'invoices.supplier_id')
             ->leftJoin('invoice_line_labours as part', fn ($join) => $join->on('part.invoice_line_id', '=', 'invoice_lines.id')->whereRaw('part.id = (select max(id) from invoice_line_labours where invoice_line_id = invoice_lines.id)'))
             ->whereRaw('invoice_lines.id in (select id from invoice_lines where is_labour union select invoice_line_id from invoice_line_labours)')
             ->whereIntegerInRaw('invoice_lines.project_id', $this->projectIds)->where('invoices.status', 'posted')->orderBy('invoices.dated_on')->orderBy('invoice_lines.id')
             ->get([
                 'invoice_lines.id', 'invoice_lines.project_id', 'invoice_lines.invoice_id', 'invoices.number', 'invoice_lines.is_labour', 'invoice_lines.quantity', 'invoice_lines.price', 'part.quantity as part_quantity', 'part.amount as part_amount',
-                DB::raw(self::LINE.' as line'),
+                'invoices.dated_on as day', 'invoices.user_id', 'suppliers.name as supplier', 'invoice_lines.site_id', DB::raw(self::LINE.' as line'),
             ]);
         foreach ($rows as $row) {
             $row->amount = match (true) {
@@ -113,17 +128,17 @@ class Wages
                 default => decimal($row->part_amount)->toScale(2),
             };
             $row->volume = decimal($row->is_labour ? $row->quantity : $row->part_quantity ?? 0);
-            [$row->back, $row->jobs] = [Debts::sum([]), []];
+            [$row->day, $row->back, $row->jobs] = [substr($row->day, 0, 10), Debts::sum([]), []];
             // Zero is a mark that was taken back: there is no installation in this price.
             if ($row->is_labour || $row->amount === null || $row->amount->isPositive()) {
-                $this->montage[$row->id] = $row;
+                $this->montage[$row->id] = $this->mounted["{$row->project_id}.{$row->line}"][] = $row;
             }
         }
         // The supplier takes returned goods off his debt at the price of the invoice, and here their installation is a part of it.
         $divided = array_filter($this->montage, fn (object $row) => ! $row->is_labour && $row->amount !== null);
         foreach ($divided === [] ? [] : array_intersect_key(Coverage::givenBack($this->projectIds), $divided) as $id => $quantity) {
             $row = $divided[$id];
-            $row->back = $row->amount->multipliedBy($quantity)->dividedBy(decimal($row->quantity), 2, RoundingMode::HalfUp);
+            $row->back = self::share($row, $quantity);
             $row->amount = $row->amount->minus($row->back);
         }
     }
@@ -133,39 +148,53 @@ class Wages
     {
         $answers = $this->montage === [] ? [] : DB::table('montage_answers')->whereIntegerInRaw('invoice_line_id', array_keys($this->montage))->orderBy('id')->get(['deal_id', 'invoice_line_id', 'answer'])
             ->mapWithKeys(fn (object $row) => ["{$row->deal_id}.{$row->invoice_line_id}" => $row->answer])->all();
-        $byLine = [];
-        foreach (array_filter($this->deals, fn (object $deal) => $deal->estimate_line_id !== null && ! $deal->never) as $deal) {
+        [$this->met, $this->asked, $this->same, $this->taken] = self::twice($this->deals, $this->montage, $answers);
+    }
+
+    /**
+     * What of these terms a supplier has put into an invoice already, and what nobody can say that of yet: fills deducted, held and counted of the terms, and left, jobs and holds of the installation.
+     *
+     * @param  array<int, object>  $deals  with id, project_id, estimate_line_id, job_id, never, accrued, deducted and held
+     * @param  array<int, object>  $montage  with id, project_id, line, amount and jobs, the oldest invoice first
+     * @param  array<string, string>  $answers  the last ones, by "deal.invoice line"
+     * @return array{array<string, ?string>, array<string, true>, list<array{int, int}>, array<int, array<int, BigDecimal>>} see $met, $asked, $same and $taken
+     */
+    private static function twice(array $deals, array $montage, array $answers): array
+    {
+        $byLine = $met = $asked = $same = $taken = $unclear = [];
+        foreach (array_filter($deals, fn (object $deal) => $deal->estimate_line_id !== null && ! $deal->never) as $deal) {
             $byLine["{$deal->project_id}.{$deal->estimate_line_id}"][] = $deal;
         }
-        $unclear = [];
-        foreach ($this->montage as $row) {
+        foreach ($montage as $row) {
             [$row->left, $row->holds] = [$row->amount, []];
             foreach ($byLine["{$row->project_id}.{$row->line}"] ?? [] as $deal) {
-                $answer = $this->met["{$deal->id}.{$row->id}"] = $answers["{$deal->id}.{$row->id}"] ?? null;
+                $answer = $met["{$deal->id}.{$row->id}"] = $answers["{$deal->id}.{$row->id}"] ?? null;
                 if ($answer !== null) {
                     $row->jobs[$deal->job_id ?? 0][$answer] = true;
                 } else {
                     // Asked as soon as the two meet, whichever came second: until then the metres of the supplier are not free for the master.
-                    $this->asked["{$deal->id}.{$row->id}"] = true;
+                    $asked["{$deal->id}.{$row->id}"] = true;
                 }
                 if ($row->amount === null && ! in_array($answer, ['shared', 'other'], true)) {
                     [$unclear[$deal->id], $row->holds[]] = [true, $deal->id];
                 } elseif ($row->amount !== null && $answer === 'same') {
-                    $this->same[] = [$deal->id, $row->id];
+                    $same[] = [$deal->id, $row->id];
                 }
             }
         }
-        if ($this->same !== []) {
-            [$rest, $left] = [array_column($this->deals, 'accrued', 'id'), array_column($this->montage, 'left', 'id')];
-            self::pour($this->same, $rest, $left, $this->taken);
-            foreach ($this->same as [$deal, $line]) {
-                [$this->montage[$line]->left, $this->deals[$deal]->deducted] = [$left[$line], $this->deals[$deal]->accrued->minus($rest[$deal])];
+        if ($same !== []) {
+            [$rest, $left] = [array_column($deals, 'accrued', 'id'), array_column($montage, 'left', 'id')];
+            self::pour($same, $rest, $left, $taken);
+            foreach ($same as [$deal, $line]) {
+                [$montage[$line]->left, $deals[$deal]->deducted] = [$left[$line], $deals[$deal]->accrued->minus($rest[$deal])];
             }
         }
-        foreach ($this->deals as $deal) {
+        foreach ($deals as $deal) {
             $rest = $deal->accrued->minus($deal->deducted);
             [$deal->held, $deal->counted] = isset($unclear[$deal->id]) ? [$rest, Debts::sum([])] : [$deal->held, $rest];
         }
+
+        return [$met, $asked, $same, $taken];
     }
 
     /**
@@ -226,6 +255,89 @@ class Wages
         return null;
     }
 
+    /**
+     * On which days the invoices of suppliers have changed what this person is owed: somebody has answered that it is the same work, has written or corrected how much of a price is installation, has cancelled the invoice, or the goods went back and their installation with them.
+     * Every day is counted from what was written until then, so a day that is over stays as it was.
+     *
+     * @param  list<int>  $projectIds
+     * @return list<object{day: string, project_id: int, amount: BigDecimal, invoices: list<string>}> "amount" is what the debt to him has changed by, the oldest day first
+     */
+    public static function deductions(array $projectIds, int $performerId): array
+    {
+        $lines = DB::table('deals')->where('performer_id', $performerId)->whereIntegerInRaw('project_id', $projectIds)->whereNotNull('estimate_line_id')->distinct()->pluck('estimate_line_id')->all();
+        // Also what was cancelled since, and every mark that was ever written: the next one may have been about another line.
+        $montage = $lines === [] ? collect() : DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')->leftJoin('invoice_line_labours as part', 'part.invoice_line_id', '=', 'invoice_lines.id')
+            ->whereIntegerInRaw('invoice_lines.project_id', $projectIds)->whereNotNull('invoices.posted_at')->where(fn (Builder $some) => $some->where('is_labour', true)->orWhereNotNull('part.id'))
+            ->where(fn (Builder $some) => $some->whereIntegerInRaw('invoice_lines.estimate_line_id', $lines)->orWhereIn('invoice_lines.id', fn (Builder $marks) => $marks->select('invoice_line_id')->from('invoice_line_labours')->whereIntegerInRaw('estimate_line_id', $lines))
+                ->orWhereIn('invoice_lines.extra_material_id', fn (Builder $extras) => $extras->select('id')->from('extra_materials')->whereIntegerInRaw('line_id', $lines)))->orderBy('invoices.dated_on')->orderBy('invoice_lines.id')->orderBy('part.id')
+            ->get([
+                'invoice_lines.id', 'invoice_lines.project_id', 'invoice_lines.estimate_line_id', 'invoice_lines.extra_material_id', 'invoices.supplier_id', 'invoices.number', 'is_labour', 'invoice_lines.quantity', 'invoice_lines.price',
+                'part.amount as part_amount', 'part.created_at as marked_at', 'invoices.posted_at', 'invoices.cancelled_at', DB::raw(self::LINE.' as line'),
+            ]);
+        if ($montage->isEmpty()) {
+            return [];
+        }
+        $answers = DB::table('montage_answers')->whereIntegerInRaw('invoice_line_id', $montage->pluck('id')->unique()->all())->orderBy('id')->get();
+        // Whoever else works on the same line: an invoice covers the work of all of them together, one after another.
+        $deals = DB::table('deals')->whereIntegerInRaw('project_id', $projectIds)->whereIntegerInRaw('estimate_line_id', $lines)->orderBy('id')->get()->keyBy('id');
+        $accruals = DB::table('accruals')->whereIntegerInRaw('deal_id', $deals->keys()->all())->whereNotNull('decided_at')->whereIn('status', ['confirmed', 'cancelled'])->whereNotNull('amount')->get(['deal_id', 'amount', 'posted_on', 'cancelled_at']);
+        $divided = $montage->reject(fn (object $row) => $row->is_labour);
+        $back = $divided->isEmpty() ? [] : Coverage::returnedByDay($projectIds, $divided->pluck('supplier_id')->unique()->values()->all(), $divided->map(Supply::ref(...))->unique()->values()->all());
+        $day = fn (?string $time) => $time === null ? null : substr($time, 0, 10);
+        $days = [...$montage->map(fn (object $row) => $day($row->posted_at)), ...$montage->map(fn (object $row) => $day($row->cancelled_at)), ...$montage->map(fn (object $row) => $day($row->marked_at)), ...$answers->map(fn (object $row) => $day($row->created_at)),
+            ...$accruals->map(fn (object $row) => $day($row->posted_on)), ...$accruals->map(fn (object $row) => $day($row->cancelled_at)), ...array_merge([], ...array_map(array_keys(...), array_values($back)))];
+        [$days, $found, $before] = [array_unique(array_filter($days)), [], []];
+        sort($days);
+        foreach ($days as $today) {
+            $here = fn (?string $from, ?string $until) => $day($from) <= $today && ($until === null || $day($until) > $today);
+            $rows = $terms = $said = [];
+            foreach ($montage as $row) {
+                if ($here($row->posted_at, $row->cancelled_at) && ($row->marked_at === null || $day($row->marked_at) <= $today)) {
+                    $amount = $row->is_labour ? decimal($row->quantity)->multipliedBy(decimal($row->price))->toScale(2, RoundingMode::HalfUp) : ($row->part_amount === null ? null : decimal($row->part_amount)->toScale(2));
+                    $rows[$row->id] = (object) ['id' => $row->id, 'project_id' => $row->project_id, 'line' => $row->line, 'quantity' => $row->quantity, 'amount' => $amount, 'jobs' => []];
+                }
+            }
+            // Zero is a mark that was taken back.
+            $rows = array_filter($rows, fn (object $row) => $row->amount === null || $row->amount->isPositive());
+            foreach (array_intersect_key($rows, $back) as $id => $row) {
+                $gone = array_filter($back[$id], fn (string $until) => $until <= $today, ARRAY_FILTER_USE_KEY);
+                $row->amount = $gone === [] ? $row->amount : $row->amount?->minus(self::share($row, end($gone)));
+            }
+            foreach ($answers as $row) {
+                if ($day($row->created_at) <= $today) {
+                    $said["{$row->deal_id}.{$row->invoice_line_id}"] = $row->answer;
+                }
+            }
+            foreach ($deals as $id => $deal) {
+                $terms[$id] = (object) [...(array) $deal, 'never' => $deal->ends_on !== null && $deal->ends_on < $deal->starts_on, 'accrued' => Debts::sum([]), 'deducted' => Debts::sum([]), 'held' => Debts::sum([]), 'counted' => Debts::sum([])];
+            }
+            foreach ($accruals as $row) {
+                if ($here($row->posted_on, $row->cancelled_at)) {
+                    $terms[$row->deal_id]->accrued = $terms[$row->deal_id]->accrued->plus(decimal($row->amount)->toScale(2));
+                }
+            }
+            self::twice($terms, $rows, $said);
+            foreach ($projectIds as $project) {
+                $his = array_filter($terms, fn (object $deal) => $deal->project_id === $project && $deal->performer_id === $performerId);
+                $off = Debts::sum(array_map(fn (object $deal) => $deal->accrued->minus($deal->counted), $his));
+                $change = ($before[$project] ?? Debts::sum([]))->minus($off);
+                if (! $change->isZero()) {
+                    $about = $montage->filter(fn (object $row) => $row->project_id === $project && in_array($row->line, array_column($his, 'estimate_line_id'), true));
+                    $found[] = (object) ['day' => $today, 'project_id' => $project, 'amount' => $change, 'invoices' => $about->pluck('number')->unique()->values()->all()];
+                    $before[$project] = $off;
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    /** What of the installation in a line of an invoice went back along with so much of its goods. */
+    private static function share(object $row, BigDecimal $quantity): BigDecimal
+    {
+        return $row->amount->multipliedBy($quantity)->dividedBy(decimal($row->quantity), 2, RoundingMode::HalfUp);
+    }
+
     /** How much of a job was accepted in the days of its terms, and how much of that somebody has been paid for. */
     private function countJobs(): void
     {
@@ -266,9 +378,9 @@ class Wages
     private function leave(object $job): void
     {
         $shared = $unknown = BigDecimal::zero();
-        foreach ($this->montage as $row) {
+        foreach ($this->mounted["{$job->project_id}.{$job->line}"] ?? [] as $row) {
             $said = $row->jobs[$job->id] ?? [];
-            if ($row->project_id === $job->project_id && $row->line === $job->line && ! isset($said['same']) && ! isset($said['other'])) {
+            if (! isset($said['same']) && ! isset($said['other'])) {
                 $said === [] ? $unknown = $unknown->plus($row->volume) : $shared = $shared->plus($row->volume);
             }
         }
@@ -336,6 +448,84 @@ class Wages
             'paid' => Debts::sum(array_column($debts, 'paid')), 'debt' => Debts::sum(array_column($debts, 'debt')), 'advance' => Debts::sum(array_column($debts, 'advance')), 'twice' => $twice,
             'isPart' => array_filter($deals, $this->isPart(...)) !== [] || array_filter($jobs, fn (object $job) => $job->left->isPositive()) !== [],
         ];
+    }
+
+    /**
+     * Where the cost of work belongs: all of it is "accrued" and "montage" of of(), to the last qəpik.
+     *
+     * @return object{lines: array<int, BigDecimal>, ahead: array<int, list<object{volume: BigDecimal, amount: BigDecimal}>>, people: BigDecimal, machines: BigDecimal} "lines": by the line of the estimate, installation of suppliers included;
+     *     "ahead": for how much of the line some of that stands, where it is not the reports that say so (installation in an invoice, a finished stage); "people" and "machines": what belongs to no line
+     */
+    public function split(int $projectId): object
+    {
+        $this->split ??= $this->divide();
+
+        return $this->split[$projectId];
+    }
+
+    private function divide(): array
+    {
+        $zero = Debts::sum([]);
+        $split = array_map(fn () => (object) ['lines' => [], 'ahead' => [], 'people' => $zero, 'machines' => $zero], array_flip($this->projectIds));
+        $add = function (int $project, int $line, BigDecimal $amount) use ($split): void {
+            $split[$project]->lines[$line] = $amount->plus($split[$project]->lines[$line] ?? 0);
+        };
+        // Only terms without a line of their own can be shared out, see Accruing::divide().
+        $shares = DB::table('accrual_shares')->join('accruals', 'accruals.id', '=', 'accrual_shares.accrual_id')->whereIntegerInRaw('accruals.project_id', $this->projectIds)->where('accruals.status', 'confirmed')
+            ->whereNull('accrual_shares.replaced_at')->whereNotNull('accrual_shares.estimate_line_id')->groupBy('accruals.deal_id', 'accrual_shares.estimate_line_id')->get(['accruals.deal_id', 'accrual_shares.estimate_line_id', Exact::sum('accrual_shares.amount', 'amount')]);
+        $shared = [];
+        foreach ($shares as $row) {
+            $amount = decimal($row->amount)->toScale(2);
+            $shared[$row->deal_id] = $amount->plus($shared[$row->deal_id] ?? 0);
+            $add($this->deals[$row->deal_id]->project_id, $row->estimate_line_id, $amount);
+        }
+        foreach ($this->deals as $deal) {
+            if ($deal->estimate_line_id !== null) {
+                $add($deal->project_id, $deal->estimate_line_id, $deal->counted);
+            } else {
+                $whose = $deal->machine_id === null ? 'people' : 'machines';
+                $split[$deal->project_id]->{$whose} = $split[$deal->project_id]->{$whose}->plus($deal->counted)->minus($shared[$deal->id] ?? 0);
+            }
+        }
+        $mounted = [];
+        foreach ($this->montage as $row) {
+            if ($row->line === null) {
+                // Installation of something that was never in the estimate, and nobody has said which work it is.
+                $split[$row->project_id]->people = $split[$row->project_id]->people->plus($row->amount ?? 0);
+
+                continue;
+            }
+            $add($row->project_id, $row->line, $row->amount ?? $zero);
+            $one = $mounted[$row->project_id][$row->line] ??= (object) ['volume' => BigDecimal::zero(), 'amount' => $zero];
+            [$one->volume, $one->amount] = [$one->volume->plus($row->volume), $one->amount->plus($row->amount ?? 0)];
+        }
+        foreach ($mounted as $project => $lines) {
+            foreach ($lines as $line => $one) {
+                $split[$project]->ahead[$line][] = $one;
+            }
+        }
+        foreach ($this->finished() as $row) {
+            $split[$row->project_id]->ahead[$row->line][] = $row;
+        }
+
+        return $split;
+    }
+
+    /** @return iterable<object> for how much of its line the finished part of a whole sum stands */
+    private function finished(): iterable
+    {
+        $whole = array_filter($this->deals, fn (object $deal) => $deal->kind === 'fixed' && $deal->estimate_line_id !== null && $deal->accrued->isPositive());
+        $agreed = $whole === [] ? [] : DB::table('deals')->join('estimate_lines', 'estimate_lines.id', '=', 'deals.estimate_line_id')->whereIntegerInRaw('deals.id', array_keys($whole))
+            ->get(['deals.id', 'deals.unit', 'estimate_lines.unit as line_unit', 'estimate_lines.quantity', DB::raw('(select sum(amount) from deal_stages where deal_id = deals.id) as stages'), DB::raw('(select count(*) from deal_stages where deal_id = deals.id and amount is null) as unknown')]);
+        foreach ($agreed as $row) {
+            $deal = $whole[$row->id];
+            $sum = $row->stages === null ? $deal->price : decimal($row->stages);
+            // Nobody has said what the whole of it is worth: then nobody knows how much of it is done either.
+            if ($sum !== null && $sum->isPositive() && ! $row->unknown) {
+                $volume = $deal->quantity !== null && $row->unit === $row->line_unit ? decimal($deal->quantity) : decimal($row->quantity);
+                yield (object) ['project_id' => $deal->project_id, 'line' => $deal->estimate_line_id, 'amount' => $deal->counted, 'volume' => BigDecimal::min($deal->accrued->multipliedBy($volume)->dividedBy($sum, 4, RoundingMode::HalfUp), $volume)];
+            }
+        }
     }
 
     /** Something about these terms is not known or not decided yet, so the cost of the project is not all of it. */

@@ -35,6 +35,7 @@ use App\Http\Controllers\MachineController;
 use App\Http\Controllers\MontageController;
 use App\Http\Controllers\NoticeController;
 use App\Http\Controllers\OfferController;
+use App\Http\Controllers\OutsideController;
 use App\Http\Controllers\PanelController;
 use App\Http\Controllers\PaymentController;
 use App\Http\Controllers\PayListController;
@@ -53,12 +54,14 @@ use App\Http\Controllers\ScheduleTableController;
 use App\Http\Controllers\ScheduleTaskController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\StockController;
+use App\Http\Controllers\SummaryController;
 use App\Http\Controllers\SupplierController;
 use App\Http\Controllers\TaskController;
 use App\Http\Controllers\TenderController;
 use App\Http\Controllers\TransferController;
 use App\Http\Controllers\UserController;
 use App\Http\Controllers\VisitController;
+use App\Support\Control\Cabinet;
 use App\Support\Control\Panel;
 use App\Support\Drawing\Gap;
 use App\Support\Supply\Items;
@@ -90,9 +93,23 @@ Route::middleware('auth')->group(function () {
     Route::get('layihe/{id}', [ProjectController::class, 'show'])->name('projects.show');
 
     // Panel
+    // The reports. Each has a right of its own.
+    Route::get('yekun-hesabatlar', [SummaryController::class, 'index'])->middleware('can:see-summary')->name('summary');
+    foreach (SummaryController::REPORTS as $address => [, $right, , $name]) {
+        Route::middleware("can:{$right}")->group(function () use ($address, $name) {
+            Route::get("yekun-hesabatlar/{$address}", [SummaryController::class, 'show'])->defaults('report', $address)->name("summary.{$name}");
+        });
+    }
+    Route::whereIn('report', array_keys(SummaryController::REPORTS))->group(function () {
+        Route::get('yekun-hesabatlar/{report}/excel', [SummaryController::class, 'excel'])->name('summary.excel');
+        Route::get('yekun-hesabatlar/{report}/cap', [SummaryController::class, 'print'])->name('summary.print');
+    });
+
+    Route::get('layihe/{id}/netice', [SummaryController::class, 'result'])->middleware('can:see-costs')->name('projects.result');
+
     Route::middleware('can:direct')->group(function () {
         Route::get('panel', [PanelController::class, 'index'])->name('panel');
-        Route::get('panel/{project}/{figure}', [PanelController::class, 'show'])->whereIn('figure', array_keys(Panel::FIGURES))->name('panel.show');
+        Route::get('panel/{project}/{figure}', [PanelController::class, 'show'])->whereIn('figure', Panel::PAGES)->name('panel.show');
     });
 
     // Search, with words or by voice
@@ -147,6 +164,9 @@ Route::middleware('auth')->group(function () {
         Route::get('kabinet/{id}/deyisiklik/{line}', [CabinetChangeController::class, 'show'])->name('cabinet.change');
         Route::post('kabinet/{id}/deyisiklik/{line}', [CabinetChangeController::class, 'answer']);
     });
+    foreach (Cabinet::PAGES as $section => $name) {
+        Route::get("kabinet/{id}/{$section}", [CabinetController::class, 'section'])->defaults('section', $section)->middleware('can:see-cabinet')->name($name);
+    }
     Route::get('kabinet/{id}/fayllar', [CabinetController::class, 'files'])->middleware('can:edit-projects')->name('cabinet.files');
     Route::middleware('can:edit-cabinet')->group(function () {
         Route::post('kabinet/{id}/foto', [CabinetController::class, 'choose'])->name('cabinet.photos');
@@ -178,6 +198,9 @@ Route::middleware('auth')->group(function () {
         Route::post('layihe', [ProjectController::class, 'store'])->name('projects.store');
         Route::get('layihe/{id}/duzelis', [ProjectController::class, 'edit'])->name('projects.edit');
         Route::put('layihe/{id}', [ProjectController::class, 'update'])->name('projects.update');
+        Route::get('layihe/{id}/tehvil', [ProjectController::class, 'finish'])->name('projects.finish');
+        Route::post('layihe/{id}/tehvil', [ProjectController::class, 'handOver']);
+        Route::post('layihe/{id}/tehvil/geri', [ProjectController::class, 'takeBack'])->name('projects.unhand');
         Route::post('layihe/{id}/bagla', [ProjectController::class, 'close'])->name('projects.close');
         Route::post('layihe/{id}/ac', [ProjectController::class, 'reopen'])->name('projects.reopen');
         Route::get('layihe/{id}/bina', [ProjectController::class, 'createSite'])->name('sites.create');
@@ -466,6 +489,8 @@ Route::middleware('auth')->group(function () {
     // Stock and deliveries
     Route::middleware('can:see-stock')->group(function () {
         Route::get('layihe/{id}/anbar', [StockController::class, 'index'])->name('stock');
+        Route::get('layihe/{id}/smetadan-kenar', [OutsideController::class, 'index'])->name('extras');
+        Route::get('layihe/{id}/smetadan-kenar/excel', [OutsideController::class, 'excel'])->name('extras.excel');
         Route::get('layihe/{id}/anbar/{item}', [StockController::class, 'show'])->name('stock.item');
         Route::get('qebul/{id}', [ReceiptController::class, 'show'])->name('receipts.show');
         Route::get('layihe/{id}/kocurmeler', [TransferController::class, 'index'])->name('transfers');

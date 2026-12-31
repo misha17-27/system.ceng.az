@@ -5,13 +5,20 @@ namespace App\Http\Controllers;
 use App\Models\Approval;
 use App\Models\Attachment;
 use App\Models\Change;
+use App\Models\DailyReport;
+use App\Models\MoneyOperation;
 use App\Models\Project;
+use App\Models\Site;
 use App\Models\User;
 use App\Support\Change\CustomerView;
 use App\Support\Control\Cabinet;
+use App\Support\Money\Settled;
 use App\Support\Report\Progress;
+use App\Support\Schedule\PlannedWork;
+use App\Support\Schedule\Schedule;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 
 /** The customer's page. The director and the manager open the very same page and see exactly what the customer does. */
 class CabinetController extends Controller
@@ -46,7 +53,8 @@ class CabinetController extends Controller
 
     private function page(User $user, Project $project)
     {
-        $files = fn (string $type) => Attachment::forCabinet($project, $type)->where('visible_to_customer', true);
+        // The daily reports have a mark of the same name.
+        $files = fn (string $type) => Attachment::forCabinet($project, $type)->where('attachments.visible_to_customer', true);
         // Prices of the sale stand on every sheet.
         $changes = CustomerView::sent($project)->when(! $user->seesAgreedPrices(), fn (Builder $changes) => $changes->whereRaw('1 = 0'))->simplePaginate(self::CHANGES, pageName: 'deyisiklik')->withQueryString()->fragment('deyisiklikler');
         $changes->each(fn (Change $change) => $change->setRelation('project', $project));
@@ -55,10 +63,32 @@ class CabinetController extends Controller
             'project' => $project, 'changes' => $changes, 'changesFirst' => $changes->isNotEmpty() && (! $changes->onFirstPage() || $changes->first()->status === 'asked'), 'agrees' => $changes->isNotEmpty() && $user->mayAgree($project),
             'asked' => $project->isClosed() ? collect() : CabinetApprovalController::questions($project)->where('status', 'sent')->get(), 'answers' => $user->mayApprove($project),
             'hasApprovals' => Approval::where('project_id', $project->id)->whereNotNull('sent_at')->exists(),
-            'percent' => (new Progress($project))->percent(), 'changed' => $project->contract?->lastInEstimate(isAgreed: true),
+            'percent' => (new Progress($project))->percent(), 'changed' => $project->contract?->lastInEstimate(isAgreed: true), 'contact' => $project->contact(),
             'documents' => $files('project')->orderBy('original_name')->orderBy('id')->get(),
             'photos' => $this->photos($files('report')),
         ]);
+    }
+
+    /** One of the parts that are opened as a whole. Whoever works here can look at it before the customer does. */
+    public function section(Request $request, int $id, string $section)
+    {
+        $project = $this->project($request, $id)->load(['sites', 'estimates']);
+        abort_unless($project->opens($section) || ! $request->user()->isOutsider(), 404);
+
+        return view("cabinet.{$section}", ['project' => $project, 'title' => Cabinet::SECTIONS[$section], ...match ($section) {
+            // Only the plan in force. Who answers for a work, what it waits for and how far it is behind is nobody's business outside.
+            'qrafik' => ['works' => $this->paged($this->planned($project))],
+            'hesabatlar' => ['reports' => DailyReport::forCustomer($project)->with(['site', 'works' => fn ($query) => $query->where('quantity', '>', 0)->with('line'), 'attachments' => fn ($query) => $query->where('visible_to_customer', true)])->orderByDesc('work_date')->orderByDesc('id')->simplePaginate(20, pageName: 'sehife')],
+            'odenisler' => ['settled' => (new Settled([$id]))->of($id), 'contract' => $project->contract, 'money' => MoneyOperation::whereIn('kind', Settled::KINDS)->where('project_id', $id)->whereNull('reverses_id')->whereDoesntHave('reversal')->orderBy('happened_on')->orderBy('id')->get()],
+        }]);
+    }
+
+    /** @return Collection<int, PlannedWork> building after building, each as the plan has it */
+    private function planned(Project $project): Collection
+    {
+        $works = (new Schedule($project))->works->reject(fn (PlannedWork $work) => $work->isGone())->groupBy(fn (PlannedWork $work) => $work->task->line->site_id);
+
+        return $project->sites->toBase()->flatMap(fn (Site $site) => $works[$site->id] ?? []);
     }
 
     /** The newest day first. */

@@ -212,7 +212,7 @@ class SpeedTest extends TestCase
         $this->divide($undivided, null)->assertSessionHasNoErrors();
         $this->sameWork($deal, $packed, 'same')->assertSessionHasNoErrors();
         $this->places = [
-            '' => [], 'layihe/{id}' => [$project->id], 'panel/{project}' => [$project->id, 'maya'], 'kabinet/{id}' => [$project->id],
+            '' => [], 'layihe/{id}' => [$project->id], 'panel/{project}' => [$project->id, 'borc'], 'kabinet/{id}' => [$project->id, 'qrafik'], 'yekun-hesabatlar' => ['xercler'],
             'layihe/{id}/anbar/{item}' => [$project->id, $line->ref(), 'ver'], 'layihe/{id}/anbar/{item}/rezerv' => [$project->id, $cement->ref()], 'layihe/{id}/bina/{line}' => [$project->id, $line->site_id], 'layihe/{id}/ferq' => [$project->id, $gap->ref], 'layihe/{id}/ferq/{ref}/movqe' => [$project->id, "c{$outside->root()}"], 'layihe/{id}/muqavile' => [$signed->id], 'layihe/{id}/muqavile/yeni' => [$won->id],
             'layihe/{id}/deyisiklik' => [$signed->id], 'deyisiklik/{id}' => [$change->id], 'kabinet/{id}/deyisiklik/{line}' => [$signed->id, $waits->id],
             'sifaris/{id}' => [$waiting->request_id], 'sifaris/{id}/material' => [$draft->request_id], 'satinalma/{id}' => [$order->id], 'qebul/{id}' => [$receipt->id], 'qebul/{id}/material' => [$draftReceipt->id], 'qebul/{id}/istifade/{line}' => [$draftReceipt->id, $come->id], 'kocurme/{id}' => [$offered->id],

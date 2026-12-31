@@ -277,7 +277,7 @@ class Reporting
                 }
             }
             $new = DailyReport::create([
-                ...$report->only(['project_id', 'site_id', 'work_date', 'weather', 'workers', 'idle_reason', 'lost_hours', 'plan_tomorrow']),
+                ...$report->only(['project_id', 'site_id', 'work_date', 'weather', 'workers', 'idle_reason', 'lost_hours', 'plan_tomorrow', 'visible_to_customer', 'customer_note']),
                 'user_id' => $user->id, 'corrects_id' => $report->id, 'correction_reason' => $reason, 'form_key' => (string) Str::uuid(),
             ]);
             $works = [];

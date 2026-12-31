@@ -104,6 +104,6 @@ class AttachmentController extends Controller
     /** Opened to the customer by the manager. */
     private function isOpenPhoto(User $user, Attachment $file, DailyReport $report): bool
     {
-        return $user->seesCabinet() && $file->visible_to_customer && $report->status === 'approved' && $user->visibleProjects()->whereKey($report->project_id)->exists();
+        return $user->seesCabinet() && $file->visible_to_customer && DailyReport::current()->where('status', 'approved')->whereKey($report->id)->exists() && $user->visibleProjects()->whereKey($report->project_id)->exists();
     }
 }

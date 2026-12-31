@@ -56,6 +56,12 @@ class Progress
         return self::part($this->done, $this->plan);
     }
 
+    /** How much should be done by the schedule, in the same prices. Null where nothing is planned. @param ?BigDecimal $due see Schedule::due() */
+    public function planned(?BigDecimal $due): ?BigDecimal
+    {
+        return $due === null ? null : self::part($due, $this->plan);
+    }
+
     /** @param Totals $estimates of this building alone */
     public function percentOf(int $siteId, Totals $estimates): ?BigDecimal
     {

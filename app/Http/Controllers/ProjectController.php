@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Approval;
+use App\Models\Attachment;
 use App\Models\Customer;
 use App\Models\DailyReport;
 use App\Models\Deal;
@@ -16,14 +17,18 @@ use App\Models\Task;
 use App\Models\Transfer;
 use App\Support\Approval\Clearance;
 use App\Support\Change\Changes;
+use App\Support\Control\Unfinished;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Estimate\Totals;
 use App\Support\Labour\Attendance;
 use App\Support\Labour\Machines;
 use App\Support\Money\ProjectMoney;
+use App\Support\Money\Sums;
 use App\Support\Projects;
 use App\Support\Report\Progress;
 use App\Support\Schedule\Schedule;
+use App\Support\Summary\Expected;
+use App\Support\Summary\Outside;
 use App\Support\Text;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -56,17 +61,25 @@ class ProjectController extends Controller
         $project = $request->user()->visibleProjects()->with(['customer', 'members.roles', 'sites', 'estimates', 'tender', 'contract'])->findOrFail($id);
         $parts = Totals::parts([$id]);
         $total = Totals::sum($parts);
+        $progress = new Progress($project, $total);
+        $schedule = $request->user()->seesSchedule() && ScheduleTask::present()->where('project_id', $id)->exists() ? new Schedule($project) : null;
+        // Everybody who may read one of the figures gets what he needs for it, and the page asks for every one of them whether he may.
+        $sums = new Sums([$id]);
+        $money = $request->user()->seesCash() || $request->user()->seesCosts() ? new ProjectMoney($project, $sums) : null;
 
         return view('projects.show', [
             'project' => $project,
             'total' => $total,
-            'progress' => new Progress($project, $total),
-            'money' => $request->user()->seesCash() ? new ProjectMoney($project) : null,
+            'progress' => $progress,
+            'planned' => $progress->planned($schedule?->due()),
+            'money' => $money,
+            'settled' => $request->user()->seesSettlements() ? $sums->settled($id) : null,
+            'expected' => $request->user()->seesCosts() ? (new Expected([$id], $sums))->of($project, $money) : null,
             'late' => $request->user()->seesTasks() ? Task::where('project_id', $id)->late()->count() : 0,
             // In a closed project nothing is waited for any more.
             'preparations' => $request->user()->seesPreparations() && ! $project->isClosed() ? Preparation::where('project_id', $id)->get()->countBy(fn (Preparation $work) => $work->state()) : collect(),
             'visited' => $request->user()->seesPreparations() ? SiteVisit::where('project_id', $id)->orderByDesc('dated_on')->first() : null,
-            'schedule' => $request->user()->seesSchedule() && ScheduleTask::present()->where('project_id', $id)->exists() ? new Schedule($project) : null,
+            'schedule' => $schedule,
             'approvals' => $request->user()->seesApprovals() ? ['waiting' => $project->isClosed() ? 0 : Approval::where('project_id', $id)->where('status', 'sent')->count(), 'lacking' => $request->user()->editsApprovals() && ! $project->isClosed() ? Clearance::lacking($project)->count() : 0] : null,
             // Whoever sees the profit is told what it does not have.
             'check' => $request->user()->checksDrawings() || $request->user()->seesCosts() ? DrawingCheck::of($project) : null,
@@ -74,10 +87,10 @@ class ProjectController extends Controller
             'changes' => $project->contract && $request->user()->seesChanges() ? Changes::waiting([$id])[$id] ?? null : null,
             'changed' => $project->contract?->lastInEstimate(),
             'came' => $request->user()->seesWorkers() && ! $project->isClosed() ? Attendance::present($id, today()) : null,
+            'outside' => $request->user()->seesStock() ? Outside::count($project, $request->user()) : null,
             'transfers' => $request->user()->seesStock() && ! $project->isClosed() ? Transfer::where('project_id', $id)->where('status', 'waiting')->count() : 0,
             'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => Totals::sum($parts->where('estimate_id', $estimate->id))]),
             'sites' => $project->sites->map(fn ($site) => ['site' => $site, 'total' => Totals::sum($parts->where('site_id', $site->id))]),
-            'unfinished' => $this->word($request, 'bagla') !== '' && $request->user()->editsProjects() && ! $project->isClosed() ? $this->projects->unfinished($project, $request->user()) : null,
         ]);
     }
 
@@ -147,9 +160,34 @@ class ProjectController extends Controller
         return redirect()->route('projects.show', $id)->with('success', 'Layihə saxlanıldı.');
     }
 
+    /** "Təhvil və bağlanış": what is not finished and not paid, and the two buttons. */
+    public function finish(Request $request, int $id)
+    {
+        $project = $this->project($request, $id);
+
+        return view('projects.finish', ['project' => $project, 'left' => $project->isClosed() ? null : new Unfinished($project, $request->user())]);
+    }
+
+    public function handOver(Request $request, int $id)
+    {
+        $project = $this->openProject($request, $id);
+        $data = $request->validate(['handed_on' => 'required|'.self::DAY.'|before_or_equal:today', 'file' => Attachment::RULES], ['handed_on.required' => 'Obyektin təhvil verildiyi günü yazın.', 'handed_on.before_or_equal' => 'Bu gün hələ gəlməyib.', 'file.max' => 'Fayl çox böyükdür. Ən çox 10 MB ola bilər.']);
+        $isNew = $this->projects->handOver($project, $request->user(), $data['handed_on'], $data['file'] ?? null);
+        $day = $project->handed_on->format('d.m.Y');
+
+        return redirect()->route('projects.finish', $id)->with(...$isNew ? ['success', "Obyekt təhvil verildi: {$day}."] : ['warning', "Bu obyekt artıq təhvil verilib: {$day}. Gün səhvdirsə, təhvili geri alın."]);
+    }
+
+    public function takeBack(Request $request, int $id)
+    {
+        $isBack = $this->projects->takeBack($this->openProject($request, $id), $this->reason($request, 'geri'));
+
+        return redirect()->route('projects.finish', $id)->with(...$isBack ? ['success', 'Təhvil geri alındı, layihə yenidən icradadır.'] : ['warning', 'Bu obyekt onsuz da təhvil verilməyib.']);
+    }
+
     public function close(Request $request, int $id)
     {
-        $this->projects->close($this->openProject($request, $id));
+        $this->projects->close($this->openProject($request, $id), $request->user(), (string) $request->input('version'));
 
         return redirect()->route('projects.show', $id)->with('success', 'Layihə bağlandı.');
     }

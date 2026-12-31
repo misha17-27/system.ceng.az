@@ -297,7 +297,7 @@ class NoticesTest extends TestCase
             'reserve' => "reserve:{$this->project->id}/{$cement->id}",
             'change' => "change:{$change->id}", 'change_ask' => "agreement:{$tender->id}/{$sheet}", 'change_due' => "change:{$change->id}", 'change_result' => "change:{$change->id}", 'change_work' => "{$works}/{$change->id}", 'change_stock' => "stock:{$this->project->id}/{$line->ref()}/{$change->id}",
             ...array_fill_keys(['terms', 'wage_price', 'accrual'], $masters = "workers:{$this->project->id}"), 'salary' => "salaries:{$this->project->id}", ...array_fill_keys(['package', 'montage', 'wage_over'], $masters),
-            'accrual_back' => "accrual:{$accrual}", 'montage_off' => "{$masters}/{$invoice}", 'wages' => "wages:{$this->project->id}"];
+            'accrual_back' => "accrual:{$accrual}", 'montage_off' => "{$masters}/{$invoice}", 'wages' => "wages:{$this->project->id}", 'cost' => "cost:{$this->project->id}"];
         $this->assertSame(array_keys(Notice::TYPES), array_keys($subjects));
         Notice::query()->delete();
         $person = $this->people['estimator'];
@@ -306,14 +306,15 @@ class NoticesTest extends TestCase
                 'surplus' => ['lines' => [$line->id => '10']], 'report_due' => ['day' => ['2026-12-22'], 'isOnly' => true], default => []
             });
         }
-        $this->assertSame(49, Notice::where('notifiable_id', $person->id)->count());
+        $this->assertSame(50, Notice::where('notifiable_id', $person->id)->count());
         [$offers, $early, $plan] = [['tender', 'offer', 'offer_back', 'offer_ok', 'contract', 'difference'], ['request', 'report', 'returned', 'extra', 'task', 'preparation'], ['work_start', 'work_late', 'work_material', 'purchase', 'change_work']];
         // The questions themselves go to the customer alone.
         [$staff, $answers, $changes] = [array_values(array_diff(array_keys($subjects), ['approval_ask', 'change_ask'])), ['approval_due', 'approval_answer', 'misfit', 'handout', 'transfer_answer', 'change_stock'], ['change', 'change_due', 'change_result']];
         // Only whoever pays can pay the salaries.
         $labour = ['terms', 'wage_price', 'accrual', 'salary', 'package', 'montage', 'wage_over', 'accrual_back', 'montage_off'];
         foreach ([
-            [Role::Director, $staff], [Role::Manager, array_values(array_diff($staff, ['wages']))],
+            // That a project costs more than was planned is for the director alone.
+            [Role::Director, $staff], [Role::Manager, array_values(array_diff($staff, ['wages', 'cost']))],
             [Role::Estimator, ['reserve', ...$early, ...$offers, ...$plan, ...$answers, ...$changes, ...$labour]], [Role::Foreman, ['report_due', ...$early, ...$plan, ...$answers, ...$changes, ...$labour]],
             [Role::Buyer, ['request', 'order_check', 'due', 'late', 'extra', 'task', 'preparation', 'delivery', 'surplus', 'approval_check', 'approval_back', ...$plan, ...$answers]], [Role::Storekeeper, ['request', 'order_check', 'extra', 'task', 'preparation', 'delivery', 'surplus', 'reserve', ...$plan, ...$answers]], [Role::Finance, ['order_check', 'due', 'late', 'extra', 'task', 'contract', 'preparation', 'delivery', 'surplus', 'misfit', 'handout', 'transfer_answer', 'change_stock', ...$plan, ...$changes, ...$labour, 'wages']],
             [Role::Customer, ['approval_ask', 'change_ask']],
@@ -322,7 +323,7 @@ class NoticesTest extends TestCase
             Notice::where('notifiable_id', $person->id)->update(['read_at' => null]);
             $this->assertSame(count($types), Notices::unread($person), $role->value);
             // The reminders are left as they are today.
-            $page = $this->switchTo($person)->withSession(array_fill_keys(['reminded_on', 'tenders_on', 'warned_on', 'reports_on'], today()->format('Y-m-d')))->get(route('notices'))->assertOk();
+            $page = $this->switchTo($person)->withSession(array_fill_keys(['reminded_on', 'tenders_on', 'warned_on', 'reports_on', 'costs_on'], today()->format('Y-m-d')))->get(route('notices'))->assertOk();
             foreach (Notice::where('notifiable_id', $person->id)->get() as $notice) {
                 $listed = in_array($notice->type, $types, true);
                 $listed ? $page->assertSee("Söz: {$notice->type}.") : $page->assertDontSee("Söz: {$notice->type}.");

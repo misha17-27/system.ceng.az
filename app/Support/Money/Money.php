@@ -329,6 +329,28 @@ class Money
         });
     }
 
+    /**
+     * Money that goes back to the customer: the contract has become smaller, or he had paid too much. It is no expense and works in a closed project, too.
+     *
+     * @param  array{project_id: int, from_account_id: int, amount: string, happened_on: string, reason: string, form_key: string}  $data
+     */
+    public function giveBack(Project $project, User $user, array $data): MoneyOperation
+    {
+        return self::exclusively(function () use ($project, $user, $data) {
+            if ($known = MoneyOperation::firstWhere('form_key', $data['form_key'])) {
+                return $known;
+            }
+            $most = Settled::lowest($project->id, $data['happened_on']);
+            if ($most->isLessThan($data['amount'])) {
+                throw ValidationException::withMessages(['amount' => $most->isPositive() ? 'Sifarişçidən bu günə qədər cəmi '.azn($most).' AZN gəlib. Bundan çox qaytarmaq olmaz.' : 'Bu günə qədər sifarişçidən bu layihə üçün pul gəlməyib.']);
+            }
+            $operation = $this->write($user, [...$data, 'kind' => 'customer_refund', 'project_id' => $project->id]);
+            journal("{$operation->title()} yazıldı. Səbəb: {$operation->reason}", $project);
+
+            return $operation;
+        });
+    }
+
     /** @return array<string, BigDecimal> what is still to be paid by "invoice-project", the oldest first */
     public static function payable(int $supplierId, array $projectIds): array
     {
@@ -486,6 +508,9 @@ class Money
             // What has come back came out of an advance. If this payment was that advance, its money is here already.
             if (array_filter($debts(), fn (SupplierDebt $debt, string $of) => $debt->paid->isNegative() || $debt->short->isGreaterThan($before[$of]->short), ARRAY_FILTER_USE_BOTH)) {
                 throw ValidationException::withMessages(['reason' => 'Təchizatçı bu pulun bir hissəsini artıq qaytarıb. Əvvəlcə qaytarılan pulu geri alın.']);
+            }
+            if ($operation->kind === 'customer_income' && Settled::lowest($operation->project_id, today()->format('Y-m-d'))->isNegative()) {
+                throw ValidationException::withMessages(['reason' => 'Bu pulun bir hissəsi sifarişçiyə qaytarılıb. Əvvəlcə qaytarılan pulu geri alın.']);
             }
             if ($operation->supplier_id) {
                 Notices::payments($operation->supplier_id);

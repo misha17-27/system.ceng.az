@@ -21,13 +21,13 @@ class DailyReport extends Model
 
     public const PHOTOS = 20;
 
-    protected $fillable = ['project_id', 'site_id', 'user_id', 'work_date', 'weather', 'workers', 'idle_reason', 'lost_hours', 'plan_tomorrow', 'corrects_id', 'correction_reason', 'form_key'];
+    protected $fillable = ['project_id', 'site_id', 'user_id', 'work_date', 'weather', 'workers', 'idle_reason', 'lost_hours', 'plan_tomorrow', 'corrects_id', 'correction_reason', 'visible_to_customer', 'customer_note', 'form_key'];
 
     protected $attributes = ['status' => 'draft'];
 
     protected function casts(): array
     {
-        return ['work_date' => 'date', 'lost_hours' => 'decimal:2', 'sent_at' => 'datetime', 'first_sent_at' => 'datetime', 'approved_at' => 'datetime'];
+        return ['work_date' => 'date', 'lost_hours' => 'decimal:2', 'sent_at' => 'datetime', 'first_sent_at' => 'datetime', 'approved_at' => 'datetime', 'visible_to_customer' => 'boolean'];
     }
 
     public function project(): BelongsTo
@@ -94,6 +94,12 @@ class DailyReport extends Model
     public function scopeCurrent(Builder $query): void
     {
         $query->whereDoesntHave('corrections', fn (Builder $query) => $query->where('status', 'approved'));
+    }
+
+    /** What the customer may read: opened by hand, approved, and not replaced by a correction. */
+    public function scopeForCustomer(Builder $query, Project $project): void
+    {
+        $query->where('project_id', $project->id)->where('status', 'approved')->where('visible_to_customer', true)->current();
     }
 
     public function isReplaced(): bool

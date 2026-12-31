@@ -162,6 +162,19 @@ class Schedule
         return $this->works->filter(fn (PlannedWork $work) => $work->isOpen());
     }
 
+    /** What should be done by now, in sale prices, and no more of a line than the estimate has. Null: no plan is in force, or nothing is expected any more. */
+    public function due(): ?BigDecimal
+    {
+        $works = $this->project->isGoingOn() ? $this->works->reject(fn (PlannedWork $work) => $work->isGone()) : collect();
+
+        return $works->isEmpty() ? null : $works->groupBy(fn (PlannedWork $work) => $work->task->estimate_line_id)->reduce(function (BigDecimal $sum, Collection $parts) {
+            $line = $parts->first()->task->line;
+            $volume = $parts->reduce(fn (BigDecimal $sum, PlannedWork $work) => $sum->plus($work->planned()), BigDecimal::zero());
+
+            return $sum->plus($line->saleOf(BigDecimal::min($volume, $line->plan())) ?? 0);
+        }, BigDecimal::zero()->toScale(2));
+    }
+
     /** The last day of the plan in force. */
     public function endsOn(): ?Carbon
     {

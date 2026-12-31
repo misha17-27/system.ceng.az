@@ -44,12 +44,12 @@ class Attachment extends Model
         static::deleted(fn (Attachment $file) => Files::remove([$file->path, $file->tilePath()]));
     }
 
-    /** What a customer may be shown of a project: its own documents ("project") or the photos of its approved reports ("report"). Papers with prices never. */
+    /** What a customer may be shown of a project: its own documents ("project") or the photos of its approved reports ("report"). Papers with prices never, and nothing of a report that a correction has replaced. */
     public function scopeForCabinet(Builder $query, Project $project, string $type): void
     {
         $query->where('attachable_type', $type)->whereIn('attachable_id', match ($type) {
             'project' => [$project->id],
-            'report' => DailyReport::where('project_id', $project->id)->where('status', 'approved')->select('id'),
+            'report' => DailyReport::current()->where('project_id', $project->id)->where('status', 'approved')->select('id'),
         });
     }
 

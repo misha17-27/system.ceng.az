@@ -46,6 +46,13 @@ class Supply
             ->when($extras, fn (Builder $query) => $query->orWhereIntegerInRaw("{$table}.extra_material_id", $extras)));
     }
 
+    /** How much one movement has added to what lies there, at whatever place, and what it has used up or written off. A reverse movement goes the other way round, so it takes its own quantity back everywhere. */
+    public const HAND = 'case when to_place is not null and from_place is null then quantity when from_place is not null and to_place is null then -quantity else 0 end';
+
+    public const USED = "case when kind <> 'use' then 0 when from_place is null then -quantity else quantity end";
+
+    public const LOST = "case when kind <> 'write_off' then 0 when from_place is null then -quantity else quantity end";
+
     /**
      * Movements of one project, or of positions in several. Some positions are found by their own numbers, see aside().
      *
@@ -72,15 +79,20 @@ class Supply
      */
     public static function amounts(int|array $projectIds, ?array $refs = null): array
     {
+        // A position belongs to one project only.
+        return array_reduce(self::counted((array) $projectIds, $refs), fn (array $all, array $items) => $all + $items, []);
+    }
+
+    /** @return array<int, array<string, ItemStock>> by project and position, every project in it */
+    private static function counted(array $projectIds, ?array $refs): array
+    {
         $at = fn (string $place) => Exact::sum("case when to_place = '{$place}' then quantity when from_place = '{$place}' then -quantity else 0 end", $place);
-        // A reverse movement goes the other way round, so it takes its own quantity back everywhere.
-        $used = Exact::sum("case when kind <> 'use' then 0 when from_place is null then -quantity else quantity end", 'used');
-        // Whether anything has ever come from another building. Only then its price has to be looked for there, see stock().
+        // Whether anything has ever come from another building. Only then its price has to be looked for there, see stocks().
         $came = Exact::sum("case when kind = 'transfer' and from_place is null then quantity else 0 end", 'came');
         // For a whole project one index has all this and has it in this order, see the last migration of stock_movements.
-        [$items, $of] = [[], ['estimate_line_id', 'extra_material_id', 'owner']];
-        foreach (self::movements($projectIds, $refs)->groupBy($of)->get([...$of, $at('stock'), $at('site'), $used, $came]) as $row) {
-            ($items[self::ref($row)] ??= new ItemStock)->count($row);
+        [$items, $of] = [array_fill_keys($projectIds, []), ['project_id', 'estimate_line_id', 'extra_material_id', 'owner']];
+        foreach (self::movements($projectIds, $refs)->groupBy($of)->get([...$of, $at('stock'), $at('site'), Exact::sum(self::USED, 'used'), Exact::sum(self::LOST, 'lost'), $came]) as $row) {
+            ($items[$row->project_id][self::ref($row)] ??= new ItemStock)->count($row);
         }
 
         return $items;
@@ -88,53 +100,64 @@ class Supply
 
     /**
      * @param  int|array<int>  $projectId  one, or several at once
-     * @param  ?array  $sources  if they have been read for many projects together, see sourcesOf()
+     * @param  ?array<string>  $refs  null for the whole project
      * @return array<string, ItemStock> by position, with what the company has paid for it
      */
-    public static function stock(int|array $projectId, ?array $refs = null, ?array $sources = null): array
+    public static function stock(int|array $projectId, ?array $refs = null): array
     {
-        if (! $items = self::amounts($projectId, $refs)) {
-            return [];
+        return array_reduce(self::stocks((array) $projectId, $refs), fn (array $all, array $items) => $all + $items, []);
+    }
+
+    /**
+     * The same of all projects of a page at once, each of them apart.
+     *
+     * @param  ?array<string>  $refs  null for whole projects
+     * @return array<int, array<string, ItemStock>> by project and position, every project in it
+     */
+    public static function stocks(array $projectIds, ?array $refs = null): array
+    {
+        $items = self::counted($projectIds, $refs);
+        if (array_filter($items) === []) {
+            return $items;
         }
-        $asked = array_keys($items);
-        $sources = array_filter($items, fn (ItemStock $item) => $item->hasCome()) ? $sources ?? array_replace(...self::sourcesOf(array_values((array) $projectId))) : [];
-        if ($sources && $refs !== null) {
-            $refs = array_map(strval(...), array_unique([...$refs, ...array_merge(...array_map(fn ($ref) => array_keys(self::upstream((string) $ref, $sources)), $refs))]));
+        $moved = array_keys(array_filter($items, fn (array $some) => array_filter($some, fn (ItemStock $item) => $item->hasCome()) !== []));
+        $sources = $moved ? self::sourcesOf($moved) : [];
+        $asked = array_map(array_keys(...), $items);
+        if ($refs !== null) {
+            foreach ($sources as $from) {
+                $refs = [...$refs, ...array_merge([], ...array_map(fn ($ref) => array_keys(self::upstream((string) $ref, $from)), $refs))];
+            }
+            $refs = array_values(array_unique(array_map(strval(...), $refs)));
         }
-        // Goods that came without a price stay apart, one by one: an invoice may say what each of them cost. So do those that stand in an invoice with installation: its price goes before that of the order.
-        $packed = 'coalesce(stock_movements.estimate_line_id, -stock_movements.extra_material_id) in (select coalesce(goods.estimate_line_id, -goods.extra_material_id) from invoice_lines as goods where goods.project_id in ('.implode(', ', array_map(intval(...), (array) $projectId)).') and not goods.is_labour and goods.invoice_id in ('.Coverage::PACKED.'))';
-        $alone = fn (string $column) => "case when receipt_line_id is not null and (receipt_lines.price is null or {$packed}) then {$column} end";
-        $rows = self::movements($projectId, $refs)->leftJoin('receipt_lines', 'receipt_lines.id', '=', 'stock_movements.receipt_line_id')
+        // An invoice counts before the order. Nearly always both say the same, and then the database adds all of it up. The other positions are gone through receipt by receipt.
+        $apart = array_map(array_flip(...), Coverage::repriced($projectIds, $refs));
+        $rows = self::movements($projectIds, $refs)->leftJoin('receipt_lines', 'receipt_lines.id', '=', 'stock_movements.receipt_line_id')
             ->where('owner', 'company')->whereIn('kind', ['receipt', 'supplier_return'])
-            // The plus sign as above: here it is the kind of movement that leads to few rows.
-            ->groupByRaw("+stock_movements.estimate_line_id, stock_movements.extra_material_id, to_place, receipt_lines.price, {$alone('receipt_line_id')}, {$alone('stock_movements.id')}")
+            // The plus sign as in aside(): here it is the kind of movement that leads to few rows.
+            ->groupByRaw('stock_movements.project_id, +stock_movements.estimate_line_id, stock_movements.extra_material_id, to_place, receipt_lines.price')
             ->get([
-                DB::raw('+stock_movements.estimate_line_id as estimate_line_id'), 'stock_movements.extra_material_id', 'to_place', 'receipt_lines.price', DB::raw("{$alone('receipt_line_id')} as receipt_line"),
+                'stock_movements.project_id', DB::raw('+stock_movements.estimate_line_id as estimate_line_id'), 'stock_movements.extra_material_id', 'to_place', 'receipt_lines.price',
                 Exact::sum('stock_movements.quantity', 'quantity'), Exact::money('stock_movements.quantity', 'receipt_lines.price', 'money'),
             ]);
-        // The price in an invoice is not copied to the receipt: once the invoice is cancelled, it is unknown again.
-        $unknown = $agreed = [];
         foreach ($rows as $row) {
-            if ($row->receipt_line !== null) {
-                $unknown[self::ref($row)] = true;
-                if ($row->price !== null) {
-                    $agreed[$row->receipt_line] = decimal($row->price);
+            if (! isset($apart[$row->project_id][$ref = self::ref($row)])) {
+                // Something new may have arrived between the two questions.
+                ($items[$row->project_id][$ref] ??= new ItemStock)->buy($row);
+            }
+        }
+        foreach ($apart ? Coverage::goods(array_keys($apart), array_map(strval(...), array_merge(...array_map(array_keys(...), array_values($apart))))) : [] as $project => $positions) {
+            foreach ($positions as $ref => $goods) {
+                foreach ($goods as $row) {
+                    // Not before there is something: an invoice alone does not bring a position into the stock.
+                    ($items[$project][$ref] ??= new ItemStock)->buy($row);
                 }
             }
         }
-        $prices = $unknown ? Coverage::prices($projectId, array_keys($unknown), $agreed) : [];
-        foreach ($rows as $row) {
-            $row->price = $prices[$row->receipt_line ?? 0] ?? $row->price;
-            // Something new may have arrived between the two questions.
-            ($items[self::ref($row)] ??= new ItemStock)->buy($row);
-        }
-        if ($sources) {
-            self::price($items, $sources);
-
-            return $refs === null ? $items : array_intersect_key($items, array_flip($asked));
+        foreach ($sources as $project => $from) {
+            self::price($items[$project], $from);
         }
 
-        return $items;
+        return $refs === null || $sources === [] ? $items : array_map(fn (int $project) => array_intersect_key($items[$project], array_flip($asked[$project])), array_combine($projectIds, $projectIds));
     }
 
     /** @return array<string, array<string, BigDecimal>> how much came to a position, by position and by where it came from. There and back is one difference */

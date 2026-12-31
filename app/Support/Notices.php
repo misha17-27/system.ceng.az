@@ -25,6 +25,7 @@ use App\Support\Money\Money;
 use App\Support\Money\Wages;
 use App\Support\Schedule\Warning;
 use App\Support\Schedule\Warnings;
+use App\Support\Summary\Overspent;
 use App\Support\Supply\Surplus;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
@@ -283,6 +284,7 @@ class Notices
         return array_filter([
             'reminded_on' => $user->editsMoney() ? fn () => Money::exclusively(fn () => self::payments()) : null,
             'tenders_on' => $user->seesTenders() ? fn () => DB::transaction(fn () => self::tenders()) : null,
+            'costs_on' => $user->isDirector() ? fn () => DB::transaction(fn () => self::overspent()) : null,
             'warned_on' => $user->seesSchedule() || $user->isOutsider() ? fn () => self::ofToday($user) : null,
             'reports_on' => $user->hasRole(Role::Foreman) ? fn () => self::missingReports([$user->id]) : null,
         ]);
@@ -374,6 +376,18 @@ class Notices
         DB::table('notifications')->insertOrIgnore(array_values(array_diff_key($wanted, $known->all())));
         // One invoice may be for several projects: paid in the first one, it is still owed in the second. And its supplier may be called otherwise by now.
         $known->intersectByKeys($wanted)->each(fn (Notice $notice, string $key) => $notice->forceFill(['project_id' => $wanted[$key]['project_id'], 'data' => json_decode($wanted[$key]['data'], true)])->save());
+    }
+
+    /** The directors are told once when a project has cost more than its estimates have planned, and once more if the plan has changed since. The one whose page has asked for this is among them, so tell() will not do. */
+    public static function overspent(): void
+    {
+        $projects = Project::whereIn('status', ['preparing', 'active', 'handed'])->get()->keyBy('id');
+        $directors = null;
+        foreach (Overspent::among($projects) as $id => $plan) {
+            $directors ??= User::where('is_active', true)->whereHas('roles', fn (Builder $query) => $query->where('role', Role::Director->value))->get();
+            self::renew($directors->map(fn (User $user) => self::row('cost', "cost:{$id}", $id, $user, $projects[$id]->title()))->all());
+            $projects[$id]->forceFill(['cost_told' => (string) $plan])->save();
+        }
     }
 
     /**

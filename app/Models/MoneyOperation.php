@@ -18,7 +18,7 @@ class MoneyOperation extends Model
 
     public const KINDS = [
         'customer_income' => 'Sifarişçidən daxilolma', 'supplier_payment' => 'Təchizatçıya ödəniş', 'performer_payment' => 'Usta və texnika ödənişi', 'expense_payment' => 'Xərcin ödənişi',
-        'supplier_refund' => 'Təchizatçıdan qaytarılan pul', 'transfer' => 'Köçürmə', 'correction' => 'Qalığın düzəlişi',
+        'supplier_refund' => 'Təchizatçıdan qaytarılan pul', 'customer_refund' => 'Sifarişçiyə qaytarılıb', 'transfer' => 'Köçürmə', 'correction' => 'Qalığın düzəlişi',
     ];
 
     public const PAYMENTS = ['supplier_payment', 'performer_payment', 'expense_payment'];

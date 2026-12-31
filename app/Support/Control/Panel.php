@@ -4,8 +4,6 @@ namespace App\Support\Control;
 
 use App\Models\Approval;
 use App\Models\Change;
-use App\Models\Deal;
-use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Expense;
 use App\Models\ExtraMaterial;
@@ -18,30 +16,37 @@ use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Site;
 use App\Models\Task;
+use App\Support\Change\Changes;
 use App\Support\Estimate\Totals;
+use App\Support\Exact;
 use App\Support\Money\Debts;
 use App\Support\Money\ProjectMoney;
 use App\Support\Money\Sums;
 use App\Support\Report\Progress;
+use App\Support\Schedule\PlannedWork;
+use App\Support\Schedule\Schedule;
 use App\Support\Schedule\Warning;
 use App\Support\Schedule\Warnings;
+use App\Support\Summary\Expected;
 use App\Support\Supply\Handed;
 use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
 use Brick\Math\BigDecimal;
-use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
-/** One project on the director's panel: seven figures, and the operations each of them is made of. */
+/** One project on the director's panel: eight figures, and the operations each of them is made of. */
 class Panel
 {
     /** Address => name */
     public const FIGURES = [
-        'icra' => 'İcra', 'smeta' => 'Smetalar', 'maya' => 'Faktiki maya dəyəri', 'odenilib' => 'Ödənilib',
-        'borc' => 'Borc', 'daxilolma' => 'Sifarişçidən gəlib', 'gecikme' => 'Gecikmələr',
+        'icra' => 'İcra', 'muqavile' => 'Müqavilə', 'maya' => 'Faktiki maya dəyəri', 'netice' => 'Gözlənilən nəticə',
+        'daxilolma' => 'Sifarişçidən gəlib', 'odenilib' => 'Ödənilib', 'borc' => 'Borc', 'gecikme' => 'Gecikmələr',
     ];
+
+    /** What has a page here. The others lead to the report that they are taken from. */
+    public const PAGES = ['icra', 'odenilib', 'borc', 'gecikme'];
 
     /** @var ?Collection<int, object> see Totals::parts() */
     private ?Collection $parts = null;
@@ -60,17 +65,23 @@ class Panel
 
     private readonly Sums $sums;
 
+    private ?Schedule $schedule = null;
+
+    private readonly Expected $expected;
+
     /**
-     * Everything is counted when it is asked for: whoever opens one figure does not wait for the other six.
+     * Everything is counted when it is asked for: whoever opens one figure does not wait for the other seven.
      *
      * @param  ?Overdue  $overdue  if there are other projects on the page, too
-     * @param  ?Sums  $sums  the same for the money
-     * @param  ?array  $sources  the same for the goods, see Supply::sourcesOf()
+     * @param  ?Sums  $sums  the same for the money and the material
+     * @param  ?Expected  $expected  the same for what is expected at the end
+     * @param  ?array<int, object>  $waiting  the same for the changes of the contract that nobody has decided about, see Changes::waiting()
      */
-    public function __construct(public readonly Project $project, ?Overdue $overdue = null, ?Sums $sums = null, private readonly ?array $sources = null)
+    public function __construct(public readonly Project $project, ?Overdue $overdue = null, ?Sums $sums = null, ?Expected $expected = null, private ?array $waiting = null)
     {
         $this->overdue = $overdue ?? new Overdue([$project->id]);
         $this->sums = $sums ?? new Sums([$project->id]);
+        $this->expected = $expected ?? new Expected([$project->id], $this->sums);
     }
 
     private function parts(): Collection
@@ -85,7 +96,38 @@ class Panel
 
     public function money(): ProjectMoney
     {
-        return $this->money ??= new ProjectMoney($this->project, $this->sums, $this->sources);
+        return $this->money ??= new ProjectMoney($this->project, $this->sums);
+    }
+
+    /** Read once, for what is planned and for what is late. Null where nothing is expected any more. */
+    private function schedule(): ?Schedule
+    {
+        return $this->schedule ??= $this->project->isGoingOn() ? new Schedule($this->project, tasks: $this->overdue->works($this->project)) : null;
+    }
+
+    /** What should be done by today. */
+    public function planned(): ?BigDecimal
+    {
+        return $this->progress()->planned($this->schedule()?->due());
+    }
+
+    /** Lines that are in no work of the schedule. The planned percent does not know that they are late, so whoever opens it has to read of them. @return ?object{count: int, sale: BigDecimal} null: nothing is planned at all, or everything is */
+    public function unplanned(): ?object
+    {
+        if ($this->planned() === null) {
+            return null;
+        }
+        $planned = $this->schedule()->works->reject(fn (PlannedWork $work) => $work->isGone())->map(fn (PlannedWork $work) => $work->task->estimate_line_id)->unique()->values();
+        $row = DB::table('estimate_lines')->whereIn('estimate_id', DB::table('estimates')->where('project_id', $this->project->id)->select('id'))->whereNull('removed_in')->whereIntegerNotInRaw('id', $planned)
+            ->first([DB::raw('count(*) as lines'), Exact::money('quantity', 'sale_price', 'sale')]);
+
+        return $row->lines ? (object) ['count' => (int) $row->lines, 'sale' => decimal($row->sale)->toScale(2)] : null;
+    }
+
+    /** @return ?object see Expected::of() */
+    public function expected(): ?object
+    {
+        return $this->expected->of($this->project, $this->money());
     }
 
     /** What should have happened already. */
@@ -99,13 +141,52 @@ class Panel
     {
         return match ($what) {
             'icra' => $this->progress()->percent(),
-            'smeta' => Totals::sum($this->parts())->sale,
+            'muqavile' => $this->money()->settled()->now ?? Totals::sum($this->parts())->sale,
             'maya' => $this->money()->cost(),
+            'netice' => $this->expected()?->result,
+            'daxilolma' => $this->money()->settled()->came,
             'odenilib' => $this->money()->paid,
             'borc' => $this->money()->debt,
-            'daxilolma' => Debts::sum(self::incomes($this->project)->pluck('amount')),
             'gecikme' => $this->late()->count(),
         };
+    }
+
+    /** Where the figure is opened down to its papers. The sum there is the same. */
+    public function url(string $what): string
+    {
+        $settled = route('summary.customers', ['layihe' => $this->project->id]);
+
+        return match ($what) {
+            // Without a contract it is the sum of the estimates, and that stands with them.
+            'muqavile' => $this->money()->settled()->now === null ? route('projects.show', $this->project->id).'#smetalar' : $settled,
+            'daxilolma' => $settled,
+            'maya' => route('summary.costs', ['layihe' => $this->project->id, 'dovr' => 'butun']),
+            'netice' => route('projects.result', $this->project->id),
+            default => route('panel.show', [$this->project->id, $what]),
+        };
+    }
+
+    /** What stands below the figure in small letters, if there is anything to say. */
+    public function below(string $what): ?string
+    {
+        $sum = fn (string $name, ?BigDecimal $sum) => $sum?->isPositive() ? "{$name}: ".azn($sum) : null;
+        $settled = $this->money()->settled();
+
+        return match ($what) {
+            'icra' => ($planned = $this->planned()) === null ? null : 'plan üzrə '.qty($planned).'%',
+            // What may still change a contract has a line of its own, see changes().
+            'muqavile' => $settled->now === null ? 'smeta üzrə' : null,
+            'maya' => $sum('smetadan kənar', $this->money()->outside()),
+            'daxilolma' => $sum('artıq ödəniş', $settled->extra) ?? $sum('qalıb', $settled->rest),
+            'borc' => $sum('ustalara və texnikaya', $this->money()->wages->debt),
+            default => null,
+        };
+    }
+
+    /** What nobody has decided about yet. It is in none of the figures. @return ?object see Changes::waiting(). Null as well where there is no contract that it could change */
+    public function changes(): ?object
+    {
+        return $this->money()->settled()->now === null ? null : ($this->waiting ??= Changes::waiting([$this->project->id]))[$this->project->id] ?? null;
     }
 
     /**
@@ -118,13 +199,8 @@ class Panel
     {
         return match ($what) {
             'icra' => $this->doneWork(),
-            'smeta' => $this->estimateRows(),
-            'maya' => $this->usedMaterial()->concat($this->earned())->concat($this->montage())->concat($this->expenses()),
             'odenilib' => $this->payments(),
             'borc' => $this->unpaidInvoices()->concat($this->unpaidWages())->concat($this->unpaidExpenses()),
-            'daxilolma' => self::incomes($this->project)->with('toAccount')->get()->toBase()->map(fn (MoneyOperation $income) => [
-                'title' => $income->title(), 'hint' => self::hint($income->happened_on->format('d.m.Y'), $income->toAccount->name, $income->document), 'url' => route('cash', ['hesab' => $income->to_account_id]).'#emeliyyatlar', 'value' => BigDecimal::of($income->amount),
-            ]),
             'gecikme' => $this->late(),
         };
     }
@@ -132,23 +208,6 @@ class Panel
     private static function hint(?string ...$parts): string
     {
         return implode(', ', array_filter($parts, filled(...)));
-    }
-
-    /** @return Builder<MoneyOperation> what the customer has paid and was not turned back */
-    public static function incomes(Project $project): Builder
-    {
-        return MoneyOperation::where('kind', 'customer_income')->where('project_id', $project->id)->whereNull('reverses_id')->whereDoesntHave('reversal')->orderByDesc('happened_on')->orderByDesc('id');
-    }
-
-    private function estimateRows(): Collection
-    {
-        $parts = $this->parts()->groupBy('estimate_id');
-
-        return $this->project->estimates()->get()->toBase()->map(function (Estimate $estimate) use ($parts) {
-            $total = Totals::sum($parts->get($estimate->id, []));
-
-            return ['title' => "Smeta {$estimate->number}", 'hint' => self::hint($estimate->dated_on?->format('d.m.Y'), "{$total->count} mövqe", $estimate->vat), 'url' => route('estimates.show', $estimate->id), 'value' => $total->sale];
-        });
     }
 
     private function doneWork(): Collection
@@ -176,20 +235,6 @@ class Panel
         return $this->used ??= Items::many($this->project, array_keys(array_filter($this->money()->materials(), fn (ItemStock $stock) => ! $stock->used('company')->isZero())))->toBase()->values();
     }
 
-    private function usedMaterial(): Collection
-    {
-        $stock = $this->money()->materials();
-
-        return $this->used()->map(function ($item) use ($stock) {
-            $here = $stock[$item->ref()];
-
-            return [
-                'title' => "{$item->code()} {$item->name}", 'url' => route('stock.item', [$this->project->id, $item->ref()]), 'value' => $here->usedValue(),
-                'hint' => fn () => self::hint('işlədilib: '.qty($here->used('company'))." {$item->unit}", $here->averagePrice() ? 'orta alış qiyməti: '.azn($here->averagePrice()).($here->hasUnpriced() ? ' (bəzi qəbulların qiyməti məlum deyil)' : '') : null),
-            ];
-        });
-    }
-
     /**
      * What the used material has cost in every building: general material where it was used up, any other in the building of its own position. All together it is ProjectMoney::used().
      *
@@ -211,47 +256,6 @@ class Panel
         return collect([...$this->project->sites->all(), null])->filter(fn (?Site $site) => array_key_exists($site->id ?? 0, $sums))->values()->map(fn (?Site $site) => [
             'name' => $site->name ?? 'Binası bilinmir', 'value' => $sums[$site->id ?? 0], 'isPartial' => $unknown[$site->id ?? 0],
         ]);
-    }
-
-    /**
-     * What masters, crews and contractors have earned, by their terms. What stands in an invoice already is taken off, and it is among the invoices.
-     */
-    private function earned(): Collection
-    {
-        $earned = array_filter($this->sums->wages()->deals, fn (object $deal) => $deal->project_id === $this->project->id && $deal->counted->isPositive());
-
-        return Deal::with(Deal::NAMED)->orderBy('id')->findMany(array_keys($earned))->toBase()->map(fn (Deal $deal) => [
-            'title' => $deal->said(), 'url' => route('deals.show', $deal->id), 'value' => $earned[$deal->id]->counted,
-            'hint' => self::hint($deal->kindName(), ...$earned[$deal->id]->deducted->isPositive() ? ['hesablanıb: '.azn($earned[$deal->id]->accrued), 'invoysdadır: '.azn($earned[$deal->id]->deducted)] : []),
-        ]);
-    }
-
-    /** What suppliers have installed, out of their invoices. The price of the goods beside it is counted when they are used up. */
-    private function montage(): Collection
-    {
-        $rows = collect($this->sums->wages()->montage)->filter(fn (object $row) => $row->project_id === $this->project->id && $row->amount?->isPositive());
-        if ($rows->isEmpty()) {
-            return $rows;
-        }
-        [$invoices, $lines] = [Invoice::with('supplier')->findMany($rows->pluck('invoice_id')->unique()), EstimateLine::ofProject($this->project, $rows->pluck('line')->filter()->unique()->all())];
-
-        return $rows->map(function (object $row) use ($invoices, $lines) {
-            [$invoice, $line] = [$invoices->find($row->invoice_id), $lines[$row->line] ?? null];
-
-            return [
-                'title' => "{$invoice->title()}, {$invoice->supplier->name}", 'url' => route('invoices.show', $invoice->id), 'value' => $row->amount,
-                'hint' => 'montaj'.($line === null ? '' : ': '.self::hint("{$line->code()} {$line->name}", $row->volume->isPositive() ? qty($row->volume)." {$line->unit}" : null)),
-            ];
-        })->values();
-    }
-
-    /** @param ?array<int, BigDecimal> $left only these, and what is left to pay for them; null: all of them, whole */
-    private function expenses(?array $left = null): Collection
-    {
-        return Expense::with('category')->where('project_id', $this->project->id)->whereNull('cancelled_at')->when($left !== null, fn (Builder $query) => $query->whereIntegerInRaw('id', array_keys($left)))
-            ->orderByDesc('spent_on')->orderByDesc('id')->get()->toBase()->map(fn (Expense $expense) => [
-                'title' => "{$expense->title()}, {$expense->category->name}", 'hint' => self::hint($expense->spent_on->format('d.m.Y'), $expense->payee), 'url' => route('expenses.show', $expense->id), 'value' => $left[$expense->id] ?? BigDecimal::of($expense->amount),
-            ]);
     }
 
     /** @return Collection<int, array{part: int, value: BigDecimal}> the last one first. What a supplier has given back is no payment of ours and takes off what was paid */
@@ -329,7 +333,9 @@ class Panel
         $paid = Debts::paidExpenses([$this->project->id]);
         $left = Expense::toBase()->where('project_id', $this->project->id)->whereNull('cancelled_at')->pluck('amount', 'id')->map(fn (string|int|float $amount, int $id) => decimal($amount)->toScale(2)->minus($paid[$id] ?? 0))->filter->isPositive()->all();
 
-        return $left === [] ? collect() : $this->expenses($left);
+        return $left === [] ? collect() : Expense::with('category')->orderByDesc('spent_on')->orderByDesc('id')->findMany(array_keys($left))->toBase()->map(fn (Expense $expense) => [
+            'title' => "{$expense->title()}, {$expense->category->name}", 'hint' => self::hint($expense->spent_on->format('d.m.Y'), $expense->payee), 'url' => route('expenses.show', $expense->id), 'value' => $left[$expense->id],
+        ]);
     }
 
     /** Debts are paid in a closed project too. The rest is over there. */
@@ -341,7 +347,7 @@ class Panel
             return $invoices->values();
         }
         $ends = $this->project->ends_on;
-        $warnings = Warnings::of($this->project, tasks: $this->overdue->works($this->project));
+        $warnings = Warnings::of($this->project, $this->schedule());
 
         return collect($ends?->isBefore(today()) && $this->project->status !== 'handed' ? [$row('Layihənin bitmə tarixi keçib', 'Bitməli idi', $ends, route('projects.show', $this->project->id))] : [])
             ->concat($this->overdue->tasks($this->project)->map(fn (Task $task) => $row("Tapşırıq: {$task->title}, {$task->assignee->full_name}", 'Son tarix', $task->due_on, route('tasks.show', $task->id))))

@@ -16,17 +16,13 @@ use Illuminate\Support\Facades\DB;
  */
 class Coverage
 {
-    /** Invoices that have installation in them, as a line of its own or inside the price of the goods. A mark that was taken back is a zero. */
-    public const PACKED = 'select invoice_id from invoice_lines where is_labour union select packed.invoice_id from invoice_line_labours join invoice_lines as packed on packed.id = invoice_line_labours.invoice_line_id'
-        .' where invoice_line_labours.id in (select max(id) from invoice_line_labours group by invoice_line_id) and (invoice_line_labours.amount is null or invoice_line_labours.amount > 0)';
-
-    /** How much of the sum of a line is installation, as somebody has said last. */
+    /** How much of the sum of a line is installation, as somebody has said last. Null: none, or nobody knows how much. */
     private const LABOUR = '(select amount from invoice_line_labours where invoice_line_id = invoice_lines.id order by id desc limit 1)';
 
     /** @var array<int, array{BigDecimal, string}> quantity and day by receipt line */
     private array $arrivals = [];
 
-    /** @var array<int, array{quantity: BigDecimal, price: BigDecimal, packed: bool, day: string, receipt: int, rest: BigDecimal}> by invoice line, the oldest invoice first; the price is that of the goods alone, "packed" says that there is installation in this invoice, "rest" has no goods yet */
+    /** @var array<int, array{quantity: BigDecimal, price: BigDecimal, day: string, receipt: int, rest: BigDecimal}> by invoice line, the oldest invoice first; the price is that of the goods alone, "rest" has no goods yet */
     private array $bills = [];
 
     /** @var list<array{int, BigDecimal, string}> receipt line, quantity and day */
@@ -70,10 +66,9 @@ class Coverage
             ->where(fn (Builder $query) => $query->where('invoices.status', 'posted')->when($draft, fn (Builder $query) => $query->orWhere('invoices.id', $draft)))
             ->when($projectIds !== null, fn (Builder $query) => $query->whereIn(aside('invoice_lines.project_id', $few), $projectIds))->when($supplierId !== null, fn (Builder $query) => $query->whereIn('invoices.supplier_id', (array) $supplierId))
             ->orderBy('invoices.dated_on')->orderBy('invoices.id')->orderBy('invoice_lines.id');
-        $labour = [DB::raw(self::LABOUR.' as labour'), DB::raw('case when invoice_lines.invoice_id in ('.self::PACKED.') then 1 else 0 end as packed')];
-        foreach (Supply::only($lines, 'invoice_lines', $refs)->get(['invoices.supplier_id', 'invoices.dated_on', 'invoice_lines.*', ...$labour]) as $row) {
+        foreach (Supply::only($lines, 'invoice_lines', $refs)->get(['invoices.supplier_id', 'invoices.dated_on', 'invoice_lines.*', DB::raw(self::LABOUR.' as labour')]) as $row) {
             $quantity = decimal($row->quantity);
-            $of($row)->bills[$row->id] = ['quantity' => $quantity, 'price' => self::priceOf($row, $quantity), 'packed' => (bool) $row->packed, 'day' => substr($row->dated_on, 0, 10), 'receipt' => (int) $row->receipt_line_id, 'rest' => $quantity];
+            $of($row)->bills[$row->id] = ['quantity' => $quantity, 'price' => self::priceOf($row, $quantity), 'day' => substr($row->dated_on, 0, 10), 'receipt' => (int) $row->receipt_line_id, 'rest' => $quantity];
         }
 
         return array_map(fn (self $coverage) => $coverage->settle(), $found);
@@ -123,41 +118,200 @@ class Coverage
     }
 
     /**
-     * What the invoices of a project say about the price; the average if there are several.
-     * Whatever has a price of its own keeps it, that of the order as a rule. Only an invoice with installation goes before it: the order may have had both in one price, or divided them in another way.
+     * What accepted goods have cost; the average if there are several prices. The invoice counts before the order.
      *
-     * @param  int|array<int>  $projectId  one, or several at once
      * @param  ?array<string>  $refs  only of these positions, null for all
-     * @param  array<int, BigDecimal>  $agreed  the prices that are known without an invoice, by receipt line
-     * @return array<int, BigDecimal> by receipt line; of those with a price of their own only the ones that it is not true for any more
+     * @return array<int, BigDecimal> by receipt line, without those that have no price
      */
-    public static function prices(int|array $projectId, ?array $refs = null, array $agreed = []): array
+    public static function prices(int $projectId, ?array $refs = null): array
     {
         $prices = [];
-        foreach (self::load((array) $projectId, refs: $refs) as $coverage) {
-            $quantity = $sum = $packed = [];
-            foreach ($coverage->parts as $part) {
-                [$receipt, $bill, $own] = [$part->receipt, $coverage->bills[$part->bill], $agreed[$part->receipt] ?? null];
-                // Next to a price of its own only what is still here counts: what was given back before the invoice came is not in it.
-                $count = $own === null ? $part->quantity : $part->quantity->minus($part->back);
-                [$quantity[$receipt], $sum[$receipt]] = [$count->plus($quantity[$receipt] ?? 0), $count->multipliedBy($own === null || $bill['packed'] ? $bill['price'] : $own)->plus($sum[$receipt] ?? 0)];
-                $packed[$receipt] = ($packed[$receipt] ?? false) || $bill['packed'];
+        foreach (self::priced([$projectId], $refs) as $rows) {
+            $quantity = $sum = [];
+            foreach ($rows as $row) {
+                if ($row->price !== null && $row->whole->isPositive()) {
+                    $quantity[$row->receipt] = $row->whole->plus($quantity[$row->receipt] ?? 0);
+                    $sum[$row->receipt] = $row->whole->multipliedBy($row->price)->plus($sum[$row->receipt] ?? 0);
+                }
             }
             foreach ($sum as $receipt => $all) {
-                $count = $quantity[$receipt];
-                if (isset($agreed[$receipt])) {
-                    // And so does what no invoice has yet.
-                    [$count, $all] = [$count->plus($coverage->open[$receipt]), $all->plus($coverage->open[$receipt]->multipliedBy($agreed[$receipt]))];
-                    if (! $packed[$receipt] || $count->isZero()) {
-                        continue;
-                    }
-                }
-                // Not rounded to a qəpik: it is multiplied by the quantity again.
-                $prices[$receipt] = $all->dividedBy($count, 10, RoundingMode::HalfUp);
+                $prices[$receipt] = $all->dividedBy($quantity[$receipt], 10, RoundingMode::HalfUp);
             }
         }
 
         return $prices;
+    }
+
+    /**
+     * The same as rows for ItemStock::buy(), without what went back.
+     *
+     * @param  array<string>  $refs
+     * @return array<int, array<string, list<object>>> by project and position
+     */
+    public static function goods(array $projectIds, array $refs): array
+    {
+        $goods = [];
+        foreach (self::priced($projectIds, $refs) as $key => $rows) {
+            [, $project, $ref] = explode('.', $key, 3);
+            $goods[$project][$ref] = [...$goods[$project][$ref] ?? [], ...$rows];
+        }
+
+        return $goods;
+    }
+
+    /**
+     * Positions whose invoices say something else about the price than their receipts. Nearly always both say the same, and then nobody has to go through them receipt by receipt.
+     *
+     * @param  ?array<string>  $refs  only of these positions, null for all
+     * @return array<int, list<string>> by project
+     */
+    public static function repriced(array $projectIds, ?array $refs = null): array
+    {
+        $lines = fn () => Supply::only(DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')->leftJoin('receipt_lines', 'receipt_lines.id', '=', 'invoice_lines.receipt_line_id')
+            ->whereIn(aside('invoice_lines.project_id', $refs !== null), $projectIds)->where('invoices.status', 'posted')->where('invoice_lines.is_labour', false), 'invoice_lines', $refs);
+        $of = ['invoice_lines.project_id', 'invoice_lines.estimate_line_id', 'invoice_lines.extra_material_id'];
+        $other = $lines()->where(fn (Builder $query) => $query->whereNull('receipt_lines.price')->orWhereColumn('receipt_lines.price', '<>', 'invoice_lines.price')
+            ->orWhereExists(fn (Builder $labour) => $labour->from('invoice_line_labours')->whereColumn('invoice_line_labours.invoice_line_id', 'invoice_lines.id'))
+            // A receipt that was turned back: its invoice is about other goods now.
+            ->orWhereExists(fn (Builder $undone) => $undone->from('stock_movements')->whereColumn('stock_movements.receipt_line_id', 'receipt_lines.id')->where('kind', 'receipt')->whereNotNull('reverses_id')))->distinct()->get($of);
+        // More invoiced than was brought: the rest of the invoice is about other goods as well.
+        $more = $lines()->groupBy(...$of, ...['receipt_lines.id', 'receipt_lines.quantity'])->havingRaw('sum(invoice_lines.quantity) > receipt_lines.quantity')->get($of);
+        $found = [];
+        foreach ($other->concat($more) as $row) {
+            $found[$row->project_id][] = Supply::ref($row);
+        }
+
+        return array_map(fn (array $positions) => array_values(array_unique($positions)), $found);
+    }
+
+    /**
+     * Accepted goods piece by piece with what they have cost: the price of the invoice without the installation in it, and what no invoice is about yet keeps the price of its receipt.
+     *
+     * @return array<string, list<object{receipt: int, to_place: string, whole: BigDecimal, quantity: BigDecimal, price: ?BigDecimal}>> by "supplier.project.position"; "quantity" is without what went back
+     */
+    private static function priced(array $projectIds, ?array $refs): array
+    {
+        $loaded = self::load($projectIds, refs: $refs);
+        $receipts = array_merge([], ...array_map(fn (self $one) => array_keys($one->open), array_values($loaded)));
+        $agreed = DB::table('receipt_lines')->whereIntegerInRaw('id', $receipts)->whereNotNull('price')->pluck('price', 'id')->map(decimal(...))->all();
+
+        return array_map(fn (self $coverage) => $coverage->pieces($agreed), $loaded);
+    }
+
+    /** @param array<int, BigDecimal> $agreed the prices of the receipts */
+    private function pieces(array $agreed): array
+    {
+        $rows = $quantity = $sum = [];
+        $piece = fn (int $receipt, BigDecimal $whole, BigDecimal $left, ?BigDecimal $price) => (object) ['receipt' => $receipt, 'to_place' => 'stock', 'whole' => $whole, 'quantity' => $left, 'price' => $price];
+        foreach ($this->parts as $part) {
+            $price = $this->bills[$part->bill]['price'];
+            $quantity[$part->receipt] = $part->quantity->plus($quantity[$part->receipt] ?? 0);
+            $sum[$part->receipt] = $part->quantity->multipliedBy($price)->plus($sum[$part->receipt] ?? 0);
+            $rows[] = $piece($part->receipt, $part->quantity, $part->quantity->minus($part->back), $price);
+        }
+        foreach ($this->open as $receipt => $left) {
+            // Goods that came without a price cost what the invoices say about the rest of them.
+            $rows[] = $piece($receipt, $left, $left, $agreed[$receipt] ?? (isset($sum[$receipt]) ? $sum[$receipt]->dividedBy($quantity[$receipt], 10, RoundingMode::HalfUp) : null));
+        }
+
+        return $rows;
+    }
+
+    /**
+     * What goods that went back have taken off the debt to a supplier, day by day. A return counts from its own day until the day it was turned back, but not before there is an invoice that it could be about.
+     *
+     * @param  list<int>  $projectIds
+     * @return list<object{day: string, project_id: int, ref: string, amount: BigDecimal}> "amount" is what the debt has changed by, position by position
+     */
+    public static function credits(array $projectIds, int $supplierId): array
+    {
+        $found = [];
+        foreach (self::history($projectIds, [$supplierId]) as $goods) {
+            $before = Debts::sum([]);
+            foreach ($goods->days as $day => $back) {
+                $debt = new SupplierDebt($supplierId, $goods->project_id);
+                foreach ($back as $bill => $quantity) {
+                    $debt->credit($goods->bills[$bill], $quantity);
+                }
+                if (! $debt->returned->isEqualTo($before)) {
+                    $found[] = (object) ['day' => $day, 'project_id' => $goods->project_id, 'ref' => $goods->ref, 'amount' => $before->minus($debt->returned)];
+                    $before = $debt->returned;
+                }
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * How much of what was invoiced had gone back by the end of a day, for every day on which that has changed.
+     *
+     * @param  list<int>  $projectIds
+     * @param  list<int>  $supplierIds
+     * @param  list<string>  $refs  only these positions
+     * @return array<int, array<string, BigDecimal>> by invoice line and by day, the oldest day first; only lines of which something was ever given back
+     */
+    public static function returnedByDay(array $projectIds, array $supplierIds, array $refs): array
+    {
+        $found = [];
+        foreach (self::history($projectIds, $supplierIds, $refs) as $goods) {
+            foreach (array_keys(array_replace([], ...array_values($goods->days))) as $bill) {
+                $found[$bill] = array_map(fn (array $back) => $back[$bill] ?? BigDecimal::zero(), $goods->days);
+            }
+        }
+
+        return $found;
+    }
+
+    /**
+     * Goods of which something was ever given back, as they stood at the end of every day on which something happened to them.
+     * Every day is counted from the documents of the days before it, so a day that is over changes only when somebody writes a document for an earlier day.
+     *
+     * @param  list<int>  $projectIds
+     * @param  list<int>  $supplierIds
+     * @param  ?list<string>  $refs  only these positions, null for all
+     * @return iterable<object{project_id: int, ref: string, bills: array<int, object>, days: array<string, array<int, BigDecimal>>}> one position of one supplier after another: the lines of its invoices, and by day how much of which line had gone back
+     */
+    private static function history(array $projectIds, array $supplierIds, ?array $refs = null): iterable
+    {
+        $moves = fn (?array $refs) => Supply::only(DB::table('stock_movements')->join('receipt_lines', 'receipt_lines.id', '=', 'stock_movements.receipt_line_id')->join('receipts', 'receipts.id', '=', 'receipt_lines.receipt_id')
+            ->where('stock_movements.owner', 'company')->whereIntegerInRaw('receipts.supplier_id', $supplierIds)->whereIn(aside('stock_movements.project_id'), $projectIds)->whereNull('stock_movements.reverses_id'), 'stock_movements', $refs);
+        // Little is ever given back, so only those positions are gone through.
+        $refs = $refs === [] ? [] : $moves($refs)->where('kind', 'supplier_return')->get(['stock_movements.estimate_line_id', 'stock_movements.extra_material_id'])->map(Supply::ref(...))->unique()->values()->all();
+        if ($refs === []) {
+            return;
+        }
+        $day = fn (?string $time) => $time === null ? null : substr($time, 0, 10);
+        $papers = [];
+        $moved = $moves($refs)->leftJoin('stock_movements as undone', 'undone.reverses_id', '=', 'stock_movements.id')->whereIn('stock_movements.kind', ['receipt', 'supplier_return'])->orderBy('stock_movements.id')
+            ->get(['receipts.supplier_id', 'stock_movements.project_id', 'stock_movements.estimate_line_id', 'stock_movements.extra_material_id', 'stock_movements.receipt_line_id', 'stock_movements.kind', 'stock_movements.quantity', 'stock_movements.happened_on', 'undone.happened_on as until']);
+        foreach ($moved as $row) {
+            [$row->from, $row->until] = [$day($row->happened_on), $day($row->until)];
+            $papers["{$row->supplier_id}.{$row->project_id}.".Supply::ref($row)][] = $row;
+        }
+        $billed = Supply::only(DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')->whereIntegerInRaw('invoices.supplier_id', $supplierIds)->whereNotNull('invoices.posted_at')->where('invoice_lines.is_labour', false), 'invoice_lines', $refs)
+            ->orderBy('invoices.dated_on')->orderBy('invoices.id')->orderBy('invoice_lines.id')->get(['invoice_lines.*', 'invoices.supplier_id', 'invoices.dated_on', 'invoices.cancelled_at']);
+        foreach ($billed as $row) {
+            // An invoice for a day that has not come yet may be cancelled before it.
+            [$row->kind, $row->from, $row->until] = ['bill', $day($row->dated_on), $row->cancelled_at === null ? null : max($day($row->cancelled_at), $day($row->dated_on))];
+            $papers["{$row->supplier_id}.{$row->project_id}.".Supply::ref($row)][] = $row;
+        }
+        foreach ($papers as $key => $rows) {
+            [$supplier, $project, $ref] = explode('.', $key, 3);
+            $days = array_unique(array_filter([...array_column($rows, 'from'), ...array_column($rows, 'until')]));
+            sort($days);
+            $back = [];
+            foreach ($days as $today) {
+                $state = new self((int) $supplier, (int) $project);
+                foreach ($rows as $row) {
+                    if ($row->from <= $today && ($row->until === null || $row->until > $today)) {
+                        $row->kind === 'bill' ? $state->bills[$row->id] = ['quantity' => decimal($row->quantity), 'price' => decimal($row->price ?? 0), 'day' => $row->from, 'receipt' => (int) $row->receipt_line_id, 'rest' => decimal($row->quantity)] : $state->moved($row);
+                    }
+                }
+                $back[$today] = $state->settle()->returned();
+            }
+            yield (object) ['project_id' => (int) $project, 'ref' => $ref, 'bills' => array_column(array_filter($rows, fn (object $row) => $row->kind === 'bill'), null, 'id'), 'days' => $back];
+        }
     }
 
     private function moved(object $row): void
@@ -217,7 +371,10 @@ class Coverage
             $steps[] = [$day, 1, $order, fn () => $this->bill($bill)];
         }
         foreach ($this->returns as $order => [$receipt, $quantity, $day]) {
-            $steps[] = [max($day, $this->arrivals[$receipt][1]), 2, $order, fn () => $this->sendBack($receipt, $quantity)];
+            // On an earlier day the receipt may have been turned back already and the return not yet, see credits().
+            if (isset($this->arrivals[$receipt])) {
+                $steps[] = [max($day, $this->arrivals[$receipt][1]), 2, $order, fn () => $this->sendBack($receipt, $quantity)];
+            }
         }
         usort($steps, fn (array $a, array $b) => array_slice($a, 0, 3) <=> array_slice($b, 0, 3));
         foreach ($steps as [, , , $step]) {

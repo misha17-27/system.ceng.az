@@ -237,11 +237,12 @@ class SupplyRightsTest extends TestCase
         $works = ['Layihələr', 'Tapşırıqlar'];
         $menu = [
             'director' => ['Panel', ...$works, 'Satınalma', 'Maliyyə', 'İdarəetmə'], 'admin' => ['Layihələr', 'Əməkdaşlar'], 'manager' => [...$works, 'Satınalma', 'Maliyyə', 'Sifarişçilər'],
-            'estimator' => $works, 'foreman' => $works, 'buyer' => [...$works, 'Satınalma', 'Maliyyə'], 'storekeeper' => [...$works, 'Satınalma'], 'finance' => [...$works, 'Satınalma', 'Maliyyə'], 'customer' => ['Layihələr'],
+            'estimator' => [...$works, 'Yekun hesabatlar'], 'foreman' => $works, 'buyer' => [...$works, 'Satınalma', 'Maliyyə'], 'storekeeper' => [...$works, 'Satınalma'], 'finance' => [...$works, 'Satınalma', 'Maliyyə'], 'customer' => ['Layihələr'],
         ];
         $tabs = [
+            'panel' => ['Panel', 'Yekun hesabatlar'], 'summary' => ['Panel', 'Yekun hesabatlar'],
             'purchases' => ['Satınalma', 'Təchizatçılar'], 'suppliers' => ['Satınalma', 'Təchizatçılar'], 'customers' => ['Sifarişçilər', 'Əməkdaşlar', 'Jurnal'], 'journal' => ['Sifarişçilər', 'Əməkdaşlar', 'Jurnal'],
-            'tasks' => ['Tapşırıqlar', 'Nəzarət'], 'control' => ['Tapşırıqlar', 'Nəzarət'], 'cash' => ['İnvoyslar', 'Ödənişlər', 'Əlavə xərclər', 'Ustalar və podratçılar', 'Texnika', 'Kassa və bank'], 'home' => ['Layihələr', 'Tenderlər'], 'tenders' => ['Layihələr', 'Tenderlər'], 'panel' => [],
+            'tasks' => ['Tapşırıqlar', 'Nəzarət'], 'control' => ['Tapşırıqlar', 'Nəzarət'], 'cash' => ['İnvoyslar', 'Ödənişlər', 'Əlavə xərclər', 'Ustalar və podratçılar', 'Texnika', 'Kassa və bank'], 'home' => ['Layihələr', 'Tenderlər'], 'tenders' => ['Layihələr', 'Tenderlər'],
         ];
         $links = function (string $page, string $nav): array {
             preg_match('/<nav [^>]*aria-label="'.$nav.'">(.*?)<\/nav>/su', $page, $found);

@@ -165,6 +165,18 @@ function seen(mixed $what): string
     return hash_hmac('sha256', json_encode($what), config('app.key'));
 }
 
+/** Whether a folded text has all of these words. @param list<string> $words */
+function array_all_in(array $words, string $text): bool
+{
+    foreach ($words as $word) {
+        if (! str_contains($text, $word)) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
 function journal(string $text, ?Project $project = null): void
 {
     LogEntry::create(['user_id' => auth()->id(), 'project_id' => $project?->id, 'text' => $text]);

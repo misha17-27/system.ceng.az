@@ -10,7 +10,7 @@
 @if ($contract->attachments->isEmpty())<p class="note warning">İmzalanmış müqavilənin faylı hələ əlavə edilməyib.</p>@endif
 <dl class="sums"><div><dt>{{ $changed ? 'İndiki məbləğ' : 'Məbləğ' }}, {{ $contract->vat }}</dt><dd>{{ azn($contract->sum()) }} AZN</dd></div>
 @if ($changed)<div><dt>İlkin məbləğ</dt><dd>{{ azn($contract->amount) }} AZN</dd></div>@endif
-@if ($came)<div><dt>Sifarişçidən gəlib</dt><dd>{{ azn($came) }} AZN</dd></div><div><dt>{{ $rest->isNegative() ? 'Müqavilədən artıq gəlib' : 'Müqavilə üzrə qalıq' }}</dt><dd>{{ azn($rest->abs()) }} AZN</dd></div>@endif
+@if ($settled)<div><dt>Sifarişçidən gəlib</dt><dd>{{ azn($settled->came) }} AZN</dd></div><div><dt>{{ $settled->extra->isPositive() ? 'Artıq ödəniş' : 'Müqavilə üzrə qalan məbləğ' }}</dt><dd><a href="{{ route('summary.customers', ['layihe' => $project->id]) }}">{{ azn($settled->extra->isPositive() ? $settled->extra : $settled->rest) }} AZN</a></dd></div>@endif
 <div><dt>Müddət</dt><dd>{{ $contract->starts_on->format('d.m.Y') }} – {{ $contract->endsOn()->format('d.m.Y') }}</dd></div>
 @if (! $contract->endsOn()->isSameDay($contract->ends_on))<div><dt>İlkin son gün</dt><dd>{{ $contract->ends_on->format('d.m.Y') }}</dd></div>@endif
 @if ($contract->advance !== null)<div><dt>Avans</dt><dd>{{ azn($contract->advance) }} AZN</dd></div>@endif
@@ -18,7 +18,7 @@
 @if ($total->count)<div><dt>Smetaların cəmi, indi</dt><dd>{{ azn($total->sale) }} AZN</dd></div>@endif
 @if ($user->seesCosts())<div><dt>Plan maya dəyəri (müqavilə günü)</dt><dd>{{ azn($contract->budget) }} AZN</dd></div>
 @if ($total->count)<div><dt>Plan maya dəyəri, indi</dt><dd>{{ azn($total->cost) }} AZN @if ($total->incomplete)<span class="partial">natamam</span>@endif</dd></div>@endif @endif</dl>
-@if ($rest?->isPositive())<p class="hint">Hələ görülməmiş işlərin pulu da bu qalığa daxil ola bilər.</p>@endif
+@if ($settled?->rest->isPositive())<p class="hint">Hələ görülməmiş işlərin pulu da bu qalığa daxil ola bilər.</p>@endif
 @if ($user->seesCosts() && $contract->unpriced)<p class="note warning">Müqavilə günü {{ $contract->unpriced }} mövqenin alış və ya işçilik qiyməti məlum deyildi. Onlar plan maya dəyərinə daxil edilməyib.</p>@endif
 @if ($difference && ! $difference->isZero())<p class="note">{{ $contract->offer_id ? 'Qəbul edilən təklif' : 'Smetaların cəmi (müqavilə günü)' }}: {{ azn($contract->estimate_amount) }} AZN. Fərq: {{ $difference->isPositive() ? '+' : '' }}{{ azn($difference) }} AZN.<br>Səbəb: {{ $contract->difference_reason }}</p>@endif
 <section><h2>Dəyişikliklər</h2>@include('changes.link', ['waiting' => $waiting])</section>

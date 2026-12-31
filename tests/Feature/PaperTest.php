@@ -19,11 +19,12 @@ class PaperTest extends TestCase
         $files = [
             'offers.excel' => $this->offer($this->tender())->id, 'drawings.table.excel' => $this->drawing()->id, 'estimates.excel' => $this->project->estimates()->sole()->id,
             'schedule.excel' => $this->project->id, 'approvals.excel' => $this->project->id, 'cash.excel' => ['bas' => '2026-12-01', 'son' => '2026-12-23'],
+            'extras.excel' => $this->project->id, 'summary.excel' => 'plan-fakt',
         ];
         $names = collect(Route::getRoutes()->getRoutesByName())->keys()->filter(fn (string $name) => str_ends_with($name, '.excel'));
         $this->assertEqualsCanonicalizing($names->values()->all(), array_keys($files), 'Every file that can be taken is checked here.');
         $this->switchTo('director');
-        foreach ($files as $name => $what) {
+        foreach ([...collect($files)->map(fn (mixed $what, string $name) => [$name, $what])->values(), ...array_map(fn (string $report) => ['summary.excel', $report], ['xercler', 'hesablasma', 'sifarisciler'])] as [$name, $what]) {
             $path = $this->tempFile();
             file_put_contents($path, $this->get(route($name, $what))->assertOk()->streamedContent());
             $page = IOFactory::load($path)->getActiveSheet()->getPageSetup();

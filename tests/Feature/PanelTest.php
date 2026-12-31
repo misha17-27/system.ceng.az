@@ -10,6 +10,7 @@ use App\Support\Control\Panel;
 use App\Support\Money\Debts;
 use Brick\Math\BigDecimal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Tests\BuildsProject;
 use Tests\ChecksChanges;
 use Tests\TestCase;
@@ -45,6 +46,59 @@ class PanelTest extends TestCase
     private function text(string $html): string
     {
         return trim(preg_replace('/\s+/u', ' ', str_replace("\u{00A0}", ' ', html_entity_decode(strip_tags($html)))));
+    }
+
+    /** It is in neither of the two sums: nobody has signed it yet. */
+    public function test_what_may_still_change_the_contract_stands_beside_it(): void
+    {
+        $this->signed(['amount' => '2200']);
+        foreach (['deciding' => '1000', 'counting' => '70'] as $status => $amount) {
+            $this->changeAsked()->forceFill(['status' => $status, 'amount' => $amount, 'days' => 2])->save();
+        }
+        // 110 of 100 m² are done: 10 at 22 that nobody has agreed to pay for.
+        $this->approve($this->reported([[$this->roof, '110']]))->assertSessionHasNoErrors();
+        $this->assertStringContainsString('2 200,00təsdiqlənsə +1 000,00, hesablanır: 1, razılaşdırılmamış iş: 220,00', $this->text($this->switchTo('director')->get(route('panel'))->assertOk()->assertSee(route('changes', $this->project->id))->getContent()));
+        $result = fn () => $this->text($this->get(route('projects.result', $this->project->id))->assertOk()->getContent());
+        $this->assertStringContainsString('Müqavilə, indiki məbləğ 2 200,00', $page = $result());
+        $this->assertStringContainsString('Gözləyən dəyişikliklər: təsdiqlənsə +1 000,00 AZN. Bu məbləğ nəticəyə daxil deyil. Dəyişikliklərə bax', $page);
+        $this->assertStringNotContainsString('nəticə düzgün olmaya bilər', $page);
+        DB::table('contracts')->update(['vat' => Estimate::VAT[array_key_last(Estimate::VAT)]]);
+        DB::table('estimates')->update(['vat' => Estimate::VAT[array_key_first(Estimate::VAT)]]);
+        $this->assertStringContainsString('nəticə düzgün olmaya bilər', $result());
+    }
+
+    public function test_without_a_contract_its_place_is_taken_by_the_sum_of_the_estimates_and_opens_them(): void
+    {
+        [$estimates, $settled] = [route('projects.show', $this->project->id).'#smetalar', route('summary.customers', ['layihe' => $this->project->id])];
+        $panel = $this->switchTo('director')->get(route('panel'))->assertOk()->assertSee($estimates);
+        $this->assertStringContainsString('2 700,00smeta üzrə', $this->text($panel->getContent()));
+        $this->assertStringContainsString('Smetaların satışı (müqavilə yoxdur) 2 700,00', $said = $this->text($this->get(route('projects.result', $this->project->id))->assertOk()->assertSee($estimates)->getContent()));
+        $this->assertStringContainsString('Faktiki maya dəyəri 0,00', $said);
+        $this->assertStringContainsString('2 700,00 AZN', $this->text(str($this->get(route('projects.show', $this->project->id))->assertOk()->getContent())->after('id="smetalar"')->before('</section>')->toString()));
+        $this->signed(['amount' => '2200']);
+        $this->switchTo('director')->get(route('panel'))->assertOk()->assertDontSee($estimates)->assertSee($settled);
+        $this->get(route('projects.result', $this->project->id))->assertOk()->assertDontSee($estimates)->assertSee($settled);
+    }
+
+    public function test_what_should_be_done_by_now_stands_below_what_is_done(): void
+    {
+        DB::table('estimate_lines')->where('id', $this->paint->id)->update(['removed_in' => 2]);
+        // Ten working days, eight of them until today: 55 of 100 m².
+        $this->inForce($this->roof, '68.75', '2026-12-15', '2026-12-25');
+        $this->approve($this->reported([[$this->roof, '40']]))->assertSessionHasNoErrors();
+        $panel = fn () => $this->text($this->switchTo('director')->get(route('panel'))->assertOk()->getContent());
+        $page = fn () => $this->text($this->switchTo('director')->get(route('panel.show', [$this->project->id, 'icra']))->assertOk()->getContent());
+        $this->assertStringContainsString('40% plan üzrə 55%', $panel());
+        $this->assertStringContainsString('Qrafik üzrə bu günə 55% görülməlidir.', $said = $page());
+        $this->assertStringNotContainsString('Qrafikdə olmayan', $said);
+        // Nobody has planned the paint. It makes both figures smaller, so it has to be said.
+        DB::table('estimate_lines')->where('id', $this->paint->id)->update(['removed_in' => null]);
+        $this->assertStringContainsString('32,6% plan üzrə 44,8%', $panel());
+        $this->assertStringContainsString('Qrafikdə olmayan mövqelər: 1, satışı 500,00 AZN. Onlar bu faizdə nəzərə alınmayıb.', $page());
+        // Nothing is expected of a building that has been handed over.
+        DB::table('projects')->where('id', $this->project->id)->update(['status' => 'handed']);
+        $this->assertStringNotContainsString('plan üzrə', $panel());
+        $this->assertStringNotContainsString('Qrafik', $page());
     }
 
     private function assertAddsUp(Project $project): void

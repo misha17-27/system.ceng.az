@@ -95,6 +95,9 @@ class AppServiceProvider extends ServiceProvider
         Gate::define('edit-deals', fn (User $user) => $user->editsDeals());
         Gate::define('edit-terms', fn (User $user) => $user->editsTerms());
         Gate::define('edit-wages', fn (User $user) => $user->editsPrices());
+        Gate::define('see-statements', fn (User $user) => $user->seesStatements());
+        Gate::define('see-settlements', fn (User $user) => $user->seesSettlements());
+        Gate::define('see-summary', fn (User $user) => $user->seesSummary());
         Gate::define('see-notices', fn (User $user) => $user->seesNotices());
         Gate::define('see-tasks', fn (User $user) => $user->seesTasks());
         Gate::define('edit-tasks', fn (User $user) => $user->editsTasks());

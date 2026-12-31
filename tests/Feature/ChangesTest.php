@@ -506,8 +506,7 @@ class ChangesTest extends TestCase
         $this->moveTo($second, 'asked');
         $decided->forceFill(['status' => 'approved', 'amount' => '0', 'decided_by' => $this->people['director']->id, 'decided_at' => now()])->save();
         // It is said before that happens: they do not come back when the project is opened again.
-        $question = route('projects.show', [$this->project->id, 'bagla' => 1]);
-        $this->switchTo('manager')->get($question)->assertSeeInOrder(['Layihədə hələ açıq qalıb:', 'Qərar verilməyib: 2 dəyişiklik sorğusu. Layihə bağlananda geri götürüləcək', 'Bəli, layihəni bağla']);
+        $this->switchTo('manager')->get(route('projects.finish', $this->project->id))->assertSeeInOrder(['Bitməyib', route('changes', $this->project->id), 'Qərar verilməyən dəyişiklik sorğuları. Layihə bağlananda geri götürüləcək', '<b>2</b>', 'Layihəni bağla'], false);
         $this->closeProject()->assertSessionHasNoErrors();
         foreach ([$first, $second] as $change) {
             $this->assertSame(['withdrawn', 'Layihə bağlanıb', 'director'], [$change->refresh()->status, $change->decide_reason, $change->decider->username]);
@@ -528,7 +527,7 @@ class ChangesTest extends TestCase
         // Opened again, they stay as they are: whoever still wants it asks anew.
         $this->reopenProject()->assertSessionHasNoErrors();
         $this->assertSame('withdrawn', $first->refresh()->status);
-        $this->switchTo('manager')->get($question)->assertSee('Bəli, layihəni bağla')->assertDontSee('dəyişiklik sorğusu');
+        $this->switchTo('manager')->get(route('projects.finish', $this->project->id))->assertSee('Bəli, layihəni bağla')->assertDontSee('dəyişiklik sorğuları');
         $this->assertSame(4, $this->changeAsked()->number);
     }
 

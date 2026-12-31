@@ -6,11 +6,10 @@ use App\Models\Project;
 use App\Models\User;
 use App\Support\Labour\Undone;
 use App\Support\Supply\ItemStock;
-use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Collection;
 
-/** The money of one project. These sums are about different things and are never added to each other. */
+/** The money of one project. These sums are about different things, and only cost() and "debt" add some of them up. */
 class ProjectMoney
 {
     /** Where the money of a project goes. */
@@ -31,6 +30,9 @@ class ProjectMoney
     /** What suppliers have been paid ahead. */
     public BigDecimal $advance;
 
+    /** Delivery less the discounts of the invoices. */
+    public BigDecimal $beside;
+
     public BigDecimal $expenses;
 
     /** @var array<string, object{paid: BigDecimal, debt: BigDecimal, advance: BigDecimal}> what "paid" and "debt" are made of, by the keys of PARTS. Not everybody may see all of it, see partsFor() */
@@ -45,19 +47,13 @@ class ProjectMoney
     /** Whether there is anything between the company and a master here. */
     private readonly bool $hasPerformers;
 
-    /** @var ?array<string, ItemStock> */
-    private ?array $materials = null;
-
     /** @var array<string, array{BigDecimal, list<string>}> */
     private array $worth = [];
 
     private readonly Sums $sums;
 
-    /**
-     * @param  ?Sums  $sums  if there are other projects on the page, too
-     * @param  ?array  $sources  where the material has come from, the same, see Supply::sourcesOf()
-     */
-    public function __construct(private readonly Project $project, ?Sums $sums = null, private readonly ?array $sources = null)
+    /** @param  ?Sums  $sums  if there are other projects on the page, too */
+    public function __construct(private readonly Project $project, ?Sums $sums = null)
     {
         $this->sums = $sums ?? new Sums([$project->id]);
         ['debts' => $this->debts, 'expenses' => $this->expenses, 'paid' => $paid] = $this->sums->of($project->id);
@@ -67,6 +63,7 @@ class ProjectMoney
         $this->invoiced = Debts::sum($debts->pluck('invoiced'));
         $this->owed = Debts::sum($debts->map->debt());
         $this->advance = Debts::sum($debts->pluck('advance'));
+        $this->beside = Debts::sum($debts->pluck('beside'));
         $this->parts = [
             'suppliers' => (object) ['paid' => Debts::sum($debts->pluck('paid')), 'debt' => $this->owed, 'advance' => $this->advance],
             'performers' => $this->wages,
@@ -76,7 +73,7 @@ class ProjectMoney
         $this->debt = Debts::sum(array_column($this->parts, 'debt'));
     }
 
-    /** Whether something in these sums is closed to this person: whoever sees the invoices need not know what masters earn. Then no total may say it either, or it could be counted out of the others. */
+    /** Whether something in these sums is closed to this person: whoever sees the invoices need not know what masters earn. Then no total of what is paid and owed may say it either, or it could be counted out of the others. */
     public function isClosedTo(User $user): bool
     {
         return $this->hasPerformers && ! $user->seesWages();
@@ -88,14 +85,26 @@ class ProjectMoney
         return $user->seesWages() ? $this->parts : array_diff_key($this->parts, ['performers' => true]);
     }
 
+    /** The contract as it is now, what the customer has paid and what is still to come. @return object see Settled::of() */
+    public function settled(): object
+    {
+        return $this->sums->settled($this->project->id);
+    }
+
+    /** What has come from the customer less what has left the accounts for the project. */
+    public function flow(): BigDecimal
+    {
+        return $this->settled()->came->minus($this->paid);
+    }
+
     /** @return array<string, ItemStock> by position. It takes longer than all the sums above, and not everyone may see what the material costs */
     public function materials(): array
     {
-        return $this->materials ??= Supply::stock($this->project->id, sources: $this->sources);
+        return $this->sums->materials($this->project->id);
     }
 
     /**
-     * @param  string  $what  usedValue or value, see ItemStock
+     * @param  string  $what  usedValue, lostValue or value, see ItemStock
      * @return array{BigDecimal, list<string>} the sum of what is known, and the positions that are not known, or only in part
      */
     private function worth(string $what): array
@@ -121,18 +130,38 @@ class ProjectMoney
         return $this->known('usedValue');
     }
 
-    /** How many used materials have a delivery whose price is not known. Those with no known price at all are not in the sum. */
-    public function usedUnknown(): int
+    /** Written off. Null as in used(). */
+    public function lost(): ?BigDecimal
     {
-        return count($this->worth('usedValue')[1]);
+        return $this->known('lostValue');
     }
 
-    /** What was used up, what masters have earned, the installation in the invoices, and the expenses. A payment does not change it. Null as in used(). */
+    /** What of the used material was never in the estimate, see ExtraMaterial. What has become a line since is no part of it, and what was written off is a loss like any other: it is the kind "kenar" of Costs. */
+    public function outside(): BigDecimal
+    {
+        $known = $this->sums->became($this->project->id);
+
+        return Debts::sum(array_filter(array_map(fn (string $ref, ItemStock $item) => str_starts_with($ref, 'e') && ! isset($known[$ref]) ? $item->usedValue() : null, array_map(strval(...), array_keys($this->materials())), $this->materials())));
+    }
+
+    /** How many materials that were used up or written off have a delivery whose price is not known. Those with no known price at all are not in the sum. */
+    public function usedUnknown(): int
+    {
+        return count($this->gone());
+    }
+
+    /** @return list<string> which materials these are */
+    private function gone(): array
+    {
+        return array_values(array_unique([...$this->worth('usedValue')[1], ...$this->worth('lostValue')[1]]));
+    }
+
+    /** What was used up and written off, delivery less discount, what masters and machines have earned, the installation in the invoices, and the expenses. A payment does not change it. Null as in used(). */
     public function cost(): ?BigDecimal
     {
-        $work = $this->expenses->plus($this->wages->accrued)->plus($this->wages->montage);
+        $cost = Debts::sum(array_filter([$this->used(), $this->lost(), $this->beside, $this->wages->accrued, $this->wages->montage, $this->expenses]));
 
-        return $work->isZero() ? $this->used() : $work->plus($this->used() ?? 0);
+        return $cost->isZero() && $this->usedUnknown() ? null : $cost;
     }
 
     /** Something of the cost is not known yet: the price of a material, see unpriced(), or what somebody has earned, see undone(). */
@@ -141,10 +170,10 @@ class ProjectMoney
         return $this->usedUnknown() > 0 || $this->wages->isPart;
     }
 
-    /** @return list<string> the positions of which something was used up or is on hand, and nobody knows what all of it has cost */
+    /** @return list<string> the positions of which something was used up, written off or is on hand, and nobody knows what all of it has cost */
     public function unpriced(): array
     {
-        return array_values(array_unique([...$this->worth('usedValue')[1], ...$this->worth('value')[1]]));
+        return array_values(array_unique([...$this->gone(), ...$this->worth('value')[1]]));
     }
 
     /** @return Collection<int, Undone> why something that masters have earned is not in the cost */

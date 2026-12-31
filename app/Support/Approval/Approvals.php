@@ -343,6 +343,16 @@ class Approvals
         });
     }
 
+    /** In a closed project the customer cannot answer any more. Called inside the closing: a new version of the question is sent once the project is open again. */
+    public static function close(Project $project): void
+    {
+        $open = Approval::where('project_id', $project->id)->where('status', 'sent')->orderBy('id')->get();
+        if ($open->isNotEmpty()) {
+            Approval::whereKey($open->modelKeys())->update(['status' => 'cancelled', 'cancel_reason' => 'Layihə bağlanıb']);
+            journal($open->map(fn (Approval $approval) => "{$approval->title()} ləğv edildi")->implode('; ').': Layihə bağlanıb', $project);
+        }
+    }
+
     /** Another product, another quantity or another price is another question. It begins with what the last one said. */
     public function renew(Approval $approval, User $user): Approval
     {

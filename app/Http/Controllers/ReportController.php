@@ -389,8 +389,10 @@ class ReportController extends Controller
                 throw ValidationException::withMessages(['project' => 'Siz baxandan sonra hesabat dəyişib. Yenidən yoxlayın və təsdiqləyin.']);
             }
         }));
+        // The customer does not see the old report any more, and its photos do not go over to the new one by themselves.
+        $closed = $report->corrects?->attachments()->where('visible_to_customer', true)->count();
 
-        return redirect()->route('reports.show', $id)->with('success', 'Hesabat təsdiqləndi.');
+        return redirect()->route('reports.show', $id)->with(array_filter(['success' => 'Hesabat təsdiqləndi.', 'warning' => $closed ? "Köhnə hesabatın {$closed} fotosu sifarişçi üçün bağlandı. Lazımdırsa, onları yeni hesabata əlavə edin." : null]));
     }
 
     public function sendBack(Request $request, int $id)

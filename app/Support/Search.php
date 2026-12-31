@@ -17,6 +17,7 @@ use App\Models\Tender;
 use App\Models\User;
 use App\Support\Labour\Machines;
 use App\Support\Money\InvoiceRows;
+use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
 use App\Support\Supply\Kept;
 use App\Support\Supply\Supply;
@@ -210,10 +211,6 @@ class Search
     private function positions(array $words, bool $materials = false, bool $moved = false): Collection
     {
         $inStore = fn (string $column, string $id) => StockMovement::selectRaw('1')->whereColumn($column, $id);
-        $name = "(estimate_lines.name || ' ' || coalesce(spec, '') || ' ' || section)";
-        // As EstimateLine::codeOf() shows it: 14 in the building B01 is B01-014. The zeros matter only if a number is looked for.
-        $shown = "case when length(seq) < 3 and ltrim(seq, '0123456789') = '' then substr('00' || seq, length(seq)) else seq end";
-        $code = fn (string $word) => "(sites.code || '-' || ".(preg_match('/\d/', $word) ? $shown : 'seq').')';
         $found = collect();
         // The open projects stand first, so the closed ones are looked through only if those have too little.
         foreach ($this->projects->groupBy(fn (Project $project) => $project->isClosed(), preserveKeys: true) as $projects) {
@@ -223,15 +220,14 @@ class Search
                 ->when($materials, fn (Builder $query) => $query->where('kind', '!=', 'work'))
                 ->when($moved, fn (Builder $query) => $query->whereExists($inStore('estimate_line_id', 'estimate_lines.id')))
                 ->orderByDesc('estimates.project_id')->orderBy('estimate_lines.estimate_id')->orderBy('estimate_lines.position')->orderBy('estimate_lines.id')->limit(self::SHOWN + 1 - $found->count());
-            $this->narrow($query, $words, fn (Builder $query, string $word) => $query->orWhereRaw(...Words::in($name, $word))->orWhereRaw(...Words::in($code($word), $word)), $this->orOfProject('estimates.project_id'));
+            $this->narrow($query, $words, Items::orCalled(...), $this->orOfProject('estimates.project_id'));
             $found = $found->union($query->pluck('estimates.project_id', 'estimate_lines.id'));
             if ($found->count() > self::SHOWN) {
                 break;
             }
         }
         $lines = EstimateLine::with(['site', 'estimate'])->findMany($found->keys())->keyBy('id');
-        $extra = "((select code from sites where sites.id = extra_materials.site_id) || '-ƏM' || extra_materials.id || ' ' || name)";
-        $extras = $this->narrow(ExtraMaterial::visibleTo($this->user)->with('site'), $words, fn (Builder $query, string $word) => $query->orWhereRaw(...Words::in($extra, $word)), $this->orOfProject('project_id'))
+        $extras = $this->narrow(ExtraMaterial::visibleTo($this->user)->with('site'), $words, fn (Builder $query, string $word) => Items::orCalled($query, $word, isExtra: true), $this->orOfProject('project_id'))
             ->whereIn('project_id', $this->projects->keys())->when($moved, fn (Builder $query) => $query->whereExists($inStore('extra_material_id', 'extra_materials.id')))->orderByDesc('id')->limit(self::SHOWN + 1 - $found->count())->get();
 
         return $found->map(fn (int $project, int $id) => $lines[$id]->setAttribute('project_id', $project))->values()->concat($extras);

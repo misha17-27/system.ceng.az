@@ -1,0 +1,3 @@
+{{-- This month, the last one, or everything. --}}
+@php([$this_, $last] = [$choice::month(0), $choice::month(-1)])
+<nav class="tabs" aria-label="Dövr">@foreach ([['Bu ay', $this_, ['bas' => $this_[0], 'son' => $this_[1], 'dovr' => null]], ['Keçən ay', $last, ['bas' => $last[0], 'son' => $last[1], 'dovr' => null]], ['Bütün dövr', [null, null], ['dovr' => 'butun', 'bas' => null, 'son' => null]]] as [$name, $days, $change])<a href="{{ route(request()->route()->getName(), $choice->with($change)) }}" @if ($errors->isEmpty() && $days === [$choice->from, $choice->until]) aria-current="true" @endif>{{ $name }}</a>@endforeach</nav>

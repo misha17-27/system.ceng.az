@@ -10,6 +10,29 @@ use Illuminate\Http\UploadedFile;
 /** What a customer may see of a project. Everything is closed until the manager opens it, one file at a time. */
 class Cabinet
 {
+    /** Address => name of the parts that are opened as a whole. Of the reports only those are shown that somebody has opened one by one. */
+    public const SECTIONS = ['qrafik' => 'İş qrafiki', 'hesabatlar' => 'Gündəlik hesabatlar', 'odenisler' => 'Ödənişlər və qalan məbləğ'];
+
+    /** The routes of their pages. */
+    public const PAGES = ['qrafik' => 'cabinet.schedule', 'hesabatlar' => 'cabinet.reports', 'odenisler' => 'cabinet.payments'];
+
+    /** @param list<string> $open of SECTIONS @return bool false if it was so already */
+    public function sections(Project $project, array $open): bool
+    {
+        return $project->exclusively(function () use ($project, $open) {
+            [$before, $now] = [$project->refresh()->cabinet ?? [], array_values(array_intersect(array_keys(self::SECTIONS), $open))];
+            if ($before === $now) {
+                return false;
+            }
+            $project->forceFill(['cabinet' => $now ?: null])->save();
+            $names = fn (array $some) => implode(', ', array_intersect_key(self::SECTIONS, array_flip($some)));
+            $changes = array_filter(['açıldı' => $names(array_diff($now, $before)), 'bağlandı' => $names(array_diff($before, $now))]);
+            journal('Sifarişçinin kabineti: '.implode('. ', array_map(fn (string $what, string $names) => "{$what}: {$names}", array_keys($changes), $changes)), $project);
+
+            return true;
+        }, warns: false);
+    }
+
     /**
      * The choice on one page of photos. Only what this person has changed on it counts: a page opened
      * before a colleague closed a photo must not show that photo to the customer again.

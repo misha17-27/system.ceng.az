@@ -190,8 +190,9 @@ class DirectUse
         $isOpen = "(not {$has("status = 'approved'")} or {$has("status != 'approved' and corrects_id is null")})";
 
         return Supply::only(self::standing()->toBase(), 'receipt_lines', $refs)->where('receipts.project_id', $projectId)->where('received_on', '>=', $since)
-            ->groupBy('receipt_lines.estimate_line_id', 'receipt_lines.extra_material_id', 'receipt_uses.site_id', 'received_on')->orderBy('received_on')
-            ->get(['receipt_lines.estimate_line_id', 'receipt_lines.extra_material_id', 'receipt_uses.site_id', 'received_on', DB::raw("case when {$isOpen} then 1 else 0 end as is_open"), Exact::sum('receipt_uses.quantity', 'quantity')])
+            // Few deliveries are used up at once. Grouped by the bare column SQLite would go through all lines of all receipts, because their index has that order already.
+            ->groupBy(aside('receipt_lines.estimate_line_id'), 'receipt_lines.extra_material_id', 'receipt_uses.site_id', 'received_on')->orderBy('received_on')
+            ->get([DB::raw('+receipt_lines.estimate_line_id as estimate_line_id'), 'receipt_lines.extra_material_id', 'receipt_uses.site_id', 'received_on', DB::raw("case when {$isOpen} then 1 else 0 end as is_open"), Exact::sum('receipt_uses.quantity', 'quantity')])
             ->each(fn (object $row) => $row->day = substr($row->received_on, 0, 10));
     }
 

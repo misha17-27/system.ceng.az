@@ -15,6 +15,9 @@ class ItemStock
     /** @var array<string, BigDecimal> used up by owner */
     private array $used = [];
 
+    /** @var array<string, BigDecimal> written off by owner */
+    private array $lost = [];
+
     /** @var list<object> see buy() */
     private array $bought = [];
 
@@ -29,7 +32,7 @@ class ItemStock
     public function count(object $row): void
     {
         $this->hasCome = $this->hasCome || $row->owner === 'company' && decimal($row->came)->isPositive();
-        [$this->balance["{$row->owner}.stock"], $this->balance["{$row->owner}.site"], $this->used[$row->owner]] = [decimal($row->stock), decimal($row->site), decimal($row->used)];
+        [$this->balance["{$row->owner}.stock"], $this->balance["{$row->owner}.site"], $this->used[$row->owner], $this->lost[$row->owner]] = [decimal($row->stock), decimal($row->site), decimal($row->used), decimal($row->lost)];
     }
 
     /** One more movement, written after the others were counted. */
@@ -121,6 +124,12 @@ class ItemStock
         return $owner === null ? $this->used('company')->plus($this->used('customer')) : $this->used[$owner] ?? BigDecimal::zero();
     }
 
+    /** Written off: broken, stolen, spoiled. */
+    public function lost(?string $owner = null): BigDecimal
+    {
+        return $owner === null ? $this->lost('company')->plus($this->lost('customer')) : $this->lost[$owner] ?? BigDecimal::zero();
+    }
+
     /** Average purchase price of the company's own material, or null while no price is known. */
     public function averagePrice(): ?BigDecimal
     {
@@ -139,6 +148,12 @@ class ItemStock
     public function usedValue(): ?BigDecimal
     {
         return $this->worth($this->used('company'));
+    }
+
+    /** What the company's written off material cost. */
+    public function lostValue(): ?BigDecimal
+    {
+        return $this->worth($this->lost('company'));
     }
 
     /** What was paid or is to be paid to suppliers for it, rounded line by line as on the documents. Null while not one price is known. */

@@ -17,6 +17,9 @@ class SupplierDebt
 
     public BigDecimal $paid;
 
+    /** Delivery less the discount: a cost of its own, whatever becomes of the goods. The discount on what went back is gone with it. */
+    public BigDecimal $beside;
+
     /** Paid and not needed by any invoice yet. */
     public BigDecimal $advance;
 
@@ -37,7 +40,7 @@ class SupplierDebt
 
     public function __construct(public readonly int $supplierId, public readonly int $projectId)
     {
-        $this->invoiced = $this->returned = $this->paid = $this->advance = $this->short = BigDecimal::zero()->toScale(2);
+        $this->invoiced = $this->returned = $this->paid = $this->beside = $this->advance = $this->short = BigDecimal::zero()->toScale(2);
     }
 
     /** The lines of a posted invoice, added up. Invoices come from the oldest to the newest. */
@@ -45,13 +48,16 @@ class SupplierDebt
     {
         $this->amounts[$row->invoice_id ?? 0] = $amount = self::money($row->goods)->minus(self::money($row->discount))->plus(self::money($row->delivery));
         $this->invoiced = $this->invoiced->plus($amount);
+        $this->beside = $this->beside->plus(self::money($row->delivery))->minus(self::money($row->discount));
     }
 
     /** Goods of this line went back and take off what was to be paid for them, their share of the discount included. The delivery was made and stays. */
     public function credit(object $line, BigDecimal $quantity): void
     {
-        $net = decimal($line->quantity)->multipliedBy(decimal($line->price))->toScale(2, RoundingMode::HalfUp)->minus(self::money($line->discount));
-        $sum = $net->multipliedBy($quantity)->dividedBy(decimal($line->quantity), 2, RoundingMode::HalfUp);
+        $goods = decimal($line->quantity)->multipliedBy(decimal($line->price))->toScale(2, RoundingMode::HalfUp);
+        $share = fn (BigDecimal $of) => $of->multipliedBy($quantity)->dividedBy(decimal($line->quantity), 2, RoundingMode::HalfUp);
+        $sum = $share($goods->minus(self::money($line->discount)));
+        $this->beside = $this->beside->plus($share($goods)->minus($sum));
         $this->credits[$line->invoice_id ?? 0] = $sum->plus($this->credits[$line->invoice_id ?? 0] ?? 0);
         $this->returned = $this->returned->plus($sum);
     }

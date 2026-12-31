@@ -170,7 +170,10 @@ trait BuildsProject
 
     protected function closeProject(User|string $who = 'director'): TestResponse
     {
-        return $this->switchTo($who)->post(route('projects.close', $this->project->id));
+        // The page says what is left, and the button sends along what the person has read there.
+        $mark = $this->project->refresh()->isClosed() ? '' : $this->switchTo($who)->versionOf(route('projects.finish', $this->project->id));
+
+        return $this->switchTo($who)->post(route('projects.close', $this->project->id), ['version' => $mark]);
     }
 
     protected function reopenProject(string $reason = 'Zəmanət işi var', User|string $who = 'director'): TestResponse

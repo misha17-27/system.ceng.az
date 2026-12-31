@@ -65,6 +65,12 @@ class Totals
         return $this->compared->isPositive() ? $this->profit->multipliedBy(100)->dividedBy($this->compared, 2, RoundingMode::HalfUp) : null;
     }
 
+    /** What all of it may cost before anybody is told: where a price is missing, what the line is sold for. */
+    public function planned(): BigDecimal
+    {
+        return $this->cost->plus($this->sale)->minus($this->compared);
+    }
+
     /**
      * Rows as the database gives them. One object takes them in turn: thousands of models take several times longer and a lot of memory.
      *

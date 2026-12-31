@@ -46,7 +46,7 @@ class Project extends Model
 
     protected function casts(): array
     {
-        return ['starts_on' => 'date', 'ends_on' => 'date', 'handed_on' => 'date'];
+        return ['starts_on' => 'date', 'ends_on' => 'date', 'handed_on' => 'date', 'closed_on' => 'date', 'cabinet' => 'array', 'cost_told' => 'decimal:2'];
     }
 
     protected static function booted(): void
@@ -197,6 +197,20 @@ class Project extends Model
     public function hasPerson(Role $role): bool
     {
         return $this->loadMissing('members.roles')->members->contains(fn (User $person) => $person->is_active && $person->hasRole($role));
+    }
+
+    /** Whether the customer may see this part of the project, see Cabinet::SECTIONS. Nothing is open until somebody opens it. */
+    public function opens(string $section): bool
+    {
+        return in_array($section, $this->cabinet ?? [], true);
+    }
+
+    /** Whom the customer calls: the manager of the contract, and if there is none, or he does not work here any more, a manager of the team. */
+    public function contact(): ?User
+    {
+        $manager = $this->contract?->manager;
+
+        return $manager?->is_active ? $manager : $this->members()->where('is_active', true)->whereHas('roles', fn (Builder $query) => $query->where('role', Role::Manager->value))->orderBy('users.id')->first();
     }
 
     public function isClosed(): bool

@@ -26,6 +26,7 @@ class Notice extends Model
         'change_work' => 'İş qrafiki dəyişib', 'change_stock' => 'Materialın həcmi dəyişib',
         'terms' => Undone::KINDS['terms'], 'wage_price' => Undone::KINDS['wage_price'], 'accrual' => Undone::KINDS['accrual'], 'salary' => Undone::KINDS['salary'], 'package' => Undone::KINDS['package'], 'montage' => Undone::KINDS['montage'], 'wage_over' => Undone::KINDS['wage_over'],
         'accrual_back' => 'Hesablama rədd edilib', 'montage_off' => 'Montajı olan invoys ləğv edilib', 'wages' => 'Maaşlar təsdiqlənib',
+        'cost' => 'Xərc smeta planını keçib',
     ];
 
     /** The right that opens the page it leads to, see User. */
@@ -43,6 +44,7 @@ class Notice extends Model
         'change' => 'seesChanges', 'change_ask' => 'isOutsider', 'change_due' => 'seesChanges', 'change_result' => 'seesChanges', 'change_work' => 'seesSchedule', 'change_stock' => 'seesStock',
         'terms' => 'seesWorkers', 'wage_price' => 'seesWorkers', 'accrual' => 'seesWorkers', 'salary' => 'seesWorkers', 'package' => 'seesWorkers', 'montage' => 'seesWorkers', 'wage_over' => 'seesWorkers',
         'accrual_back' => 'seesWorkers', 'montage_off' => 'seesWorkers', 'wages' => 'editsMoney',
+        'cost' => 'isDirector',
     ];
 
     protected $table = 'notifications';
@@ -89,6 +91,7 @@ class Notice extends Model
             'contract' => route('contracts.show', $id),
             'difference' => route('gaps.show', explode('/', $id)),
             'preparations' => route('preparations', explode('/', $id)[0]),
+            'cost' => route('summary.plan', ['layihe' => $id]),
             // Which request has changed it stands behind the project, see Enactment::tell().
             'schedule' => route('schedule', explode('/', $id)[0]),
             'materials' => route('schedule', [$id, 'gorunus' => 'materiallar']),

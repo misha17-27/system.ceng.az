@@ -367,7 +367,7 @@ class InvoicesTest extends TestCase
         $this->assertStringContainsString('100 m² 9,00 Anbara', $said());
     }
 
-    public function test_the_price_does_not_go_to_another_supplier_to_the_customers_material_or_to_a_known_price(): void
+    public function test_the_price_does_not_go_to_another_supplier_or_to_the_customers_material(): void
     {
         $line = $this->line('1', '1000');
         $this->bring($line, '10', source: 'customer');
@@ -376,8 +376,8 @@ class InvoicesTest extends TestCase
         $this->bring($line, '10');
         $this->supplier = $mine;
         $this->invoice([[$line, '10', '20']]);
-        // 10 at 8 are known, 10 from the other supplier are not, and 10 of the customer cost nothing.
-        $this->assertNumbers(['8', '80'], [$this->stock($line)->averagePrice(), $this->stock($line)->boughtValue()]);
+        // 10 were ordered at 8, but the invoice says 20 (step 22); what the other supplier has brought has no price, and 10 of the customer cost nothing.
+        $this->assertNumbers(['20', '200'], [$this->stock($line)->averagePrice(), $this->stock($line)->boughtValue()]);
         $this->assertTrue($this->stock($line)->hasUnpriced());
     }
 

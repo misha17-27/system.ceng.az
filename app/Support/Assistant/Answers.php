@@ -34,7 +34,6 @@ use App\Support\Change\ChangeSums;
 use App\Support\Change\Unagreed;
 use App\Support\Control\Control;
 use App\Support\Control\Duties;
-use App\Support\Control\Panel;
 use App\Support\Control\Tasks;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Estimate\Totals;
@@ -243,8 +242,8 @@ class Answers
                 'invoyslar üzrə mal alınıb '.self::money($money->invoiced), 'biz ödəmişik '.self::money(Debts::sum(array_column($parts, 'paid'))), self::OWED['suppliers'][0].' '.self::money($money->owed), $some(self::OWED['performers'][0], 'performers', 'debt'),
                 $some('ödənilməmiş əlavə xərclər', 'expenses', 'debt'), $some(self::OWED['suppliers'][1], 'suppliers', 'advance'), $some(self::OWED['performers'][1], 'performers', 'advance'), $isClosed ? 'bəzi məbləğlər sizə bağlıdır' : null,
             ]),
-            'Sifarişçidən gəlib: '.self::money(Debts::sum(Panel::incomes($project)->pluck('amount'))),
-            $this->user->seesCosts() ? self::row('Faktiki', [$isClosed ? 'işlədilən material '.$sum($money->used(), $money->usedUnknown()) : 'maya dəyəri '.$sum($money->cost(), $money->isPart()), 'qalan materialın dəyəri '.$sum($money->stockValue(), $money->stockUnknown())]) : null,
+            'Sifarişçidən gəlib: '.self::money($money->settled()->came),
+            $this->user->seesCosts() ? self::row('Faktiki', ['maya dəyəri '.$sum($money->cost(), $money->isPart()), 'qalan materialın dəyəri '.$sum($money->stockValue(), $money->stockUnknown())]) : null,
         ];
     }
 

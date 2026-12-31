@@ -304,6 +304,7 @@ class Billing
             $this->mustBeOpen($lines);
             $linked = Mounting::linked($invoice);
             $invoice->status = 'cancelled';
+            $invoice->cancelled_at = now();
             $invoice->cancel_reason = $reason;
             $invoice->save();
             $lines->pluck('project_id')->unique()->each(fn (int $id) => Notices::extrasChecked($id));

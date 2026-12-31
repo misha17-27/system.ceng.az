@@ -325,6 +325,24 @@ class User extends Authenticatable
         return $this->editsDeals() && $this->seesWages();
     }
 
+    /** What the company owes to suppliers and for expenses, to masters and for machines. Everybody sees the part that is open to him, see StatementReport. */
+    public function seesStatements(): bool
+    {
+        return $this->seesCash() || $this->seesWages();
+    }
+
+    /** What the customers still have to pay by their contracts, and what they have paid. */
+    public function seesSettlements(): bool
+    {
+        return $this->seesContracts() && $this->seesMoney();
+    }
+
+    /** At least one of the reports. The customer has the cabinet, and never these. */
+    public function seesSummary(): bool
+    {
+        return ! $this->isOutsider() && ($this->seesSale() || $this->seesStatements() || $this->seesSettlements());
+    }
+
     /** Everybody who does some of the work. */
     public function seesTasks(): bool
     {
