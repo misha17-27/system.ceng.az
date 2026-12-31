@@ -80,7 +80,8 @@ class InvoicesTest extends TestCase
         $bank = $this->account();
         $this->paid($bank, '300');
         $table = function (string $who): string {
-            $said = explode('Hesablaşma', $this->said($this->switchTo($who)->get(route('suppliers.show', $this->supplier->id))->assertOk()), 2)[1];
+            // Beside the heading stands the button to the statement, whose name begins with the same word.
+            $said = explode('Hesablaşma', str_replace('Hesablaşma çıxarışı', '', $this->said($this->switchTo($who)->get(route('suppliers.show', $this->supplier->id))->assertOk())), 2)[1];
 
             return trim(explode('Ödəniş yaz', explode('İnvoyslar İnvoys №', $said)[0])[0]);
         };
