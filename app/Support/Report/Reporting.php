@@ -4,6 +4,7 @@ namespace App\Support\Report;
 
 use App\Models\Attachment;
 use App\Models\DailyReport;
+use App\Models\Deal;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
@@ -65,6 +66,16 @@ class Reporting
 
             return $report->wasChanged('work_date') ? Doers::move($report) : [];
         });
+    }
+
+    /** The last day of these terms on which their line was accepted: most often that is the day somebody is still to be paid for. */
+    public static function lastDayOf(Deal $deal): ?Carbon
+    {
+        $day = $deal->estimate_line_id === null ? null : DailyReport::where('project_id', $deal->project_id)->where('status', 'approved')->whereDoesntHave('corrections', fn (Builder $newer) => $newer->where('status', 'approved'))
+            ->whereHas('works', fn (Builder $works) => $works->where('estimate_line_id', $deal->estimate_line_id))->where('work_date', '>=', $deal->starts_on->format('Y-m-d'))
+            ->when($deal->ends_on, fn (Builder $query) => $query->where('work_date', '<', day_after($deal->ends_on->format('Y-m-d'))))->max('work_date');
+
+        return $day === null ? null : Carbon::parse($day);
     }
 
     /** How many people the attendance has on this day; null as long as nobody has marked anyone. A crew has as many as have come. */

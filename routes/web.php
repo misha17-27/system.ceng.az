@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\AccrualController;
 use App\Http\Controllers\ApprovalController;
 use App\Http\Controllers\ApprovalOptionController;
 use App\Http\Controllers\ApprovalRuleController;
@@ -494,6 +495,27 @@ Route::middleware('auth')->group(function () {
     // Who came, days off, salaries
 
     // What is accrued: by hand, by a stage, who decides, how it is divided
+    Route::middleware('can:see-workers')->group(function () {
+        Route::get('hesablama/{id}', [AccrualController::class, 'show'])->name('accruals.show');
+        // Only its author.
+        Route::post('hesablama/{id}/geri', [AccrualController::class, 'withdraw'])->name('accruals.withdraw');
+    });
+    Route::post('razilasma/{id}/merhele/{line}', [AccrualController::class, 'finish'])->middleware('can:mark-workers')->name('deals.stage');
+    Route::middleware('can:edit-terms')->group(function () {
+        Route::get('razilasma/{id}/hesabla', [AccrualController::class, 'create'])->name('accruals.create');
+        Route::post('razilasma/{id}/hesabla', [AccrualController::class, 'store']);
+        Route::get('razilasma/{id}/bizimkiler', [AccrualController::class, 'ours'])->name('deals.settle');
+        Route::post('razilasma/{id}/bizimkiler', [AccrualController::class, 'settle']);
+    });
+    Route::middleware('can:approve-reports')->group(function () {
+        Route::post('hesablama/{id}/tesdiq', [AccrualController::class, 'confirm'])->name('accruals.confirm');
+        Route::post('hesablama/{id}/imtina', [AccrualController::class, 'refuse'])->name('accruals.refuse');
+        Route::post('hesablama/{id}/legv', [AccrualController::class, 'cancel'])->name('accruals.cancel');
+    });
+    Route::middleware('can:edit-wages')->group(function () {
+        Route::get('hesablama/{id}/bol', [AccrualController::class, 'parts'])->name('accruals.divide');
+        Route::post('hesablama/{id}/bol', [AccrualController::class, 'divide']);
+    });
 
     // Invoices, payments, expenses, cash
     Route::middleware('can:see-money')->group(function () {

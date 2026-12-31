@@ -108,6 +108,25 @@ class Accruing
         return (object) ['free' => $free, 'over' => $over, 'text' => implode(', ', array_filter($parts)).'. '.($over->isPositive() ? 'Qəbul ediləndən çox hesablanıb: '.$amount($over) : 'Qalır: '.$amount($free)).'.'];
     }
 
+    /** Why nothing can be written by hand for these terms, in words; null if it can. @param ?object $room see room() */
+    public static function obstacle(Deal $deal, ?object $room): ?string
+    {
+        return match (true) {
+            $deal->isUnknown() => 'Əvvəlcə haqqın necə hesablandığını yazın.',
+            in_array($deal->kind, Deal::TIME, true) => 'Aylıq maaş və günlük haqq “Maaşlar” səhifəsində təsdiqlənir.',
+            $deal->starts_on->isFuture() => "Bu razılaşma hələ başlamayıb: {$deal->days()}.",
+            $room !== null => $room->free->isPositive() ? null : self::tooMuch($room),
+            $deal->stages()->exists() => 'Bu iş mərhələlərlə ödənilir. Bitən mərhələnin yanındakı “Bitib” düyməsini basın.',
+            default => ($known = $deal->accruals()->live()->first()) ? "Bütün iş artıq hesablanıb: {$known->title()}." : null,
+        };
+    }
+
+    /** @param object $room see room() */
+    private static function tooMuch(object $room): string
+    {
+        return $room->text.($room->over->isPositive() ? ' Əvvəlcə artıq hesablamanı ləğv edin və ya “Əvvəl hesablaşılıb” həcmini azaldın.' : ' Bundan çox hesablamaq olmaz.');
+    }
+
     /**
      * What nobody has written in a report, or what the reports know nothing of: volume in another unit, a whole sum. Accepted volume counts at once if the manager writes it, the rest waits for the director.
      *
@@ -121,23 +140,16 @@ class Accruing
             }
             $deal->refresh()->load('rates');
             $day = Carbon::parse($data['day']);
+            $isCounted = in_array($deal->kind, Deal::COUNTED, true);
             match (true) {
-                $deal->isUnknown() => $this->refuse('project', 'Əvvəlcə haqqın necə hesablandığını yazın.'),
-                in_array($deal->kind, Deal::TIME, true) => $this->refuse('project', 'Aylıq maaş və günlük haqq “Maaşlar” səhifəsində təsdiqlənir.'),
+                ! $isCounted && ($why = self::obstacle($deal, null)) !== null => $this->refuse('project', $why),
                 $day->isAfter(today()) => $this->refuse('day', 'Bu gün hələ gəlməyib. İşin görüldüyü günü yazın.'),
                 ! $deal->isInForce($day) => $this->refuse('day', "Razılaşma bu gün qüvvədə deyil: {$deal->days()}."),
                 default => null,
             };
-            $quantity = null;
-            if (in_array($deal->kind, Deal::COUNTED, true)) {
-                [$quantity, $room] = [BigDecimal::of($data['quantity']), self::room($deal)];
-                if ($room !== null && $quantity->isGreaterThan($room->free)) {
-                    $this->refuse('quantity', $room->text.($room->over->isPositive() ? ' Əvvəlcə artıq hesablamanı ləğv edin və ya “Əvvəl hesablaşılıb” həcmini azaldın.' : ' Bundan çox hesablamaq olmaz.'));
-                }
-            } elseif ($deal->stages()->exists()) {
-                $this->refuse('project', 'Bu iş mərhələlərlə ödənilir. Bitən mərhələnin yanındakı “Bitib” düyməsini basın.');
-            } elseif ($known = $deal->accruals()->live()->first()) {
-                $this->refuse('project', "Bütün iş artıq hesablanıb: {$known->title()}.");
+            $quantity = $isCounted ? BigDecimal::of($data['quantity']) : null;
+            if ($isCounted && ($room = self::room($deal)) !== null && $quantity->isGreaterThan($room->free)) {
+                $this->refuse('quantity', self::tooMuch($room));
             }
 
             return $this->enter($deal, $user, $day, ['quantity' => $quantity === null ? null : (string) $quantity, ...$this->sum($quantity ?? BigDecimal::one(), $deal->priceOn($day)), 'note' => $data['note'] ?? null, 'form_key' => $data['form_key']], isAccepted: $deal->isCompared());
@@ -276,6 +288,17 @@ class Accruing
         return $last === null ? collect() : AccrualShare::with(['line.site', 'site'])->where('accrual_id', $last)->whereNull('replaced_at')->orderBy('id')->get()->toBase();
     }
 
+    /** Why a pay cannot be divided, in words; null if it can. */
+    public static function undividable(Accrual $accrual): ?string
+    {
+        return match (true) {
+            ! $accrual->isLive() => "{$accrual->title()}: “".Accrual::STATUSES[$accrual->status].'” vəziyyətindədir, onu bölmək olmaz.',
+            $accrual->deal->estimate_line_id !== null => "Bu hesablama bütövlükdə bir işə aiddir: {$accrual->deal->work()}.",
+            $accrual->amount === null => 'Məbləğ hələ məlum deyil. Əvvəlcə qiyməti yazın.',
+            default => null,
+        };
+    }
+
     /**
      * Which works and buildings a pay belongs to. Nobody has to say it, and what is left stands as not divided. The same again writes nothing.
      *
@@ -293,12 +316,9 @@ class Accruing
             if (self::version($accrual) !== $version) {
                 $this->refuse('project', 'Siz yazarkən başqa əməkdaş bu hesablamanı dəyişib. Aşağıda yoxlayın və yenidən saxlayın.');
             }
-            match (true) {
-                ! $accrual->isLive() => $this->refuse('project', "{$accrual->title()}: “".Accrual::STATUSES[$accrual->status].'” vəziyyətindədir, onu bölmək olmaz.'),
-                $accrual->deal->estimate_line_id !== null => $this->refuse('project', "Bu hesablama bütövlükdə bir işə aiddir: {$accrual->deal->work()}."),
-                $accrual->amount === null => $this->refuse('project', 'Məbləğ hələ məlum deyil. Əvvəlcə qiyməti yazın.'),
-                default => null,
-            };
+            if ($why = self::undividable($accrual)) {
+                $this->refuse('project', $why);
+            }
             $this->mustBeOurs($accrual, $rows);
             [$sum, $amount] = [Debts::sum(array_column($rows, 'amount')), BigDecimal::of($accrual->amount)];
             if ($sum->isGreaterThan($amount)) {
