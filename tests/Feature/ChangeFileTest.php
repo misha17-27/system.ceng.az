@@ -130,6 +130,19 @@ class ChangeFileTest extends TestCase
         $this->assertStringContainsString('Bu fayl smetada heç nəyi dəyişmir', $this->compared($rows));
     }
 
+    /** The reason why the contract differs belongs to the estimates of its own day. Their present sum stands beside it and is another one. */
+    public function test_the_contract_tells_the_estimates_of_its_day_from_the_present_ones(): void
+    {
+        $this->line('1', '100');
+        $this->signed(['amount' => '2300', 'difference_reason' => 'Nəqliyyat']);
+        $this->changeApproved($this->changeFromFile([$this->row('1', 'Dam örtüyü', '120'), $this->row('2', 'Novça', '10', self::GUTTER)]));
+        $says = fn (string $route) => $this->said($this->switchTo('director')->get(route($route, $this->project->id))->assertOk());
+        $page = $says('contracts.show');
+        $this->assertStringContainsString('Smetaların cəmi, indi 2 720,00 AZN', $page);
+        $this->assertStringContainsString('Smetaların cəmi (müqavilə günü): 2 200,00 AZN. Fərq: +100,00 AZN. Səbəb: Nəqliyyat', $page);
+        $this->assertStringContainsString('Layihənin smetaları (müqavilə günü): 2 200,00 AZN', $says('contracts.edit'));
+    }
+
     /** Names, numbers, purchase and labour are for the company alone. */
     public function test_what_does_not_concern_the_contract_is_a_version_as_before(): void
     {

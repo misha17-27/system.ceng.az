@@ -20,7 +20,7 @@
 @if ($total->count)<div><dt>Plan maya dəyəri, indi</dt><dd>{{ azn($total->cost) }} AZN @if ($total->incomplete)<span class="partial">natamam</span>@endif</dd></div>@endif @endif</dl>
 @if ($rest?->isPositive())<p class="hint">Hələ görülməmiş işlərin pulu da bu qalığa daxil ola bilər.</p>@endif
 @if ($user->seesCosts() && $contract->unpriced)<p class="note warning">Müqavilə günü {{ $contract->unpriced }} mövqenin alış və ya işçilik qiyməti məlum deyildi. Onlar plan maya dəyərinə daxil edilməyib.</p>@endif
-@if ($difference && ! $difference->isZero())<p class="note">{{ $contract->offer_id ? 'Qəbul edilən təklif' : 'Smetaların cəmi' }}: {{ azn($contract->estimate_amount) }} AZN. Fərq: {{ $difference->isPositive() ? '+' : '' }}{{ azn($difference) }} AZN.<br>Səbəb: {{ $contract->difference_reason }}</p>@endif
+@if ($difference && ! $difference->isZero())<p class="note">{{ $contract->offer_id ? 'Qəbul edilən təklif' : 'Smetaların cəmi (müqavilə günü)' }}: {{ azn($contract->estimate_amount) }} AZN. Fərq: {{ $difference->isPositive() ? '+' : '' }}{{ azn($difference) }} AZN.<br>Səbəb: {{ $contract->difference_reason }}</p>@endif
 <section><h2>Dəyişikliklər</h2>@include('changes.link', ['waiting' => $waiting])</section>
 @if ($contract->payment_terms)<section><h2>Ödəniş şərtləri</h2><p class="lines">{{ $contract->payment_terms }}</p></section>@endif
 <section><h2>Tərəflər</h2>
