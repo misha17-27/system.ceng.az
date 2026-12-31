@@ -139,6 +139,36 @@ class Machines
         return Deal::with([...Deal::NAMED, 'site'])->where('project_id', $projectId)->whereNotNull('machine_id')->whereNull('ends_on')->orderBy('starts_on')->orderBy('id')->get()->toBase();
     }
 
+    /** Whose the machines of these terms are, in a list. Two owners of one name are told apart, see Performers::apart(). @param iterable<Deal> $deals @return array<int, string> by the terms */
+    public static function owners(iterable $deals): array
+    {
+        // A page of a list is no collection.
+        $deals = collect([...$deals]);
+        $names = Performers::apart($deals->pluck('performer')->filter());
+
+        return $deals->mapWithKeys(fn (Deal $deal) => [$deal->id => $names[$deal->performer_id] ?? 'Bizimdir'])->all();
+    }
+
+    /** The same for a list of cards: whoever has rented it out last, in whatever project that was. @param iterable<Machine> $machines @return array<int, string> by the machine */
+    public static function whose(iterable $machines): array
+    {
+        $machines = collect([...$machines])->keyBy('id');
+        $last = Machine::lastStays($machines->keys()->all())->whereNotNull('performer_id');
+        $owners = self::owners($last);
+
+        return $machines->map(fn (Machine $machine) => $machine->is_own ? 'Bizimdir' : ($last->has($machine->id) ? $owners[$last[$machine->id]->id] : $machine->owner ?? 'İcarə'))->all();
+    }
+
+    /**
+     * Those that have left only because the project was closed, see Deals::closeAll(). As long as it is closed nobody writes anything about them, so nothing of theirs is younger than the closing.
+     *
+     * @return Collection<int, Deal>
+     */
+    public static function leftWith(Project $closed): Collection
+    {
+        return Deal::with('machine')->where('project_id', $closed->id)->whereNotNull('machine_id')->where('updated_at', '>=', $closed->updated_at)->orderBy('starts_on')->orderBy('id')->get()->toBase();
+    }
+
     /**
      * "Getdi".
      *

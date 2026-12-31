@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Approval;
 use App\Models\Customer;
 use App\Models\DailyReport;
+use App\Models\Deal;
 use App\Models\LogEntry;
 use App\Models\Preparation;
 use App\Models\Project;
@@ -18,10 +19,12 @@ use App\Support\Change\Changes;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Estimate\Totals;
 use App\Support\Labour\Attendance;
+use App\Support\Labour\Machines;
 use App\Support\Money\ProjectMoney;
 use App\Support\Projects;
 use App\Support\Report\Progress;
 use App\Support\Schedule\Schedule;
+use App\Support\Text;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Validation\Rule;
@@ -154,10 +157,12 @@ class ProjectController extends Controller
     public function reopen(Request $request, int $id)
     {
         $project = $this->project($request, $id);
+        $machines = Machines::leftWith($project)->map(fn (Deal $deal) => $deal->machine->title())->all();
         $isOpened = $this->projects->reopen($project, $this->reason($request, 'ac'));
 
         // Closing has written a last day into all terms, and nobody knows for whom it is still true.
-        $terms = $project->deals()->exists() ? ' Layihə bağlananda bütün razılaşmalar bitib: kim hələ işləyirsə, onun razılaşmasını açın, “Düzəliş et” düyməsini basın və son günü silin.' : '';
+        $terms = ($project->deals()->ofPeople()->exists() ? ' Layihə bağlananda bütün razılaşmalar bitib: kim hələ işləyirsə, onun razılaşmasını açın, “Düzəliş et” düyməsini basın və son günü silin.' : '')
+            .($machines ? ' Layihə bağlananda bu texnikaya “Getdi” yazılıb: '.Text::some($machines, 5).'. Hələ ərazidədirsə, “Gedən texnika” siyahısında onu açın, “Düzəliş et” düyməsini basın, getdiyi günü və saatı silin.' : '');
 
         return redirect()->route('projects.show', $id)->with(...$isOpened ? ['success', "Layihə yenidən açıldı.{$terms}"] : ['warning', 'Bu layihə onsuz da açıqdır.']);
     }

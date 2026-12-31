@@ -15,6 +15,7 @@ use App\Models\StockMovement;
 use App\Models\Supplier;
 use App\Models\Tender;
 use App\Models\User;
+use App\Support\Labour\Machines;
 use App\Support\Money\InvoiceRows;
 use App\Support\Supply\ItemStock;
 use App\Support\Supply\Kept;
@@ -148,9 +149,9 @@ class Search
     private function machines(array $words): Collection
     {
         $found = $this->user->seesWorkers() ? Machine::matching(implode(' ', $words))->get()->toBase() : collect();
-        [$last, $places] = [Machine::lastStays($ids = $found->pluck('id')->all()), Machine::places($ids, $this->user)];
+        [$whose, $places] = [Machines::whose($found), Machine::places($found->pluck('id')->all(), $this->user)];
 
-        return $found->map(fn (Machine $machine) => ['url' => route('machines.show', $machine->id), 'title' => $machine->title(), 'hint' => $machine->whose($last->get($machine->id)), 'value' => $places[$machine->id] ?? Machine::NOWHERE]);
+        return $found->map(fn (Machine $machine) => ['url' => route('machines.show', $machine->id), 'title' => $machine->title(), 'hint' => $whose[$machine->id], 'value' => $places[$machine->id] ?? Machine::NOWHERE]);
     }
 
     private function estimates(): Collection

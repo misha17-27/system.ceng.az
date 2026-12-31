@@ -37,12 +37,11 @@ trait TakesMachines
         // What stands here now cannot come. Whoever was here before comes again most likely.
         $known = $machine ? null : Machine::matching($query)->whereDoesntHave('deals', fn (Builder $deals) => $deals->where('project_id', $id)->whereNull('ends_on'))->withExists(['deals as was_here' => fn (Builder $deals) => $deals->where('project_id', $id)])
             ->reorder()->orderByDesc('was_here')->orderBy('kind')->orderBy('number')->orderBy('id')->simplePaginate(self::OFFERED_MACHINES, pageName: 'sehife')->withQueryString();
-        $last = Machine::lastStays($machine ? [$machine->id] : $known->modelKeys());
         $day = $report?->work_date ?? $this->dayOf($request);
 
         return view('machines.arrive', [
-            ...$this->choices($request, $project), 'project' => $project, 'machine' => $machine, 'known' => $known, 'last' => $last, 'query' => $query, 'deal' => new Deal(['responsible_id' => $request->user()->id, 'site_id' => $report?->site->code === Site::GENERAL ? null : $report?->site_id]),
-            'kept' => array_filter(['hesabat' => $report?->id, 'gun' => $report || $day->isToday() ? null : $day->format('Y-m-d')]), 'report' => $report, 'owner' => $machine ? $last->get($machine->id)?->performer_id : null, 'day' => $day->format('Y-m-d'), 'time' => $day->isToday() ? now()->format('H:i') : self::MORNING,
+            ...$this->choices($request, $project), 'project' => $project, 'machine' => $machine, 'known' => $known, 'whose' => Machines::whose($known ?? []), 'query' => $query, 'deal' => new Deal(['responsible_id' => $request->user()->id, 'site_id' => $report?->site->code === Site::GENERAL ? null : $report?->site_id]),
+            'kept' => array_filter(['hesabat' => $report?->id, 'gun' => $report || $day->isToday() ? null : $day->format('Y-m-d')]), 'report' => $report, 'owner' => $machine ? Machine::lastStays([$machine->id])->get($machine->id)?->performer_id : null, 'day' => $day->format('Y-m-d'), 'time' => $day->isToday() ? now()->format('H:i') : self::MORNING,
             'elsewhere' => $this->asked($request, $machine),
         ]);
     }

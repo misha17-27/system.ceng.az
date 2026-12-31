@@ -20,7 +20,7 @@ class MachineController extends Controller
         $query = $this->word($request, 'q');
         $machines = Machine::matching($query)->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString();
 
-        return view('machines.index', ['machines' => $machines, 'query' => $query, 'last' => Machine::lastStays($machines->modelKeys()), 'places' => Machine::places($machines->modelKeys(), $request->user())]);
+        return view('machines.index', ['machines' => $machines, 'query' => $query, 'whose' => Machines::whose($machines), 'places' => Machine::places($machines->modelKeys(), $request->user())]);
     }
 
     /** Where it stood and how long it worked, only in the projects of whoever looks. */

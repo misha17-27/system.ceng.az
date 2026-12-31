@@ -624,10 +624,10 @@ class Deals
         };
     }
 
-    /** Whether anybody has terms here that closing the project would end, see closeAll(). */
-    public static function goOn(Project $project): bool
+    /** Whether anybody has terms here that closing the project would end, or whether a machine stands here that would leave with it, see closeAll(). */
+    public static function goOn(Project $project, bool $isMachine = false): bool
     {
-        return self::afterToday($project)->exists();
+        return self::afterToday($project)->whereNull('machine_id', not: $isMachine)->exists();
     }
 
     /** @return Builder<Deal> */
@@ -640,7 +640,9 @@ class Deals
     public static function closeAll(Project $project): void
     {
         Project::labourChanged();
-        self::afterToday($project)->whereNotNull('machine_id')->update(['ends_on' => today(), 'gone_time' => now()->format('H:i')]);
+        // Somebody may have written that it comes a little later today.
+        [$day, $time] = [today()->format('Y-m-d'), now()->format('H:i')];
+        self::afterToday($project)->whereNotNull('machine_id')->update(['ends_on' => today(), 'gone_time' => DB::raw("case when starts_on >= '{$day}' and came_time > '{$time}' then came_time else '{$time}' end")]);
         self::afterToday($project)->update(['ends_on' => today()]);
     }
 

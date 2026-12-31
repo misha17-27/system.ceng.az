@@ -159,10 +159,16 @@ readonly class Undone
         return collect(array_keys(self::KINDS))->flatMap(fn (string $kind) => $found[$kind] ?? []);
     }
 
-    /** Whether this very person can put it right. Of a machine the foreman has only said that it is there: whoever writes the terms says how it is paid, and then somebody else what it costs. */
+    /** Whether this very person has something to do about it. Of a machine the foreman has only said that it is there: whoever writes the terms says how it is paid, and then somebody else what it costs. */
     public function isFor(User $user): bool
     {
-        return $this->accrual === null ? $user->{self::RIGHTS[$this->kind]}() || $this->ofMachine && $user->editsTerms() : $this->accrual->canBeDecidedBy($user);
+        return $this->isDoneBy($user) || $this->ofMachine && $user->editsTerms();
+    }
+
+    /** Whether nobody else is needed to put it right. */
+    public function isDoneBy(User $user): bool
+    {
+        return $this->accrual === null ? $user->{self::RIGHTS[$this->kind]}() : $this->accrual->canBeDecidedBy($user);
     }
 
     /** What this person has to do about it: whoever has no box for a price is not asked for one. */
