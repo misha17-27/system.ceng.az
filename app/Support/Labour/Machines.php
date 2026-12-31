@@ -2,6 +2,7 @@
 
 namespace App\Support\Labour;
 
+use App\Models\DailyReport;
 use App\Models\Deal;
 use App\Models\Machine;
 use App\Models\Performer;
@@ -20,6 +21,9 @@ class Machines
 {
     /** What somebody writes about a machine in a project besides whose it is and how it is paid. */
     private const BOXES = ['site_id', 'responsible_id', 'starts_on', 'came_time', 'ends_on', 'gone_time', 'operator', 'with_fuel', 'with_operator', 'with_transport'];
+
+    /** What an old page is told about a machine whose arrival was written by mistake, see Deals::drop(). */
+    public const DROPPED = 'Bu texnikanın gəlişi səhvən yazılmışdı və silinib. Texnika buradadırsa, “Texnika gəldi” ilə yenidən yazın.';
 
     /** Whoever rents out a machine and stands in no list yet gets such a card. */
     private const OWNER = ['kind' => 'company', 'speciality' => 'texnika sahibi'];
@@ -85,15 +89,25 @@ class Machines
     /**
      * What stands about a machine in one project. How it is paid changes only as long as nobody has written its time: hours do not turn into trips. Whose it is stays, too, once the owner has got money here. The days can always be put right, if the written time stays between them.
      *
-     * @param  array  $data  as in arrive(), with kind, ends_on and gone_time
+     * @param  array  $data  as in arrive(), with kind, ends_on and gone_time. whom: false if the page did not ask whose it is; kind: null if it did not ask how it is paid
      * @param  callable(): void  $unchanged  refuses if someone else has changed it in the meantime
      */
     public function update(Deal $deal, User $user, array $data, callable $unchanged): void
     {
         Labour::change($deal->project, function () use ($deal, $user, $data, $unchanged) {
-            $isWritten = $this->deals->once($deal->refresh(), $unchanged, function () use ($deal, $user, $data) {
-                $owner = Deals::isUsed($deal) ? $deal->performer : $this->owner($user, $data['whom']);
-                $kind = self::isTimed($deal) ? $deal->kind : $data['kind'];
+            if ($deal->refresh()->isNever()) {
+                $this->refuse('project', self::DROPPED);
+            }
+            $isWritten = $this->deals->once($deal, $unchanged, function () use ($deal, $user, $data, $unchanged) {
+                $kind = $data['kind'] ?? $deal->kind;
+                $isAsked = $data['whom'] !== false && ! ($isUsed = Deals::isUsed($deal));
+                $isTimed = self::isTimed($deal);
+                if ($isTimed && $kind !== $deal->kind || ($isUsed ?? false) && ! self::isOf($deal, $data['whom'])) {
+                    // The page is older than the first hours, and asked for more than can be changed now. Nobody is told that it was written.
+                    $unchanged();
+                    $kind = $isTimed ? $deal->kind : $kind;
+                }
+                $owner = $isAsked ? $this->owner($user, $data['whom']) : $deal->performer;
                 // An hour costs something else than a trip, and our own machine costs nothing at all.
                 $isAnother = $kind !== $deal->kind || $owner === null;
                 if ($isGiven = ($owner === null) !== $deal->isOwn()) {
@@ -127,10 +141,32 @@ class Machines
         $deal->machine->update(['is_own' => $isOwn, 'owner' => null]);
     }
 
-    /** Somebody has written how long it worked, a draft of a report too, or what is paid for it. */
+    /** Whether what an old page says about the owner is what stands here. @param ?array $whom as in arrive() */
+    private static function isOf(Deal $deal, ?array $whom): bool
+    {
+        return match (true) {
+            $whom === null || $deal->performer === null => $whom === null && $deal->performer === null,
+            isset($whom['performer_id']) => $whom['performer_id'] === $deal->performer_id,
+            default => Text::plain((string) $whom['name']) === Text::plain($deal->performer->name),
+        };
+    }
+
+    /** Somebody has written how long it worked, a draft of a report too, or what is paid for it. What was taken back since counts, too: old papers name it with this owner and this way of paying. */
     public static function isTimed(Deal $deal): bool
     {
-        return $deal->labours()->exists() || $deal->accruals()->exists();
+        return self::timed([$deal->id]) !== [];
+    }
+
+    /** Those of these terms of which isTimed() is true. @param list<int> $deals @return list<int> */
+    public static function timed(array $deals): array
+    {
+        return $deals === [] ? [] : DB::table('report_labours')->select('deal_id')->whereIntegerInRaw('deal_id', $deals)->union(DB::table('accruals')->select('deal_id')->whereIntegerInRaw('deal_id', $deals))->pluck('deal_id')->all();
+    }
+
+    /** How a machine comes into the list, for whoever reads that there is none, see Performers::begin(). */
+    public static function begin(User $user): string
+    {
+        return $user->marksWorkers() ? 'Layihədə “Texnika gəldi” düyməsini basın.' : 'Texnika gələndə onu prorab yazır.';
     }
 
     /** Those that stand in a project now, whoever has come first at the top. @return Collection<int, Deal> */
@@ -197,11 +233,20 @@ class Machines
         }
         [$first, $last] = Deals::workDays($deal);
         if ($first !== null && $first < $deal->starts_on->format('Y-m-d')) {
-            $this->refuse('came_on', 'Onun '.Carbon::parse($first)->format('d.m.Y').' tarixində işlədiyi yazılıb. Gəldiyi gün bundan sonra ola bilməz.');
+            $this->refuse('came_on', 'Onun '.Carbon::parse($first)->format('d.m.Y').' tarixində işlədiyi yazılıb. Gəldiyi gün bundan sonra ola bilməz.'.self::unsent($deal, $first));
         }
         if ($last !== null && $deal->ends_on !== null && $last >= day_after($deal->ends_on->format('Y-m-d'))) {
-            $this->refuse('gone_on', 'Onun '.Carbon::parse($last)->format('d.m.Y').' tarixində işlədiyi yazılıb. Getdiyi gün bundan əvvəl ola bilməz.');
+            $this->refuse('gone_on', 'Onun '.Carbon::parse($last)->format('d.m.Y').' tarixində işlədiyi yazılıb. Getdiyi gün bundan əvvəl ola bilməz.'.self::unsent($deal, $last));
         }
+    }
+
+    /** That day may stand only in a report that nobody has sent yet, and nobody but its author finds it. @param string $day as the database has it */
+    private static function unsent(Deal $deal, string $day): string
+    {
+        $day = substr($day, 0, 10);
+        $reports = DailyReport::with('user')->where('project_id', $deal->project_id)->where('work_date', '>=', $day)->where('work_date', '<', day_after($day))->whereHas('labours', fn (Builder $rows) => $rows->where('deal_id', $deal->id)->where('quantity', '>', 0))->get();
+
+        return $reports->isEmpty() || $reports->contains(fn (DailyReport $report) => ! $report->isOpen()) ? '' : ' Bu vaxt hələ göndərilməyən hesabatdadır, onu müəllifi düzəldir: '.$reports->map(fn (DailyReport $report) => $report->user->full_name)->unique()->implode(', ').'.';
     }
 
     /**

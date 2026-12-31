@@ -6,7 +6,7 @@
 <h1>{{ $isTime ? 'Yaddan çıxan vaxt' : 'Haqqı hesabla' }}</h1><p>{{ $deal->said() }}. {{ $deal->kindName() }}, {{ $deal->days() }}.</p>
 @if ($room)<p class="hint">{{ $room->text }}</p>@endif
 @if ($sees)<p class="hint">@forelse ($deal->rates as $rate){{ $deal->per() }}: {{ price($rate->price) }} AZN @if ($deal->rates->count() > 1), {{ $rate->starts_on->format('d.m.Y') }} tarixindən @endif @unless ($loop->last)<br>@endunless @empty Qiymət hələ yazılmayıb: {{ $deal->machine_id ? 'vaxt' : 'həcm' }} sayılacaq, məbləğ isə “məlum deyil” olacaq.@endforelse</p>@endif
-<form method="post" action="{{ route('accruals.create', $deal->id) }}">@csrf @include('partials.once')
+<form method="post" action="{{ route('accruals.create', $deal->id) }}">@csrf @include('partials.once')<input type="hidden" name="way" value="{{ App\Support\Labour\Accruing::way($deal) }}">
 @if ($isVolume)@include('partials.input', ['name' => 'quantity', 'label' => "Neçə {$deal->unit} hesablansın?", 'value' => $quantity, 'hint' => "Ən çox {$most}.", 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
 @elseif ($isTime)@include('partials.input', ['name' => 'quantity', 'label' => $deal::TIMES[$deal->kind], 'hint' => $deal->kind === 'shift' ? 'Yarım gün üçün 0,5 yazın.' : null, 'extra' => ['inputmode' => $deal->kind === 'trip' ? 'numeric' : 'decimal', 'autocomplete' => 'off']])
 @else<p class="note">Bütün iş bir dəfəyə hesablanacaq.</p>@endif

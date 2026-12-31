@@ -39,9 +39,11 @@
 
 @if ($edits || $machines->isNotEmpty())<section id="texnika"><div class="head"><h2>Texnika</h2>@if ($edits)<a class="btn quiet" href="{{ $asksMachines || $machines->isNotEmpty() ? route('reports.machines', $report->id) : route('deals.machine', [$project->id, 'hesabat' => $report->id]) }}">{{ $asksMachines || $machines->isNotEmpty() ? 'Texnikanın vaxtını yaz' : 'Texnika gəldi' }}</a>@endif</div>
 @include('partials.said', ['at' => 'texnika'])@php($whose = App\Support\Labour\Machines::owners($machines->pluck('deal')))
-@if ($machines->isEmpty())<p class="empty">{{ $asksMachines ? 'Ərazidə texnika var. İşləyibsə, vaxtını yazın.' : 'Bu gün ərazidə texnika yoxdur. Gəlibsə, “Texnika gəldi” düyməsini basın.' }}</p>@endif
+@if ($elsewhere)<p class="empty">Bu binada texnika yazılmayıb. @include('reports.elsewhere')</p>
+@elseif ($machines->isEmpty())<p class="empty">{{ $asksMachines ? 'Ərazidə texnika var. İşləyibsə, vaxtını yazın.' : 'Bu gün ərazidə texnika yoxdur. Gəlibsə, “Texnika gəldi” düyməsini basın.' }}</p>@endif
 @foreach ($machines as $id => $row)<div class="row"><strong><a href="{{ route('deals.show', $id) }}">{{ $row->deal->machine->title() }}</a></strong><span class="hint">{{ $whose[$id] }}@if ($row->deal->operator), operator: {{ $row->deal->operator }}@endif</span>
-@if ($row->quantity === null)<span class="tag preparing">Yenidən yazın</span>@else<b>{{ qty($row->quantity) }} {{ $row->deal->unit }}</b>@endif</div>@endforeach</section>@endif
+@if ($row->quantity === null)<span class="tag preparing">Yenidən yazın</span>@else<b>{{ qty($row->quantity) }} {{ $row->deal->unit }}</b>@endif</div>
+@if ($row->others)<p class="note warning">Bu texnika üçün həmin gün artıq yazılıb: {{ App\Support\Report\MachineTime::said($row->others) }}. Eyni vaxtdırsa, hesabatı geri qaytarın: vaxt iki dəfə sayılar.</p>@endif @endforeach</section>@endif
 
 <section id="materiallar"><div class="head"><h2>İstifadə olunan material</h2>@if ($edits)<a class="btn quiet" href="{{ route('reports.material', $report->id) }}">Material əlavə et</a>@endif</div>
 @include('partials.said', ['at' => 'materiallar'])

@@ -36,15 +36,18 @@ class MachineTime
      * What the page of the report shows: only what somebody has written.
      *
      * @param  DailyReport  $report  with its labours, all of them or only those of machines
-     * @return Collection<int, object{deal: Deal, quantity: ?string}> by the terms. quantity: null if it has to be written anew, see ReportLabour
+     * @param  bool  $isJudged  whoever reads it approves it, and has to see what is written about the same machine and day already
+     * @return Collection<int, object{deal: Deal, quantity: ?string, others: list<object>}> by the terms. quantity: null if it has to be written anew, see ReportLabour; others: see others(), nothing unless it is judged
      */
-    public static function in(DailyReport $report): Collection
+    public static function in(DailyReport $report, bool $isJudged = false): Collection
     {
         $written = self::written($report);
         // Not through the rows: whoever approves the report has seen the rows, and nobody is to tell him that they have changed because a machine has left since.
         $deals = $written->isEmpty() ? collect() : Deal::with(Deal::NAMED)->findMany($written->keys())->keyBy('id');
 
-        return $written->map(fn (ReportLabour $row) => (object) ['deal' => $deals[$row->deal_id], 'quantity' => $row->quantity]);
+        $others = $isJudged ? self::known($report->project_id, $report->work_date, $deals->pluck('machine_id')->all(), except: $report->corrects_id ?? $report->id) : [];
+
+        return $written->map(fn (ReportLabour $row) => (object) ['deal' => $deals[$row->deal_id], 'quantity' => $row->quantity, 'others' => self::alike($deals[$row->deal_id], $others)]);
     }
 
     /**
@@ -59,7 +62,7 @@ class MachineTime
         $others = self::others($report, $deals->pluck('machine_id')->all());
 
         return $deals->mapWithKeys(fn (Deal $deal) => [$deal->id => (object) [
-            'deal' => $deal, 'quantity' => $written->get($deal->id)?->quantity, 'isLost' => $written->has($deal->id) && $written[$deal->id]->quantity === null, 'others' => array_values(array_filter($others[$deal->machine_id] ?? [], fn (object $other) => $other->unit === $deal->unit)),
+            'deal' => $deal, 'quantity' => $written->get($deal->id)?->quantity, 'isLost' => $written->has($deal->id) && $written[$deal->id]->quantity === null, 'others' => self::alike($deal, $others),
         ]]);
     }
 
@@ -94,8 +97,25 @@ class MachineTime
         return self::known($report->project_id, $report->work_date, $machines, $report->user_id, $report->corrects_id ?? $report->id);
     }
 
-    /** @param ?int $except the report, or the one that is corrected */
-    private static function known(int $projectId, Carbon $day, array $machines, ?int $author = null, ?int $except = null): array
+    /** @param array<int, list<object>> $others as others() has them @return list<object> those of the machine of these terms that are counted in the same unit */
+    private static function alike(Deal $deal, array $others): array
+    {
+        return array_values(array_filter($others[$deal->machine_id] ?? [], fn (object $other) => $other->unit === $deal->unit));
+    }
+
+    /**
+     * Whoever cancels the pay for a time says that it was another one, so from then on the report knows nothing about it, see Accruing::carry(). Our own machines and whole sums are not paid by their time.
+     *
+     * @param  Query  $rows  of report_labours with daily_reports and deals
+     */
+    private static function counting(Query $rows): void
+    {
+        $rows->where(fn (Query $any) => $any->where('daily_reports.status', '!=', 'approved')->orWhereNull('deals.performer_id')->orWhereNotIn('deals.kind', Deal::COUNTED)
+            ->orWhereExists(fn (Query $pay) => $pay->from('accruals')->whereColumn('accruals.report_id', 'daily_reports.id')->whereColumn('accruals.deal_id', 'deals.id')->whereIn('accruals.status', Accrual::LIVE)));
+    }
+
+    /** @param ?int $except the report, or the one that is corrected @param ?int $accrual a time that was written by hand and is not to be found beside itself */
+    private static function known(int $projectId, Carbon $day, array $machines, ?int $author = null, ?int $except = null, ?int $accrual = null): array
     {
         if ($machines === []) {
             return [];
@@ -105,7 +125,7 @@ class MachineTime
             ->where('daily_reports.project_id', $projectId)->where('daily_reports.work_date', '>=', $from)->where('daily_reports.work_date', '<', $to)->whereIntegerInRaw('deals.machine_id', $machines)->where('report_labours.quantity', '>', 0)
             ->where(fn (Query $seen) => $seen->whereNotIn('daily_reports.status', DailyReport::OPEN)->when($author, fn (Query $seen) => $seen->orWhere('daily_reports.user_id', $author)))
             ->whereNotExists(fn (Query $newer) => $newer->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'))
-            ->orderBy('daily_reports.id')->get(['daily_reports.id', 'daily_reports.status', 'daily_reports.corrects_id', 'deals.machine_id', 'deals.unit', 'report_labours.quantity', 'sites.code']);
+            ->tap(self::counting(...))->orderBy('daily_reports.id')->get(['daily_reports.id', 'daily_reports.status', 'daily_reports.corrects_id', 'deals.machine_id', 'deals.unit', 'report_labours.quantity', 'sites.code']);
         $sums = [];
         foreach ($rows as $row) {
             $place = $row->status === 'approved' ? $row->id : $row->corrects_id ?? $row->id;
@@ -120,7 +140,7 @@ class MachineTime
             $found[$most->machine][] = $most;
         }
         $byHand = DB::table('accruals')->join('deals', 'deals.id', '=', 'accruals.deal_id')->where('accruals.project_id', $projectId)->whereNull('accruals.report_id')->whereIn('accruals.status', Accrual::LIVE)->where('accruals.from_on', '>=', $from)->where('accruals.from_on', '<', $to)
-            ->whereIntegerInRaw('deals.machine_id', $machines)->whereNotNull('accruals.quantity')->groupBy('deals.machine_id', 'deals.unit')->get(['deals.machine_id', 'deals.unit', Exact::sum('accruals.quantity', 'quantity')]);
+            ->whereIntegerInRaw('deals.machine_id', $machines)->whereNotNull('accruals.quantity')->when($accrual, fn (Query $others) => $others->where('accruals.id', '!=', $accrual))->groupBy('deals.machine_id', 'deals.unit')->get(['deals.machine_id', 'deals.unit', Exact::sum('accruals.quantity', 'quantity')]);
         foreach ($byHand as $row) {
             $found[$row->machine_id][] = (object) ['machine' => $row->machine_id, 'unit' => $row->unit, 'quantity' => decimal($row->quantity), 'where' => 'hesabatsız'];
         }
@@ -138,8 +158,9 @@ class MachineTime
      * Takes the place of what the report said about the machines before. It happens inside the operation that writes the report: a machine may have left since the page was opened.
      *
      * @param  array<int|string, ?BigDecimal>  $typed  by the terms; null and zero: it has not worked
+     * @param  array<int|string, ?string>  $units  in what each of them was asked for when the page was opened: how a machine is paid may have changed since, and eight hours are not eight trips
      */
-    public static function write(DailyReport $report, array $typed): void
+    public static function write(DailyReport $report, array $typed, array $units = []): void
     {
         $asked = self::asked($report->unsetRelation('labours'));
         $typed = array_filter($typed, fn (?BigDecimal $quantity) => $quantity?->isPositive() === true);
@@ -148,6 +169,9 @@ class MachineTime
         }
         $done = [];
         foreach ($asked->intersectByKeys($typed) as $id => $row) {
+            if (($units[$id] ?? $row->deal->unit) !== $row->deal->unit) {
+                throw ValidationException::withMessages(["rows.{$id}" => "Siz yazarkən razılaşma dəyişib: indi burada “{$row->deal->unit}” yazılır. Rəqəmi yoxlayın."]);
+            }
             $sum = $done["{$row->deal->machine_id} {$row->deal->unit}"] = ($done["{$row->deal->machine_id} {$row->deal->unit}"] ?? BigDecimal::zero())->plus($typed[$id]);
             if ($wrong = self::wrong($row->deal->unit, $typed[$id], $sum, $row->others)) {
                 throw ValidationException::withMessages(["rows.{$id}" => $wrong]);
@@ -173,9 +197,22 @@ class MachineTime
     /** The same for a time that is written by hand, without a report. @return ?string what is wrong with it, see wrong() */
     public static function refusal(Deal $deal, Carbon $day, BigDecimal $quantity): ?string
     {
-        $others = array_values(array_filter(self::known($deal->project_id, $day, [$deal->machine_id])[$deal->machine_id] ?? [], fn (object $other) => $other->unit === $deal->unit));
+        return self::wrong($deal->unit, $quantity, $quantity, self::alike($deal, self::known($deal->project_id, $day, [$deal->machine_id])));
+    }
 
-        return self::wrong($deal->unit, $quantity, $quantity, $others);
+    /** What else is written about the machine and the day of a time that was written by hand: whoever confirms it has to see that it may be the same. @return list<object> see others() */
+    public static function beside(Accrual $accrual): array
+    {
+        $deal = $accrual->deal;
+
+        return $deal->machine_id === null || $accrual->report_id !== null || $accrual->quantity === null ? [] : self::alike($deal, self::known($accrual->project_id, $accrual->from_on, [$deal->machine_id], accrual: $accrual->id));
+    }
+
+    /** The machines that stand in other buildings on this day: whoever sees one of them here has to know where its time belongs. @return list<string> "Ekskavator, 10-AB-123 (B02)" */
+    public static function elsewhere(DailyReport $report): array
+    {
+        return Deal::with(['machine', 'site'])->where('project_id', $report->project_id)->whereNotNull('machine_id')->whereNotNull('site_id')->where('site_id', '!=', $report->site_id)->inForce($report->work_date->format('Y-m-d'))
+            ->orderBy('starts_on')->orderBy('id')->get()->toBase()->map(fn (Deal $deal) => "{$deal->machine->title()} ({$deal->site->code})")->all();
     }
 
     /**
@@ -197,16 +234,31 @@ class MachineTime
     }
 
     /**
-     * The report has got another day, and a machine did not stand there on it.
+     * The report has got another day. A machine that left and came back may have stood there by its other stay, and then its time goes over to that one.
      *
-     * @return list<string> the machines whose time is gone with that
+     * @return array{gone: list<string>, anew: list<string>} the machines whose time is lost with that: those that were not there on this day, and those whose time is counted in another way on it
      */
     public static function move(DailyReport $report): array
     {
-        $gone = $report->labours()->whereNull('report_work_id')->with(array_map(fn (string $name) => "deal.{$name}", Deal::NAMED))->get()->toBase()->reject(fn (ReportLabour $row) => $row->deal->isInForce($report->work_date));
-        ReportLabour::whereIntegerInRaw('id', $gone->pluck('id'))->delete();
+        [$stay, $moved] = $report->labours()->whereNull('report_work_id')->with(array_map(fn (string $name) => "deal.{$name}", Deal::NAMED))->get()->toBase()->partition(fn (ReportLabour $row) => $row->deal->isInForce($report->work_date));
+        $lost = ['gone' => [], 'anew' => []];
+        if ($moved->isEmpty()) {
+            return $lost;
+        }
+        $there = Deal::where('project_id', $report->project_id)->whereIntegerInRaw('machine_id', $moved->map(fn (ReportLabour $row) => $row->deal->machine_id)->all())->inForce($report->work_date->format('Y-m-d'))->orderBy('id')->get()->toBase()->keyBy('machine_id');
+        [$taken, $rows] = [$stay->pluck('deal_id', 'deal_id')->all(), []];
+        foreach ($moved as $row) {
+            $other = $there->get($row->deal->machine_id);
+            if ($other !== null && $other->unit === $row->deal->unit && ! isset($taken[$other->id])) {
+                $rows[] = [...$row->getAttributes(), 'deal_id' => $taken[$other->id] = $other->id];
+            } else {
+                $lost[$other === null ? 'gone' : 'anew'][$row->id] = $row->deal->work();
+            }
+        }
+        rewrite('report_labours', $rows);
+        ReportLabour::whereIntegerInRaw('id', array_keys($lost['gone'] + $lost['anew']))->delete();
 
-        return $gone->map(fn (ReportLabour $row) => $row->deal->work())->values()->all();
+        return array_map(array_values(...), $lost);
     }
 
     /** The approved days on which a machine has worked, the last one first. */
@@ -232,11 +284,11 @@ class MachineTime
         if ($deals === []) {
             return [];
         }
-        $reports = DB::table('report_labours')->join('daily_reports', 'daily_reports.id', '=', 'report_labours.report_id')->whereIntegerInRaw('report_labours.deal_id', $deals)->whereNull('report_labours.report_work_id')->where('report_labours.quantity', '>', 0)
+        $reports = DB::table('report_labours')->join('daily_reports', 'daily_reports.id', '=', 'report_labours.report_id')->join('deals', 'deals.id', '=', 'report_labours.deal_id')->whereIntegerInRaw('report_labours.deal_id', $deals)->whereNull('report_labours.report_work_id')->where('report_labours.quantity', '>', 0)
             ->whereIn('daily_reports.status', ['sent', 'approved'])->whereNotExists(fn (Query $newer) => $newer->from('daily_reports as newer')->whereColumn('newer.corrects_id', 'daily_reports.id')->where('newer.status', 'approved'))
             // Of a correction that waits the old report still counts.
             ->where(fn (Query $first) => $first->where('daily_reports.status', 'approved')->orWhereNull('daily_reports.corrects_id'))
-            ->groupBy('report_labours.deal_id', 'daily_reports.status')->get(['report_labours.deal_id', 'daily_reports.status', Exact::sum('report_labours.quantity', 'quantity')]);
+            ->tap(self::counting(...))->groupBy('report_labours.deal_id', 'daily_reports.status')->get(['report_labours.deal_id', 'daily_reports.status', Exact::sum('report_labours.quantity', 'quantity')]);
         foreach ($reports as $row) {
             $sums[$row->deal_id]->{$row->status === 'approved' ? 'done' : 'waiting'} = decimal($row->quantity);
         }

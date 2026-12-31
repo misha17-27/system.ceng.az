@@ -534,9 +534,11 @@ class Wages
         return $deal->waits || $deal->unpriced || $deal->months || $deal->held->isPositive() || self::lacksPrice($deal);
     }
 
-    /** They have begun, and nobody has written what he is paid. */
+    /** They have begun, and nobody has written what he is paid. A machine that has left without having earned anything by the hour waits for no price: once its time is approved, it does. */
     public static function lacksPrice(object $deal): bool
     {
-        return ! $deal->rates && ! $deal->never && $deal->performer_id !== null && $deal->starts_on < day_after(today()->format('Y-m-d'));
+        $isOver = $deal->machine_id !== null && $deal->ends_on !== null && $deal->kind !== 'fixed' && ! $deal->confirmed && ! $deal->waits;
+
+        return ! $deal->rates && ! $deal->never && ! $isOver && $deal->performer_id !== null && $deal->starts_on < day_after(today()->format('Y-m-d'));
     }
 }

@@ -20,6 +20,7 @@ use App\Support\Report\MachineTime;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -148,15 +149,24 @@ class Accruing
     /**
      * What nobody has written in a report, or what the reports know nothing of: the time of a machine, volume in another unit, a whole sum. Accepted volume counts at once if the manager writes it, the rest waits for the director.
      *
-     * @param  array{quantity?: ?string, day: string, note?: ?string, form_key: string}  $data  with a key that was used already the accrual of that key comes back, whatever else has been changed: whoever corrects a number does not want both
+     * @param  array{quantity?: ?string, day: string, note?: ?string, way?: ?string, form_key: string}  $data  with a key that was used already the accrual of that key comes back, whatever else has been changed: whoever corrects a number does not want both
+     *     way: see way(), as it was when the page was opened
      */
     public function byHand(Deal $deal, User $user, array $data): Accrual
     {
+        if ($deal->machine_id !== null && isset($data['quantity'])) {
+            // The time of a machine is written day by day: whoever goes back to the form and writes another day means that one, too.
+            $data['form_key'] = Labour::key(Arr::only($data, ['form_key', 'day']));
+        }
+
         return Labour::change($deal->project, function () use ($deal, $user, $data) {
             if ($known = Accrual::firstWhere('form_key', $data['form_key'])) {
                 return $known;
             }
             $deal->refresh()->load('rates');
+            if (($data['way'] ?? self::way($deal)) !== self::way($deal)) {
+                $this->refuse('project', 'Siz yazarkən haqqın necə hesablandığı dəyişib. Aşağıda yoxlayın və yenidən yazın.');
+            }
             $day = Carbon::parse($data['day']);
             $isCounted = in_array($deal->kind, Deal::COUNTED, true);
             match (true) {
@@ -175,6 +185,12 @@ class Accruing
 
             return $this->enter($deal, $user, $day, ['quantity' => $quantity === null ? null : (string) $quantity, ...$this->sum($quantity ?? BigDecimal::one(), $deal->priceOn($day)), 'note' => $data['note'] ?? null, 'form_key' => $data['form_key']], isAccepted: $deal->isCompared());
         });
+    }
+
+    /** What a page asks for by these terms. Eight hours are neither eight trips nor the whole sum. */
+    public static function way(Deal $deal): string
+    {
+        return trim("{$deal->kind} {$deal->unit}");
     }
 
     /** "Bitib". Whoever marks a stage does not confirm it, except the director. Each stage counts once. */
@@ -209,8 +225,10 @@ class Accruing
             $accrual->forceFill(['status' => 'confirmed', 'decided_by' => $user->id, 'decided_at' => now()]);
         }
         $accrual->save();
-        // What was refused before is written anew.
-        Notices::settle(Accrual::where('deal_id', $deal->id)->where('stage_id', $accrual->stage_id)->where('status', 'refused')->pluck('id')->map(fn (int $id) => "accrual:{$id}")->all(), 'accrual_back');
+        // What was refused before is written anew. The time of a machine is written day by day, and another day says nothing about this one.
+        $refused = Accrual::where('deal_id', $deal->id)->where('stage_id', $accrual->stage_id)->where('status', 'refused')
+            ->when($deal->machine_id !== null && $accrual->quantity !== null, fn ($same) => $same->where('from_on', '>=', $day->format('Y-m-d'))->where('from_on', '<', day_after($day->format('Y-m-d'))));
+        Notices::settle($refused->pluck('id')->map(fn (int $id) => "accrual:{$id}")->all(), 'accrual_back');
         $deal->loadMissing(Deal::NAMED);
         journal("{$accrual->title()} yazıldı: {$deal->said()}".match (true) {
             $accrual->stage_id !== null => ", mərhələ “{$accrual->stage->name}”",

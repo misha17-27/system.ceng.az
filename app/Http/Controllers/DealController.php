@@ -21,6 +21,7 @@ use App\Support\Notices;
 use App\Support\Role;
 use App\Support\Supply\Items;
 use App\Support\Text;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -67,7 +68,8 @@ class DealController extends Controller
         $project = $this->project($request, $id);
         Notices::seen($request->user(), "workers:{$id}", "workers:{$id}/", "salaries:{$id}");
         $wages = new Wages([$id]);
-        $mine = array_column($wages->debts, null, 'performer');
+        // Of an owner who was written at the gate by mistake only old papers are left, unless he has got money.
+        $mine = array_column(array_filter($wages->debts, fn (object $his) => $his->paid->isPositive() || array_filter($his->deals, fn (object $deal) => ! $deal->never || $deal->machine_id === null) !== []), null, 'performer');
         $names = Performer::whereIntegerInRaw('id', array_keys($mine))->pluck('name', 'id')->map(Text::fold(...))->sort();
         // Whoever has left stands at the bottom, first those who are still owed something. In a closed project nobody works, not even today.
         [$ended, $present] = $names->keys()->partition(fn (int $who) => $project->isClosed() || array_filter($mine[$who]->deals, fn (object $deal) => ! $deal->never && ($deal->ends_on === null || $deal->ends_on >= today()->format('Y-m-d'))) === []);
@@ -78,7 +80,7 @@ class DealController extends Controller
 
         return view('deals.index', [
             'project' => $project, 'wages' => $wages, 'undone' => Undone::of($project, $wages), ...$lists, 'performers' => Performer::whereIntegerInRaw('id', $shown)->get()->keyBy('id'),
-            'deals' => Deal::with(Deal::NAMED)->where('project_id', $id)->whereIntegerInRaw('performer_id', $shown)->orderBy('starts_on')->orderBy('id')->get()->groupBy('performer_id'),
+            'deals' => Deal::with(Deal::NAMED)->where('project_id', $id)->whereIntegerInRaw('performer_id', $shown)->where(fn (Builder $terms) => $terms->whereNull('machine_id')->orWhere(fn (Builder $machines) => $machines->stood()))->orderBy('starts_on')->orderBy('id')->get()->groupBy('performer_id'),
             'unwritten' => $page, 'without' => $unwritten->count(), 'lines' => EstimateLine::with('site')->whereIntegerInRaw('id', $page->pluck('id')->all())->get()->keyBy('id'),
             ...$this->machinesOf($project),
         ]);
@@ -88,7 +90,8 @@ class DealController extends Controller
     {
         $deal = $this->find($request, $id)->load(['site', 'responsible', 'stages', 'rates']);
         $wages = new Wages([$deal->project_id]);
-        $edits = $request->user()->editsTerms() && ! $deal->project->isClosed();
+        // Of a machine that was written by mistake only the old papers are left.
+        $edits = $request->user()->editsTerms() && ! $deal->project->isClosed() && ($deal->machine_id === null || ! $deal->isNever());
 
         return view($deal->machine_id === null ? 'deals.show' : 'machines.stay', [
             'deal' => $deal, 'project' => $deal->project, 'wages' => $wages, 'row' => $wages->deals[$id], 'partners' => $deal->isCompared() ? $deal->partners()->with('performer')->whereKeyNot($id)->get() : collect(),
@@ -249,6 +252,10 @@ class DealController extends Controller
             $data = $this->terms($request, $deal, $deal->project);
             $data = [...$data, ...$isUnknown ? [] : ['whom' => self::who($data)]];
         } else {
+            if ($request->has('starts_on')) {
+                // The page was opened while everything could still be changed. Nobody is told that it was written if only a part of it can be.
+                $this->unchanged($request, $deal)();
+            }
             $data = $this->checked($request, ['ends_on' => ['nullable', ...array_slice($this->days(), 1)], 'responsible_id' => $this->responsible($deal->project), ...$deal->kind === 'volume' ? $this->volumes() : []]);
         }
         $this->deals->update($deal, $request->user(), $data, $this->unchanged($request, $deal));

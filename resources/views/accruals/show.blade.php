@@ -8,6 +8,7 @@
 @elseif ($accrual->status === 'cancelled')<p class="note warning">Ləğv edilib. Səbəb: {{ $accrual->cancel_reason }}</p>
 @elseif ($accrual->status === 'withdrawn')<p class="note">Geri götürülüb, hesaba alınmır.</p>
 @elseif ($accrual->status === 'waiting')<p class="note">@if (! $open)Layihə bağlanıb, bu hesablama təsdiqlənməyib.@elseif ($decides)Yoxlayın və təsdiqləyin. Təsdiqlənənə qədər borca daxil olmur.@else{{ $accrual->user->approvesReports() ? 'Şirkət' : 'Layihə' }} rəhbərinin qərarı gözlənilir. Təsdiqlənənə qədər borca daxil olmur.@endif</p>@endif
+@if ($beside)<p class="note warning">Bu texnika üçün həmin gün artıq yazılıb: {{ App\Support\Report\MachineTime::said($beside) }}. Eyni vaxtdırsa, bu hesablamanı təsdiqləməyin: haqq iki dəfə sayılar.</p>@endif
 <dl class="facts"><div><dt>Kim</dt><dd><a href="{{ route('performers.show', $deal->performer_id) }}">{{ $deal->performer->name }}</a></dd></div><div><dt>{{ $deal->machine_id ? 'Texnika' : 'Nə iş görür?' }}</dt><dd>{{ $deal->work() }}</dd></div>
 <div><dt>Nə üçün</dt><dd>{{ $accrual->about() }}</dd></div>
 @if ($quantity && $accrual->quantity !== null)<div><dt>{{ $quantity }}</dt><dd>{{ qty($accrual->quantity) }}@if ($deal->unit) {{ $deal->unit }}@endif @if ($accrual->month_days) <span class="hint">ayda {{ $accrual->month_days }} gündən</span>@endif</dd></div>@endif

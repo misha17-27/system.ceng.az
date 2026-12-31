@@ -3,6 +3,7 @@
 namespace App\Support\Labour;
 
 use App\Models\Accrual;
+use App\Models\DailyReport;
 use App\Models\Deal;
 use App\Models\DealRate;
 use App\Models\DealStage;
@@ -137,7 +138,7 @@ class Deals
         Labour::change($deal->project, function () use ($deal, $unchanged, $taken) {
             $deal->refresh();
             $unchanged();
-            if (self::isUsed($deal)) {
+            if ($deal->machine_id === null ? self::isUsed($deal) : self::isAlive($deal)) {
                 $this->refuse('project', $deal->machine_id === null ? 'Bu razılaşma üzrə hesabat, hesablama və ya ödəniş var, ona görə silinmir. İş bitibsə, son gününü yazın.'
                     : 'Bu texnikanın işlədiyi vaxt, hesablama və ya sahibinə ödəniş yazılıb, ona görə silinmir. Gedibsə, “Getdi” düyməsini basın.');
             }
@@ -147,9 +148,15 @@ class Deals
             if ($marked !== null && $marked->mark !== $taken) {
                 throw ValidationException::withMessages(['project' => "{$deal->performer->name} ".self::onDays($marked->days).' ərazidə qeyd olunub. Razılaşma səhvən yazılıbsa, aşağıda silinmə sualında bu günlərə də işarə qoyun. İşləyibsə, razılaşmanı silməyin, düzəldin.', 'taken' => $marked->mark]);
             }
-            $this->handOver($deal);
-            $deal->forceFill(['job_id' => null])->save();
-            $deal->delete();
+            if ($deal->machine_id !== null && Machines::isTimed($deal)) {
+                // A report that was corrected and a pay that was cancelled still name it. They stay as they are, and so do these terms, but there is no day any more on which it stood here.
+                DB::table('report_labours')->where('deal_id', $deal->id)->whereIn('report_id', DailyReport::whereIn('status', DailyReport::OPEN)->where('project_id', $deal->project_id)->select('id'))->delete();
+                $deal->update(['ends_on' => $deal->starts_on->copy()->subDay(), 'gone_time' => $deal->came_time]);
+            } else {
+                $this->handOver($deal);
+                $deal->forceFill(['job_id' => null])->save();
+                $deal->delete();
+            }
             if ($deal->machine_id === null) {
                 self::uncovered($deal)->delete();
             }
@@ -170,6 +177,10 @@ class Deals
     /** Whether the terms can go: nothing was done by them, and nobody has counted on the days on which he was here. */
     public static function canGo(Deal $deal): bool
     {
+        if ($deal->machine_id !== null) {
+            return ! $deal->isNever() && ! self::isAlive($deal);
+        }
+
         return ! self::isUsed($deal) && ($deal->performer_id === null || Salary::reliedOn($deal->project_id, $deal->performer_id, self::marked($deal)?->days ?? []) === []);
     }
 
@@ -197,8 +208,20 @@ class Deals
     /** Something says what was done by these terms, a draft of a report too, or he has got money in this project. */
     public static function isUsed(Deal $deal): bool
     {
-        return $deal->labours()->exists() || $deal->accruals()->exists()
-            || MoneyOperation::where('kind', 'performer_payment')->where('performer_id', $deal->performer_id)->whereNull('reverses_id')->doesntHave('reversal')->whereHas('allocations', fn (Builder $part) => $part->where('project_id', $deal->project_id))->exists();
+        return $deal->labours()->exists() || $deal->accruals()->exists() || self::isPaid($deal);
+    }
+
+    /** The same without what was taken back: time that a correction has left out, and pay that was cancelled or refused. */
+    private static function isAlive(Deal $deal): bool
+    {
+        return self::reported([$deal->id])->exists() || self::accrued([$deal->id])->exists() || self::isPaid($deal);
+    }
+
+    /** Somebody who rents out a machine may work here himself. What he has got is his whole debt then, and it says nothing about the machine. */
+    private static function isPaid(Deal $deal): bool
+    {
+        return ! ($deal->machine_id !== null && Deal::stood()->where('project_id', $deal->project_id)->where('performer_id', $deal->performer_id)->whereKeyNot($deal->id)->exists())
+            && MoneyOperation::where('kind', 'performer_payment')->where('performer_id', $deal->performer_id)->whereNull('reverses_id')->doesntHave('reversal')->whereHas('allocations', fn (Builder $part) => $part->where('project_id', $deal->project_id))->exists();
     }
 
     /** Whether everything about these terms can still be changed. */
@@ -210,7 +233,7 @@ class Deals
     /** A mark of what somebody saw who changes something about these terms: they themselves, their prices and their stages. */
     public static function version(Deal $deal): string
     {
-        return seen([$deal->getAttributes(), $deal->rates()->toBase()->get(['id', 'starts_on', 'price']), $deal->stages()->toBase()->get(), self::isFree($deal)]);
+        return seen([$deal->getAttributes(), $deal->rates()->toBase()->get(['id', 'starts_on', 'price']), $deal->stages()->toBase()->get(), self::isFree($deal), $deal->machine_id !== null && Machines::isTimed($deal)]);
     }
 
     /**

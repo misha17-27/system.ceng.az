@@ -187,7 +187,7 @@ class ProjectController extends Controller
 
         // Closing has written a last day into all terms, and nobody knows for whom it is still true.
         $terms = ($project->deals()->ofPeople()->exists() ? ' Layihə bağlananda bütün razılaşmalar bitib: kim hələ işləyirsə, onun razılaşmasını açın, “Düzəliş et” düyməsini basın və son günü silin.' : '')
-            .($machines ? ' Layihə bağlananda bu texnikaya “Getdi” yazılıb: '.Text::some($machines, 5).'. Hələ ərazidədirsə, “Gedən texnika” siyahısında onu açın, “Düzəliş et” düyməsini basın, getdiyi günü və saatı silin.' : '');
+            .($machines ? ' Layihə bağlananda bu texnikaya “Getdi” yazılıb: '.Text::some($machines, 5).'. Hələ ərazidədirsə, “Ustalar və texnika” bölməsində, “Gedən texnika” siyahısında onu açın, “Düzəliş et” düyməsini basın, getdiyi günü və saatı silin.' : '');
 
         return redirect()->route('projects.show', $id)->with(...$isOpened ? ['success', "Layihə yenidən açıldı.{$terms}"] : ['warning', 'Bu layihə onsuz da açıqdır.']);
     }

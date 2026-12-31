@@ -6,6 +6,7 @@ use App\Models\Accrual;
 use App\Models\DailyReport;
 use App\Models\Deal;
 use App\Models\LogEntry;
+use App\Models\Notice;
 use App\Models\Performer;
 use App\Models\ReportLabour;
 use App\Support\Control\Panel;
@@ -347,6 +348,22 @@ class MachineTimeTest extends TestCase
         $this->accrue($deal, '1', ['day' => '2026-12-16'], 'director');
         $this->assertSame('350.00', $this->owed($deal)[0]);
         $this->assertStringContainsString('İşləyib 7 saat', $this->terms($deal));
+    }
+
+    /** The director says no to one day. The manager is told of it until he has read it or has written that day anew, whatever he writes about other days meanwhile. */
+    public function test_a_refused_day_is_not_forgotten_because_of_another_one(): void
+    {
+        $deal = $this->digger();
+        $refused = $this->accrue($deal, '2', ['day' => '2026-12-15']);
+        $this->switchTo('director');
+        app(Accruing::class)->decide($refused, $this->people['director'], false, 'O gün işləməyib');
+        $unread = fn () => Notice::where('type', 'accrual_back')->whereNull('read_at')->pluck('subject')->all();
+        $this->assertSame(["accrual:{$refused->id}"], $unread());
+        $this->accrue($deal, '3', ['day' => '2026-12-16']);
+        $this->accrue($deal, '3', ['day' => '2026-12-14']);
+        $this->assertSame(["accrual:{$refused->id}"], $unread());
+        $this->accrue($deal, '6', ['day' => '2026-12-15']);
+        $this->assertSame([], $unread());
     }
 
     /** 1 500 for the whole work are owed once, whatever the reports say. The hours are only there to know them. */
