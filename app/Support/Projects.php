@@ -12,6 +12,7 @@ use App\Models\Task;
 use App\Models\Transfer;
 use App\Models\User;
 use App\Support\Change\Changes;
+use App\Support\Change\Unagreed;
 use App\Support\Control\Duties;
 use App\Support\Estimate\Estimates;
 use App\Support\Money\Coverage;
@@ -131,6 +132,7 @@ class Projects
             'Gəlib, amma invoysu yoxdur: %d material' => collect($unbilled)->keys()->unique(fn (string $key) => Str::afterLast($key, '.'))->count(),
             // Unlike the rest of this list they do not wait until the project is opened again, see Changes::close().
             'Qərar verilməyib: %d dəyişiklik sorğusu. Layihə bağlananda geri götürüləcək' => Change::open()->where('project_id', $project->id)->count(),
+            'Razılaşdırılmamış iş və material: %d mövqe' => $project->contract ? (new Unagreed($project))->rows->count() : 0,
             'Təsdiq gözləyir: %d hesabat' => DailyReport::where('project_id', $project->id)->where('status', 'sent')->count(),
             'Təsdiq gözləyir: %d material köçürməsi' => Transfer::where('project_id', $project->id)->where('status', 'waiting')->count(),
             'Təchizatçıdan hələ tam gəlməyib: %d sifariş' => PurchaseOrder::where('project_id', $project->id)->whereIn('status', PurchaseOrder::OPEN)->count(),

@@ -2,6 +2,7 @@
 
 namespace App\Support\Drawing;
 
+use App\Models\ChangeLine;
 use App\Models\Difference;
 use App\Models\Drawing;
 use App\Models\DrawingLine;
@@ -135,10 +136,8 @@ class DrawingCheck
      */
     public static function kin(Project $project): array
     {
-        $links = DB::table('change_lines')->whereIn('change_id', DB::table('changes')->where('project_id', $project->id)->select('id'))->whereNotNull('from_line_id')->whereNotNull('estimate_line_id')
-            ->orderBy('id')->pluck('from_line_id', 'estimate_line_id');
         $first = $families = $kin = $mains = [];
-        foreach ($links as $id => $from) {
+        foreach (array_map(intval(...), array_filter(ChangeLine::origins([$project->id]), is_numeric(...))) as $id => $from) {
             $first[$id] = $first[$from] ?? $from;
             $families[$first[$id]][] = $id;
         }
@@ -329,8 +328,10 @@ class DrawingCheck
             }
         }
         foreach ($materials as $material) {
-            $line = $own->find($material->line_id);
-            $this->join($material, [...$line && ! $line->isRemoved() ? [$this->plan($line)] : [], ...$this->purposesOf($material, $lines[$material->material()] ?? [])]);
+            $main = $this->mains[$material->line_id ?? 0] ?? $material->line_id;
+            // Its line first, and then what goes on with that line at another price, also when the line itself is gone.
+            $its = $main === null ? new Records : $own->only([$main, ...array_keys($this->kin[$main] ?? [])])->reject(fn (EstimateLine $line) => $line->isRemoved())->sortBy(fn (EstimateLine $line) => $line->id === $material->line_id ? 0 : $line->id);
+            $this->join($material, [...$its->map($this->plan(...))->values()->all(), ...$this->purposesOf($material, $lines[$material->material()] ?? [])]);
         }
         // The estimate had it once, and the volume still holds on to that line: what was bought for it lies under its code.
         foreach ($this->gaps->concat($this->equal)->filter(fn (Gap $gap) => $gap->isOutside()) as $gap) {

@@ -19,5 +19,6 @@
 <li><strong>qalıq</strong> və materialın adı: anbarda qalığı göstərir</li>
 <li><strong>smeta</strong> və layihənin adı: smetanı açır</li>
 @can('see-changes')<li><strong>dəyişiklik</strong> və layihənin adı: müqavilənin necə dəyişdiyini və nəyin gözlədiyini göstərir</li>@endcan
-@can('see-purchases')<li><strong>təchizatçı</strong> və adı: təchizatçının səhifəsini açır</li>@endcan</ul></div>@endif
+@can('see-purchases')<li><strong>təchizatçı</strong> və adı: təchizatçının səhifəsini açır</li>@endcan</ul>
+@can('use-assistant')<p>Axtarış bütöv sualları başa düşmür. Onları Claude proqramında verin: <a href="{{ route('assistant') }}">Səsli köməkçi</a></p>@endcan</div>@endif
 @endsection

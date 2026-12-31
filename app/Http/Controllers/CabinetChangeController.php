@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Change;
 use App\Models\ChangeAnswer;
 use App\Models\Project;
+use App\Models\User;
 use App\Support\Change\Changes;
 use App\Support\Change\CustomerView;
 use Illuminate\Database\Eloquent\Builder;
@@ -16,9 +17,10 @@ class CabinetChangeController extends Controller
 {
     public function __construct(private Changes $changes) {}
 
-    /** Only what was sent: whatever is counted or written down from a paper before that is not for the customer. */
-    private function sheet(Project $project, int $line): ChangeAnswer
+    /** Only what was sent: whatever is counted or written down from a paper before that is not for the customer. Prices of the sale stand on it. */
+    private function sheet(User $user, Project $project, int $line): ChangeAnswer
     {
+        abort_unless($user->seesAgreedPrices(), 404);
         $change = Change::where('project_id', $project->id)->whereHas('answers', fn (Builder $sheets) => $sheets->whereKey($line)->whereNotNull('sent_at'))->with(['answers.user', 'answers.sender', 'answers.attachments'])->firstOrFail()->setRelation('project', $project);
 
         return $change->answers->find($line);
@@ -27,7 +29,7 @@ class CabinetChangeController extends Controller
     public function show(Request $request, int $id, int $line)
     {
         [$user, $project] = [$request->user(), $this->project($request, $id)->load('contract')];
-        $sheet = $this->sheet($project, $line);
+        $sheet = $this->sheet($user, $project, $line);
         [$change, $isLast] = [$sheet->change, $sheet->change->lastSheet()->is($sheet)];
         $view = new CustomerView($change);
         if ($isLast) {
@@ -47,7 +49,7 @@ class CabinetChangeController extends Controller
     public function answer(Request $request, int $id, int $line)
     {
         $project = $this->openProject($request, $id);
-        $sheet = $this->sheet($project, $line);
+        $sheet = $this->sheet($request->user(), $project, $line);
         $data = $request->validate(['answer' => ['required', Rule::in(array_keys(ChangeAnswer::ANSWERS))], 'comment' => 'nullable|string|max:1000'], ['answer.*' => 'Cavabınızı seçin: “Razıyam” və ya “Razı deyiləm”.']);
         $done = $this->changes->answer($sheet, $request->user(), $data['answer'], $data['comment'] ?? null);
         $more = Change::where('project_id', $id)->where('status', 'asked')->count();

@@ -3,7 +3,8 @@
 @if ($left->isNotEmpty() || filled($change->surplus))<section id="artiq"><h2>Artıq qalan material</h2>
 @include('partials.said', ['at' => 'artiq'])
 @if ($left->isNotEmpty())<p>Dəyişiklik təsdiqlənəndən sonra bu material heç bir işə lazım olmayacaq: alınan, yolda olan və işlənən miqdar yeni həcmdən çoxdur.</p>
-@foreach ($left as $one)<a class="row" href="{{ route('stock.item', [$project->id, $one->item->ref()]) }}"><strong><span class="code">{{ $one->item->code() }}</span> {{ $one->item->name }}</strong><span class="hint">{{ $one->item->hint() }}@if ($user->seesCosts())<br>{{ $one->money === null ? 'Alış qiyməti məlum deyil' : 'Alış qiyməti ilə '.azn($one->money).' AZN' }}@endif</span><b>{{ qty($one->quantity) }} {{ $one->item->unit }}</b></a>@endforeach
+@foreach ($left as $one)<a class="row" href="{{ route('stock.item', [$project->id, $one->item->ref()]) }}"><strong><span class="code">{{ $one->item->code() }}</span> {{ $one->item->name }}</strong><span class="hint">{{ $one->item->hint() }}@if ($one->own->isZero())<br>Hamısını sifarişçi gətirib
+@elseif ($user->seesCosts())<br>{{ $one->own->isLessThan($one->quantity) ? 'Şirkətin payı ən çoxu '.qty($one->own)." {$one->item->unit}. " : '' }}{{ $one->money === null ? 'Alış qiyməti məlum deyil' : 'Alış qiyməti ilə '.azn($one->money).' AZN' }}@endif</span><b>{{ qty($one->quantity) }} {{ $one->item->unit }}</b></a>@endforeach
 @include('partials.pages', ['list' => $left, 'back' => 'Əvvəlki səhifə', 'next' => 'Növbəti səhifə'])
 @elseif ($change->isOpen())<p class="hint">Hazırda artıq qalan material yoxdur.</p>@endif
 @if ($answers)<form class="narrow left" style="margin-top:16px" method="post" action="{{ route('changes.surplus', $change->id) }}">@csrf @include('partials.mark', ['version' => seen($change->surplus), 'within' => 'artiq'])

@@ -72,6 +72,17 @@ class Notices
         self::renew(collect($texts)->flatMap(fn (string $text, string $subject) => $people->map(fn (User $user) => self::row($type, $subject, $project->id, $user, $text)))->values()->all());
     }
 
+    /**
+     * The same, but everybody in their own words.
+     *
+     * @param  iterable<User>  $people  the one who has just done it is left out
+     * @param  callable(User): string  $text
+     */
+    public static function tellEach(string $type, string $subject, Project $project, iterable $people, callable $text): void
+    {
+        self::renew(collect($people)->unique('id')->where('id', '!=', auth()->id())->map(fn (User $user) => self::row($type, $subject, $project->id, $user, $text($user)))->values()->all());
+    }
+
     /** What was there before becomes new again. */
     private static function renew(array $rows): void
     {
@@ -114,10 +125,12 @@ class Notices
         Notice::where('subject', $subject)->delete();
     }
 
-    /** The person has opened the page it is about, from the list or in any other way. */
+    /** The person has opened the page it is about, from the list or in any other way. A subject that ends with a slash means all that begin with it. */
     public static function seen(User $user, string ...$subjects): void
     {
-        Notice::for($user)->whereIn('subject', $subjects)->whereNull('read_at')->update(['read_at' => now()]);
+        [$beginnings, $whole] = collect($subjects)->partition(fn (string $subject) => str_ends_with($subject, '/'));
+        Notice::for($user)->where(fn (Builder $query) => $beginnings->reduce(fn (Builder $query, string $one) => $query->orWhere('subject', 'like', "{$one}%"), $query->whereIn('subject', $whole)))
+            ->whereNull('read_at')->update(['read_at' => now()]);
     }
 
     public static function unread(User $user): int

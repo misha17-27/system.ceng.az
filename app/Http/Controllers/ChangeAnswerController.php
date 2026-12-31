@@ -35,13 +35,18 @@ class ChangeAnswerController extends Controller
         $change = $this->openChange($request, $id);
         $note = $request->validate(['note' => 'nullable|string|max:1000'])['note'] ?? null;
 
-        return $this->back($change)->with(...$this->changes->forward($change, $request->user(), $note) ? ['success', 'Sorğu şirkət rəhbərinə göndərildi.'] : ['warning', 'Bu sorğu artıq şirkət rəhbərindədir.']);
+        if ($this->changes->forward($change, $request->user(), $note, $this->unchanged($request))) {
+            return $this->back($change)->with('success', 'Sorğu şirkət rəhbərinə göndərildi.');
+        }
+
+        // The director has another opinion before their eyes: the one that was typed now stands on the page once more, see changes.actions.
+        return $this->back($change)->with('warning', 'Bu sorğu artıq şirkət rəhbərindədir.')->withInput($note === $change->note ? [] : ['note' => $note]);
     }
 
     public function giveBack(Request $request, int $id)
     {
         $change = $this->openChange($request, $id);
-        $done = $this->changes->giveBack($change, $request->user(), $this->reason($request, 'geri'));
+        $done = $this->sayWhy($request, $change, 'giveBack', 'geri');
 
         return $this->back($change)->with(...$done ? ['success', 'Sorğu yenidən hesablanır.'] : ['warning', 'Bu sorğu artıq yenidən hesablanır.']);
     }
@@ -72,6 +77,17 @@ class ChangeAnswerController extends Controller
             $change->status === 'approved' => ['success', 'İmzalı vərəq əlavə edildi.'],
             default => ['success', 'Sifarişçinin cavabı yazıldı.'],
         });
+    }
+
+    /** A wrong paper. The customer opens it as well. */
+    public function detach(Request $request, int $id, int $line)
+    {
+        $change = $this->openChange($request, $id);
+        $reason = $this->reason($request, $bag = "sil{$line}");
+        $this->inBag($bag, fn () => $this->changes->dropPaper($change, $request->user(), $line, $reason));
+
+        // The second press of the button finds nothing, and that is no mistake.
+        return $this->toPart(route('changes.show', $id), 'cavablar')->with('success', 'Fayl silindi.');
     }
 
     /** The sheet as the customer will read it, and what has to be said before it goes. */
@@ -133,7 +149,7 @@ class ChangeAnswerController extends Controller
     public function refuse(Request $request, int $id)
     {
         $change = $this->openChange($request, $id);
-        $done = $this->changes->refuse($change, $request->user(), $this->reason($request, 'redd'));
+        $done = $this->sayWhy($request, $change, 'refuse', 'redd');
 
         return $this->back($change)->with(...$done ? ['success', 'Dəyişiklik rədd edildi.'] : ['warning', 'Bu dəyişiklik artıq rədd edilib.']);
     }

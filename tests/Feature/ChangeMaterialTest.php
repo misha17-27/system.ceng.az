@@ -3,8 +3,10 @@
 namespace Tests\Feature;
 
 use App\Models\Approval;
+use App\Models\Change;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
+use App\Models\Invoice;
 use App\Models\Notice;
 use App\Models\PurchaseOrder;
 use App\Models\User;
@@ -70,6 +72,32 @@ class ChangeMaterialTest extends TestCase
         $change = $this->changeAsked();
         $this->changeNew($change, $extra->name, '5', '30', ['extra_material_id' => $extra->id]);
         $this->assertSame(["B01, yeni: {$extra->name}: bu material artıq smetadadır"], array_column((new ChangeCheck($change->refresh()))->touched(), 'text'));
+    }
+
+    /** A part of the line is done and the rest gets another price, or the line itself goes: the 100 that were bought outside are there for all that the estimate has of it, whatever code the storekeeper opens. */
+    public function test_what_was_bought_outside_is_there_for_all_that_becomes_of_its_line(): void
+    {
+        $this->signed();
+        $become = function (string $name): array {
+            $extra = $this->extra($name, '100');
+            $row = $this->changeNew($change = $this->changeAsked(), $name, '100', '20', ['extra_material_id' => $extra->id, 'purchase_price' => '8', 'labor_price' => '4']);
+            $this->changeApproved($change);
+
+            return [EstimateLine::with(['site', 'estimate'])->findOrFail($row->refresh()->estimate_line_id), $extra];
+        };
+        [$line, $extra] = $become('Membran');
+        $this->approve($this->reported([[$line, '30']]))->assertSessionHasNoErrors();
+        $this->changeInForce($line, null, '25');
+        $part = $this->goesOn($line);
+        $this->assertSame([['30', '70'], ['0', '0', '0']], [[qty($line->fresh()->plan()), qty($part->plan())], $this->toBuy($line, $part, $extra)]);
+
+        [$line, $extra] = $become('Folqa');
+        $this->changeInForce($line, '40', '25');
+        $part = $this->goesOn($line);
+        $this->assertSame(['40', '40', '40'], $this->toBuy($line, $part, $extra));
+        $change = $this->changeInForce($line, isOut: true);
+        $this->assertSame(['-60', '-60', '-60'], $this->toBuy($line, $part, $extra));
+        $this->assertSame(['60'], array_map(fn (object $one) => qty($one->quantity), (new ChangeCheck($change->fresh()))->surplus()));
     }
 
     /** The storekeeper and the foreman go on writing it under the code that it was bought under. */
@@ -200,6 +228,50 @@ class ChangeMaterialTest extends TestCase
         $this->assertSame(['ordered', ['0']], [$order->refresh()->status, $this->toBuy($line)]);
     }
 
+    /** The two lines look the same, and the paper of the supplier has no codes. Whoever takes the wrong one reads under which code the goods have come, and no price gets lost. */
+    public function test_an_invoice_under_the_other_code_says_where_the_goods_are(): void
+    {
+        $this->signed();
+        $line = $this->line('2', '100', more: ['name' => 'Kafel']);
+        $this->bring($line, '100');
+        $this->move($line, 'ver', '30')->assertSessionHasNoErrors();
+        $this->approve($this->reported([[$line, '30']], [[$line, '30']]))->assertSessionHasNoErrors();
+        $this->changeInForce($line, null, '27');
+        $rest = $this->goesOn($line);
+        $draft = $this->invoice([[$rest, '100', '12']], post: false);
+        $page = fn (Invoice $invoice, string $who = 'finance') => $this->said($this->switchTo($who)->get(route('invoices.show', $invoice->id))->assertOk());
+        $told = 'gəlib 0 m² 100 m² qəbul edilməyib Eyni material başqa kodla gəlib və hələ invoysu yoxdur: B01-002, 100 m².';
+        $this->assertStringContainsString("{$told} İnvoys onun üçündürsə, bu sətri silin və həmin kodu seçin.", $page($draft));
+        // Posted all the same. The manager reads it as well, and is not told to do what only others may.
+        $this->postInvoice($draft)->assertSessionHasNoErrors();
+        $this->assertStringContainsString("{$told} İnvoys onun üçündürsə, onu ləğv edin və həmin kodla yenidən yazın.", $page($draft));
+        $this->assertStringContainsString($told, $said = $page($draft, 'manager'));
+        $this->assertStringNotContainsString('İnvoys onun üçündürsə', $said);
+        $this->switchTo('finance')->post(route('invoices.cancel', $draft->id), ['reason' => 'Səhv kod'])->assertSessionHasNoErrors();
+        // Under the right one there is nothing to say, and nothing either as soon as the goods have their invoice.
+        $right = $this->invoice([[$line, '100', '12']]);
+        $this->assertStringContainsString('gəlib 100 m²', $said = $page($right));
+        $this->assertStringNotContainsString('başqa kodla', $said);
+        $this->assertStringNotContainsString('başqa kodla', $page($this->invoice([[$rest, '10', '12']], post: false)));
+    }
+
+    /** The drawings need 120 where the estimate has 100, and it was decided that the company provides them. Of 60 less everybody reads before the decision what the page of the material says after it. */
+    public function test_what_is_left_over_is_named_also_where_the_drawings_need_more(): void
+    {
+        $this->signed();
+        $line = $this->line('2', '100', more: ['name' => 'Kafel']);
+        $this->volume($this->drawing(), $line, '120');
+        $this->decideGap($this->gap($line), 'included')->assertSessionHasNoErrors();
+        $this->bring($line, '120');
+        $this->assertSame(['0'], $this->toBuy($line));
+        $change = $this->changeRow($this->changeAsked(), $line, '-60');
+        $left = fn () => array_map(fn (object $one) => $one->item->code().' '.qty($one->quantity), (new ChangeCheck($change->fresh()))->surplus());
+        $this->assertSame([['B01-002 80'], ['Artıq qalan material nə olacaq? Cavabı yazın.']], [$left(), $this->problemsOf($change)]);
+        app(Changes::class)->setSurplus($change, $this->people['manager'], 'Anbarda qalacaq');
+        $this->changeApproved($change);
+        $this->assertSame([['B01-002 80'], ['-80']], [$left(), $this->toBuy($line)]);
+    }
+
     // ---- who is told
 
     /** The buyer has to know how much is needed now, and the storekeeper what lies there for nobody. */
@@ -208,8 +280,8 @@ class ChangeMaterialTest extends TestCase
         $this->signed();
         $line = $this->line('2', '500', more: ['name' => 'Kafel']);
         $this->changeInForce($line, '40');
-        $page = "stock:{$this->project->id}/{$line->id}";
-        $this->assertSame([[$page => 'Dəyişiklik № 1: Kafel +40 m²'], []], [$this->told('change_stock', 'buyer'), $this->told('change_stock', 'storekeeper')]);
+        $page = "stock:{$this->project->id}/{$line->id}/";
+        $this->assertSame([[$page.Change::sole()->id => 'Dəyişiklik № 1: Kafel +40 m²'], []], [$this->told('change_stock', 'buyer'), $this->told('change_stock', 'storekeeper')]);
         $this->switchTo('buyer')->get(Notice::where('type', 'change_stock')->first()->url())->assertOk();
         $this->assertSame([], $this->told('change_stock', 'buyer'));
 
@@ -220,7 +292,7 @@ class ChangeMaterialTest extends TestCase
         app(Changes::class)->setSurplus($change, $this->people['manager'], 'Başqa obyektə veriləcək');
         $this->changeApproved($change);
         $text = 'Dəyişiklik № 2: Kafel -340 m². Artıq qalır: Kafel 340 m²';
-        $this->assertSame([[$page => $text], [$page => $text]], [$this->told('change_stock', 'buyer'), $this->told('change_stock', 'storekeeper')]);
+        $this->assertSame([[$page.$change->id => $text], [$page.$change->id => $text]], [$this->told('change_stock', 'buyer'), $this->told('change_stock', 'storekeeper')]);
         // The order that brings too much has a notice of its own.
         $this->assertSame(["order:{$order->id}" => 'Sifariş № 1, Metal MMC. Kafel (B01-002): 240 m² artıqdır, indi cəmi 200 m² lazımdır'], $this->told('surplus', 'buyer'));
 
@@ -228,9 +300,37 @@ class ChangeMaterialTest extends TestCase
         $both = $this->changeRow($this->changeAsked(), $line, '10');
         $this->changeNew($both, 'Lampa', '4', '10', ['unit' => 'ədəd', 'kind' => 'material']);
         $this->changeApproved($both);
-        $this->assertSame('Dəyişiklik № 3: Kafel +10 m², Lampa +4 ədəd', $this->told('change_stock', 'buyer')["stock:{$this->project->id}"]);
+        // The buyer has not read about the second one yet: it is still there beside the third.
+        $all = "stock:{$this->project->id}//{$both->id}";
+        $this->assertSame([$page.$change->id => $text, $all => 'Dəyişiklik № 3: Kafel +10 m², Lampa +4 ədəd'], $this->told('change_stock', 'buyer'));
+        $this->assertSame(route('stock', $this->project->id), Notice::where('subject', $all)->first()->url());
         $this->switchTo('buyer')->get(route('stock', $this->project->id))->assertOk();
-        $this->assertArrayNotHasKey("stock:{$this->project->id}", $this->told('change_stock', 'buyer'));
+        $this->assertSame([$page.$change->id], array_keys($this->told('change_stock', 'buyer')));
+        $this->get(Notice::where('subject', $page.$change->id)->first()->url())->assertOk();
+        $this->assertSame([], $this->told('change_stock', 'buyer'));
+    }
+
+    /** 300 of 500 m² are done, 200 lie there, and the rest gets another price: it is the same material under another code. Nobody buys it a second time only because the store has none of the new code. */
+    public function test_the_buyer_reads_that_the_material_lies_there_under_the_former_code(): void
+    {
+        $this->signed();
+        $line = $this->line('2', '500', more: ['name' => 'Kafel']);
+        $this->bring($line, '500');
+        $this->move($line, 'ver', '300')->assertSessionHasNoErrors();
+        $this->approve($this->reported([[$line, '300']], [[$line, '300']]))->assertSessionHasNoErrors();
+        $this->changeInForce($line, null, '27');
+        $rest = $this->goesOn($line);
+        $ask = $this->ask($rest, '50', ['excess_reason' => 'Yenə lazımdır']);
+        $page = fn () => $this->said($this->switchTo('buyer')->get(route('purchases', $this->project->id))->assertOk());
+        $this->assertStringContainsString('Anbarda bu kodla yoxdur, amma eyni material başqa kodla var: B01-002, 200 m². Yenisini almayın: sifarişi göndərən əməkdaş materialı həmin kodla yazsın.', $page());
+        // What is there under its own code is offered as before, and what is nowhere is bought.
+        $this->decide($ask, '0')->assertSessionHasNoErrors();
+        $this->ask($line, '50', ['excess_reason' => 'Yenə lazımdır']);
+        $this->ask($this->line('9', '10', more: ['name' => 'Lampa', 'unit' => 'ədəd']), '4');
+        $said = $page();
+        $this->assertStringNotContainsString('başqa kodla var', $said);
+        $this->assertStringContainsString('Anbardan götür, m²', $said);
+        $this->assertStringContainsString('Anbarda yoxdur.', $said);
     }
 
     /** No work of the schedule changes by it, and still the reminders are counted again: the customer wants to agree to the material of a section, and the estimate has no such section any more. */

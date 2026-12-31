@@ -251,6 +251,32 @@ class ChangeAftermathTest extends TestCase
         ], $this->named($change));
     }
 
+    /** Of the 100 m² here the customer has brought 40, and the company has bought 60 at 12,00. Nobody knows whose of them will be left over, but it cannot be more of the company's own than it has bought. */
+    public function test_the_goods_of_the_customer_have_cost_the_company_nothing(): void
+    {
+        $this->signed();
+        $prices = ['sale_price' => '25', 'purchase_price' => '12', 'labor_price' => '5'];
+        [$mixed, $brought] = [$this->material('2', '100', more: $prices), $this->material('3', '100', 'Mərmər', more: $prices)];
+        $this->bring($mixed, '60');
+        $this->bring($mixed, '40', source: 'customer');
+        $this->bring($brought, '100', source: 'customer');
+        $change = $this->changeRow($this->changeRow($this->changeAsked(), $mixed, '-70'), $brought, '-20');
+        $page = fn (string $who) => $this->said($this->switchTo($who)->get(route('changes.show', $change->id))->assertOk());
+        foreach (['Şirkətin payı ən çoxu 60 m². Alış qiyməti ilə 720,00 AZN', 'Hamısını sifarişçi gətirib'] as $text) {
+            $this->assertStringContainsString($text, $page('director'));
+        }
+        foreach (['840,00', '240,00'] as $wrong) {
+            $this->assertStringNotContainsString("Alış qiyməti ilə {$wrong}", $page('director'));
+        }
+        $this->assertStringNotContainsString('Alış qiyməti ilə', $page('manager'));
+        $this->changesBy('estimator')->setSurplus($change, $this->people['estimator'], 'Anbarda qalacaq');
+        $this->changeApproved($change);
+        [$first, $second] = [$this->path('stock.item', [$this->project->id, $mixed->ref()]), $this->path('stock.item', [$this->project->id, $brought->ref()])];
+        $said = fn (string $code) => "Artıq qalan material | {$code} m² artıqdır";
+        $this->assertSame([$first => $said('B01-002 Kafel | 70').', şirkətin payı ən çoxu 60 m², alış qiyməti ilə 720,00 AZN', $second => $said('B01-003 Mərmər | 20').', hamısını sifarişçi gətirib'], $this->named($change, 'director'));
+        $this->assertSame([$first => $said('B01-002 Kafel | 70'), $second => $said('B01-003 Mərmər | 20').', hamısını sifarişçi gətirib'], $this->named($change));
+    }
+
     /** What was asked for last is the easiest to call off. */
     public function test_requests_for_more_than_is_needed_now(): void
     {
