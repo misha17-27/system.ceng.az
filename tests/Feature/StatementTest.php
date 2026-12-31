@@ -149,6 +149,8 @@ class StatementTest extends TestCase
         $first = $this->project;
         [$deals, $known, $done] = [[], [], []];
         $people = [$this->performer('Elşən')->id, $this->performer('Rauf')->id];
+        // Whoever works here himself rents his machine out as well: one account.
+        $machine = $this->machine()->id;
         for ($step = 0; $step < 45; $step++) {
             if (mt_rand(0, 2)) {
                 $this->travelTo(now()->addDays(mt_rand(1, 4)));
@@ -187,7 +189,7 @@ class StatementTest extends TestCase
                     break;
                 case 9:
                     if (! isset($deals[$line->id]) || mt_rand(0, 1)) {
-                        $deals[$line->id][] = Deal::create(['project_id' => $this->project->id, 'performer_id' => $people[mt_rand(0, 1)], 'kind' => 'fixed', 'title' => 'İş', 'estimate_line_id' => $line->id, 'starts_on' => '2026-11-01', 'user_id' => $this->people['director']->id]);
+                        $deals[$line->id][] = Deal::create(['project_id' => $this->project->id, 'performer_id' => $people[mt_rand(0, 1)], 'kind' => 'fixed', 'title' => 'İş', 'machine_id' => mt_rand(0, 3) ? null : $machine, 'estimate_line_id' => $line->id, 'starts_on' => '2026-11-01', 'user_id' => $this->people['director']->id]);
                     }
                     break;
                 case 10: case 11:
@@ -209,7 +211,7 @@ class StatementTest extends TestCase
                     if ($row !== null) {
                         $sum = BigDecimal::of($row->quantity)->multipliedBy($row->price);
                         InvoiceLineLabour::create(['invoice_line_id' => $row->id, 'estimate_line_id' => null, 'quantity' => 1, 'amount' => [null, '0', (string) $sum->multipliedBy('0.4')->toScale(2, \Brick\Math\RoundingMode::HalfUp)][mt_rand(0, 2)], 'user_id' => $this->people['finance']->id]);
-                        foreach ($deals[$row->estimate_line_id] ?? [] as $deal) {
+                        foreach (array_filter($deals[$row->estimate_line_id] ?? [], fn (Deal $deal) => $deal->machine_id === null) as $deal) {
                             mt_rand(0, 2) && MontageAnswer::create(['deal_id' => $deal->id, 'invoice_line_id' => $row->id, 'answer' => ['same', 'shared', 'other'][mt_rand(0, 2)], 'user_id' => $this->people['manager']->id]);
                         }
                     }

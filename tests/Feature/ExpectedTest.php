@@ -2,13 +2,19 @@
 
 namespace Tests\Feature;
 
+use App\Models\Accrual;
 use App\Models\Contract;
 use App\Models\Deal;
 use App\Models\EstimateLine;
 use App\Models\ExpenseCategory;
 use App\Models\ExtraMaterial;
+use App\Models\Invoice;
+use App\Models\InvoiceLineLabour;
+use App\Models\MontageAnswer;
 use App\Models\Project;
+use App\Models\ReceiptLine;
 use App\Support\Exact;
+use App\Support\Labour\Accruing;
 use App\Support\Money\Debts;
 use App\Support\Money\ProjectMoney;
 use App\Support\Money\Sums;
@@ -19,6 +25,7 @@ use App\Support\Summary\Expected;
 use App\Support\Summary\Overspent;
 use App\Support\Summary\PlanFact;
 use App\Support\Summary\Spent;
+use App\Support\Summary\Statement;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -466,6 +473,43 @@ class ExpectedTest extends TestCase
         $this->assertExpected(['cost' => '1500.00', 'owing' => '2400.00', 'result' => '-500.00'], $this->expected());
     }
 
+    /** Hours, trips and a whole sum, written on the pages: each of them is once in the cost and once on the account of the owner, and what was divided stands at its line. */
+    public function test_machines_by_the_hour_by_the_trip_and_for_a_whole_sum(): void
+    {
+        $line = $this->line('1', '500', more: ['kind' => 'work', 'purchase_price' => null, 'labor_price' => '8', 'sale_price' => '10']);
+        $this->approve($this->reported([[$line, '300']]))->assertSessionHasNoErrors();
+        $deals = [];
+        foreach ([['Ekskavator', 'hour', '50'], ['Yük maşını', 'trip', '40'], ['Kran', 'fixed', '900']] as $at => [$kind, $way, $price]) {
+            $deals[$way] = $deal = $this->came($kind, more: ['number' => "10-AB-12{$at}", 'came_on' => '2026-12-21']);
+            $way === 'hour' || $this->rewriteMachine($deal, ['way' => $way])->assertSessionHasNoErrors();
+            $this->price($deal, $price, '2026-12-21')->assertSessionHasNoErrors();
+        }
+        $this->worked([$deals['hour']->id => '6', $deals['trip']->id => '3', $deals['fixed']->id => '8'], 1);
+        // 6 × 50 and 3 × 40. The whole sum is owed when somebody says so, and never by the hour.
+        $this->assertExpected(['cost' => '420.00', 'work' => '1600.00', 'owing' => '2400.00', 'result' => '580.00'], $this->expected('5000'));
+        $this->accrue($deals['fixed'], who: 'director');
+        $this->assertExpected(['cost' => '1320.00', 'owing' => '2400.00', 'result' => '-320.00'], $this->expected());
+        $this->assertSame(['0.00', '0.00'], $this->row($line, 'work', 'fact'));
+
+        // The digger has dug for this line: 300 of its 2 400 are paid with that.
+        $hours = Accrual::where('deal_id', $deals['hour']->id)->sole();
+        app(Accruing::class)->divide($hours, $this->people['finance'], [['estimate_line_id' => $line->id, 'amount' => '300']], Accruing::version($hours));
+        $this->assertExpected(['cost' => '1320.00', 'owing' => '2100.00', 'result' => '-20.00'], $this->expected());
+        $this->assertSame(['300.00', '300.00'], $this->row($line, 'work', 'fact'));
+
+        // One owner, one account: all three together, less what he was paid.
+        $owner = $deals['hour']->performer_id;
+        $this->payPerformer($deals['trip'], $this->account(), '200');
+        $account = Statement::ofPerformer($owner, [$this->project->id])->within(null, '2026-12-31')[$this->project->id];
+        $this->assertSame([$owner, '1120.00', '1120.00'], [$deals['fixed']->performer_id, (string) $account->closing, $this->owed($deals['hour'])[2]]);
+        $costs = $this->said($this->switchTo('director')->get(route('summary.costs', ['layihe' => $this->project->id, 'dovr' => 'butun', 'nov' => 'texnika']))->assertOk());
+        $this->assertStringContainsString('Növ: Texnika Cəmi, AZN 1 320,00', $costs);
+        foreach (['Ekskavator, 10-AB-120', 'Yük maşını, 10-AB-121', 'Kran, 10-AB-122'] as $machine) {
+            $this->assertStringContainsString($machine, $costs);
+        }
+        $this->assertStringContainsString('1 120,00', $this->said($this->get(route('summary.statement', ['layihe' => $this->project->id, 'kim' => "u{$owner}", 'dovr' => 'butun']))->assertOk()));
+    }
+
     /** An approved report, perhaps one that corrects another. */
     private function done(EstimateLine $line, string $quantity, ?int $corrects = null): void
     {
@@ -557,11 +601,12 @@ class ExpectedTest extends TestCase
         DB::table('extra_materials')->where('id', $extras[2]->id)->update(['line_id' => $lines[4]->id]);
         $this->signed('9000');
         $deals = [];
-        for ($step = 0; $step < 40; $step++) {
+        $machine = $this->machine()->id;
+        for ($step = 0; $step < 50; $step++) {
             $line = $lines[mt_rand(0, 9)];
             $item = mt_rand(0, 3) === 0 ? $extras[mt_rand(0, 2)]->refresh() : $line;
             $some = (string) mt_rand(1, 15);
-            switch (mt_rand(0, 8)) {
+            switch (mt_rand(0, 13)) {
                 case 0: case 1:
                     if (! $item instanceof EstimateLine || $item->kind !== 'work') {
                         $this->bring($item, $some, mt_rand(0, 4) === 0 ? null : (string) mt_rand(3, 14), mt_rand(0, 6) === 0 ? 'customer' : 'company');
@@ -608,6 +653,31 @@ class ExpectedTest extends TestCase
                     break;
                 case 8:
                     DB::table('estimate_lines')->where('id', $lines[8]->id)->update(['removed_in' => $step % 2 ? 1 : null]);
+                    break;
+                case 9:
+                    if ($from = ReceiptLine::whereNotNull('estimate_line_id')->orderBy('id')->get()->shuffle(mt_rand())->first()) {
+                        $this->move(EstimateLine::find($from->estimate_line_id), 'techizatciya', $some, ['receipt_line_id' => $from->id, 'reason' => 'Keyfiyyətsizdir']);
+                    }
+                    break;
+                case 10:
+                    // A part of an invoice is installation: for how much of the line, and nobody may have said yet for how many manats.
+                    $row = DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_id')->where('status', 'posted')->whereNotIn('invoice_lines.id', InvoiceLineLabour::select('invoice_line_id'))->orderBy('invoice_lines.id')->get(['invoice_lines.*'])->shuffle(mt_rand())->first();
+                    $row && InvoiceLineLabour::create(['invoice_line_id' => $row->id, 'estimate_line_id' => $lines[mt_rand(0, 9)]->id, 'quantity' => $row->quantity, 'amount' => [null, '0', (string) BigDecimal::of($row->quantity)->toScale(2)][mt_rand(0, 2)], 'user_id' => $this->people['finance']->id]);
+                    break;
+                case 11:
+                    $deal = Deal::create(['project_id' => $this->project->id, 'performer_id' => $this->performer('Elçin Quliyev')->id, 'machine_id' => $machine, 'kind' => 'hour', 'unit' => 'saat', 'title' => 'Ekskavator', 'estimate_line_id' => mt_rand(0, 1) ? $line->id : null, 'starts_on' => today(), 'user_id' => $this->people['director']->id]);
+                    DB::table('accruals')->insert(['project_id' => $this->project->id, 'deal_id' => $deal->id, 'from_on' => today(), 'to_on' => today(), 'posted_on' => today(), 'quantity' => $some, 'price' => '5', 'amount' => $some * 5, 'status' => 'confirmed', 'user_id' => $this->people['manager']->id, 'decided_by' => $this->people['manager']->id, 'decided_at' => now(), 'form_key' => $this->key()]);
+                    break;
+                case 12:
+                    if ($one = Invoice::where('status', 'posted')->orderBy('id')->get()->shuffle(mt_rand())->first()) {
+                        $this->switchTo('finance')->post(route('invoices.cancel', $one->id), ['reason' => 'Səhv sənəd']);
+                    }
+                    break;
+                case 13:
+                    $row = InvoiceLineLabour::orderBy('id')->get()->shuffle(mt_rand())->first();
+                    foreach ($row ? array_filter($deals, fn (Deal $deal) => $deal->estimate_line_id === $row->estimate_line_id) : [] as $deal) {
+                        MontageAnswer::firstOrCreate(['deal_id' => $deal->id, 'invoice_line_id' => $row->invoice_line_id], ['answer' => ['same', 'shared', 'other'][mt_rand(0, 2)], 'user_id' => $this->people['manager']->id]);
+                    }
                     break;
             }
             $this->expected();
