@@ -20,7 +20,7 @@
  *        ... divide <installation in the price>:<invoice line>, met <answer to "Eyni işdir?">:<terms>:<invoice line>
  *        ... terms <project>:<phone of somebody new>[:<form key>], hire <card of a master>, forget <card of a master>, accrue <quantity>:<terms>, stage <stage>, salary <any day of the month>, wage <amount>:<account>:<terms>[:<form key>]
  *        ... paylist <amount>:<account>:<terms>,<terms>[:<form key>] (the list of payments: so much for each of these masters)
- *        ... machine <project>:<number of a machine>[:<form key>] ("Texnika gəldi"), gone <terms>:<day> ("Getdi"), time <hours>:<terms>:<report>, hand <report> (sends it)
+ *        ... machine <project>:<number of a machine, or "=" and its card>[:<form key>] ("Texnika gəldi"), gone <terms>:<day> ("Getdi"), time <hours>:<terms>:<report>, hand <report> (sends it)
  */
 
 use App\Http\Controllers\UserController;
@@ -359,8 +359,9 @@ $prepare = [
         [$id, $number, $key] = [...explode(':', $what), (string) Str::uuid()];
         $where = Project::findOrFail($id);
         $nothing = ['site_id' => null, 'operator' => null, 'with_fuel' => false, 'with_operator' => false, 'with_transport' => false];
+        $which = $number[0] === '=' ? ['machine_id' => (int) substr($number, 1)] : ['kind' => 'x', 'number' => $number];
 
-        return fn () => app(Machines::class)->arrive($where, $user, [...$nothing, 'kind' => 'x', 'number' => $number, 'whom' => null, 'responsible_id' => $user->id, 'starts_on' => today()->format('Y-m-d'), 'came_time' => '08:00', 'form_key' => $key]);
+        return fn () => app(Machines::class)->arrive($where, $user, [...$nothing, ...$which, 'whom' => null, 'responsible_id' => $user->id, 'starts_on' => today()->format('Y-m-d'), 'came_time' => '08:00', 'form_key' => $key]);
     },
     'gone' => function (string $what): Closure {
         [$id, $day] = explode(':', $what);

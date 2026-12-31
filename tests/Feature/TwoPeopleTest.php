@@ -847,15 +847,21 @@ class TwoPeopleTest extends TestCase
     {
         $bridge = $this->makeProject('Körpü');
         $at = fn (Project $project, int $series, bool $isOnce = false) => array_map(fn (int $round) => "{$project->id}:{$series}-AB-00{$round}".($isOnce ? ":{$this->key()}" : ''), range(1, self::ROUNDS));
-        $answers = $this->together('manager', 'machine', $at($this->project, 10), $at($bridge, 10));
-        for ($round = 0; $round < self::ROUNDS; $round++) {
-            $this->assertNotSame($answers[1][$round], $answers[2][$round]);
-        }
+        $isOnce = function (array $answers): void {
+            for ($round = 0; $round < self::ROUNDS; $round++) {
+                $this->assertNotSame($answers[1][$round], $answers[2][$round]);
+            }
+        };
+        $isOnce($this->together('manager', 'machine', $at($this->project, 10), $at($bridge, 10)));
         $this->assertSame([self::ROUNDS, self::ROUNDS], [Machine::count(), Deal::count()]);
         // The same button twice is one machine, and nobody is told that something went wrong.
         $passed = array_fill(0, self::ROUNDS, 'passed');
         $this->assertSame([1 => $passed, 2 => $passed], $this->together('foreman', 'machine', $at($this->project, 20, true)));
         $this->assertSame([2 * self::ROUNDS, 2 * self::ROUNDS], [Machine::count(), Deal::count()]);
+        // Both choose the same one from the list.
+        $cards = array_map(fn (int $round) => $this->machine('Kran', "KK-{$round}", isOwn: true)->id, range(1, self::ROUNDS));
+        $isOnce($this->together('manager', 'machine', ...array_map(fn (Project $project) => array_map(fn (int $id) => "{$project->id}:={$id}", $cards), [$this->project, $bridge])));
+        $this->assertSame([3 * self::ROUNDS, 3 * self::ROUNDS], [Machine::count(), Deal::count()]);
     }
 
     /** 14 hours in one building and 14 in the other, sent by two at the same moment, and then the same by hand: a day has 24 of them, so one of the two has to look at it again. */
