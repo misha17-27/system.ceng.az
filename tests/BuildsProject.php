@@ -842,7 +842,7 @@ trait BuildsProject
         return $report->refresh();
     }
 
-    /** "Hesabla": written by hand by the manager. A whole sum has no quantity. There is no page for it yet. */
+    /** "Hesabla": written by hand by the manager. A whole sum has no quantity. The page itself is in AccrualPagesTest. */
     protected function accrue(Deal $deal, ?string $quantity = null, array $more = [], User|string $who = 'manager'): Accrual
     {
         $this->switchTo($who);

@@ -558,7 +558,7 @@ class ChangeAftermathTest extends TestCase
     {
         $this->signed();
         [$gone, $split] = [$this->material('2', '100', 'Suvaq', more: ['kind' => 'work']), $this->material('3', '100', 'Boya', more: ['kind' => 'work'])];
-        [$elshan, $rauf] = [$this->deal('Elşən', 'fixed', '900', $gone), $this->deal('Rauf', 'volume', '5', $split, ['quantity' => '100'])];
+        [$elshan, $rauf] = [$this->deal('Elşən', 'fixed', '900', $gone), $this->deal('Rauf', 'volume', '5', $split, ['quantity' => '100', 'starts_on' => today()->subWeek()->format('Y-m-d')])];
         $this->accepted($split, '60', [$rauf->id => '60'], daysAgo: 1);
         $change = $this->changeAsked();
         $this->changeRow($change, $gone, isOut: true);

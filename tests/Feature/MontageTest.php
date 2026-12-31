@@ -2,7 +2,6 @@
 
 namespace Tests\Feature;
 
-use App\Models\Accrual;
 use App\Models\EstimateLine;
 use App\Models\Invoice;
 use App\Models\InvoiceLine;
@@ -46,16 +45,11 @@ class MontageTest extends TestCase
     /**
      * A day of work: so much was done, and as much material went into it.
      *
-     * @param  array<int, string>  $volumes  see workedBy()
+     * @param  array<int, string>  $volumes  who has done how much of it, by the number of the terms
      */
     private function worked(string $quantity, array $volumes = [], int $daysAgo = 0): void
     {
-        $report = $this->reported([[$this->line, $quantity]], [[$this->line, $quantity]], $daysAgo);
-        $this->workedBy($report, $volumes);
-        $this->approve($report)->assertSessionHasNoErrors();
-        if ($volumes && ! Accrual::where('report_id', $report->id)->exists()) {
-            Accruing::ofReport($report->refresh(), null, $this->people['manager']);
-        }
+        $this->approve($this->reported([[$this->line, $quantity, ...$volumes ? [$volumes] : []]], [[$this->line, $quantity]], $daysAgo))->assertSessionHasNoErrors();
     }
 
     /** Material, expenses, wages and installation. */
