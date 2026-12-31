@@ -192,10 +192,14 @@ class ChangeController extends Controller
         [$about, $photos, $papers] = $this->validated($request, $project);
         $change = Source::open($this->changes, $project, $request->user(), [...$key, ...$about], $photos, $papers);
 
+        $isMine = $change->user_id === $request->user()->id;
+        $advice = $change->canBeDescribedBy($request->user()) ? 'Lazımdırsa, onu'.($photos || $papers ? ' və seçdiyiniz faylları' : '').' burada əlavə edin.' : "Lazımdırsa, bunu {$change->user->full_name} adlı əməkdaşa deyin.";
+
         return $this->back($change)->with(...match (true) {
             $change->wasRecentlyCreated => ['success', 'Göndərildi. İndi dəyişiklik hesablanacaq, nəticəsi sizə bildiriləcək.'],
             $change->form_key === $key['form_key'] => ['warning', 'Bu sorğu artıq göndərilib, təkrar yazılmadı.'],
-            default => ['warning', 'Bu barədə sorğunu başqa əməkdaş artıq açıb. Sizin yazdıqlarınız saxlanılmadı: lazımdırsa, onları burada əlavə edin.'],
+            // What they have written is not lost: it stands in the message.
+            default => ['warning', 'Bu barədə sorğunu '.($isMine ? 'siz artıq açmısınız.' : 'başqa əməkdaş artıq açıb.')." Yazdığınız saxlanılmadı: “{$about['what']}”. {$advice}"],
         });
     }
 
