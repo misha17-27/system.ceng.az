@@ -433,6 +433,8 @@ class CabinetTest extends TestCase
         }
         // They are told what has become of it, and by whom, but not what the company thinks.
         $this->assertStringContainsString('Şirkət bu dəyişikliyi geri götürüb. Müqavilə dəyişmir, cavab lazım deyil.', $this->said($seen));
+        // The one sentence about the estimate that is meant for them: why the percent is another one than the day before.
+        $seen = preg_replace('/Smeta dəyişib: dəyişiklik № \d+, [\d.]{10}/u', '', $seen);
         foreach ([...self::SECRETS, 'Gizli', '23,82', '952,80', '542,80', '7,77', 'Artıq', 'razilasma', 'imzali.pdf', route('files.show', $hidden->id).'"', 'zəng edin'] as $secret) {
             $this->assertStringNotContainsStringIgnoringCase($secret, $seen);
         }
