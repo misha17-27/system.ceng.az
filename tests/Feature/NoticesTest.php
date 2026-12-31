@@ -538,7 +538,7 @@ class NoticesTest extends TestCase
     /** @return array<string, string> what the buyer has not read about orders that are too much, by order */
     private function surplus(): array
     {
-        return Notice::where('type', 'surplus')->where('notifiable_id', $this->people['buyer']->id)->whereNull('read_at')->orderBy('subject')->get()->mapWithKeys(fn (Notice $notice) => [$notice->subject => str_replace("\u{00A0}", ' ', $notice->data['text'])])->all();
+        return Notice::where('type', 'surplus')->where('notifiable_id', $this->people['buyer']->id)->whereNull('read_at')->get()->sortBy('subject', SORT_NATURAL)->mapWithKeys(fn (Notice $notice) => [$notice->subject => str_replace("\u{00A0}", ' ', $notice->data['text'])])->all();
     }
 
     /** Orders are not cancelled by themselves, so those who can still call them off have to hear of it. */

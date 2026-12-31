@@ -375,8 +375,13 @@ class LabourUndoneTest extends TestCase
             'Eyni işdir? Cavab yazılmayıb: Elşən, Dam örtüyü (B01-002)' => $block,
         ], array_slice($asks, 0, 4));
         foreach (array_slice(array_values($asks), 0, 3) as $at => $url) {
-            $this->assertStringContainsString(['Vüqar', 'Şirkət rəhbərinin qərarı gözlənilir', 'Montajın məbləği invoysda ayrılmayıb'][$at], $this->said($this->get($url)->assertOk()));
+            $this->assertStringContainsString([$missing = 'Qiymət hələ yazılmayıb. Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazır.', 'Şirkət rəhbərinin qərarı gözlənilir', 'Montajın məbləği invoysda ayrılmayıb'][$at], $this->said($this->get($url)->assertOk()));
         }
+        // Whoever writes the price reads of it above the box for it, and once it is there nothing is missing.
+        $this->assertStringNotContainsString($missing, $this->said($this->switchTo('finance')->get(route('deals.show', $vuqar->id))->assertOk()));
+        $this->price($vuqar, '45')->assertSessionHasNoErrors();
+        $this->assertStringNotContainsString('yazılmayıb. Qiyməti', $this->said($this->switchTo('manager')->get(route('deals.show', $vuqar->id))->assertOk()));
+        $this->assertStringNotContainsString('45,00', $this->said($this->get(route('deals.show', $vuqar->id))));
         // The director can do all of it. Whoever has something of his own there finds it in the block.
         $this->assertSame([$block], array_values(array_unique(array_slice(array_values($asked('director')), 0, 4))));
         $this->assertStringNotContainsString('yazır', implode(' ', array_keys($asked('director'))));

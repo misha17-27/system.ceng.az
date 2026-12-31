@@ -100,9 +100,9 @@ class MoneyTest extends TestCase
         $key = "{$invoice->id}-{$this->project->id}";
         $this->pay($bank, '200', [$key => '101'])->assertSessionHasErrors("rows.{$key}");
         $this->pay($bank, '50', [$key => '60'])->assertSessionHasErrors('amount');
-        $this->pay($bank, '50', ['999-1' => '50'])->assertSessionHasErrors('project');
+        $this->pay($bank, '50', [($invoice->id + 1000).'-1' => '50'])->assertSessionHasErrors('project');
         $this->pay($bank, '50', [$key => 'abc'])->assertSessionHasErrors("rows.{$key}");
-        foreach (['amount' => ['amount' => '0'], 'account_id' => ['account_id' => 77], 'happened_on' => ['happened_on' => today()->addDay()->format('Y-m-d')], 'supplier_id' => ['supplier_id' => 77]] as $field => $wrong) {
+        foreach (['amount' => ['amount' => '0'], 'account_id' => ['account_id' => $bank->id + 1000], 'happened_on' => ['happened_on' => today()->addDay()->format('Y-m-d')], 'supplier_id' => ['supplier_id' => $invoice->supplier_id + 1000]] as $field => $wrong) {
             $this->pay($bank, '50', more: $wrong)->assertSessionHasErrors($field);
         }
         // Part of it is chosen and the rest is left over: that is asked about.
