@@ -622,6 +622,9 @@ class ChangeRowsTest extends TestCase
         $url = route('changes.show', $change->id);
         $page = $this->switchTo('estimator')->get($url)->assertSee('<a href="'.$url.'#mebleg">B01-001 Dam örtüyü. Bu mövqenin satış qiyməti məlum deyil. Müqavilənin fərqini yazın.</a>', false)->assertDontSee('Mövqelərin cəmi qədər');
         $this->assertStringContainsString('məlum deyil natamam', $this->said($page));
+        // The page where it would be sent to the customer has the same list, and leads to the same form.
+        $check = new ChangeCheck($change);
+        $this->assertStringContainsString('<a href="'.$url.'#mebleg">', view('changes.problems', ['check' => $check, 'sums' => $check->sums])->render());
         $this->assertStringContainsString('100 m² qiymət məlum deyil 100 m² qiymət məlum deyil 140 m² qiymət məlum deyil +40 m² məbləğ məlum deyil', $this->rowOf($change, 'B01-001', 'estimator'));
         $this->typeSum($change, ['way' => 'more', 'amount' => '900', 'amount_reason' => 'Sifarişçi ilə razılaşma'], 'estimator')->assertSessionHasNoErrors();
         $this->assertStringContainsString('Mövqelərin cəmi 0,00 AZN-dir, amma 1 mövqenin satış qiyməti məlum deyil. Fərqin səbəbi', $this->said($this->get($url)));
