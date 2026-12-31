@@ -3,8 +3,8 @@
 @section('content')
 @php([$arrive, $whose] = [route('deals.machine', [$report->project_id, 'hesabat' => $report->id]), App\Support\Labour\Machines::owners($rows->pluck('deal'))])
 <div class="narrow"><p class="crumb"><a href="{{ route('reports.show', $report->id) }}">{{ $report->title() }}</a></p>
-<h1>Texnika nə qədər işləyib?</h1><p>Yalnız {{ $report->work_date->format('d.m.Y') }} üçün. İşləməyibsə, boş saxlayın.</p>
-@if ($rows->isEmpty())<div class="empty"><h2>Bu gün bu binada texnika yoxdur</h2>Gəlibsə, əvvəlcə onu yazın.</div><a class="btn wide" href="{{ $arrive }}">Texnika gəldi</a>
+<h1>Texnika nə qədər işləyib?</h1><p>Yalnız {{ $report->work_date->format('d.m.Y') }} üçün.@if ($rows->isNotEmpty()) İşləməyibsə, boş saxlayın.@endif</p>
+@if ($rows->isEmpty())<div class="empty"><h2>Həmin gün bu binada texnika yazılmayıb</h2>Gəlibsə, əvvəlcə onu yazın.</div><a class="btn wide" style="margin-top:18px" href="{{ $arrive }}">Texnika gəldi</a>
 @else
 <form method="post" action="{{ route('reports.machines', $report->id) }}">@csrf
 @foreach ($rows as $id => $row)@php($deal = $row->deal)<div class="also">

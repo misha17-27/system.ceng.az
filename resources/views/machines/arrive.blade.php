@@ -11,7 +11,7 @@
 @forelse ($known as $one)<a class="row" href="{{ $here(['texnika' => $one->id]) }}"><strong>{{ $one->title() }}</strong><span class="hint">{{ $whose[$one->id] }}</span></a>
 @empty<p class="empty">Tapılmadı. Başqa söz yazın və ya aşağıda yeni texnikanı yazın.</p>@endforelse
 @include('partials.pages', ['list' => $known, 'back' => 'Əvvəlki səhifə', 'next' => 'Növbəti səhifə'])</section>
-<h2>Siyahıda yoxdursa, yazın</h2>@endif
+<h2 style="margin-top:26px">Siyahıda yoxdursa, yazın</h2>@endif
 @endif
 <form method="post" action="{{ $here($machine ? ['texnika' => $machine->id] : []) }}">@csrf @include('partials.once')
 @unless ($machine)@include('partials.input', ['name' => 'kind', 'label' => 'Nə gəlib?', 'extra' => ['maxlength' => 150, 'placeholder' => 'Məsələn: Ekskavator']])

@@ -175,7 +175,7 @@ trait TakesMachines
     /** What stands about a machine in a project. How it is paid changes only until its time is written down, and whose it is only until somebody has been paid for it, too. */
     private function machineTerms(Request $request, Deal $deal)
     {
-        return view('machines.terms', [...$this->choices($request, $deal->project), 'deal' => $deal, 'project' => $deal->project, 'isTimed' => Machines::isTimed($deal), 'isUsed' => Deals::isUsed($deal), 'version' => Deals::version($deal), 'elsewhere' => $this->asked($request, $deal->machine, $deal)]);
+        return view('machines.terms', [...$this->choices($request, $deal->project), 'deal' => $deal, 'project' => $deal->project, 'isTimed' => Machines::isTimed($deal), 'isUsed' => Deals::isUsed($deal), 'isPriced' => $deal->rates()->exists(), 'version' => Deals::version($deal), 'elsewhere' => $this->asked($request, $deal->machine, $deal)]);
     }
 
     private function saveMachine(Request $request, Deal $deal): RedirectResponse

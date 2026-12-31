@@ -8,7 +8,7 @@
 @else
 @if ($isUsed)<p class="note">Bu layihədə {{ $deal->performer->name }} üçün ödəniş yazılıb, ona görə texnikanın kimin olduğu dəyişmir. Səhvdirsə, əvvəlcə ödənişi geri alın.</p>
 @else @include('machines.whose', ['chosen' => $deal->isOwn() ? 'own' : $deal->performer_id, 'isOurs' => true])@endif
-@include('partials.input', ['name' => 'way', 'label' => 'Haqqı necə hesablanır?', 'value' => $deal->kind, 'options' => collect($deal::OF_MACHINES)->map(fn ($unit, $kind) => $deal::KINDS[$kind])->all(), 'hint' => 'Qiyməti dəyişmir, amma başqa cür seçsəniz, köhnə qiymət silinir. Bizim texnikada yalnız vaxt yazılır.'])@endif
+@include('partials.input', ['name' => 'way', 'label' => 'Haqqı necə hesablanır?', 'value' => $deal->kind, 'options' => collect($deal::OF_MACHINES)->map(fn ($unit, $kind) => $deal::KINDS[$kind])->all(), 'hint' => implode(' ', array_filter([$isPriced ? 'Başqa cür seçsəniz, köhnə qiymət silinir: yenisini maliyyə əməkdaşı və ya şirkət rəhbəri yazacaq.' : null, $isUsed ? null : 'Bizim texnikada yalnız vaxt yazılır.'])) ?: null])@endif
 @include('partials.input', ['name' => 'site_id', 'label' => 'Hansı binada işləyir?', 'value' => $deal->site_id, 'options' => ['' => $deal::EVERYWHERE] + $sites->mapWithKeys(fn ($site) => [$site->id => "{$site->code} {$site->name}"])->all()])
 @include('partials.input', ['name' => 'came_on', 'label' => 'Hansı gün gəlib?', 'type' => 'date', 'value' => $deal->starts_on->format('Y-m-d'), 'extra' => ['max' => today()->format('Y-m-d')]])
 @include('partials.input', ['name' => 'came_at', 'label' => 'Saat neçədə gəlib?', 'type' => 'time', 'value' => $deal->came_time])

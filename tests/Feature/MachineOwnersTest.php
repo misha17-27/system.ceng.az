@@ -106,7 +106,7 @@ class MachineOwnersTest extends TestCase
         $this->assertStringContainsString('Elçin Quliyev', $this->seen($day, 'foreman'));
         // Nobody asks for the time of what is not there any more.
         $report = $this->report('foreman', 'B01', ['work_date' => '2026-12-22']);
-        $this->switchTo('foreman')->get(route('reports.machines', $report->id))->assertOk()->assertSee('Bu gün bu binada texnika yoxdur');
+        $this->switchTo('foreman')->get(route('reports.machines', $report->id))->assertOk()->assertSee('Həmin gün bu binada texnika yazılmayıb');
         // What is written about his own terms leaves those of the machine alone.
         $this->price($own, '45', '2026-12-22')->assertSessionHasNoErrors();
         $this->assertSame([['50.0000'], ['40.0000', '45.0000']], array_map(fn (Deal $deal) => $deal->rates()->orderBy('starts_on')->pluck('price')->all(), [$machine, $own]));
