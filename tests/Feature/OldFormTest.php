@@ -191,6 +191,14 @@ class OldFormTest extends TestCase
                 return ['manager', route('deals.edit', $deal->id), ['quantity' => '120'], ['quantity' => 'yüz'], ['quantity' => '110']];
             },
             'deals.show' => fn () => ['finance', route('deals.show', $this->deal('Vaqif', 'day', '35')->id), ['price' => '40'], ['price' => 'on'], ['price' => '45']],
+            'payments.list' => function () {
+                $deal = $this->deal('Ramin', 'fixed', '440');
+                $this->accrue($deal, who: 'director');
+                $cash = $this->account('Seyf', '1000', 'cash');
+                $paid = fn (string $typed) => ['rows' => [$deal->performer_id => $typed], 'account_id' => $cash->id];
+
+                return ['finance', route('payments.list', $this->project->id), fn () => $this->payPerformer($deal, $cash, '100'), $paid('yüz'), $paid('50')];
+            },
         ];
     }
 

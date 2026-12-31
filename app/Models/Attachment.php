@@ -19,6 +19,9 @@ class Attachment extends Model
     /** The type is judged by the content of the file, not by its name. */
     public const RULES = ['nullable', 'file', 'mimes:jpg,png,pdf', 'max:10240'];
 
+    /** What the field "photo" says about them on the forms of money. */
+    public const TEXTS = ['photo.max' => 'Fayl 10 MB-dan böyükdür.', 'photo.uploaded' => 'Fayl yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.'];
+
     private const TYPES = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'application/pdf' => 'pdf'];
 
     /** What a customer sends with a tender. The browser does not show these, it saves them. */

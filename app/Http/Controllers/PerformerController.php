@@ -3,7 +3,10 @@
 namespace App\Http\Controllers;
 
 use App\Models\Deal;
+use App\Models\MoneyOperation;
 use App\Models\Performer;
+use App\Models\User;
+use App\Support\Exact;
 use App\Support\Labour\Performers;
 use App\Support\Money\Wages;
 use Illuminate\Http\Request;
@@ -28,11 +31,27 @@ class PerformerController extends Controller
         $deals = Deal::visibleTo($request->user())->with([...Deal::NAMED, 'project'])->where('performer_id', $id)->orderByDesc('starts_on')->orderByDesc('id')->get();
         $projects = $deals->pluck('project')->unique('id')->sortByDesc('id')->values();
         $all = Deal::where('performer_id', $id)->distinct()->pluck('project_id');
+        $isOpen = $request->user()->seesWages();
+        $check = $this->checkPeriod($period = $this->period($request));
 
         return view('performers.show', [
             'performer' => $performer, 'projects' => $projects, 'deals' => $deals->groupBy('project_id'), 'isElsewhere' => $all->diff($projects->pluck('id'))->isNotEmpty(),
-            'wages' => $request->user()->seesWages() ? new Wages($projects->pluck('id')->all()) : null, 'canDrop' => $all->isEmpty(),
-        ]);
+            'wages' => $isOpen ? new Wages($projects->pluck('id')->all()) : null, 'canDrop' => $all->isEmpty(),
+            'period' => $period, 'payments' => null, ...$isOpen && ! $check->fails() ? $this->payments($request->user(), $id, $period) : [],
+        ])->withErrors($check);
+    }
+
+    /** What he was paid in the days that somebody asks about, in the projects of whoever looks. A payment that was taken back stands there, but it does not count. */
+    private function payments(User $user, int $id, array $period): array
+    {
+        $his = MoneyOperation::paymentsFor($user, ['performer_payment'])->where('performer_id', $id);
+        $among = (clone $his)->where('happened_on', '>=', $period['bas'])->where('happened_on', '<', day_after($period['son']));
+        $payments = (clone $among)->with(['project', 'reversal'])->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()->fragment('odenisler');
+
+        return [
+            'payments' => $payments, 'paid' => decimal($among->whereDoesntHave('reversal')->toBase()->first(Exact::sum('amount', 'amount'))->amount),
+            'last' => $payments->isEmpty() ? $his->whereDoesntHave('reversal')->orderByDesc('happened_on')->first()?->happened_on : null,
+        ];
     }
 
     public function edit(int $id)

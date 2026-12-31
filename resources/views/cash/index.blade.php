@@ -21,6 +21,7 @@
 <td class="what"><strong>@if ($operation->reverses_id)Geri alındı: @endif {{ $operation->kindFor($user) }}</strong>
 @unless ($first->isHiddenFrom($user))<span class="hint">{{ $open ? $first->about($user) : 'Başqa layihə' }}</span>
 @if ($operation->reason && $open)<span class="hint">Səbəb: {{ $operation->reason }}</span>@endif @endunless
+@includeWhen($open && $operation->kind === 'customer_income', 'partials.files', ['files' => $operation->attachments])
 <span class="hint">Yazdı: {{ $operation->user->full_name }}</span></td>
 <td>{{ collect([$operation->fromAccount?->name, $operation->toAccount?->name])->filter()->implode(' → ') }}</td>
 <td class="n" data-l="Məbləğ, AZN">{{ match (true) { $operation->from_account_id === null || $chosen && $chosen->id === $operation->to_account_id => '+', $operation->to_account_id === null || $chosen => '−', default => '' } }}{{ azn($operation->amount) }}</td>

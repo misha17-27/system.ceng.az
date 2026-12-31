@@ -119,7 +119,7 @@ class ExpenseController extends Controller
             'account_id' => 'nullable|integer|exists:accounts,id',
             'photo' => Attachment::RULES,
             'form_key' => 'required|uuid',
-        ], ['photo.max' => 'Fayl 10 MB-dan böyükdür.', 'photo.uploaded' => 'Fayl yüklənmədi. Ölçüsü 10 MB-dan çox olmamalıdır.']);
+        ], Attachment::TEXTS);
         $account = isset($data['account_id']) ? (int) $data['account_id'] : null;
         $expense = $this->money->addExpense($project, $request->user(), [...array_diff_key($data, ['account_id' => 0, 'photo' => 0]), 'amount' => (string) Amount::parse($data['amount'])], $account, $request->file('photo'));
         if (! $expense->wasRecentlyCreated) {

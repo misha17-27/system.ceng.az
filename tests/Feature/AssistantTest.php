@@ -293,7 +293,7 @@ class AssistantTest extends TestCase
 
         $this->income($bank, '5000');
         $cash = $this->asks('finance', 'cash');
-        $this->assertStringStartsWith("Kassa və bank:\n- Bank (Bank): 103 899,00 AZN\n- Ofis kassası (Kassa): 1 500,00 AZN\n\nCəmi: 105 399,00 AZN\n\nSon əməliyyatlar:\n- 28.12.2026, Sifarişçidən daxilolma: 5 000,00 AZN, L-001 Məktəb, Bank\n- 28.12.2026, Xərcin ödənişi: 1,00 AZN, Usta Əli, L-001 Məktəb, Bank\n- 28.12.2026, Təchizatçıya ödəniş: 1 000,00 AZN, Beton Zavodu, L-001 Məktəb, Bank\n- 24.12.2026, Təchizatçıya ödəniş: 100,00 AZN, Metal MMC, L-001 Məktəb, Bank\n", $cash);
+        $this->assertStringStartsWith("Kassa və bank:\n- Bank (Bank): 103 899,00 AZN\n- Ofis kassası (Kassa): 1 500,00 AZN\n\nCəmi: 105 399,00 AZN\n\nSon əməliyyatlar:\n- 28.12.2026, Sifarişçidən daxilolma: 5 000,00 AZN, Aralıq ödəniş, L-001 Məktəb, Bank\n- 28.12.2026, Xərcin ödənişi: 1,00 AZN, Usta Əli, L-001 Məktəb, Bank\n- 28.12.2026, Təchizatçıya ödəniş: 1 000,00 AZN, Beton Zavodu, L-001 Məktəb, Bank\n- 24.12.2026, Təchizatçıya ödəniş: 100,00 AZN, Metal MMC, L-001 Məktəb, Bank\n", $cash);
         $this->assertAnswer(['Təchizatçılar:', '- Beton Zavodu: beton, sement, telefon +994 50 111 22 33, ödəniş müddəti 30 gün', 'Səhifə: '.route('suppliers.show', $other->id)], $this->asks('storekeeper', 'suppliers', ['supplier' => 'sement']));
         $this->assertStringContainsString("- Beton Zavodu: ", $answer = $this->asks('storekeeper', 'suppliers'));
         $this->assertStringContainsString('- Metal MMC: telefon yazılmayıb', $answer);

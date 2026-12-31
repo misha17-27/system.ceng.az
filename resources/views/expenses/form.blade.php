@@ -10,6 +10,6 @@
 @include('partials.input', ['name' => 'amount', 'label' => 'Məbləğ, AZN', 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off']])
 @include('partials.input', ['name' => 'spent_on', 'label' => 'Tarix', 'type' => 'date', 'value' => today()->format('Y-m-d'), 'extra' => ['max' => today()->format('Y-m-d')]])
 @include('partials.input', ['name' => 'account_id', 'label' => 'Hansı hesabdan ödənilib?', 'options' => ['' => 'Hələ ödənilməyib'] + $accounts, 'hint' => $accounts ? null : 'Ödənişi yazmaq üçün “Kassa və bank” bölməsində hesab açın.'])
-@include('partials.input', ['name' => 'photo', 'label' => 'Sənədin fotosu', 'type' => 'file', 'optional' => true, 'hint' => 'JPG, PNG və ya PDF, 10 MB-a qədər.', 'extra' => ['accept' => 'image/jpeg,image/png,application/pdf']])
+@include('payments.paper')
 <button class="btn wide">Xərci yaz</button></form></div>
 @endsection

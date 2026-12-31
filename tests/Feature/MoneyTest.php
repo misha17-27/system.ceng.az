@@ -41,7 +41,7 @@ class MoneyTest extends TestCase
 
     private function income(Account $account, string $amount, array $more = []): TestResponse
     {
-        return $this->operate('daxilolma', ['project_id' => $this->project->id, 'to_account_id' => $account->id, 'amount' => $amount, ...$more]);
+        return $this->operate('daxilolma', ['project_id' => $this->project->id, 'to_account_id' => $account->id, 'purpose' => 'part', 'amount' => $amount, ...$more]);
     }
 
     private function giveBack(Account $account, string $amount, array $more = []): TestResponse
@@ -636,7 +636,7 @@ class MoneyTest extends TestCase
         $expected = [$bank->id => 100000, $cash->id => 30000];
         for ($i = 0; $i < 40; $i++) {
             [$form, $unit, $ends] = match (mt_rand(0, 3)) {
-                0 => ['daxilolma', mt_rand(1, 20000), ['project_id' => $this->project->id, 'to_account_id' => mt_rand(0, 1) ? $bank->id : $cash->id]],
+                0 => ['daxilolma', mt_rand(1, 20000), ['project_id' => $this->project->id, 'purpose' => 'part', 'to_account_id' => mt_rand(0, 1) ? $bank->id : $cash->id]],
                 1 => ['kocurme', mt_rand(1, 30000), ['from_account_id' => $bank->id, 'to_account_id' => $cash->id]],
                 2 => ['kocurme', mt_rand(1, 30000), ['from_account_id' => $cash->id, 'to_account_id' => $bank->id]],
                 3 => ['duzelis', mt_rand(1, 9000), ['account_id' => $cash->id, 'direction' => 'down', 'reason' => 'Sayım']],

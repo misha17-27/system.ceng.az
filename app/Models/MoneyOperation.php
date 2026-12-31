@@ -44,13 +44,17 @@ class MoneyOperation extends Model
 
     protected static function booted(): void
     {
-        static::creating(function (MoneyOperation $operation) {
-            if (! BigDecimal::of($operation->amount)->isPositive() || $operation->from_account_id === $operation->to_account_id) {
-                throw new LogicException('An operation needs a positive amount and two different ends.');
-            }
-        });
+        static::creating(fn (MoneyOperation $operation) => $operation->mustMove());
         static::updating(fn () => throw new LogicException('A money operation cannot be changed.'));
         static::deleting(fn () => throw new LogicException('A money operation cannot be deleted.'));
+    }
+
+    /** Some money goes from one place to another. Written one by one this is asked by itself, and whoever writes many at once has to ask. */
+    public function mustMove(): void
+    {
+        if (! BigDecimal::of($this->amount)->isPositive() || $this->from_account_id === $this->to_account_id) {
+            throw new LogicException('An operation needs a positive amount and two different ends.');
+        }
     }
 
     public function fromAccount(): BelongsTo
@@ -139,7 +143,7 @@ class MoneyOperation extends Model
     public function about(User $user): string
     {
         return $this->isHiddenFrom($user) ? '' : collect([
-            $this->supplier?->name ?? $this->performer?->name, $this->purpose === null ? null : $this->purposeName(), $this->allocations->first()?->expense?->payee,
+            $this->supplier?->name ?? $this->performer?->name, $this->purposeName(), $this->allocations->first()?->expense?->payee,
             $this->project?->title() ?? $this->allocations->map(fn (PaymentAllocation $part) => $part->project->title())->unique()->implode(', '), $this->document,
         ])->filter()->implode(', ');
     }
