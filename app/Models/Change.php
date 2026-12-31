@@ -71,7 +71,7 @@ class Change extends Model
     /** What the customer was sent, and what was decided on paper. */
     public function answers(): HasMany
     {
-        return $this->hasMany(ChangeAnswer::class)->orderBy('id');
+        return $this->hasMany(ChangeAnswer::class)->orderBy('id')->chaperone();
     }
 
     public function attachments(): MorphMany

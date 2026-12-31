@@ -21,7 +21,7 @@ class CabinetChangeController extends Controller
     {
         $change = Change::where('project_id', $project->id)->whereHas('answers', fn (Builder $sheets) => $sheets->whereKey($line)->whereNotNull('sent_at'))->with(['answers.user', 'answers.sender', 'answers.attachments'])->firstOrFail()->setRelation('project', $project);
 
-        return $change->answers->find($line)->setRelation('change', $change);
+        return $change->answers->find($line);
     }
 
     public function show(Request $request, int $id, int $line)

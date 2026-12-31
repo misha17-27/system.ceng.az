@@ -11,6 +11,7 @@ use App\Support\Change\ChangeCheck;
 use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
 use Tests\ChecksChanges;
@@ -425,6 +426,33 @@ class ChangeCustomerTest extends TestCase
         $this->assertSame([null, 'yes'], [$first->refresh()->answer, $second->refresh()->answer]);
     }
 
+    /** Sent, given back and sent once more: with two sheets the page has to open for everybody just as with one, whatever has become of them. */
+    public function test_a_request_that_was_sent_twice_opens_for_everybody(): void
+    {
+        $this->mayAgree('customer');
+        $first = $this->changeSent($change = $this->changeForwarded($this->fortyMore()));
+        $this->changesBy('manager')->giveBack($change->refresh(), $this->people['manager'], 'Səhv');
+        $second = $this->changeSent($this->changeForwarded($change->refresh()));
+        $open = function () use ($change, $first, $second): void {
+            foreach (['director', 'manager', 'estimator', 'foreman', 'finance'] as $who) {
+                $this->switchTo($who)->get(route('changes.show', $change->id))->assertOk();
+                $this->get(route('changes', $this->project->id))->assertOk();
+                $who === 'foreman' || $this->get(route('changes.print', [$change->id, 'vereq' => $first->id]))->assertOk();
+            }
+            foreach (['director', 'manager', 'customer'] as $who) {
+                $this->switchTo($who)->get(route('cabinet.show', $this->project->id))->assertOk();
+                array_map(fn (ChangeAnswer $sheet) => $this->openSheet($sheet, $who), [$first, $second]);
+            }
+        };
+        $open();
+        $this->travelTo('2027-01-02 09:00');
+        $open();
+        $this->pressAnswer($second, 'yes')->assertSessionHas('success');
+        $open();
+        $this->pressApprove($change)->assertSessionHas('success');
+        $open();
+    }
+
     /** They have agreed, and then it was counted anew: whether that still holds depends on the numbers, and just so it is told. */
     public function test_a_consent_before_a_new_count_is_told_as_it_is(): void
     {
@@ -525,6 +553,46 @@ class ChangeCustomerTest extends TestCase
         $this->assertStringContainsString('1 müqavilə dəyişikliyi cavab gözləyir', $this->said($this->switchTo('customer')->get(route('home'))));
         $this->changeAnswered($waiting);
         $this->assertStringNotContainsString('cavab gözləyir', $this->said($this->switchTo('customer')->get(route('home'))));
+    }
+
+    /** Whether two changes wait for an answer or ten, and however often each of them was sent, a page asks the database just as often. */
+    public function test_a_long_list_costs_no_more_than_a_short_one(): void
+    {
+        $this->mayAgree('customer');
+        $line = $this->line('1', '8000', more: ['sale_price' => '25']);
+        $this->signed();
+        $sheets = [];
+        $send = function (int $times) use ($line, &$sheets): void {
+            $change = $this->changeRow($this->changeAsked(['files' => [$this->picture(), $this->upload('mektub.pdf', self::PDF)]]), $line, '4');
+            foreach (range(1, $times) as $time) {
+                $time > 1 && $this->changesBy('director')->giveBack($change->refresh(), $this->people['director'], "Səhv {$time}");
+                $sheets[$change->id] = $this->changeSent($this->changeForwarded($change->refresh()), $change->attachments()->pluck('id')->all());
+            }
+        };
+        $count = function (string $who, string $url): int {
+            $this->switchTo($who)->get($url)->assertOk();
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->get($url)->assertOk();
+
+            return tap(count(DB::getQueryLog()), fn () => DB::disableQueryLog());
+        };
+        $pages = function () use (&$sheets, $count): array {
+            $sheet = end($sheets);
+
+            return array_map(fn (array $page) => $count(...$page), [
+                ['customer', route('cabinet.show', $this->project->id)], ['customer', route('cabinet')], ['customer', route('cabinet.change', [$this->project->id, $sheet->id])], ['manager', route('changes.show', $sheet->change_id)],
+                ['manager', route('control')], ['director', route('panel')], ['director', route('panel.show', [$this->project->id, 'gecikme'])],
+            ]);
+        };
+        $this->makeProject('Körpü')->members()->attach($this->people['customer']);
+        array_map($send, [2, 2]);
+        $this->travelTo('2027-01-02 09:00');
+        $few = $pages();
+        $this->travelTo('2026-12-24 09:00');
+        array_map($send, [1, 2, 3, 1, 2, 1, 1, 5]);
+        $this->travelTo('2027-01-02 09:00');
+        $this->assertSame($few, $pages());
     }
 
     // ---- when the answer does not come

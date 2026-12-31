@@ -70,7 +70,7 @@ class ChangeController extends Controller
         // After a refusal the paper is for another answer, so the former one is not on it.
         $agreed = $sums->needsConsent() && $sums->isAgreed() ? $sums->answer() : null;
         $current = $agreed ?? Changes::current($sums);
-        $sheet = ($one === '' ? $current : $change->answers->find((int) $one) ?? abort(404))->setRelation('change', $change);
+        $sheet = $one === '' ? $current : $change->answers->find((int) $one) ?? abort(404);
         // Under what the customer has refused nobody signs that they agree.
         $isCurrent = $sheet->answer !== 'no' && ($change->isOpen() || $change->status === 'approved') && ($sheet->is($current) || $sheet->isLike($current));
 
