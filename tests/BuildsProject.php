@@ -29,7 +29,6 @@ use App\Models\PreparationTemplate;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Receipt;
-use App\Models\ReportLabour;
 use App\Models\ScheduleTask;
 use App\Models\SiteVisit;
 use App\Models\StockMovement;
@@ -58,6 +57,8 @@ use App\Support\Supply\Need;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
+use DOMDocument;
+use DOMXPath;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Carbon;
@@ -346,14 +347,14 @@ trait BuildsProject
     }
 
     /**
-     * @param  array<array{EstimateLine, string}>  $works
+     * @param  array<array{EstimateLine, string, 2?: array<int, string>}>  $works  position, volume, and who has done how much of it, see workedBy()
      * @param  array<array{EstimateLine|ExtraMaterial, string, 2?: string}>  $materials  position, quantity, owner
      */
     protected function fill(DailyReport $report, array $works, array $materials = []): void
     {
         $this->switchTo(User::findOrFail($report->user_id));
-        foreach ($works as [$line, $quantity]) {
-            $this->post(route('reports.work', $report->id), ['movqe' => $line->ref(), 'quantity' => $quantity])->assertSessionHasNoErrors();
+        foreach ($works as $work) {
+            $this->post(route('reports.work', $report->id), ['movqe' => $work[0]->ref(), 'quantity' => $work[1], ...isset($work[2]) ? ['rows' => $work[2]] : []])->assertSessionHasNoErrors()->assertRedirect(route('reports.show', $report->id).'#isler');
         }
         foreach ($materials as $material) {
             $this->post(route('reports.material', $report->id), ['movqe' => $material[0]->ref(), 'quantity' => $material[1], 'owner' => $material[2] ?? 'company'])->assertSessionHasNoErrors();
@@ -777,30 +778,34 @@ trait BuildsProject
     }
 
     /**
-     * "Bu işi kim görüb?" of a report that is not approved yet. There is no place for it on the page yet.
+     * "Bu işi kim görüb?" of a report that is not approved yet: the foreman writes the volume once more, and beside it who has done how much. If the report was sent already, he gets it back for that.
      *
-     * @param  array<int, string>  $volumes  by the number of the terms; "0" says that he did not do it
+     * @param  array<int, string>  $volumes  by the number of the terms; "0" says that he did not do it. What was said about others stays
      */
     protected function workedBy(DailyReport $report, array $volumes): void
     {
-        foreach (Deal::findMany(array_keys($volumes)) as $deal) {
-            ReportLabour::updateOrCreate(['report_id' => $report->id, 'deal_id' => $deal->id], ['report_work_id' => $report->works()->where('estimate_line_id', $deal->estimate_line_id)->sole()->id, 'quantity' => $volumes[$deal->id]]);
+        if ($isSent = $report->refresh()->status === 'sent') {
+            $this->switchTo('director')->post(route('reports.back', $report->id), ['reason' => 'İşi kim görüb?'])->assertSessionHasNoErrors();
         }
+        foreach (Deal::findMany(array_keys($volumes))->groupBy('estimate_line_id') as $line => $deals) {
+            $work = $report->works()->with(['line', 'labours'])->where('estimate_line_id', $line)->sole();
+            $this->fill($report, [[$work->line, (string) $work->whole(), array_intersect_key($volumes, $deals->keyBy('id')->all()) + $work->labours->pluck('quantity', 'deal_id')->all()]]);
+        }
+        if ($isSent) {
+            $this->post(route('reports.send', $report->id))->assertSessionHasNoErrors();
+        }
+        $report->refresh();
     }
 
     /**
-     * A report of one work, sent and approved: whoever did it has earned his pay with that. As long as the approval does not write it itself, it is written here.
+     * A report of one work, sent and approved: whoever did it has earned his pay with that.
      *
-     * @param  array<int, string>  $volumes  see workedBy()
+     * @param  array<int, string>  $volumes  see workedBy(). Without them nobody was asked about
      */
     protected function accepted(EstimateLine $line, string $quantity, array $volumes = [], int $daysAgo = 0): DailyReport
     {
-        $report = $this->reported([[$line, $quantity]], daysAgo: $daysAgo);
-        $this->workedBy($report, $volumes);
+        $report = $this->reported([[$line, $quantity, ...$volumes ? [$volumes] : []]], daysAgo: $daysAgo);
         $this->approve($report)->assertSessionHasNoErrors();
-        if (! Accrual::where('report_id', $report->id)->exists()) {
-            Accruing::ofReport($report->refresh(), null, $this->people['manager']);
-        }
 
         return $report->refresh();
     }
@@ -970,6 +975,31 @@ trait BuildsProject
             return;
         }
         $this->fail("Nothing was refused: {$text}");
+    }
+
+    /** What the browser sends with a form of the page if nobody changes anything in it. @return array<string, mixed> */
+    protected function formOn(TestResponse $page, string $action): array
+    {
+        $document = new DOMDocument;
+        $document->loadHTML('<?xml encoding="UTF-8">'.$page->assertOk()->getContent(), LIBXML_NOERROR);
+        $path = new DOMXPath($document);
+        $form = $path->query("//form[@action='{$action}']")->item(0);
+        $this->assertNotNull($form, "The page has no form that goes to {$action}.");
+        $sent = [];
+        foreach ($path->query('.//input[@name][not(@disabled)] | .//select[@name] | .//textarea[@name]', $form) as $field) {
+            if (in_array($field->getAttribute('type'), ['checkbox', 'radio'], true) && ! $field->hasAttribute('checked')) {
+                continue;
+            }
+            $value = match ($field->nodeName) {
+                'select' => ($path->query('.//option[@selected]', $field)->item(0) ?? $path->query('.//option', $field)->item(0))->getAttribute('value'),
+                'textarea' => $field->textContent,
+                default => $field->getAttribute('value'),
+            };
+            $sent[] = urlencode($field->getAttribute('name')).'='.urlencode($value);
+        }
+        parse_str(implode('&', $sent), $fields);
+
+        return $fields;
     }
 
     /** What a person reads on the page: without tags, and with ordinary spaces. */

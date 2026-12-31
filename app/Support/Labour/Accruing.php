@@ -59,17 +59,20 @@ class Accruing
     }
 
     /**
-     * The copy of a report says the same about who did the work. Only where somebody has cancelled what was accrued it asks again.
+     * The copy of a report says the same about who did the work. Only of somebody whose accrual was cancelled by hand it does not know any more what he has done: he is asked about again, and until then his volume waits.
      *
      * @param  array<int, int>  $works  the works of the copy by those of the old report
      */
     public static function carry(int $from, int $to, array $works): void
     {
-        $rows = DB::table('report_labours')->join('deals', 'deals.id', '=', 'report_labours.deal_id')->where('report_labours.report_id', $from)
-            ->where(fn (Builder $said) => $said->where('report_labours.quantity', 0)->orWhereNull('deals.performer_id')
-                ->orWhereExists(fn (Builder $live) => $live->from('accruals')->whereColumn('accruals.report_id', 'report_labours.report_id')->whereColumn('accruals.deal_id', 'report_labours.deal_id')->whereIn('accruals.status', Accrual::LIVE)))
-            ->orderBy('report_labours.id')->get(['report_labours.report_work_id', 'report_labours.deal_id', 'report_labours.quantity']);
-        ReportLabour::insert($rows->map(fn (object $row) => ['report_id' => $to, 'report_work_id' => $row->report_work_id === null ? null : $works[$row->report_work_id], 'deal_id' => $row->deal_id, 'quantity' => (string) decimal($row->quantity), 'created_at' => now(), 'updated_at' => now()])->all());
+        $stands = DB::table('accruals')->where('report_id', $from)->whereIn('status', Accrual::LIVE)->pluck('deal_id')->flip();
+        $rows = DB::table('report_labours')->join('deals', 'deals.id', '=', 'report_labours.deal_id')->where('report_labours.report_id', $from)->orderBy('report_labours.id')
+            ->get(['report_labours.report_work_id', 'report_labours.deal_id', 'report_labours.quantity', 'deals.performer_id']);
+        // Nothing is accrued for a zero, and nothing for our own machines.
+        $isLost = fn (object $row) => $row->quantity === null || $row->performer_id !== null && ! isset($stands[$row->deal_id]) && decimal($row->quantity)->isPositive();
+        ReportLabour::insert($rows->map(fn (object $row) => [
+            'report_id' => $to, 'report_work_id' => $row->report_work_id === null ? null : $works[$row->report_work_id], 'deal_id' => $row->deal_id, 'quantity' => $isLost($row) ? null : (string) decimal($row->quantity), 'created_at' => now(), 'updated_at' => now(),
+        ])->all());
     }
 
     /**

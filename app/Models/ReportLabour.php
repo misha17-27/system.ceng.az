@@ -5,7 +5,10 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-/** How much of a work of the daily report one master has done. Zero is an answer too: he was asked about and did none of it. */
+/**
+ * How much of a work of the daily report one master has done. Zero is an answer too: he was asked about and did none of it.
+ * Null stands in the correction of a report whose accrual somebody has cancelled by hand: what was said about him does not count any more, and nobody has said it anew, see Accruing::carry().
+ */
 class ReportLabour extends Model
 {
     protected $fillable = ['report_id', 'report_work_id', 'deal_id', 'quantity'];

@@ -162,8 +162,8 @@ return new class extends Migration
             // NULL for the hours of a machine: they belong to no work of the report.
             $table->foreignId('report_work_id')->nullable()->index()->constrained()->cascadeOnDelete();
             $table->foreignId('deal_id')->index()->constrained()->restrictOnDelete();
-            // Zero is an answer as well: he was asked about, and did none of it.
-            $table->decimal('quantity', 16, 4);
+            // Zero is an answer as well: he was asked about, and did none of it. NULL: what was said about him does not count any more, and nobody has said it anew.
+            $table->decimal('quantity', 16, 4)->nullable();
             $table->timestamps();
         });
     }

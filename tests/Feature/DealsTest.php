@@ -634,7 +634,6 @@ class DealsTest extends TestCase
         // As long as nobody has accepted the correction the former one counts.
         $this->leave($deal, '2026-12-18')->assertSessionHasErrorsIn('getdi', 'day');
         $this->approve($copy->refresh())->assertSessionHasNoErrors();
-        Accruing::ofReport($copy->refresh(), $report->refresh(), $this->people['manager']);
         $this->leave($deal, '2026-12-18')->assertSessionHasNoErrors();
         $this->assertSame('2026-12-18', $deal->refresh()->ends_on->format('Y-m-d'));
     }
