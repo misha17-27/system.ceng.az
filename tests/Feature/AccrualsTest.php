@@ -249,7 +249,7 @@ class AccrualsTest extends TestCase
         // Nothing changes by itself.
         $this->assertSame([['1440.00', '0.00', '1440.00', '0.00'], ['-30', '0', '30']], [$this->owed($deal), $this->job($deal)]);
         $text = 'Hesabatlarda qəbul edilib: 150 m², hesablanıb: Elşən 180 m². Qəbul ediləndən çox hesablanıb: 30 m².';
-        $this->assertRefused('quantity', "{$text} Əvvəlcə artıq hesablamanı ləğv edin və ya “Əvvəl hesablaşılıb” həcmini azaldın.", fn () => $this->accrue($deal, '1'));
+        $this->assertRefused('quantity', "{$text} Əvvəlcə çox yazılan hesablamanı ləğv edin.", fn () => $this->accrue($deal, '1'));
         $this->switchTo('foreman')->get(route('deals.show', $deal->id))->assertSee($text);
         $this->accruing->cancel(Accrual::sole(), $this->people['manager'], 'Hesabat düzəldilib');
         $this->accrue($deal, '150');

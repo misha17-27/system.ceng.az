@@ -263,13 +263,13 @@ class WaitingTest extends TestCase
         $finish = fn (string $who, int $number) => $this->switchTo($who)->post(route('deals.stage', [$fence->id, $fence->stages[$number]->id]), ['form_key' => $this->key()])->assertSessionHasNoErrors()->assertSessionHas('success');
         $finish('foreman', 0);
         $marked = Accrual::sole();
-        $this->assertSame("Sizin təsdiqinizi gözləyir Ustaların haqqı: 1 Beton Servis, Hasar, Mərhələ: Dirəklər {$marked->title()}, Foreman, yazıb: 29.12.2026 10:00, {$title}", $this->said($this->part('manager')));
+        $this->assertSame("Sizin təsdiqinizi gözləyir Ustaların haqqı: 1 Beton Servis, Hasar, mərhələ: Dirəklər {$marked->title()}, Foreman, yazıb: 29.12.2026 10:00, {$title}", $this->said($this->part('manager')));
         $finish('manager', 1);
         $whole = $this->accrue($gate);
         $points = $this->accrue($lamps, '60');
-        $this->assertSame("Sizin təsdiqinizi gözləyir Ustaların haqqı: 3 Beton Servis, Hasar, Mərhələ: Qapı Hesablama № 2, Manager, yazıb: 29.12.2026 10:00, {$title} "
+        $this->assertSame("Sizin təsdiqinizi gözləyir Ustaların haqqı: 3 Beton Servis, Hasar, mərhələ: Qapı Hesablama № 2, Manager, yazıb: 29.12.2026 10:00, {$title} "
             ."Rauf, Darvaza, bütün iş {$whole->title()}, Manager, yazıb: 29.12.2026 10:00, {$title} Kənan, Lampalar (B01-001), 60 nöqtə {$points->title()}, Manager, yazıb: 29.12.2026 10:00, {$title}", $this->said($this->part('director')));
-        $kinds = ['Mərhələ: Dirəklər', 'Mərhələ: Qapı', 'Darvaza', 'Lampalar'];
+        $kinds = ['mərhələ: Dirəklər', 'mərhələ: Qapı', 'Darvaza', 'Lampalar'];
         $this->assertSame([['manager'], ['director'], ['director'], ['director']], array_map($this->asked(...), $kinds));
 
         // The row leads to the page with the button, and exactly these people have it there.
@@ -292,12 +292,12 @@ class WaitingTest extends TestCase
         // Another manager decides about what this one has written, and then the director is not needed.
         $this->people['second'] = $this->person('second', [Role::Manager]);
         $this->project->members()->attach($this->people['second']->id);
-        $this->assertSame(['second'], $this->asked('Mərhələ: Qapı'));
+        $this->assertSame(['second'], $this->asked('mərhələ: Qapı'));
         // In a project without a manager the director decides about everything, and in a closed one nobody does.
         $this->project->members()->detach([$this->people['second']->id, $this->people['manager']->id]);
-        $this->assertSame(['director'], $this->asked('Mərhələ: Qapı'));
+        $this->assertSame(['director'], $this->asked('mərhələ: Qapı'));
         Project::whereKey($this->project->id)->update(['status' => 'closed']);
-        $this->assertSame([], $this->asked('Mərhələ: Qapı'));
+        $this->assertSame([], $this->asked('mərhələ: Qapı'));
     }
 
     public function test_an_offer_waits_only_while_the_tender_is_not_decided(): void

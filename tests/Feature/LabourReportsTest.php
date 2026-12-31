@@ -190,7 +190,7 @@ class LabourReportsTest extends TestCase
         $this->switchTo('foreman')->get($this->page($report, $wiring))->assertSeeInOrder([self::QUESTION, 'Elşən, nöqtə', 'istəyə bağlı', 'Razılaşılıb: 120 nöqtə, qalır: 120 nöqtə.']);
         $this->write($report, '1', line: $wiring)->assertSessionHasNoErrors();
         $this->assertSame([[], false], [$this->answers($report), str_contains($this->seen($report, 'foreman'), 'Kimin gördüyü')]);
-        $this->write($report, '1', [$deal->id => '121'], line: $wiring)->assertSessionHasErrors(["rows.{$deal->id}" => 'Razılaşılıb: 120 nöqtə, qalır: 120 nöqtə. Çox görülübsə, layihə rəhbəri əvvəlcə razılaşmanı dəyişməlidir.']);
+        $this->write($report, '1', [$deal->id => '121'], line: $wiring)->assertSessionHasErrors(["rows.{$deal->id}" => 'Qalandan çox yazılıb. Həqiqətən çox görülübsə, layihə rəhbəri əvvəlcə razılaşmanı dəyişməlidir.']);
         $this->write($report, '1', [$deal->id => '120'], line: $wiring)->assertSessionHasNoErrors();
         // How much of it our own people did cannot be said in another unit.
         $this->assertStringContainsString('Görüb: Elşən 120 nöqtə', $page = $this->seen($report, 'foreman'));
@@ -289,7 +289,12 @@ class LabourReportsTest extends TestCase
         $this->write($report, '180')->assertSessionHasNoErrors();
         $deal = $this->terms('Elşən');
         $this->assertStringContainsString('Kimin gördüyü yazılmayıb “Dəyiş” düyməsini basın və yazın', $this->seen($report, 'foreman'));
-        $this->sendAndApprove($report);
+        // Whoever decides hears what he can do about it.
+        $choice = 'Kimin gördüyü yazılmayan iş var. Yazılması üçün hesabatı geri qaytarın və ya təsdiqləyib haqqı özünüz hesablayın.';
+        $this->switchTo('foreman')->post(route('reports.send', $report->id))->assertSessionHasNoErrors();
+        $this->assertSame([true, false], [str_contains($this->seen($report, 'manager'), $choice), str_contains($this->seen($report, 'foreman'), $choice)]);
+        $this->approve($report->refresh())->assertSessionHasNoErrors();
+        $this->assertStringNotContainsString($choice, $this->seen($report, 'manager'));
         $this->assertSame([0, '180', ['0.00', '0.00', '0.00', '0.00']], [Accrual::count(), box($this->wages()->jobs[$deal->id]->left), $this->owed($deal)]);
         $page = $this->switchTo('manager')->get(route('reports.show', $report->id));
         $this->assertStringContainsString('Kimin gördüyü yazılmayıb Haqqı hesabla', $this->said($page));

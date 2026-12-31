@@ -114,11 +114,12 @@ class Accrual extends Model
         };
     }
 
-    /** How much of the work it is, for a list that says no sums: "100 m²", "Mərhələ: Qapı", "bütün iş". */
+    /** How much of the work it is, for a list that says no sums. It follows the name of the work: "100 m²", "mərhələ: Qapı", "bütün iş". */
     public function what(): string
     {
         return match (true) {
-            $this->stage_id !== null || $this->isMonth() => $this->about(),
+            $this->stage_id !== null => lcfirst($this->about()),
+            $this->isMonth() => $this->about(),
             $this->quantity !== null => qty($this->quantity).' '.($this->deal->unit ?? 'gün'),
             default => 'bütün iş',
         };

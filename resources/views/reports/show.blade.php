@@ -51,7 +51,8 @@
 @if ($edits && $report->corrects?->attachments()->exists())<p>Köhnə hesabatın fotoları orada qalır. Lazım olsa, yenilərini əlavə edin.</p>@endif
 @include('partials.photos', ['photos' => $report->attachments, 'most' => $report::PHOTOS, 'add' => route('reports.photos', $report->id), 'remove' => fn ($photo) => route('reports.remove', [$report->id, 'foto', $photo->id])])</section>@endif
 
-@if ($approves && collect($doers)->flatten()->contains(fn ($about) => $about->done !== []))<p class="hint">Təsdiqlədikdə ustaların haqqı da hesablanacaq.</p>@endif
+@if ($approves)@php($told = collect($doers)->flatten())@if ($told->contains(fn ($about) => $about->done !== []))<p class="hint">Təsdiqlədikdə ustaların haqqı da hesablanacaq.</p>@endif
+@if ($told->contains(fn ($about) => $about->unsaid !== null))<p class="hint">Kimin gördüyü yazılmayan iş var. Yazılması üçün hesabatı geri qaytarın və ya təsdiqləyib haqqı özünüz hesablayın.</p>@endif @endif
 @if ($edits || $approves || $corrects)<div class="actions" style="margin-top:28px">
 @if ($edits && $ready)<form method="post" action="{{ route('reports.send', $report->id) }}">@csrf<button class="btn">Hesabatı göndər</button></form>@endif
 @if ($edits && $report->status === 'draft')@include('partials.danger', ['bag' => 'sil', 'action' => route('reports.drop', [$project->id, $report->id]), 'text' => 'Qaralamanı sil', 'question' => 'Yazdıqlarınız və fotolar silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])@endif

@@ -101,7 +101,8 @@ class Doers
             $first = $job->first();
             if (! $first->isCompared()) {
                 if ($parts[$first->id]?->isGreaterThan($left[$first->id])) {
-                    self::refuse($first, self::agreed($first, $left[$first->id]).' Çox görülübsə, layihə rəhbəri əvvəlcə razılaşmanı dəyişməlidir.');
+                    // How much is left stands under the box.
+                    self::refuse($first, 'Qalandan çox yazılıb. Həqiqətən çox görülübsə, layihə rəhbəri əvvəlcə razılaşmanı dəyişməlidir.');
                 }
                 $said += array_filter($parts, fn (?BigDecimal $part) => $part !== null);
 
