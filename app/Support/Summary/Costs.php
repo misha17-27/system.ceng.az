@@ -30,8 +30,14 @@ class Costs
         'material' => 'Material', 'kenar' => 'Smetadan kənar material', 'itki' => 'İtki', 'catdirilma' => 'Çatdırılma və endirim', 'is' => 'İş haqqı', 'montaj' => 'Montaj (invoysla)', 'texnika' => 'Texnika',
     ];
 
-    /** @var ?array<string, array{BigDecimal, bool}> */
-    private ?array $kinds = null;
+    /** Material, one row for a position. */
+    public const POSITIONS = ['material', 'kenar', 'itki'];
+
+    /** What only the invoice of a supplier tells. */
+    private const PAPERS = ['catdirilma', 'montaj'];
+
+    /** @var array<string, array<string, object>> see kinds(), by the kind that was asked for */
+    private array $kinds = [];
 
     /** @var array<int, BigDecimal> how much of an accrual stands in the invoice of a supplier already, by its number. Known as soon as documents() is asked for */
     public array $taken = [];
@@ -66,32 +72,37 @@ class Costs
         private readonly bool $isLoose = false, private readonly ?string $whose = null,
     ) {}
 
-    /** @return array<string, object{label: string, amount: BigDecimal, isPart: bool}> by the key of the kind, only where there is something. "isPart": the price of some of it is not known */
-    public function kinds(): array
+    /**
+     * @param  string  $only  just this kind. The others may stand there too, and nothing is read for them
+     * @return array<string, object{label: string, amount: BigDecimal, isPart: bool}> by the key of the kind, only where there is something. "isPart": the price of some of it is not known
+     */
+    public function kinds(string $only = ''): array
     {
-        if ($this->kinds === null) {
-            $this->kinds = [];
-            $add = function (string $key, BigDecimal $amount, bool $isPart = false): void {
-                $one = $this->kinds[$key] ??= (object) ['label' => $this->names()[$key], 'amount' => Debts::sum([]), 'isPart' => false];
+        if (! isset($this->kinds[$only])) {
+            $kinds = [];
+            $add = function (string $key, BigDecimal $amount, bool $isPart = false) use (&$kinds): void {
+                $one = $kinds[$key] ??= (object) ['label' => $this->names()[$key], 'amount' => Debts::sum([]), 'isPart' => false];
                 [$one->amount, $one->isPart] = [$one->amount->plus($amount), $one->isPart || $isPart];
             };
-            foreach ($this->positions() as $row) {
+            foreach (in_array($only, ['', ...self::POSITIONS], true) ? $this->positions() : [] as $row) {
                 $add($row->kind, $row->amount ?? Debts::sum([]), $row->isPart);
             }
-            foreach ([...$this->beside(), ...$this->montage()] as $row) {
+            foreach (in_array($only, ['', ...self::PAPERS], true) ? [...$this->beside(), ...$this->montage()] : [] as $row) {
                 $add($row->kind, $row->amount ?? Debts::sum([]), $row->amount === null);
             }
-            foreach (DB::query()->fromSub($this->documents(), 'documents')->groupBy('kind')->get(['kind', Exact::total('coins', 2, 'amount')]) as $row) {
+            $hasDocuments = ! in_array($only, [...self::POSITIONS, ...self::PAPERS], true);
+            foreach ($hasDocuments ? DB::query()->fromSub($this->documents(), 'documents')->groupBy('kind')->get(['kind', Exact::total('coins', 2, 'amount')]) : [] as $row) {
                 $add($this->key($row->kind), decimal($row->amount)->toScale(2));
             }
-            foreach ($this->site === null ? [] : DB::query()->fromSub($this->written(), 'documents')->whereNull('site_id')->groupBy('kind')->get(['kind', Exact::total('coins', 2, 'amount')]) as $row) {
+            foreach ($this->site === null || ! $hasDocuments ? [] : DB::query()->fromSub($this->written(), 'documents')->whereNull('site_id')->groupBy('kind')->get(['kind', Exact::total('coins', 2, 'amount')]) as $row) {
                 $this->elsewhere[$this->key($row->kind)] = decimal($row->amount)->toScale(2);
             }
             $order = array_flip(array_keys($this->names()));
-            uksort($this->kinds, fn (string $a, string $b) => $order[$a] <=> $order[$b]);
+            uksort($kinds, fn (string $a, string $b) => $order[$a] <=> $order[$b]);
+            $this->kinds[$only] = $kinds;
         }
 
-        return $this->kinds;
+        return $this->kinds[$only];
     }
 
     public function total(): BigDecimal
@@ -102,7 +113,7 @@ class Costs
     /** What belongs to the choice, but nobody knows to which building. Only when a building is chosen. @param string $kind only of this one */
     public function elsewhere(string $kind = ''): BigDecimal
     {
-        $this->kinds();
+        $this->kinds($kind);
 
         return $kind === '' ? Debts::sum($this->elsewhere) : $this->elsewhere[$kind] ?? Debts::sum([]);
     }

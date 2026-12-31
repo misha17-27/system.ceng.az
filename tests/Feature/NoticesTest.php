@@ -515,6 +515,8 @@ class NoticesTest extends TestCase
     public function test_many_foremen_without_a_report_are_looked_at_in_one_go(): void
     {
         $begin = function (int $count): int {
+            // Whoever was told in the round before would be told of the new day as well.
+            Notice::query()->delete();
             [$first, $second] = [$this->makeProject('Bağça'), $this->makeProject('Körpü')];
             $foremen = array_map(fn (int $i) => $this->person("usta{$count}{$i}", [Role::Foreman]), range(1, $count));
             array_map(fn (Project $project) => $project->members()->attach(array_column($foremen, 'id')), [$first, $second]);
@@ -524,10 +526,10 @@ class NoticesTest extends TestCase
                 $this->switchTo($person)->get(route('home'))->assertOk();
             }
             $this->project = $first;
-            $this->switchTo('director');
+            $mark = $this->switchTo('director')->versionOf(route('projects.finish', $first->id));
             DB::flushQueryLog();
             DB::enableQueryLog();
-            $this->post(route('projects.close', $first->id))->assertSessionHas('success');
+            $this->post(route('projects.close', $first->id), ['version' => $mark])->assertSessionHas('success');
             $this->assertSame($count, Notice::where('type', 'report_due')->where('project_id', $second->id)->where('data', 'not like', '%Layihəni açıb%')->count());
 
             return count(DB::getQueryLog());

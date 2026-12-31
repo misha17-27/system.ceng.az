@@ -527,10 +527,10 @@ class SpeedTest extends TestCase
             $this->assertSame([(string) $line->id], array_values(array_unique($counted)), $name);
             $counted = [];
         }
-        // These figures of the panel have nothing to do with the stock.
-        foreach (['icra', 'smeta', 'daxilolma', 'gecikme'] as $figure) {
-            $this->get(route('panel.show', [$this->project->id, $figure]))->assertOk();
-            $this->assertNotContains('all', $counted, $figure);
+        // Neither these figures of the panel nor what the customer has paid have anything to do with the stock.
+        foreach ([route('panel.show', [$this->project->id, 'icra']), route('panel.show', [$this->project->id, 'gecikme']), route('summary.customers', ['layihe' => $this->project->id]), route('summary.costs', ['layihe' => $this->project->id, 'nov' => 'is'])] as $url) {
+            $this->get($url)->assertOk();
+            $this->assertNotContains('all', $counted, $url);
         }
     }
 

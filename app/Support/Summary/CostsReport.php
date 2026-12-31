@@ -17,9 +17,6 @@ use Illuminate\Support\Facades\DB;
 /** "Bütün xərclər": the kinds with their sums, and behind each of them its positions or its documents. */
 class CostsReport implements Report
 {
-    /** Positions and not documents: how much of them was used up or written off. */
-    private const POSITIONS = ['material', 'kenar', 'itki'];
-
     private readonly Costs $costs;
 
     private readonly Sums $sums;
@@ -148,16 +145,16 @@ class CostsReport implements Report
 
     public function table(bool $isWhole = false, bool $isExcel = false): Table
     {
-        $shown = $this->kind() === '' ? $this->costs->kinds() : array_intersect_key($this->costs->kinds(), [$this->kind() => 1]);
+        $shown = $this->kind() === '' ? $this->costs->kinds() : array_intersect_key($this->costs->kinds($this->kind()), [$this->kind() => 1]);
         $elsewhere = $this->costs->elsewhere($this->kind());
-        $remarks = [...array_intersect_key($shown, array_flip(self::POSITIONS)) ? ['Material bu günkü orta alış qiyməti ilə hesablanır. Yeni invoys gələndə keçmiş ayların məbləği dəyişə bilər.'] : [], ...$elsewhere->isZero() ? [] : ['Binası bilinməyən xərclər bura daxil deyil: '.azn($elsewhere).' AZN.'], ...$this->twice()];
+        $remarks = [...array_intersect_key($shown, array_flip(Costs::POSITIONS)) ? ['Material bu günkü orta alış qiyməti ilə hesablanır. Yeni invoys gələndə keçmiş ayların məbləği dəyişə bilər.'] : [], ...$elsewhere->isZero() ? [] : ['Binası bilinməyən xərclər bura daxil deyil: '.azn($elsewhere).' AZN.'], ...$this->twice()];
         // The whole cost lacks something exactly where it does on the panel: a package that nobody has divided is still counted, all of it as goods.
         $isPart = $this->isWhole() ? $this->lacks() : in_array(true, array_column($shown, 'isPart'), true);
         $partial = $isPart ? ['Cəmi, AZN'] : [];
         $total = Table::row(['name' => 'Cəmi', 'amount' => $sum = Debts::sum(array_column($shown, 'amount'))], hints: ['amount' => $isPart ? 'natamam' : ''], isSum: true);
         if ($this->kind() === '' && ! $isWhole) {
             $rows = [];
-            foreach ($this->costs->kinds() as $key => $kind) {
+            foreach ($this->costs->kinds($this->kind()) as $key => $kind) {
                 $opens = $this->seesWages || ! in_array($key, ['is', 'texnika'], true);
                 $rows[] = Table::row(['name' => $kind->label, 'amount' => $kind->amount], $opens ? ['name' => route('summary.costs', $this->choice->with(['nov' => $key])), 'amount' => route('summary.costs', $this->choice->with(['nov' => $key]))] : [], ['amount' => $kind->isPart ? 'natamam' : '']);
             }
@@ -165,7 +162,7 @@ class CostsReport implements Report
             return new Table(['name' => ['Növ', Table::TEXT, 40], 'amount' => ['Məbləğ, AZN', Table::MONEY, 18]], count($rows), fn (int $from, ?int $many) => array_slice($rows, $from, $many), $total, $remarks, ['Cəmi, AZN' => $sum], $partial, isNoted: true);
         }
         $several = $this->choice->project === null;
-        $positions = in_array($this->kind(), self::POSITIONS, true);
+        $positions = in_array($this->kind(), Costs::POSITIONS, true);
         $columns = [
             ...$this->kind() === '' ? ['kind' => ['Növ', Table::TEXT, 24]] : [], ...$several ? ['project' => ['Layihə', Table::TEXT, 10]] : [], ...$positions ? [] : ['day' => ['Gün', Table::DAY, 12]],
             'name' => [$positions ? 'Material' : 'Nəyə', Table::TEXT, 46], ...$positions ? [] : ['who' => ['Kimə', Table::TEXT, 28], 'line' => ['Mövqe', Table::TEXT, 34]],
@@ -195,19 +192,19 @@ class CostsReport implements Report
     {
         $parts = [];
         $is = fn (string $kind) => $this->kind() === '' || $this->kind() === $kind;
-        foreach (self::POSITIONS as $kind) {
-            if ($is($kind) && isset($this->costs->kinds()[$kind])) {
+        foreach (Costs::POSITIONS as $kind) {
+            if ($is($kind) && isset($this->costs->kinds($this->kind())[$kind])) {
                 $rows = $this->costs->largest($kind);
                 $parts[$kind] = [count($rows), fn (int $from, ?int $many) => $this->positions(array_slice($rows, $from, $many), $hasUnits)];
             }
         }
         foreach (['catdirilma' => $this->costs->beside(...), 'montaj' => $this->costs->montage(...)] as $kind => $read) {
-            if ($is($kind) && isset($this->costs->kinds()[$kind])) {
+            if ($is($kind) && isset($this->costs->kinds($this->kind())[$kind])) {
                 $rows = $read();
                 $parts[$kind] = [count($rows), fn (int $from, ?int $many) => $this->papers(array_slice($rows, $from, $many))];
             }
         }
-        $rest = array_diff_key($this->costs->kinds(), array_flip([...self::POSITIONS, 'catdirilma', 'montaj']));
+        $rest = array_diff_key($this->costs->kinds($this->kind()), array_flip([...Costs::POSITIONS, 'catdirilma', 'montaj']));
         if (! $this->seesWages) {
             foreach (array_intersect_key($rest, ['is' => 1, 'texnika' => 1]) as $key => $kind) {
                 $parts[$key] = [1, fn () => [Table::row(['kind' => $kind->label, 'name' => $kind->label, 'amount' => $kind->amount])]];
