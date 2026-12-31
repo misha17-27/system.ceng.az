@@ -34,13 +34,16 @@ class EstimateChanges
     /** @var Lines<int, EstimateLine> taken out by an earlier version, the last ones first */
     private readonly Lines $gone;
 
-    /** @var array<int, array<string, ?string>> what the file says */
+    /** @var array<int, array<string, ?string>> what the file says, by the place in it. After the contract without the rows that want 0 m² of something that the estimate does not have */
     public readonly array $rows;
+
+    /** How many rows those are: nobody needs what they speak of, so they are neither a new line nor one that comes back. */
+    public readonly int $unwanted;
 
     /** @var array{number: string, dated_on: string, vat: string} what it says about the whole estimate */
     public readonly array $info;
 
-    /** @var array<string, string> buildings that stand in its list, by code */
+    /** @var array<string, string> buildings of these rows that the project did not have when the file came, by code */
     private readonly array $sites;
 
     /** After the contract the sale prices of the lines that are here do not change. */
@@ -113,11 +116,15 @@ class EstimateChanges
         }
         // The whole file is unpacked every time that the draft is asked for it.
         $data = $draft->data;
-        [$this->info, $this->sites] = [$data['info'], $data['new_sites']];
-        $this->rows = array_map(fn (array $row) => ['spec' => self::filled($row['spec']), 'note' => self::filled($row['note'])] + $row, $data['rows']);
+        $rows = array_map(fn (array $row) => ['spec' => self::filled($row['spec']), 'note' => self::filled($row['note'])] + $row, $data['rows']);
         [$this->agreed, $this->frozen] = [$estimate->project->contract !== null, $estimate->project->hasAgreedEstimates()];
         $this->chosen = array_map(intval(...), $data['links'] ?? []);
-        $this->recognise();
+        $this->recognise($rows);
+        $isWanted = fn (array $row, int $index) => ! BigDecimal::of($row['quantity'])->isZero() || $this->lines->has($this->pairs[$index] ?? 0);
+        $this->rows = $this->frozen ? array_filter($rows, $isWanted, ARRAY_FILTER_USE_BOTH) : $rows;
+        $this->pairs = array_intersect_key($this->pairs, $this->rows);
+        $this->unwanted = count($rows) - count($this->rows);
+        [$this->info, $this->sites] = [$data['info'], array_intersect_key($data['new_sites'], array_flip(array_column($this->rows, 'site')))];
     }
 
     private static function filled(?string $text): ?string
@@ -141,11 +148,12 @@ class EstimateChanges
         ];
     }
 
-    private function recognise(): void
+    /** @param array<int, array<string, ?string>> $rows */
+    private function recognise(array $rows): void
     {
         $line = fn (EstimateLine $line) => self::say($line->site->code, $line->only(['seq', 'name', 'unit', 'spec', 'section', 'kind', 'quantity']));
         [$lines, $gone] = [$this->lines->toBase()->map($line)->all(), $this->gone->toBase()->map($line)->all()];
-        $rows = $this->read = array_map(fn (array $row) => self::say($row['site'], $row), $this->rows);
+        $rows = $this->read = array_map(fn (array $row) => self::say($row['site'], $row), $rows);
         $this->said = $lines + $gone;
         $this->times = self::often($rows);
         foreach (self::often($lines) as $said => $times) {
@@ -320,7 +328,7 @@ class EstimateChanges
     }
 
     /**
-     * Lines that the file leaves out, or of which it wants 0 m², which means the same: how much of each is done, or of its material used, whichever is more. That has to be paid for, so it stays in what was signed.
+     * Lines that the file leaves out, or of which it wants 0 m² and the estimate has more, which means the same: how much of each is done, or of its material used, whichever is more. That has to be paid for, so it stays in what was signed.
      * Before the contract nobody asks.
      *
      * @return array<int, BigDecimal> by line
@@ -328,7 +336,7 @@ class EstimateChanges
     public function held(): array
     {
         if ($this->held === null) {
-            $wanted = array_filter($this->pairs, fn (int $index) => ! BigDecimal::of($this->rows[$index]['quantity'])->isZero(), ARRAY_FILTER_USE_KEY);
+            $wanted = array_filter($this->pairs, fn (int $id, int $index) => ! BigDecimal::of($this->rows[$index]['quantity'])->isZero() || $this->line($index)->plan()->isZero(), ARRAY_FILTER_USE_BOTH);
             [$project, $ids] = [$this->estimate->project, $this->frozen ? $this->lines->except(array_values($wanted))->modelKeys() : []];
             [$done, $used, $none] = [ChangeCheck::done($project, $ids), ChangeCheck::used($project, $ids), BigDecimal::zero()];
             $this->held = array_combine($ids, array_map(fn (int $id) => BigDecimal::max($done[$id] ?? $none, $used[$id] ?? $none), $ids));

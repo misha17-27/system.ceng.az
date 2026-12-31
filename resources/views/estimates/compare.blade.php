@@ -9,7 +9,7 @@
 @php($number = $changes->info['number'])
 @php($names = ['deyisen' => 'Dəyişən mövqelər', 'qiymet' => 'Müqavilə qiyməti qalan mövqelər', 'nomre' => 'Nömrəsi dəyişən mövqelər', 'yeni' => 'Yeni mövqelər', 'qayidan' => 'Qayıdan mövqelər', 'cixan' => 'Çıxarılan mövqelər', 'qalan' => 'Smetada qalan mövqelər'])
 @php($empty = $changes->isEmpty())
-<p class="hint">{{ $draft->filename }}, {{ count($changes->rows) }} mövqe. {{ $empty ? '' : 'Hələ heç nə saxlanılmayıb.' }}</p>
+<p class="hint">{{ $draft->filename }}, {{ count($changes->rows) }} mövqe. {{ $empty ? '' : 'Hələ heç nə saxlanılmayıb.' }}@if ($changes->unwanted) Miqdarı 0 olan {{ $changes->unwanted }} sətir götürülmür: smetada belə mövqe yoxdur.@endif</p>
 @if ($number !== '' && App\Support\Text::fold($number) !== App\Support\Text::fold($estimate->number))<p class="note warning">Faylda smetanın nömrəsi “{{ $number }}” yazılıb, siz isə {{ $estimate->number }} smetasını yeniləyirsiniz. Fayl düzgündür?</p>@endif
 @if (! $changes->pairs())<p class="note warning">Hazırkı smetanın heç bir mövqeyi bu faylda tapılmadı. Fayl düzgündür?</p>@endif
 @if ($problems)<div class="note error" role="alert"><strong>{{ $file ? 'Bu fayldan dəyişiklik sorğusu açılmır.' : 'Bu fayl hələ saxlanıla bilməz.' }}</strong><ul>@foreach (array_slice($problems, 0, 20) as $problem)<li>{{ $problem }}</li>@endforeach</ul>@if (count($problems) > 20)<p>Daha {{ count($problems) - 20 }} belə yer var.</p>@endif</div>@endif
