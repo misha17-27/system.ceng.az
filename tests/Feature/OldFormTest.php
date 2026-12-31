@@ -201,7 +201,7 @@ class OldFormTest extends TestCase
             },
             'deals.show' => fn () => ['finance', route('deals.show', $this->deal('Vaqif', 'day', '35')->id), ['price' => '40'], ['price' => 'on'], ['price' => '45']],
             // The rows of a request. The contract is there by now.
-            'changes.line' => fn () => ['estimator', route('changes.line', [$this->changeAsked()->id, 'movqe' => $this->line('71', '100')->id]), ['way' => 'more', 'quantity' => '10'], ['way' => 'more', 'quantity' => 'on'], ['way' => 'more', 'quantity' => '20']],
+            'changes.line' => fn () => ['estimator', route('changes.line', [$this->changeAsked()->id, 'movqe' => $this->line('78', '100')->id]), ['way' => 'more', 'quantity' => '10'], ['way' => 'more', 'quantity' => 'on'], ['way' => 'more', 'quantity' => '20']],
             'changes.new' => function () {
                 $row = $this->changeNew($this->changeAsked(), 'Qapı', '2', '300');
 
