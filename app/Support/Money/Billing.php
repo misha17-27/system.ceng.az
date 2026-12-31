@@ -11,6 +11,7 @@ use App\Models\Project;
 use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\User;
+use App\Support\Labour\Mounting;
 use App\Support\Notices;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
@@ -189,7 +190,7 @@ class Billing
                 return false;
             }
             $this->write($invoice, $values);
-            [$lines, $empty] = $invoice->lines()->with([...InvoiceLine::ITEM, 'project'])->get()->partition(fn (InvoiceLine $line) => BigDecimal::of($line->quantity)->isPositive());
+            [$lines, $empty] = $invoice->lines()->with([...InvoiceLine::ITEM, 'project', 'labour'])->get()->partition(fn (InvoiceLine $line) => BigDecimal::of($line->quantity)->isPositive());
             $this->mustBeOpen($lines);
             $this->mustAddUp($invoice, $lines);
             if (! $sameConfirmed && $this->sameNumber($invoice)) {
@@ -212,6 +213,7 @@ class Billing
                 Notices::extras($same->first()->project, $same->pluck('extraMaterial'));
             }
             Notices::payments($invoice->supplier_id);
+            Mounting::tell($lines->pluck('project_id')->unique()->all());
 
             return true;
         });
@@ -231,14 +233,18 @@ class Billing
     {
         $refuse = fn (array $problems) => throw ValidationException::withMessages($problems);
         if ($lines->isEmpty()) {
-            $refuse(['lines' => 'Heç bir material yoxdur. İnvoysda yazılan materialları əlavə edin.']);
+            $refuse(['lines' => 'Heç nə yazılmayıb. İnvoysda yazılan materialı və ya montajı əlavə edin.']);
         }
         if (($unknown = $lines->whereNull('price'))->isNotEmpty()) {
             $refuse($unknown->mapWithKeys(fn (InvoiceLine $line) => ["lines.{$line->id}.price" => 'Qiyməti yazın.'])->all());
         }
+        // The price or the quantity may have been corrected since somebody has said how much of it is installation.
+        foreach ($lines as $line) {
+            Mounting::mustBeLess($line, $line->labour?->amount, "lines.{$line->id}.price");
+        }
         $sum = Debts::sum($lines->map(fn (InvoiceLine $line) => $line->total()));
         if ($sum->isLessThan($invoice->discount)) {
-            $refuse(['lines' => 'Endirim ('.azn($invoice->discount).' AZN) materialların cəmindən ('.azn($sum).' AZN) çoxdur. İnvoysun məlumatlarını düzəldin.']);
+            $refuse(['lines' => 'Endirim ('.azn($invoice->discount).' AZN) '.($lines->contains('is_labour', true) ? 'materialların və montajın' : 'materialların').' cəmindən ('.azn($sum).' AZN) çoxdur. İnvoysun məlumatlarını düzəldin.']);
         }
         $counted = $sum->minus($invoice->discount)->plus($invoice->delivery);
         if (! $counted->isEqualTo($invoice->total)) {
@@ -298,19 +304,20 @@ class Billing
             $invoice->save();
             $lines->pluck('project_id')->unique()->each(fn (int $id) => Notices::extrasChecked($id));
             Notices::payments($invoice->supplier_id);
+            Mounting::tell($lines->pluck('project_id')->unique()->all());
             journal("{$invoice->title()} ləğv edildi: {$reason}", $this->onlyProject($lines));
         });
     }
 
     /**
-     * How the invoice agrees with what has arrived and with the prices the same goods have in earlier documents.
+     * How the invoice agrees with what has arrived and with the prices the same goods have in earlier documents. Installation never arrives, so there is nothing to compare it with.
      *
-     * @return array<int, array{billed: BigDecimal, received: BigDecimal, missing: BigDecimal, agreed: array<string, string>}> by line: all invoices of this supplier,
+     * @return array<int, array{billed: BigDecimal, received: BigDecimal, missing: BigDecimal, agreed: array<string, string>}> by line of goods: all invoices of this supplier,
      *                                                                                      all that came from them, the difference, and other prices with the place they stand in
      */
     public function compare(Invoice $invoice): array
     {
-        $lines = $invoice->lines()->get();
+        $lines = $invoice->lines()->where('is_labour', false)->get();
         $coverage = Coverage::load($lines->pluck('project_id')->unique()->values()->all(), $invoice->supplier_id, draft: $invoice->isDraft() ? $invoice->id : null, refs: $lines->map->ref()->unique()->values()->all());
         $of = fn (InvoiceLine $line) => $coverage["{$invoice->supplier_id}.{$line->project_id}.{$line->ref()}"] ?? null;
         $about = $lines->mapWithKeys(fn (InvoiceLine $line) => [$line->id => $of($line)?->receipts($line->id) ?: array_filter([$line->receipt_line_id])]);

@@ -1,0 +1,3 @@
+{{-- How much of the price of these goods is their installation. The sums only for whoever sees what stands in the invoice. --}}
+@if ($line->hasLabour())@php([$part, $work] = [$line->labour, $line->labour->line])<span class="hint">Qiymətə montaj da daxildir{{ $work ? ": {$work->code()} {$work->name}" : '' }}{{ $part->quantity === null ? '' : ($work ? ', ' : ': ').qty($part->quantity).' '.($work ?? $item)->unit }}@if ($priced && $part->amount !== null). Montaj {{ azn($part->amount) }} AZN, material {{ azn($line->total()->minus($part->amount)) }} AZN @endif</span>
+@if ($priced && $part->amount === null)<span class="tag preparing plain">montajın məbləği yazılmayıb</span>@endif @endif

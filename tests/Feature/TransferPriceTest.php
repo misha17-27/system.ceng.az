@@ -10,6 +10,7 @@ use App\Support\Money\ProjectMoney;
 use App\Support\Supply\ItemStock;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
+use Brick\Math\RoundingMode;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\BuildsProject;
@@ -157,6 +158,88 @@ class TransferPriceTest extends TestCase
         $this->assertGreaterThan(20, DB::table('transfers')->count());
     }
 
+    /** 900 for a hundred, 300 of it is installation. 40 have gone to another building, and 30 of them were used up there. */
+    public function test_goods_that_were_sold_with_their_installation(): void
+    {
+        [$a, $b] = [$this->line('14', '999', 'B01'), $this->line('14', '999', 'B02')];
+        $this->receive($this->ordered($a, '100', '9'), '100');
+        $this->transfer($a, $b, '40');
+        $this->move($b, 'ver', '30');
+        $this->useOnSite($b, '30');
+        $this->assertNumbers(['540', '90', '270'], [$this->stock($a)->value(), $this->stock($b)->value(), $this->stock($b)->usedValue()]);
+        $row = $this->invoice([[$a, '100', '9']])->lines()->sole();
+        $this->divide($row, '300')->assertSessionHasNoErrors();
+        foreach ([Supply::stock($this->project->id), [$a->ref() => $this->stock($a), $b->ref() => $this->stock($b)]] as $stock) {
+            $this->assertNumbers(['360', '60', '180', '600', '0'], [$stock[$a->ref()]->value(), $stock[$b->ref()]->value(), $stock[$b->ref()]->usedValue(), $stock[$a->ref()]->boughtValue(), $stock[$b->ref()]->boughtValue()]);
+        }
+        $this->switchTo('finance')->post(route('invoices.cancel', $row->invoice_id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->assertNumbers(['540', '90', '270'], [$this->stock($a)->value(), $this->stock($b)->value(), $this->stock($b)->usedValue()]);
+    }
+
+    /** Whatever was moved, used up and given back, before the invoice came or after it: the goods and their installation together have cost what is owed for them. */
+    public function test_goods_and_their_installation_cost_what_is_owed(): void
+    {
+        mt_srand(20261227);
+        [$owed, $divided, $before, $after] = [BigDecimal::zero(), 0, 0, 0];
+        foreach (range(1, 3) as $round) {
+            $lines = array_map(fn (int $number) => $this->line((string) (100 * $round + 9), '99999', "B0{$number}"), range(1, 3));
+            foreach ($lines as $line) {
+                foreach (range(1, mt_rand(1, 2)) as $delivery) {
+                    $quantity = mt_rand(10, 300);
+                    $isOrdered = mt_rand(0, 2) > 0;
+                    $receipt = $isOrdered ? $this->receive($this->ordered($line, (string) $quantity, (string) (mt_rand(100, 9000) / 100)), (string) $quantity) : $this->bring($line, (string) $quantity);
+                    $back = function (int $most) use ($line, $receipt): int {
+                        $this->travel(1)->days();
+                        $some = mt_rand(1, $most);
+                        $this->move($line, 'techizatciya', (string) $some, ['receipt_line_id' => $receipt->lines()->sole()->id, 'reason' => 'Zay'])->assertSessionHasNoErrors();
+                        $this->travel(1)->days();
+
+                        return $some;
+                    };
+                    if (mt_rand(0, 2) === 0) {
+                        [$quantity, $before] = [$quantity - $back($quantity - 1), $before + 1];
+                    }
+                    $row = $this->invoice([[$line, (string) $quantity, (string) (mt_rand(100, 9000) / 100)]])->lines()->sole();
+                    $part = $row->total()->multipliedBy(mt_rand(1, 99))->dividedBy(100, 2, RoundingMode::Up);
+                    // Without installation the price of the order stays, and then the goods do not cost what is owed.
+                    if ($isOrdered || mt_rand(0, 1)) {
+                        $this->divide($row, (string) $part)->assertSessionHasNoErrors();
+                        $divided++;
+                    }
+                    if (mt_rand(0, 1)) {
+                        $back($quantity);
+                        $after++;
+                    }
+                    $this->travel(1)->days();
+                }
+            }
+            foreach (range(1, 4) as $step) {
+                [$a, $b] = array_map(fn (int $index) => $lines[$index], (array) array_rand($lines, 2));
+                $here = $this->stock($a)->at('stock')->toScale(0, RoundingMode::Down)->toInt();
+                if ($here > 0) {
+                    $this->transfer($a, $b, (string) ($some = mt_rand(1, $here)));
+                    if (mt_rand(0, 1)) {
+                        $this->move($b, 'ver', (string) $some)->assertSessionHasNoErrors();
+                        $this->useOnSite($b, (string) $some);
+                    }
+                }
+            }
+            $stock = Supply::stock($this->project->id);
+            [$cost, $sums] = [$this->wages()->of($this->project->id)->montage, 0];
+            foreach ($stock as $ref => $here) {
+                [$cost, $sums] = [$cost->plus($here->value())->plus($here->usedValue()), $sums + 2];
+            }
+            foreach ($lines as $line) {
+                $alone = $this->stock($line);
+                $this->assertSame([(string) $stock[$line->ref()]->value(), (string) $stock[$line->ref()]->usedValue()], [(string) $alone->value(), (string) $alone->usedValue()]);
+            }
+            // Every sum on its own is rounded to a qəpik: of the goods, of what went back, and of its installation.
+            [$owed, $sums] = [$this->debt()->debt(), $sums + 2 * $after];
+            $this->assertTrue($cost->minus($owed)->abs()->isLessThanOrEqualTo(BigDecimal::of('0.005')->multipliedBy($sums)->plus('0.0001')), "round {$round}: cost {$cost}, owed {$owed}");
+        }
+        $this->assertTrue($owed->isGreaterThan(1000) && $divided > 5 && $before > 2 && $after > 2, "{$owed}, {$divided}, {$before}, {$after}");
+    }
+
     public function test_how_often_the_database_is_asked(): void
     {
         [$a, $b] = [$this->line('14', '999', 'B01'), $this->line('14', '999', 'B02')];
@@ -176,6 +259,12 @@ class TransferPriceTest extends TestCase
         $this->transfer($a, $b, '50');
         $after = [$count(fn () => Supply::amounts($this->project->id)), $count(fn () => Supply::stock($this->project->id)), $count(fn () => Supply::stock($this->project->id, [$b->ref()]))];
         $this->assertSame([$before[0], $before[1] + 1, $before[2] + 1], $after);
+        // Goods with a price of their own ask what an invoice says about them only where there is installation in one.
+        $row = $this->invoice([[$a, '10', '10']])->lines()->sole();
+        $this->bring($a, '5', '10');
+        $this->assertSame($after, [$count(fn () => Supply::amounts($this->project->id)), $count(fn () => Supply::stock($this->project->id)), $count(fn () => Supply::stock($this->project->id, [$b->ref()]))]);
+        $this->divide($row, '20')->assertSessionHasNoErrors();
+        $this->assertSame($after[1], $count(fn () => Supply::stock($this->project->id)));
     }
 
     public function test_a_transfer_may_make_what_was_used_dearer(): void

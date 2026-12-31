@@ -96,8 +96,9 @@ class Supply
         if ($sources && $refs !== null) {
             $refs = array_map(strval(...), array_unique([...$refs, ...array_merge(...array_map(fn ($ref) => array_keys(self::upstream((string) $ref, $sources)), $refs))]));
         }
-        // Goods that came without a price stay apart, one by one: an invoice may say what each of them cost.
-        $alone = fn (string $column) => "case when receipt_lines.price is null and receipt_line_id is not null then {$column} end";
+        // Goods that came without a price stay apart, one by one: an invoice may say what each of them cost. So do those that stand in an invoice with installation: its price goes before that of the order.
+        $packed = 'coalesce(stock_movements.estimate_line_id, -stock_movements.extra_material_id) in (select coalesce(goods.estimate_line_id, -goods.extra_material_id) from invoice_lines as goods where not goods.is_labour and goods.invoice_id in ('.Coverage::PACKED.'))';
+        $alone = fn (string $column) => "case when receipt_line_id is not null and (receipt_lines.price is null or {$packed}) then {$column} end";
         $rows = self::movements($projectId, $refs)->leftJoin('receipt_lines', 'receipt_lines.id', '=', 'stock_movements.receipt_line_id')
             ->where('owner', 'company')->whereIn('kind', ['receipt', 'supplier_return'])
             // The plus sign as above: here it is the kind of movement that leads to few rows.
@@ -107,15 +108,18 @@ class Supply
                 Exact::sum('stock_movements.quantity', 'quantity'), Exact::money('stock_movements.quantity', 'receipt_lines.price', 'money'),
             ]);
         // The price in an invoice is not copied to the receipt: once the invoice is cancelled, it is unknown again.
-        $unknown = [];
+        $unknown = $agreed = [];
         foreach ($rows as $row) {
             if ($row->receipt_line !== null) {
                 $unknown[self::ref($row)] = true;
+                if ($row->price !== null) {
+                    $agreed[$row->receipt_line] = decimal($row->price);
+                }
             }
         }
-        $prices = $unknown ? Coverage::prices($projectId, array_keys($unknown)) : [];
+        $prices = $unknown ? Coverage::prices($projectId, array_keys($unknown), $agreed) : [];
         foreach ($rows as $row) {
-            $row->price ??= $prices[$row->receipt_line ?? 0] ?? null;
+            $row->price = $prices[$row->receipt_line ?? 0] ?? $row->price;
             // Something new may have arrived between the two questions.
             ($items[self::ref($row)] ??= new ItemStock)->buy($row);
         }
