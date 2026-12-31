@@ -41,6 +41,9 @@ class Project extends Model
     /** Whether the warnings may depend on one of them. */
     private static bool $warns = false;
 
+    /** Whether what is left to do about the masters may depend on one of them. */
+    private static bool $isLabour = false;
+
     protected function casts(): array
     {
         return ['starts_on' => 'date', 'ends_on' => 'date', 'handed_on' => 'date'];
@@ -226,15 +229,18 @@ class Project extends Model
             }
             // Without a day they have never been counted, or the team has changed since then.
             self::$warns = $warns || $now?->reminded_on === null || self::$depth > 0 && self::$warns;
+            self::$isLabour = self::$depth > 0 && self::$isLabour;
             self::$depth++;
             try {
                 $result = $work();
             } finally {
                 self::$depth--;
             }
-            if (self::$depth === 0 && self::$warns) {
+            if (self::$depth === 0 && (self::$warns || self::$isLabour)) {
+                $isNewDay = substr((string) $now?->reminded_on, 0, 10) !== today()->format('Y-m-d');
+                $count = self::$warns ? fn () => Notices::warnings($this->fresh(), withLabour: self::$isLabour || $isNewDay) : fn () => Notices::labour($this->fresh());
                 // A warning that could not be written must not undo what the person has done. The next action counts them again.
-                rescue(fn () => DB::transaction(fn () => Notices::warnings($this->fresh())), fn () => DB::table('projects')->where('id', $this->id)->update(['reminded_on' => null]));
+                rescue(fn () => DB::transaction($count), fn () => DB::table('projects')->where('id', $this->id)->update(['reminded_on' => null]));
             }
 
             return $result;
@@ -253,6 +259,12 @@ class Project extends Model
         if (self::$depth === 0 && $ofProject !== null) {
             DB::afterCommit(fn () => DB::table('projects')->where('id', $ofProject)->update(['reminded_on' => null]));
         }
+    }
+
+    /** What has just been done inside exclusively() may change what is left to do about the masters, see Undone. Nothing else asks for that to be counted again. */
+    public static function labourChanged(): void
+    {
+        self::$isLabour = true;
     }
 
     public function title(): string

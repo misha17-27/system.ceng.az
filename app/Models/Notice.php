@@ -2,9 +2,11 @@
 
 namespace App\Models;
 
+use App\Support\Labour\Undone;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Support\Facades\Route;
 
 /** A notification for one person. Written by App\Support\Notices. */
 class Notice extends Model
@@ -20,6 +22,8 @@ class Notice extends Model
         'handout' => 'Material sahəyə verilməlidir',
         'transfer_ask' => 'Material köçürməsini təsdiqləyin', 'transfer_answer' => 'Material köçürməsinin nəticəsi',
         'reserve' => 'Rezervi dəyişmək lazımdır',
+        'terms' => Undone::KINDS['terms'], 'wage_price' => Undone::KINDS['wage_price'], 'accrual' => Undone::KINDS['accrual'], 'salary' => Undone::KINDS['salary'], 'package' => Undone::KINDS['package'], 'montage' => Undone::KINDS['montage'], 'wage_over' => Undone::KINDS['wage_over'],
+        'accrual_back' => 'Hesablama rədd edilib', 'montage_off' => 'Montajı olan invoys ləğv edilib', 'wages' => 'Maaşlar təsdiqlənib',
     ];
 
     /** The right that opens the page it leads to, see User. */
@@ -33,6 +37,8 @@ class Notice extends Model
         'handout' => 'seesStock',
         'transfer_ask' => 'decidesTransfers', 'transfer_answer' => 'seesStock',
         'reserve' => 'reservesStock',
+        'terms' => 'seesWorkers', 'wage_price' => 'seesWorkers', 'accrual' => 'seesWorkers', 'salary' => 'seesWorkers', 'package' => 'seesWorkers', 'montage' => 'seesWorkers', 'wage_over' => 'seesWorkers',
+        'accrual_back' => 'seesWorkers', 'montage_off' => 'seesWorkers', 'wages' => 'editsMoney',
     ];
 
     protected $table = 'notifications';
@@ -85,6 +91,11 @@ class Notice extends Model
             'decision' => route('cabinet.approval', explode('/', $id)),
             'receipt' => route('receipts.show', $id),
             'transfer' => route('transfers.show', $id),
+            'workers' => route('deals', explode('/', $id)[0]).'#ne-etmeli',
+            // Not every page of the masters is there yet, and then the nearest one is.
+            'salaries' => Route::has('salaries') ? route('salaries', $id) : route('deals', $id),
+            'wages' => Route::has('payments.list') ? route('payments.list', $id) : route('deals', $id),
+            'accrual' => Route::has('accruals.show') ? route('accruals.show', $id) : route('deals.show', Accrual::findOrFail($id)->deal_id).'#hesablamalar',
         };
     }
 }

@@ -11,6 +11,7 @@ use App\Models\ReportMaterial;
 use App\Models\ReportWork;
 use App\Models\StockMovement;
 use App\Models\User;
+use App\Support\Labour\Accruing;
 use App\Support\Notices;
 use App\Support\Photo;
 use App\Support\Role;
@@ -185,6 +186,7 @@ class Reporting
             $report->approved_at = now();
             $report->save();
             journal("{$report->title()} təsdiqləndi", $report->project);
+            Accruing::ofReport($report, $old, $user);
             Notices::settle("report:{$report->id}");
         });
     }

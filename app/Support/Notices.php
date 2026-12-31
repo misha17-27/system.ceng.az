@@ -3,7 +3,9 @@
 namespace App\Support;
 
 use App\Models\Approval;
+use App\Models\Deal;
 use App\Models\ExtraMaterial;
+use App\Models\Invoice;
 use App\Models\Notice;
 use App\Models\Preparation;
 use App\Models\Project;
@@ -15,13 +17,16 @@ use App\Models\Tender;
 use App\Models\User;
 use App\Support\Approval\ApprovalRules;
 use App\Support\Control\Tasks;
+use App\Support\Labour\Undone;
 use App\Support\Money\Debts;
 use App\Support\Money\Money;
+use App\Support\Money\Wages;
 use App\Support\Schedule\Warning;
 use App\Support\Schedule\Warnings;
 use App\Support\Supply\Surplus;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -39,7 +44,10 @@ class Notices
 
     private const PAYMENTS = ['due', 'late'];
 
-    public const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery', 'reserve', 'approval_ask', 'approval_due', 'approval_rule'];
+    /** What is left to do about the masters. */
+    private const LABOUR = ['terms', 'wage_price', 'accrual', 'salary', 'package', 'montage', 'wage_over'];
+
+    public const WARNINGS = ['work_start', 'work_late', 'work_material', 'purchase', 'delivery', 'reserve', 'approval_ask', 'approval_due', 'approval_rule', ...self::LABOUR];
 
     /** An offer is reminded of this many days before it has to be handed in. Each of these days makes the reminder new again. */
     private const TENDER_DAYS = [0, 1, 3, 7];
@@ -91,7 +99,7 @@ class Notices
     /** Nobody can see to anything in a closed project any more. Only its debts can still be paid. */
     public static function close(Project $project): void
     {
-        Notice::where('project_id', $project->id)->whereNotIn('type', self::PAYMENTS)->whereNull('read_at')->update(['read_at' => now()]);
+        Notice::where('project_id', $project->id)->whereNotIn('type', [...self::PAYMENTS, 'wages'])->whereNull('read_at')->update(['read_at' => now()]);
     }
 
     /** The page it is about is gone. */
@@ -315,14 +323,33 @@ class Notices
     /**
      * What has to be seen to in one project, see Warnings. Called after everything in the project that may change it, see Project::exclusively(), and with the first page that one of its people opens in a day.
      * For the works and for their materials a person has one notification in a project, the most urgent first: there may be many of them at a time.
+     *
+     * @param  bool  $withLabour  false: nothing has been done today that changes what is left to do about the masters. After some years it takes longer to count that than most of what people do
      */
-    public static function warnings(Project $project): void
+    public static function warnings(Project $project, bool $withLabour = true): void
     {
         if ($project->isTender()) {
             return;
         }
+        self::remind(Notice::where('project_id', $project->id)->whereIn('type', $withLabour ? self::WARNINGS : array_diff(self::WARNINGS, self::LABOUR)), self::worded($project, $project->isClosed() ? [] : self::warned($project, $withLabour)));
+        DB::table('projects')->where('id', $project->id)->update(['reminded_on' => today()->format('Y-m-d')]);
+    }
+
+    /** What is left to do about the masters, alone: neither the schedule nor the stock follows from what is written about them. */
+    public static function labour(Project $project): void
+    {
+        self::remind(Notice::where('project_id', $project->id)->whereIn('type', self::LABOUR), self::worded($project, self::undone($project, self::inCharge($project))));
+        self::wagesPaid($project->id);
+    }
+
+    /**
+     * @param  iterable<array{string, string, Warning, list<User>}>  $warned  type, subject, warning and people
+     * @return array<string, array> one notification for everything of a type and a subject that a person has to see to, see remind()
+     */
+    private static function worded(Project $project, iterable $warned): array
+    {
         $told = $wanted = [];
-        foreach ($project->isClosed() ? [] : self::warned($project) as [$type, $subject, $warning, $people]) {
+        foreach ($warned as [$type, $subject, $warning, $people]) {
             foreach ($people as $user) {
                 $told["{$user->id} {$type} {$subject}"] ??= [$user, $type, $subject, []];
                 $told["{$user->id} {$type} {$subject}"][3][$warning->key] = $warning;
@@ -338,8 +365,18 @@ class Notices
                 'day' => array_values(array_map(fn (Warning $warning) => "{$warning->key} {$warning->mark}", $warnings)),
             ]);
         }
-        self::remind(Notice::where('project_id', $project->id)->whereIn('type', self::WARNINGS), $wanted);
-        DB::table('projects')->where('id', $project->id)->update(['reminded_on' => today()->format('Y-m-d')]);
+
+        return $wanted;
+    }
+
+    /** @return callable(Role, ?int=): list<User> those who have to act on something here, see Project::inCharge(). The database is asked once for each role */
+    private static function inCharge(Project $project): callable
+    {
+        $known = [];
+
+        return function (Role $role, ?int $exceptUser = null) use ($project, &$known): array {
+            return $known["{$role->value} {$exceptUser}"] ??= $project->inCharge($role, $exceptUser)->all();
+        };
     }
 
     /**
@@ -347,13 +384,9 @@ class Notices
      *
      * @return iterable<array{string, string, Warning, list<User>}> type, subject, warning and people
      */
-    private static function warned(Project $project): iterable
+    private static function warned(Project $project, bool $withLabour): iterable
     {
-        $warnings = Warnings::of($project);
-        $known = [];
-        $inCharge = function (Role $role) use ($project, &$known): array {
-            return $known[$role->value] ??= $project->inCharge($role)->all();
-        };
+        [$warnings, $inCharge] = [Warnings::of($project), self::inCharge($project)];
         // Whoever has left the project cannot see to anything in it any more.
         $people = Tasks::people($project, 'seesSchedule')->keyBy('id');
         $responsible = fn (Warning $warning): array => ($person = $people->get($warning->work->task->responsible_id)) ? [$person] : $inCharge(Role::Manager);
@@ -373,7 +406,7 @@ class Notices
             yield ['delivery', "order:{$warning->order->id}", $warning, [...$inCharge(Role::Buyer), ...$inCharge(Role::Storekeeper), ...$warning->isProblem ? $inCharge(Role::Manager) : []]];
         }
         // Most projects have none of this, and one look tells.
-        $has = DB::selectOne('select exists (select 1 from stock_reserves where project_id = ? and for_site_id is not null and site_id in (select id from sites where project_id = ? and code = ?)) as reserves, exists (select 1 from approvals where project_id = ? and status = ?) as questions, exists (select 1 from approval_rules where project_id = ? and section is not null) as sections', [$project->id, $project->id, Site::GENERAL, $project->id, 'sent', $project->id]);
+        $has = DB::selectOne('select exists (select 1 from stock_reserves where project_id = ? and for_site_id is not null and site_id in (select id from sites where project_id = ? and code = ?)) as reserves, exists (select 1 from approvals where project_id = ? and status = ?) as questions, exists (select 1 from approval_rules where project_id = ? and section is not null) as sections, exists (select 1 from deals where project_id = ?) as deals', [$project->id, $project->id, Site::GENERAL, $project->id, 'sent', $project->id, $project->id]);
         // Both the manager and the storekeeper can put it right. The directors only have to where there is neither.
         $keepers = null;
         foreach ($has->reserves ? $warnings->reserves() : [] as $ref => $warning) {
@@ -388,6 +421,69 @@ class Notices
         }
         foreach ($has->sections ? ApprovalRules::lost($project) : [] as $section) {
             yield ['approval_rule', "approval_rules:{$project->id}", Warnings::idleRule($section), $inCharge(Role::Manager)];
+        }
+        if ($withLabour && $has->deals) {
+            yield from self::undone($project, $inCharge);
+        }
+    }
+
+    /**
+     * What nobody has written or decided yet about the masters, see Undone: the same stands on their page. Accepted work that nobody is paid for only stands there.
+     *
+     * @param  callable(Role, ?int=): list<User>  $inCharge
+     * @return iterable<array{string, string, Warning, list<User>}> as warned()
+     */
+    private static function undone(Project $project, callable $inCharge): iterable
+    {
+        foreach (Undone::of($project) as $one) {
+            $people = match ($one->kind) {
+                'terms', 'salary', 'montage', 'wage_over' => $inCharge(Role::Manager),
+                // Nobody decides about what he has written himself.
+                'accrual' => $inCharge(Role::Manager, $one->authorId()),
+                'wage_price' => [...$inCharge(Role::Finance), ...$inCharge(Role::Director)],
+                'package' => $inCharge(Role::Finance),
+                default => [],
+            };
+            yield [$one->kind, ($one->kind === 'salary' ? 'salaries' : 'workers').":{$project->id}", $one->warning(), $people];
+        }
+    }
+
+    /**
+     * The salaries of a month are confirmed, so whoever pays can pay all of them at once.
+     *
+     * @param  int  $people  how many of them
+     */
+    public static function wages(Project $project, string $month, int $people): void
+    {
+        self::tell('wages', "wages:{$project->id}", $project, $project->inCharge(Role::Finance), "{$month}: {$people} nəfər");
+    }
+
+    /** That is dealt with once nobody who is paid by the day or by the month is owed anything here, whether he was paid or what he had earned was cancelled. */
+    public static function wagesPaid(int $projectId): void
+    {
+        if (Notice::where('type', 'wages')->where('subject', "wages:{$projectId}")->whereNull('read_at')->doesntExist()) {
+            return;
+        }
+        $wages = new Wages([$projectId]);
+        foreach ($wages->deals as $deal) {
+            if (in_array($deal->kind, Deal::TIME, true) && $wages->debt($deal->performer_id, $projectId)->debt->isPositive()) {
+                return;
+            }
+        }
+        self::settle("wages:{$projectId}");
+    }
+
+    /**
+     * An invoice is gone, and installation in it was the work of these masters: what they have earned counts again, whether that is right or not.
+     *
+     * @param  Collection<int, Deal>  $linked  with everything that Deal::said() needs
+     */
+    public static function montageOff(Invoice $invoice, Collection $linked): void
+    {
+        $projects = Project::findMany($linked->pluck('project_id')->unique());
+        foreach ($linked->groupBy('project_id') as $projectId => $deals) {
+            $project = $projects->find($projectId);
+            self::tell('montage_off', "workers:{$projectId}/{$invoice->id}", $project, $project->inCharge(Role::Manager), "{$invoice->title()}, {$invoice->supplier->name}. Bu işlər yenidən maya dəyərinə və borca yazılıb: ".$deals->map->said()->implode('; '));
         }
     }
 
@@ -411,7 +507,10 @@ class Notices
         return ScheduleTask::present()->where('project_id', $project->id)->where('responsible_id', $user->id)->exists()
             || collect([Role::Manager, Role::Buyer, Role::Storekeeper])->contains(fn (Role $role) => $user->hasRole($role, Role::Director) && $project->inCharge($role)->contains($user))
             || Notice::where('project_id', $project->id)->where('notifiable_id', $user->id)->whereIn('type', self::WARNINGS)->exists()
-            || $user->mayApprove($project) && Approval::where('project_id', $project->id)->where('status', 'sent')->exists();
+            || $user->mayApprove($project) && Approval::where('project_id', $project->id)->where('status', 'sent')->exists()
+            // Of the masters a new day brings them only terms that begin without a price.
+            || $user->hasRole(Role::Finance, Role::Director) && Deal::where('project_id', $project->id)->whereNotNull('performer_id')->when($project->reminded_on, fn (Builder $query, $day) => $query->where('starts_on', '>=', day_after(substr((string) $day, 0, 10))))->exists()
+                && collect([Role::Finance, Role::Director])->contains(fn (Role $role) => $project->inCharge($role)->contains($user));
     }
 
     /**

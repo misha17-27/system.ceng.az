@@ -11,6 +11,7 @@ use App\Models\Project;
 use App\Models\Receipt;
 use App\Models\ReceiptLine;
 use App\Models\User;
+use App\Support\Labour\Mounting;
 use App\Support\Notices;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
@@ -212,6 +213,7 @@ class Billing
                 Notices::extras($same->first()->project, $same->pluck('extraMaterial'));
             }
             Notices::payments($invoice->supplier_id);
+            Mounting::tell($lines->pluck('project_id')->unique()->all());
 
             return true;
         });
@@ -293,11 +295,14 @@ class Billing
             }
             $lines = $invoice->lines()->with('project')->get();
             $this->mustBeOpen($lines);
+            $linked = Mounting::linked($invoice);
             $invoice->status = 'cancelled';
             $invoice->cancel_reason = $reason;
             $invoice->save();
             $lines->pluck('project_id')->unique()->each(fn (int $id) => Notices::extrasChecked($id));
             Notices::payments($invoice->supplier_id);
+            Notices::montageOff($invoice, $linked);
+            Mounting::tell($lines->pluck('project_id')->unique()->all());
             journal("{$invoice->title()} ləğv edildi: {$reason}", $this->onlyProject($lines));
         });
     }

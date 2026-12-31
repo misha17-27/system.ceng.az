@@ -9,6 +9,7 @@ use App\Models\Performer;
 use App\Models\Project;
 use App\Models\User;
 use App\Support\Money\Debts;
+use App\Support\Notices;
 use App\Support\Schedule\Workdays;
 use App\Support\Text;
 use Brick\Math\BigDecimal;
@@ -246,6 +247,7 @@ class Salary
             if ($ready) {
                 $title = Accrual::monthName($month->month, $month->year);
                 journal("{$title} üzrə maaşlar təsdiqləndi: ".Text::some(array_values(array_map(fn (object $row) => $names[$row->deal->performer_id], $ready)), 20), $project);
+                Notices::wages($project, $title, count(array_unique(array_map(fn (object $row) => $row->deal->performer_id, $ready))));
             }
 
             return (object) ['done' => count($ready), 'left' => $left];

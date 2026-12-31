@@ -153,6 +153,12 @@ readonly class Undone
         return $this->accrual === null ? $user->{self::RIGHTS[$this->kind]}() : $this->accrual->canBeDecidedBy($user);
     }
 
+    /** Who has written down what waits for a decision. Null where nothing does. */
+    public function authorId(): ?int
+    {
+        return $this->accrual?->user_id;
+    }
+
     /** Where this person puts it right, or at least reads about it. In a closed project nothing changes any more. */
     public function url(User $user): string
     {

@@ -194,6 +194,7 @@ class Projects
             }
             // From here on it is open, so the rest is done like everything else in a project, and the warnings are counted at the end of it.
             $project->refresh()->exclusively(function () use ($project, $reason) {
+                Project::labourChanged();
                 Duties::sync();
                 journal('Layihə yenidən açıldı. Status: '.self::stage($project).". Səbəb: {$reason}", $project);
             });

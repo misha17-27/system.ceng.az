@@ -16,6 +16,7 @@ use App\Support\Labour\Deals;
 use App\Support\Labour\Performers;
 use App\Support\Labour\Undone;
 use App\Support\Money\Wages;
+use App\Support\Notices;
 use App\Support\Role;
 use App\Support\Supply\Items;
 use App\Support\Text;
@@ -63,6 +64,7 @@ class DealController extends Controller
     public function index(Request $request, int $id)
     {
         $project = $this->project($request, $id);
+        Notices::seen($request->user(), "workers:{$id}", "salaries:{$id}");
         $wages = new Wages([$id]);
         $mine = array_column($wages->debts, null, 'performer');
         $names = Performer::whereIntegerInRaw('id', array_keys($mine))->pluck('name', 'id')->map(Text::fold(...))->sort();
