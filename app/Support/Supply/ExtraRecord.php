@@ -4,16 +4,18 @@ namespace App\Support\Supply;
 
 use App\Models\ExtraMaterial;
 use App\Models\User;
-use App\Support\Exact;
+use App\Support\Money\Coverage;
 use App\Support\Role;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
-/** What the record of a material outside the estimate says beside its reason: how much there is of it, what that costs the company, and who answers for it. */
+/**
+ * What the record of a material outside the estimate says beside its reason: how much there is of it, what that costs the company, and who answers for it.
+ * It costs what has come at its price, what was invoiced beyond that at the price of the invoice and what is on its way beyond that at the price of the order. Only what is asked for beyond all this has no price yet.
+ */
 readonly class ExtraRecord
 {
     /**
@@ -24,7 +26,7 @@ readonly class ExtraRecord
     private function __construct(private array $figures, private array $sums, public array $people) {}
 
     /**
-     * Everything is read once for the whole list. Only what was paid is asked project by project, and only where something has come.
+     * Everything is read once for the whole list.
      *
      * @param  Collection<int, ExtraMaterial>  $extras  of one project or of several
      * @param  ?array<string, ItemStock>  $stock  if it has been counted already, see Supply::stock()
@@ -39,42 +41,47 @@ readonly class ExtraRecord
         [$projects, $refs, $none, $sees] = [$extras->pluck('project_id')->unique()->values()->all(), $extras->keys()->all(), BigDecimal::zero(), $user->seesCosts()];
         [$asked, $bought, $given] = [Supply::asked($projects, $refs), Supply::bought($projects, $refs), Supply::bought($projects, $refs, 'customer')];
         $coming = Supply::arriving($projects, $refs)->filter(fn (object $row) => $row->left->isPositive())->groupBy(Supply::ref(...));
-        // Finance may be the first to write about it: then nothing has come and nothing is on its way.
-        $billed = self::billed($extras->diffKeys($bought + $given + $coming->all()));
+        // By position, and there by supplier: an invoice speaks of the goods of its own supplier.
+        $billed = [];
+        foreach (Coverage::load($projects, refs: $refs) as $key => $goods) {
+            $billed[explode('.', $key)[2]][$goods->supplier_id] = $goods;
+        }
         if ($sees) {
             $open = Supply::requested($projects, $refs);
-            $stock ??= $extras->intersectByKeys($bought)->groupBy('project_id', true)->reduce(fn (array $all, Collection $some, int $project) => $all + Supply::stock($project, $some->keys()->all()), []);
+            $stock ??= $bought ? Supply::stock($projects, array_keys($bought)) : [];
         }
         [$people, $records] = [self::people($extras), []];
         foreach ($extras as $ref => $extra) {
-            [$own, $onWay, $bill, $sums] = [$bought[$ref] ?? $none, $coming->get($ref, collect()), $billed[$ref] ?? null, []];
-            $invoiced = decimal($bill->quantity ?? 0);
-            foreach ($sees ? $onWay : [] as $row) {
-                $sums[] = $row->price === null ? null : decimal($row->price)->multipliedBy($row->left)->toScale(2, RoundingMode::HalfUp);
-            }
+            [$own, $onWay, $bills, $sums] = [$bought[$ref] ?? $none, $coming->get($ref, collect()), $billed[$ref] ?? [], []];
+            $here = $own->plus($given[$ref] ?? 0);
             if ($sees && $own->isPositive()) {
                 array_push($sums, $stock[$ref]->paid($own), ...$stock[$ref]->hasUnpriced() ? [null] : []);
             }
-            if ($sees && $bill) {
-                $sums[] = decimal($bill->money);
+            [$ahead, $known] = [array_map(fn (Coverage $goods) => $goods->ahead(), $bills), $here];
+            // What is on its way and in an invoice already is paid once, so there the invoice is about the oldest order.
+            $covered = array_map(fn (array $lines) => BigDecimal::sum($none, ...array_column($lines, 'rest')), $ahead);
+            foreach (array_merge(...array_values($ahead)) as $line) {
+                [$sums[], $known] = [$line['price']->multipliedBy($line['rest'])->toScale(2, RoundingMode::HalfUp), $known->plus($line['rest'])];
             }
-            // Nobody has ordered it yet, so there is no price that anybody could know.
-            if ($sees && ($open[$ref] ?? $none)->isGreaterThan($invoiced)) {
+            foreach ($onWay->sortBy('id') as $row) {
+                $same = BigDecimal::min($row->left, $covered[$row->supplier_id] ?? $none);
+                $covered[$row->supplier_id] = ($covered[$row->supplier_id] ?? $none)->minus($same);
+                if (($left = $row->left->minus($same))->isPositive()) {
+                    [$sums[], $known] = [$row->price === null ? null : decimal($row->price)->multipliedBy($left)->toScale(2, RoundingMode::HalfUp), $known->plus($left)];
+                }
+            }
+            $wanted = $asked[$ref] ?? $none;
+            // Nobody has ordered it yet, so there is no price that anybody could know. A request stays open for goods that have come without an order, and they are not missing.
+            if ($sees && BigDecimal::min($open[$ref] ?? $none, $wanted->minus($known))->isPositive()) {
                 $sums[] = null;
             }
-            $figures = ['istənilib' => $asked[$ref] ?? $none, 'invoysda' => $invoiced, 'yoldadır' => $onWay->reduce(fn (BigDecimal $sum, object $row) => $sum->plus($row->left), $none), 'gəlib' => $own->plus($given[$ref] ?? 0)];
-            $records[$extra->id] = new self(array_filter($figures, fn (BigDecimal $figure) => $figure->isPositive()), $sums, $people[$ref]);
+            // Once the goods are here, their invoice has nothing to add.
+            $invoiced = array_filter($ahead) ? BigDecimal::sum($none, ...array_map(fn (Coverage $goods) => $goods->billed(), array_values($bills))) : $none;
+            $figures = ['istənilib' => $wanted, 'invoysda' => $invoiced, 'yoldadır' => $onWay->reduce(fn (BigDecimal $sum, object $row) => $sum->plus($row->left), $none), 'gəlib' => $here];
+            $records[$extra->id] = new self(array_filter($figures, fn (BigDecimal $figure) => $figure->isPositive()), $sees ? $sums : [], $people[$ref]);
         }
 
         return $records;
-    }
-
-    /** @param Collection<string, ExtraMaterial> $extras @return array<string, object{quantity: mixed, money: mixed}> what the posted invoices have of them, by position */
-    private static function billed(Collection $extras): array
-    {
-        return $extras->isEmpty() ? [] : DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')->where('invoices.status', 'posted')
-            ->whereIntegerInRaw('extra_material_id', $extras->pluck('id')->all())->groupBy('extra_material_id')
-            ->get(['extra_material_id', Exact::sum('quantity', 'quantity'), Exact::money('quantity', 'price', 'money')])->keyBy(fn (object $row) => "e{$row->extra_material_id}")->all();
     }
 
     /**

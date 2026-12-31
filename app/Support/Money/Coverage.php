@@ -106,13 +106,14 @@ class Coverage
     /**
      * What the invoices of a project say about the price; the average if there are several.
      *
+     * @param  int|array<int>  $projectId  one, or several at once
      * @param  ?array<string>  $refs  only of these positions, null for all
      * @return array<int, BigDecimal> by receipt line
      */
-    public static function prices(int $projectId, ?array $refs = null): array
+    public static function prices(int|array $projectId, ?array $refs = null): array
     {
         $prices = [];
-        foreach (self::load([$projectId], refs: $refs) as $coverage) {
+        foreach (self::load((array) $projectId, refs: $refs) as $coverage) {
             $quantity = $sum = [];
             foreach ($coverage->parts as $part) {
                 $quantity[$part->receipt] = $part->quantity->plus($quantity[$part->receipt] ?? 0);
@@ -146,6 +147,12 @@ class Coverage
     public function billed(): BigDecimal
     {
         return array_reduce($this->bills, fn (BigDecimal $sum, array $bill) => $sum->plus($bill['quantity']), BigDecimal::zero());
+    }
+
+    /** @return list<array{quantity: BigDecimal, price: BigDecimal, day: string, receipt: int, rest: BigDecimal}> what was invoiced and has not come yet, "rest" is how much */
+    public function ahead(): array
+    {
+        return array_values(array_filter($this->bills, fn (array $bill) => $bill['rest']->isPositive()));
     }
 
     /** @return array<int> the receipt lines that an invoice line is about */

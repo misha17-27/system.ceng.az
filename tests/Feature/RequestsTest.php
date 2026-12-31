@@ -444,13 +444,84 @@ class RequestsTest extends TestCase
         $this->decide($asked, '0')->assertSessionHasNoErrors();
         $this->buy([[$asked, '30', '2.5']]);
         $this->invoice([[$asked->extraMaterial, '30', '2.50']], ['number' => 'INV-19']);
-        $this->assertStringStartsWith(' İstənilib: 30 kisə, yoldadır: 30 kisə Büdcədə yoxdur, əlavə xərc: 75,00 AZN Məsul:', $record($asked->extraMaterial));
+        $this->assertStringStartsWith(' İstənilib: 30 kisə, invoysda: 30 kisə, yoldadır: 30 kisə Büdcədə yoxdur, əlavə xərc: 75,00 AZN Məsul:', $record($asked->extraMaterial));
 
         // Finance is the first to write about it: no request, order or receipt speaks of it yet.
         $invoice = $this->invoice([], ['total' => '136.50', 'number' => 'INV-18'], post: false);
         $this->post(route('invoices.line', [$invoice->id, $this->project->id]), [...$this->newMaterial('Qapı', 'ədəd', $site), 'quantity' => '3', 'price' => '45.5'])->assertSessionHasNoErrors();
         $this->postInvoice($invoice)->assertSessionHasNoErrors();
         $this->assertStringStartsWith(' İnvoysda: 3 ədəd Büdcədə yoxdur, əlavə xərc: 136,50 AZN Məsul: Estimator', $record(ExtraMaterial::with('site')->latest('id')->first()));
+    }
+
+    /** Written down without a form. As long as no document names it, only its author knows of it. */
+    private function outside(string $name, string $author = 'foreman'): ExtraMaterial
+    {
+        $site = $this->project->sites()->first()->id ?? $this->line('14', '500')->site_id;
+
+        return ExtraMaterial::with('site')->findOrFail(ExtraMaterial::create(['project_id' => $this->project->id, 'site_id' => $site, 'name' => $name, 'unit' => 'm', 'reason' => 'Bərkitmə', 'user_id' => $this->people[$author]->id])->id);
+    }
+
+    /** What the director reads of it between its author and whoever answers for it. */
+    private function saysOfIt(string $said, ExtraMaterial $extra): void
+    {
+        $page = $this->said($this->switchTo('director')->get(route('stock.item', [$extra->project_id, $extra->ref()]))->assertOk());
+        $this->assertMatchesRegularExpression('/Yazdı: \w+ '.preg_quote(ltrim("{$said} "), '/').'Məsul: Estimator/u', $page);
+    }
+
+    /** What has come, what was invoiced beyond that and what is on its way beyond that: every metre is paid once, whichever paper speaks of it first. */
+    public function test_what_a_material_outside_the_estimate_costs_is_counted_once_and_nothing_of_it_disappears(): void
+    {
+        // 100 × 2,00 are owed, however much of it has come.
+        $this->invoice([[$cable = $this->outside('Kabel', 'finance'), '100', '2']], ['number' => 'A-1']);
+        $this->saysOfIt('İnvoysda: 100 m Büdcədə yoxdur, əlavə xərc: 200,00 AZN', $cable);
+        $this->bring($cable, '40');
+        $this->saysOfIt('İnvoysda: 100 m, gəlib: 40 m Büdcədə yoxdur, əlavə xərc: 200,00 AZN', $cable);
+        $this->bring($cable, '60');
+        $this->saysOfIt('Gəlib: 100 m Büdcədə yoxdur, əlavə xərc: 200,00 AZN', $cable);
+
+        // The order has no price, and the invoice of the same supplier says it.
+        $order = $this->ordered($pipe = $this->outside('Boru'), '100', '');
+        $this->saysOfIt('İstənilib: 100 m, yoldadır: 100 m Büdcədə yoxdur, qiyməti məlum deyil', $pipe);
+        $this->invoice([[$pipe, '60', '2']], ['number' => 'A-2']);
+        $this->saysOfIt('İstənilib: 100 m, invoysda: 60 m, yoldadır: 100 m Büdcədə yoxdur, əlavə xərc: 120,00 AZN natamam: bəzi qiymətlər məlum deyil', $pipe);
+        $this->invoice([[$pipe, '40', '2.5']], ['number' => 'A-3']);
+        $this->saysOfIt('İstənilib: 100 m, invoysda: 100 m, yoldadır: 100 m Büdcədə yoxdur, əlavə xərc: 220,00 AZN', $pipe);
+        // Half of it comes: 60 × 2,00 and 40 × 2,50 are still the same money.
+        $this->receive($order, '50');
+        $this->saysOfIt('İstənilib: 100 m, invoysda: 100 m, yoldadır: 50 m, gəlib: 50 m Büdcədə yoxdur, əlavə xərc: 220,00 AZN', $pipe);
+
+        // An invoice for a part of the order: 30 × 3,00 of the invoice and 70 × 2,00 of the order.
+        $this->ordered($rope = $this->outside('Kanat'), '100', '2');
+        $this->invoice([[$rope, '30', '3']], ['number' => 'A-4']);
+        $this->saysOfIt('İstənilib: 100 m, invoysda: 30 m, yoldadır: 100 m Büdcədə yoxdur, əlavə xərc: 230,00 AZN', $rope);
+        // Another supplier has not written about these goods but about his own.
+        $this->invoice([[$rope, '10', '5']], ['number' => 'A-5', 'supplier_id' => Supplier::create(['name' => 'Kanat MMC'])->id]);
+        $this->saysOfIt('İstənilib: 100 m, invoysda: 40 m, yoldadır: 100 m Büdcədə yoxdur, əlavə xərc: 280,00 AZN', $rope);
+
+        // What was received by mistake and turned back has never come.
+        $receipt = $this->bring($wire = $this->outside('Məftil', 'pricer'), '100');
+        $this->switchTo('storekeeper')->post(route('receipts.cancel', $receipt->id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->saysOfIt('', $wire);
+        $this->invoice([[$wire, '100', '2']], ['number' => 'A-6']);
+        $this->saysOfIt('İnvoysda: 100 m Büdcədə yoxdur, əlavə xərc: 200,00 AZN', $wire);
+    }
+
+    /** A request stays open when its goods come without an order, but nothing is missing that somebody still has to put a price on. */
+    public function test_material_outside_the_estimate_that_has_come_without_an_order_is_not_missing(): void
+    {
+        $this->ask($cable = $this->outside('Kabel'), '100');
+        $this->bring($cable, '70', '2');
+        // 30 m are still to be bought, and nobody knows for how much.
+        $this->saysOfIt('İstənilib: 100 m, gəlib: 70 m Büdcədə yoxdur, əlavə xərc: 140,00 AZN natamam: bəzi qiymətlər məlum deyil', $cable);
+        $this->bring($cable, '30', '2');
+        $this->saysOfIt('İstənilib: 100 m, gəlib: 100 m Büdcədə yoxdur, əlavə xərc: 200,00 AZN', $cable);
+
+        // The customer has given all of it, so the company pays nothing.
+        $this->ask($pipe = $this->outside('Boru'), '100');
+        $this->bring($pipe, '40', source: 'customer');
+        $this->saysOfIt('İstənilib: 100 m, gəlib: 40 m Büdcədə yoxdur, qiyməti məlum deyil', $pipe);
+        $this->bring($pipe, '60', source: 'customer');
+        $this->saysOfIt('İstənilib: 100 m, gəlib: 100 m', $pipe);
     }
 
     /** There may be many of them, in all the projects of a buyer. */
