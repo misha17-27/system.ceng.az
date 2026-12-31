@@ -15,6 +15,7 @@
  *        ... give <quantity>:<from line>:<to line>[:<form key>], confirm <transfer>, withdraw <transfer>, undo <transfer>
  *        ... reserve <quantity>:<position>:<building>[:<form key>], provide <quantity>:<line of a request> (what the buyer takes from the store)
  *        ... terms <project>:<phone of somebody new>[:<form key>], hire <card of a master>, forget <card of a master>, accrue <quantity>:<terms>, stage <stage>, salary <any day of the month>, wage <amount>:<account>:<terms>[:<form key>]
+ *        ... sheet <amount>:<account>:<terms>,<terms>[:<form key>] (the list of payments: so much for each of these masters)
  */
 
 use App\Http\Controllers\UserController;
@@ -49,6 +50,7 @@ use App\Support\Labour\Salary;
 use App\Support\Mobilization\Preparations;
 use App\Support\Money\Billing;
 use App\Support\Money\Money;
+use App\Support\Money\PayList;
 use App\Support\Projects;
 use App\Support\Report\Reporting;
 use App\Support\Schedule\Planning;
@@ -307,6 +309,13 @@ $prepare = [
         $deal = Deal::with(['performer', 'project'])->findOrFail($id);
 
         return fn () => app(Money::class)->payPerformer($deal->performer, $deal->project, $user, ['from_account_id' => (int) $account, 'amount' => $amount, 'happened_on' => date('Y-m-d'), 'document' => null, 'form_key' => $key], false);
+    },
+    'sheet' => function (string $what) use ($project, $user): Closure {
+        [$amount, $account, $terms, $key] = [...explode(':', $what), (string) Str::uuid()];
+        $sums = Deal::findMany(explode(',', $terms))->mapWithKeys(fn (Deal $deal) => [$deal->performer_id => BigDecimal::of($amount)->toScale(2)])->all();
+        $seen = (new PayList($project))->version();
+
+        return fn () => app(Money::class)->payList($project, $user, ['from_account_id' => (int) $account, 'happened_on' => date('Y-m-d'), 'form_key' => $key], $sums, $seen, null, null);
     },
 ][$action];
 // Every second round has a pause between reading the balance and writing the movement:
