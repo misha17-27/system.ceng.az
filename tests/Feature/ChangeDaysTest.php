@@ -592,7 +592,7 @@ class ChangeDaysTest extends TestCase
         $form = $this->formOf($this->switchTo('manager')->get($url = route('changes.days', $change->id))->assertOk()->getContent());
         $this->assertSame([$first->id => ['quantity' => '140', 'starts_on' => '2027-03-01', 'ends_on' => '2027-03-16']], $form['works']);
         $page = $this->said($this->get($url));
-        $this->assertStringContainsString('Kafel B01-001 . Mövqenin yeni həcmi: 140 m² 100 m², 01.03.2027 – 11.03.2027', $page);
+        $this->assertStringContainsString('Kafel B01-001 . Mövqenin yeni həcmi: 140 m² İndiki plan: 100 m², 01.03.2027 – 11.03.2027', $page);
         $this->assertStringContainsString('Boya B01-002 12.03.2027 – 15.03.2027 17.03.2027 – 19.03.2027', $page);
         $this->assertStringNotContainsString('Qapı', $page);
         // Nobody has changed anything: nothing is written, and the work goes on following its line.
