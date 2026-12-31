@@ -329,7 +329,7 @@ class UnagreedTest extends TestCase
         $this->changeApproved($this->changeDays($this->changeAsked(), 5));
         foreach (['manager', 'customer'] as $who) {
             $this->assertStringContainsString('60%', $this->said($percent($who)));
-            $this->assertStringNotContainsString('Smeta dəyişib', $percent($who));
+            $this->assertStringNotContainsString('dəyişib', $percent($who));
         }
 
         $this->travelTo('2026-12-28 10:00');
@@ -340,9 +340,9 @@ class UnagreedTest extends TestCase
             $this->assertStringContainsString('Smeta dəyişib: dəyişiklik № 2 , 28.12.2026', $page);
             $this->assertStringContainsString(route('changes.show', $change->id), $percent($who), $who);
         }
-        // They have no page of it to open.
-        foreach (['buyer', 'storekeeper', 'customer'] as $who) {
-            $this->assertStringContainsString('Smeta dəyişib: dəyişiklik № 2, 28.12.2026', $this->said($percent($who)), $who);
+        // They have no page of it to open, and the customer has never seen an estimate.
+        foreach (['buyer' => 'Smeta', 'storekeeper' => 'Smeta', 'customer' => 'Müqavilə'] as $who => $what) {
+            $this->assertStringContainsString("{$what} dəyişib: dəyişiklik № 2, 28.12.2026", $this->said($percent($who)), $who);
             $this->assertStringNotContainsString('<a ', $percent($who), $who);
         }
         $this->assertStringNotContainsString('<a ', preg_replace('~^.*<h2>İcra faizi</h2>(.*?)</section>.*$~s', '$1', $this->switchTo('manager')->get(route('cabinet.show', $this->project->id))->assertOk()->getContent()));
