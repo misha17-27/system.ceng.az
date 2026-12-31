@@ -310,7 +310,7 @@ class Changes
                 return false;
             }
             if ($isTyped && blank($reason)) {
-                throw ValidationException::withMessages(['amount_reason' => 'Məbləğ niyə mövqelərin cəmindən fərqlidir? Səbəbini yazın.']);
+                throw ValidationException::withMessages(['amount_reason' => $change->lines()->exists() ? 'Məbləğ niyə mövqelərin cəmindən fərqlidir? Səbəbini yazın.' : 'Məbləğ niyə dəyişir? Səbəbini yazın.']);
             }
             $unchanged();
             $change->forceFill($new)->save();
@@ -363,15 +363,24 @@ class Changes
         });
     }
 
-    /** What becomes of the material that is too much then. It can be put right until the request is decided. */
-    public function setSurplus(Change $change, User $user, string $text): void
+    /**
+     * What becomes of the material that is too much then. It can be put right until the request is decided.
+     *
+     * @param  ?callable(): void  $unchanged  refuses if a colleague has written another answer since the form was opened
+     * @return bool false if it stood there already
+     */
+    public function setSurplus(Change $change, User $user, string $text, ?callable $unchanged = null): bool
     {
-        $this->step($change, function () use ($change, $user, $text) {
+        return $this->step($change, function () use ($change, $user, $text, $unchanged) {
             self::mustBe($change, $change->isOpen() && $user->countsChanges());
-            if (! is_written($change, ['surplus' => $text])) {
-                $change->forceFill(['surplus' => $text])->save();
-                journal("{$change->title()}: artıq qalan material: {$text}", $change->project);
+            if (is_written($change, ['surplus' => $text])) {
+                return false;
             }
+            $unchanged && $unchanged();
+            $change->forceFill(['surplus' => $text])->save();
+            journal("{$change->title()}: artıq qalan material: {$text}", $change->project);
+
+            return true;
         });
     }
 

@@ -144,12 +144,13 @@ function all_or_nothing(callable $work): mixed
  * When they are told, at the top of the page, it is what stands there today.
  *
  * @param  string  $today  see seen()
+ * @param  string  $bag  of a form that is one of several on its page, see Controller::inBag(). There they are told in the form itself, with the word "moved"
  */
-function last_seen(string $today): string
+function last_seen(string $today, string $bag = 'default'): string
 {
-    $wrong = view()->shared('errors');
+    $wrong = view()->shared('errors')?->getBag($bag);
 
-    return $wrong?->any() && in_array($wrong->first('project'), ['', Project::BUSY], true) ? old('version', $today) : $today;
+    return $wrong?->any() && ! $wrong->has('moved') && in_array($wrong->first('project'), ['', Project::BUSY], true) ? old('version', $today) : $today;
 }
 
 /** Whether everything stands in the record already that somebody wants to write there. Mostly it is the second press of a button, and no colleague is to blame that the record has changed. */

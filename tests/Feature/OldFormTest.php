@@ -30,6 +30,8 @@ class OldFormTest extends TestCase
         'approvals.rules' => 'has only ticks',
         'drawings.table' => 'takes a file, and in it stands what it was made from',
         'preparations.pick' => 'see test_works_chosen_from_an_old_list',
+        'changes.amount' => 'a part of the page of a request, see ChangeRowsTest::test_the_sum_and_the_rows_are_written_by_two_people',
+        'changes.surplus' => 'a part of the same page, see ChangeRowsTest::test_the_page_asks_what_becomes_of_the_material_that_nobody_needs_then',
     ];
 
     protected function setUp(): void
@@ -198,6 +200,21 @@ class OldFormTest extends TestCase
                 return ['manager', route('deals.edit', $deal->id), ['quantity' => '120'], ['quantity' => 'yüz'], ['quantity' => '110']];
             },
             'deals.show' => fn () => ['finance', route('deals.show', $this->deal('Vaqif', 'day', '35')->id), ['price' => '40'], ['price' => 'on'], ['price' => '45']],
+            // The rows of a request. The contract is there by now.
+            'changes.line' => fn () => ['estimator', route('changes.line', [$this->changeAsked()->id, 'movqe' => $this->line('71', '100')->id]), ['way' => 'more', 'quantity' => '10'], ['way' => 'more', 'quantity' => 'on'], ['way' => 'more', 'quantity' => '20']],
+            'changes.new' => function () {
+                $row = $this->changeNew($this->changeAsked(), 'Qapı', '2', '300');
+
+                return ['estimator', route('changes.line', [$row->change_id, 'setir' => $row->id]), ['quantity' => '7'], ['name' => ''], ['name' => 'Taxta qapı']];
+            },
+            'changes.days' => function () {
+                $line = $this->line('73', '100');
+                $task = $this->inForce($line, '100', '2026-12-28', '2027-01-08');
+                $change = $this->changeRow($this->changeAsked(), $line, '40');
+                $days = fn (string $reason) => ['way' => 'longer', 'days' => '3', 'days_reason' => $reason, 'works' => [$task->id => ['quantity' => '140', 'starts_on' => '2026-12-28', 'ends_on' => '2027-01-15']]];
+
+                return ['manager', route('changes.days', $change->id), $days('Yağış'), $days(''), $days('Əlavə iş')];
+            },
         ];
     }
 

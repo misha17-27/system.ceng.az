@@ -97,4 +97,17 @@ class ChangeRows
             'isOut' => $rows->contains('what', 'remove'),
         ];
     }
+
+    /**
+     * The same in one line of text, for whoever sees sale prices: "+40 m², qiymət 25,00 AZN".
+     *
+     * @param  Collection<int, ChangeLine>  $rows  see said()
+     */
+    public static function words(Collection $rows): string
+    {
+        ['quantity' => $quantity, 'price' => $price, 'isOut' => $isOut] = self::said($rows);
+        $said = $quantity->isZero() ? [] : [($quantity->isPositive() ? '+' : '').qty($quantity)." {$rows->first()->unit}"];
+
+        return $isOut ? 'smetadan çıxır' : implode(', ', [...$said, ...$price === null ? [] : ['qiymət '.price($price).' AZN']]);
+    }
 }
