@@ -17,10 +17,14 @@ class SurplusTest extends TestCase
 {
     use ChecksDrawings, OrdersFromDrawings, RefreshDatabase;
 
-    /** @return array<string, string> what one person has not read about orders that are too much, by order */
+    /**
+     * Sorted by the number of the order: as words "order:100" would stand before "order:98".
+     *
+     * @return array<string, string> what one person has not read about orders that are too much, by order
+     */
     private function surplus(string $who = 'buyer'): array
     {
-        return Notice::where('type', 'surplus')->where('notifiable_id', $this->people[$who]->id)->whereNull('read_at')->orderBy('subject')->get()->mapWithKeys(fn (Notice $notice) => [$notice->subject => str_replace("\u{00A0}", ' ', $notice->data['text'])])->all();
+        return Notice::where('type', 'surplus')->where('notifiable_id', $this->people[$who]->id)->whereNull('read_at')->get()->sortBy('subject', SORT_NATURAL)->mapWithKeys(fn (Notice $notice) => [$notice->subject => str_replace("\u{00A0}", ' ', $notice->data['text'])])->all();
     }
 
     private function orderPage(PurchaseOrder $order, string $who = 'buyer'): string
