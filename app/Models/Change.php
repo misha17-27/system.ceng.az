@@ -158,6 +158,21 @@ class Change extends Model
         };
     }
 
+    /** The other way round: the requests where turn() is a role of this person, in a team that they belong to. Of a project without a manager that is every director. */
+    public function scopeWhereTurnOf(Builder $query, User $user): void
+    {
+        // As in wantsDays(). Of a request without a source the database would say neither yes nor no.
+        $wantsDays = fn (Builder $query) => $query->whereNotNull('source')->where('source', 'schedule')->where('days', 0)->whereNull('amount')->whereDoesntHave('lines');
+        $hasEstimator = fn (Builder $project) => $project->whereHas('members', fn (Builder $members) => $members->where('is_active', true)->whereHas('roles', fn (Builder $roles) => $roles->where('role', Role::Estimator->value)));
+        $counted = fn (Builder $query) => $query->whereNotNull('counted_at')->orWhere($wantsDays)->orWhereDoesntHave('project', $hasEstimator);
+        $query->where(fn (Builder $query) => $query
+            ->when($user->isDirector(), fn (Builder $query) => $query->orWhere('status', 'deciding'))
+            ->when($user->hasRole(Role::Estimator), fn (Builder $query) => $query->orWhere(fn (Builder $query) => $query->where('status', 'counting')->whereNot($counted)
+                ->whereHas('project.members', fn (Builder $members) => $members->whereKey($user->id))))
+            ->when($user->editsProjects(), fn (Builder $query) => $query->orWhere(fn (Builder $query) => $query->where('status', 'counting')->where($counted)
+                ->whereHas('project', fn (Builder $projects) => $projects->whereInCharge($user, Role::Manager)))));
+    }
+
     /** What was asked: everybody while it is counted, the foreman only what he has written himself. As long as the customer has got nothing, the manager and the director later on as well. */
     public function canBeDescribedBy(User $user): bool
     {

@@ -3,6 +3,7 @@
 namespace App\Support\Control;
 
 use App\Models\Approval;
+use App\Models\Change;
 use App\Models\DailyReport;
 use App\Models\ExtraMaterial;
 use App\Models\Offer;
@@ -13,6 +14,7 @@ use App\Support\Role;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 
 /**
  * What waits for the decision of this very person. It names the same people as the notifications do, see Project::inCharge():
@@ -40,6 +42,7 @@ class Waiting
             'Sifarişçiyə göndəriləcək sorğular' => $user->sendsApprovals() ? $waiting->questions() : null,
             'Binalar arası köçürmələr' => $user->decidesTransfers() ? $waiting->transfers() : null,
             'Qiymət təklifləri' => $user->isDirector() ? $waiting->offers() : null,
+            'Müqavilə dəyişiklikləri' => $user->countsChanges() ? $waiting->changes() : null,
             'Smetadan kənar materiallar' => $user->approvesExtras() ? $waiting->extras() : null,
         ])->filter(fn (?object $kind) => $kind?->total > 0);
     }
@@ -74,6 +77,19 @@ class Waiting
         $offers = Offer::where('status', 'sent')->whereIn('project_id', $tenders->select('projects.id'))->with('user')->orderBy('sent_at');
 
         return $this->listed($offers, fn (Offer $offer) => [$offer->title(), "{$offer->user->full_name}, göndərib: {$offer->sent_at->format('d.m.Y H:i')}", route('offers.show', $offer->id)]);
+    }
+
+    /** Whoever has the next step with it, and not everybody who may do something there: see Change::turn(). */
+    private function changes(): object
+    {
+        $changes = Change::visibleTo($this->user)->whereTurnOf($this->user)->with('user');
+        $step = fn (Change $change) => match (true) {
+            $change->status === 'deciding' => 'qərar gözlənilir',
+            $change->counted_at !== null => 'hesab hazırdır',
+            default => ($change->return_reason === null ? '' : 'yenidən ').'hesablanmalıdır',
+        };
+
+        return $this->listed($changes, fn (Change $change) => [Str::limit($change->what, 140), "{$change->title()}, {$step($change)}, {$change->user->full_name}, yazıb: {$change->created_at->format('d.m.Y H:i')}", route('changes.show', $change->id)]);
     }
 
     private function extras(): object
