@@ -40,6 +40,13 @@ readonly class Undone
         'wage_over' => 'Artıq hesablamanı ləğv edin və ya “Əvvəl hesablaşılıb” həcmini azaldın.',
     ];
 
+    /** The same for whoever cannot do it himself: whom it waits for. What is not here anybody can do who closes a project. */
+    public const OTHERS = [
+        'wage_price' => 'Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazır.',
+        'accrual' => 'Özünüz yazdığınızı başqa layihə rəhbəri və ya şirkət rəhbəri təsdiqləyir.',
+        'package' => 'Montajın məbləğini maliyyə əməkdaşı və ya şirkət rəhbəri yazır.',
+    ];
+
     /** Who puts it right, see User. About a single accrual the accrual itself knows it. */
     private const RIGHTS = [
         'terms' => 'editsTerms', 'wage_price' => 'editsPrices', 'salary' => 'approvesReports', 'left' => 'editsTerms', 'package' => 'editsMoney', 'montage' => 'approvesReports', 'wage_over' => 'approvesReports',
