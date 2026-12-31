@@ -14,7 +14,8 @@
  *        ... order <quantity>:<request line>, answer <question to the customer>:<answer, or "cancelled">
  *        ... give <quantity>:<from line>:<to line>[:<form key>], confirm <transfer>, withdraw <transfer>, undo <transfer>
  *        ... reserve <quantity>:<position>:<building>[:<form key>], provide <quantity>:<line of a request> (what the buyer takes from the store)
- *        ... change <change of the contract> (approves it), sheet <what the customer was sent>:<answer, or "back">
+ *        ... change <change of the contract> (approves it), sheet <what the customer was sent>:<answer, or "back">, ask <draft of an estimate>:<form key> (for a change, from the file)
+ *        ... send <change of the contract>[:<form key>] (to the customer), signed <change of the contract>:<answer> (on paper, the file is photo.jpg)
  *        ... terms <project>:<phone of somebody new>[:<form key>], hire <card of a master>, forget <card of a master>, accrue <quantity>:<terms>, stage <stage>, salary <any day of the month>, wage <amount>:<account>:<terms>[:<form key>]
  */
 
@@ -236,6 +237,13 @@ $prepare = [
             }
         });
     },
+    'ask' => function (string $what) use ($user): Closure {
+        [$id, $key] = explode(':', $what);
+        $draft = ImportDraft::findOrFail($id);
+        $estimate = Estimate::findOrFail($draft->estimate_id);
+
+        return fn () => app(Changes::class)->fromFile($estimate, $draft, $user, ['what' => 'x', 'asked_by' => 'letter', 'form_key' => $key], fn () => null);
+    },
     'open' => fn (string $what) => fn () => app(Projects::class)->open($user, ['name' => 'x', 'customer_id' => $project->customer_id, 'status' => 'preparing', 'form_key' => $what]),
     'tender' => fn (string $what) => fn () => app(Tenders::class)->open($user, ['name' => 'x', 'customer_id' => $project->customer_id, 'responsible_id' => $user->id, 'form_key' => $what]),
     'key' => fn (string $what) => fn () => AssistantKey::issue($user, ['form_key' => $what, 'name' => 'x', 'months' => 1]),
@@ -328,6 +336,23 @@ $prepare = [
         $deal = Deal::with(['performer', 'project'])->findOrFail($id);
 
         return fn () => app(Money::class)->payPerformer($deal->performer, $deal->project, $user, ['from_account_id' => (int) $account, 'amount' => $amount, 'happened_on' => date('Y-m-d'), 'document' => null, 'form_key' => $key], false);
+    },
+    'send' => function (string $what) use ($user): Closure {
+        [$id, $key] = [...explode(':', $what), (string) Str::uuid()];
+        $change = Change::with('project')->findOrFail($id);
+        $mark = (new ChangeCheck($change))->mark();
+
+        return fn () => app(Changes::class)->send($change, $user, today()->addWeek()->format('Y-m-d'), [], $key, function (ChangeCheck $now) use ($mark): void {
+            if ($now->mark() !== $mark) {
+                throw ValidationException::withMessages(['project' => 'x']);
+            }
+        });
+    },
+    'signed' => function (string $what) use ($signals, $user): Closure {
+        [$id, $answer] = explode(':', $what);
+        $change = Change::with('project')->findOrFail($id);
+
+        return fn () => app(Changes::class)->paper($change, $user, ['answer' => $answer, 'name' => 'x', 'dated_on' => today()->format('Y-m-d'), 'comment' => 'x', 'form_key' => (string) Str::uuid()], [new UploadedFile("{$signals}/photo.jpg", 'photo.jpg', test: true)]);
     },
 ][$action];
 // Every second round has a pause between reading the balance and writing the movement:

@@ -7,9 +7,11 @@ use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\ReportMaterial;
+use App\Models\ReportWork;
 use App\Models\Site;
 use App\Models\StockMovement;
 use App\Rules\Amount;
+use App\Support\Change\Unagreed;
 use App\Support\Notices;
 use App\Support\Report\Progress;
 use App\Support\Report\Reporting;
@@ -85,6 +87,10 @@ class ReportController extends Controller
         Notices::seen($user, "report:{$id}");
         $open = ! $report->project->isClosed();
         $lines = $report->works->pluck('estimate_line_id')->all();
+        $isApproved = $report->status === 'approved';
+        $before = $isApproved ? null : Progress::volumes($report->project_id, $lines, except: $report->corrects_id);
+        // What went over the estimate has to be agreed to, or it belongs to a line that goes on with this one. What a correction has taken the place of says nothing about that any more.
+        $over = $report->isReplaced() ? [] : $report->works->filter(fn (ReportWork $work) => $work->over($isApproved ? null : $before[$work->estimate_line_id] ?? 0)->isPositive())->pluck('estimate_line_id')->all();
 
         return view('reports.show', [
             'report' => $report, 'project' => $report->project, 'version' => self::version($report),
@@ -92,8 +98,9 @@ class ReportController extends Controller
             'approves' => $open && $report->status === 'sent' && $report->canBeApprovedBy($user),
             'corrects' => $open && ! $report->isReplaced() && $report->canBeCorrectedBy($user),
             // An approved report is history: it does not compare itself with what came later.
-            'before' => $report->status === 'approved' ? null : Progress::volumes($report->project_id, $lines, except: $report->corrects_id),
-            'onSite' => $report->status === 'approved' ? null : Reporting::onSite($report, $report->materials->map->ref()->all()),
+            'before' => $before, 'beyond' => $isApproved ? Unagreed::works($report->project, $over) : null, 'asks' => $user->asksChanges() && $report->project->takesChanges(),
+            'following' => Unagreed::following($report->project, $over, $isApproved ? null : $report),
+            'onSite' => $isApproved ? null : Reporting::onSite($report, $report->materials->map->ref()->all()),
             'direct' => DirectUse::in($report),
         ]);
     }
@@ -199,12 +206,14 @@ class ReportController extends Controller
             $line = $this->workLine($report, $ref);
             $known = $report->works()->firstWhere('estimate_line_id', $line->id);
             $before = Progress::volumes($report->project_id, [$line->id], except: $report->corrects_id)[$line->id] ?? BigDecimal::zero();
+            $waiting = Progress::waiting($report->project_id, [$line->id], except: $report->id)[$line->id] ?? null;
 
             return view('reports.line', [...$page,
+                'next' => $before->plus($waiting ?? 0)->isLessThan($line->plan()) ? null : Unagreed::following($report->project, [$line->id], $report)[$line->id] ?? null,
                 'item' => $line, 'title' => 'Görülən iş', 'other' => 'Başqa iş seç', 'label' => 'Görülən həcm', 'quantity' => $known?->whole(), 'owners' => [],
                 'figures' => array_filter([
                     'Smetada' => $line->plan(), 'Əvvəl görülüb' => $before,
-                    'Təsdiq gözləyir' => Progress::waiting($report->project_id, [$line->id], except: $report->id)[$line->id] ?? null,
+                    'Təsdiq gözləyir' => $waiting,
                     'Qalıb' => BigDecimal::max($line->plan()->minus($before), 0),
                 ], fn ($figure) => $figure !== null),
             ]);

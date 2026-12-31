@@ -221,7 +221,7 @@ class ChangeCheck
             $found[] = $say("{$wrong->row->title()}. {$wrong->text}", $wrong->field === 'price' && ! $wrong->row->isNew() ? "{$page}#mebleg" : self::urlOf($wrong->row));
         }
         foreach ($this->unplanned() as [$row, $planned, $volume]) {
-            $found[] = $say("{$row->title()}. Qrafikdə ".qty($planned)." {$row->unit} iş var, yeni həcm ".qty($volume)." {$row->unit}-dir. İşləri bölün.", $days, 'editsSchedule');
+            $found[] = $say("{$row->title()}. Qrafikdə ".qty($planned)." {$row->unit} iş var, yeni həcm isə ".qty($volume)." {$row->unit}. İşləri bölün.", $days, 'editsSchedule');
         }
         foreach ($this->days()->impossible() as $text) {
             $found[] = $say($text, $days, 'editsSchedule');

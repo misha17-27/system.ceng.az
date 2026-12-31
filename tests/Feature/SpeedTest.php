@@ -3,13 +3,17 @@
 namespace Tests\Feature;
 
 use App\Models\Account;
+use App\Models\Change;
+use App\Models\ChangeAnswer;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\ImportDraft;
 use App\Models\Notice;
 use App\Models\PreparationTemplate;
+use App\Models\Project;
 use App\Models\Receipt;
+use App\Support\Role;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -154,6 +158,7 @@ class SpeedTest extends TestCase
             $this->changeNew($change, "Qapı {$row}", '2', '150');
         }
         $sheet = $change->answers()->forceCreate(['what' => $change->what, 'lines' => [], 'amount' => '0', 'days' => 3, 'sent_by' => $this->people['director']->id, 'sent_at' => now(), 'answer_by' => $day(7), 'form_key' => $this->key()]);
+        $waits = $this->askedOfTheCustomer($signed, $number);
 
         $estimate = $this->loadedEstimate("Y-{$number}");
         $draftEstimate = $this->uploadEstimate(route('estimates.upload', $project->id), "Z-{$number}", '10');
@@ -178,7 +183,7 @@ class SpeedTest extends TestCase
         $this->places = [
             '' => [], 'layihe/{id}' => [$project->id], 'panel/{project}' => [$project->id, 'maya'], 'kabinet/{id}' => [$project->id],
             'layihe/{id}/anbar/{item}' => [$project->id, $line->ref(), 'ver'], 'layihe/{id}/anbar/{item}/rezerv' => [$project->id, $cement->ref()], 'layihe/{id}/bina/{line}' => [$project->id, $line->site_id], 'layihe/{id}/ferq' => [$project->id, $gap->ref], 'layihe/{id}/ferq/{ref}/movqe' => [$project->id, "c{$outside->root()}"], 'layihe/{id}/muqavile' => [$signed->id], 'layihe/{id}/muqavile/yeni' => [$won->id],
-            'layihe/{id}/deyisiklik' => [$signed->id], 'deyisiklik/{id}' => [$change->id], 'kabinet/{id}/deyisiklik/{line}' => [$signed->id, $sheet->id],
+            'layihe/{id}/deyisiklik' => [$signed->id], 'deyisiklik/{id}' => [$change->id], 'kabinet/{id}/deyisiklik/{line}' => [$signed->id, $waits->id],
             'sifaris/{id}' => [$waiting->request_id], 'sifaris/{id}/material' => [$draft->request_id], 'satinalma/{id}' => [$order->id], 'qebul/{id}' => [$receipt->id], 'qebul/{id}/material' => [$draftReceipt->id], 'qebul/{id}/istifade/{line}' => [$draftReceipt->id, $come->id], 'kocurme/{id}' => [$offered->id],
             'hesabat/{id}' => [$report->id], 'hesabat/{id}/duzelis' => [$draftReport->id], 'hesabat/{id}/is' => [$draftReport->id], 'hesabat/{id}/material' => [$draftReport->id],
             'invoys/{id}' => [$invoice->id], 'invoys/{id}/duzelis' => [$draftInvoice->id], 'invoys/{id}/material' => [$draftInvoice->id, $project->id], 'odenis/{id}' => [$payment->id], 'xerc/{id}' => [$expense->id], 'kassa/{form}' => ['kocurme'],
@@ -189,6 +194,44 @@ class SpeedTest extends TestCase
             'usta/{id}' => [$deal->performer_id], 'razilasma/{id}' => [$gate->id],
             'smeta/{id}' => [$estimate->id, 1], 'layihe/{id}/smeta/yeni' => [$tender->id], 'smeta/{id}/duzelis' => [$written->id], 'smeta/{id}/setir' => [$written->id, $written->lines()->sole()->id], 'smeta/yoxlama' => [$draftEstimate->id],
         ];
+    }
+
+    /** Step 21, the customer: a sheet that was refused, counted anew and agreed to on paper, and another one that waits for an answer. */
+    private function askedOfTheCustomer(Project $project, int $number): ChangeAnswer
+    {
+        $project->members()->syncWithoutDetaching([$this->people['customer']->id => ['may_agree' => true], $this->person("leyla{$number}", [Role::Customer])->id => ['may_agree' => true]]);
+        $line = $project->estimates()->first()->lines()->first();
+        [$first, $second] = array_map(function () use ($project, $line, $number): Change {
+            $change = $this->changeRow($this->changeAsked(['files' => [$this->picture(), $this->upload('mektub.pdf', self::PDF)]], 'manager', $project), $line, '3');
+            foreach (range(1, 2 * $number) as $row) {
+                $this->changeNew($change, "Pəncərə {$row}", '1', '90');
+            }
+
+            return $change;
+        }, [1, 2]);
+        $forward = function (Change $change): void {
+            $this->switchTo('estimator')->post(route('changes.ready', $change->id))->assertSessionHas('success');
+            $this->switchTo('manager')->post(route('changes.forward', $change->id))->assertSessionHas('success');
+        };
+        $send = function (Change $change) use ($forward): ChangeAnswer {
+            $forward($change);
+            $this->switchTo('director');
+            $url = route('changes.send', $change->id);
+            $this->post($url, ['form_key' => $this->key(), 'version' => $this->versionOf($url), 'answer_by' => today()->addDays(7)->format('Y-m-d'), 'ticked' => $change->attachments()->pluck('id')->all()])->assertSessionHas('success');
+
+            return $change->answers()->reorder()->latest('id')->first();
+        };
+        $sheet = $send($first);
+        $this->switchTo('customer')->get($url = route('cabinet.change', [$project->id, $sheet->id]))->assertOk();
+        $this->post($url, ['answer' => 'no', 'comment' => 'Çox bahadır'])->assertSessionHas('success');
+        $this->switchTo('director')->post(route('changes.back', $first->id), ['reason' => 'Bir də baxın'])->assertSessionHas('success');
+        $forward($first);
+        $url = route('changes.show', $first->id);
+        $this->post(route('changes.paper', $first->id), ['form_key' => $this->key(), 'version' => $this->versionOf($url), 'answer' => 'yes', 'name' => 'Rauf Quliyev', 'dated_on' => today()->format('Y-m-d'), 'files' => [$this->upload('imzali.pdf', self::PDF)]])->assertSessionHas('success');
+        $sheet = $send($second);
+        $this->switchTo('customer')->get(route('cabinet.show', $project->id))->assertSee('Cavabınız gözlənilir');
+
+        return $sheet;
     }
 
     /** Every line of it is used up the moment it comes. */
@@ -446,5 +489,50 @@ class SpeedTest extends TestCase
             }
         }
         $this->assertSame([], $grown);
+    }
+
+    /** After the contract a corrected file makes a request instead of a version: it is compared, written and shown without a question for every line. The pages of the project ask no more often when many changes are in force. */
+    public function test_a_file_after_the_contract_and_the_changes_in_force_do_not_ask_the_database_more_often(): void
+    {
+        $counts = [];
+        foreach ([1, 3, 9] as $length) {
+            $this->project = $this->makeProject("Məktəb {$length}");
+            $this->project->members()->attach(array_column($this->people, 'id'));
+            $lines = array_map(fn (int $number) => $this->line((string) $number, '100', more: ['name' => "Boru {$number}"]), range(1, 4 * $length));
+            [$more, $gone, $begun, $done] = array_chunk($lines, $length);
+            $this->signed(['number' => "M-{$length}", 'amount' => (string) (8800 * $length), 'starts_on' => '2026-12-23']);
+            $this->approve($this->reported([...array_map(fn (EstimateLine $line) => [$line, '40'], $begun), ...array_map(fn (EstimateLine $line) => [$line, '100'], $done)]))->assertSessionHasNoErrors();
+            // Of the first there is more, the second are gone, of the third a part is done and of the fourth all of it. What is new stands in a building of its own as well.
+            $row = fn (EstimateLine $line, string $quantity, array $says = []) => $this->row($line->seq, $line->name, $quantity, ['site' => $line->site->code, ...$says]);
+            $rows = [...array_map(fn (EstimateLine $line) => $row($line, '140'), $more), ...array_map(fn (int $number) => $this->row((string) $number, "Qapı {$number}", '5', ['site' => $number % 2 ? 'B02' : 'B01', 'sale_price' => '30']), range(101, 100 + $length))];
+            $url = route('estimates.compare', $lines[0]->estimate_id);
+            $this->switchTo('estimator')->post(route('estimates.renew', $lines[0]->estimate_id), ['file' => $this->workbook($rows)])->assertSessionHasNoErrors();
+            $this->get($url)->assertOk()->assertSee('Smetada qalan mövqelər: '.$length);
+            $counts['the comparison'][] = end($this->asked)[1];
+            $change = $this->changeFromFile($rows, $lines[0]->estimate);
+            $counts['the request'][] = collect($this->asked)->last(fn (array $asked) => $asked[0] === 'POST smeta/{id}/yeni-versiya/muqayise')[1];
+            $this->assertSame(4 * $length, $change->lines()->count());
+
+            // As many are in force after that as the file is long.
+            for ($number = 1; $number < $length; $number++) {
+                $this->changeInForce($more[0], '1');
+            }
+            $this->changeApproved($change);
+            // The same file once more, now with other names and prices: it is a version, and what is done stays in it.
+            $this->switchTo('estimator')->post(route('estimates.renew', $lines[0]->estimate_id), ['file' => $this->workbook([...array_map(fn (EstimateLine $line) => $row($line->refresh(), qty($line->quantity), ['labor_price' => '6']), $more), ...array_map(fn (EstimateLine $line) => $row($line, '5', ['labor_price' => '6', 'sale_price' => '30']), $lines[0]->estimate->lines()->with('site')->where('name', 'like', 'Qapı%')->get()->all())])]);
+            $this->get($url)->assertOk()->assertSee('Smetada qalan mövqelər: '.(2 * $length));
+            $counts['the comparison of a version'][] = end($this->asked)[1];
+            $this->post($url, ['action' => 'save', 'version' => $this->versionOf($url)])->assertSessionHasNoErrors()->assertSessionHas('success');
+            $counts['the version'][] = end($this->asked)[1];
+            foreach (['projects.show', 'projects.edit', 'contracts.show', 'contracts.edit', 'changes', 'schedule', 'cabinet.show'] as $page) {
+                $this->switchTo('director')->get(route($page, $this->project->id))->assertOk();
+                $counts[$page][] = end($this->asked)[1];
+            }
+            $this->get(route('estimates.show', $lines[0]->estimate_id))->assertOk();
+            $counts['the estimate'][] = end($this->asked)[1];
+        }
+        foreach ($counts as $what => [, $short, $long]) {
+            $this->assertSame($short, $long, $what);
+        }
     }
 }

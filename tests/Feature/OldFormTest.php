@@ -28,6 +28,7 @@ class OldFormTest extends TestCase
     /** Forms with a mark in which nobody can make such a mistake, or which say it in another way. */
     private const ELSEWHERE = [
         'approvals.rules' => 'has only ticks',
+        'changes.paper' => 'takes a file, see ChangeCustomerTest::test_a_paper_is_about_the_numbers_that_were_signed',
         'drawings.table' => 'takes a file, and in it stands what it was made from',
         'preparations.pick' => 'see test_works_chosen_from_an_old_list',
         'changes.amount' => 'a part of the page of a request, see ChangeRowsTest::test_the_sum_and_the_rows_are_written_by_two_people',
@@ -214,6 +215,13 @@ class OldFormTest extends TestCase
                 $days = fn (string $reason) => ['way' => 'longer', 'days' => '3', 'days_reason' => $reason, 'works' => [$task->id => ['quantity' => '140', 'starts_on' => '2026-12-28', 'ends_on' => '2027-01-15']]];
 
                 return ['manager', route('changes.days', $change->id), $days('Yağış'), $days(''), $days('Əlavə iş')];
+            },
+            'changes.send' => function () {
+                $this->project->contract()->exists() || $this->signed();
+                $change = $this->changeRow($this->changeAsked(), $line = $this->line('63', '100'), '10');
+
+                // The estimator writes another volume while the director reads the sheet.
+                return ['director', route('changes.send', $change->id), fn () => $this->changeRow($change, $line, '20') && $this->switchTo('director'), ['answer_by' => ''], ['answer_by' => '2027-01-15']];
             },
         ];
     }

@@ -133,6 +133,20 @@ class Project extends Model
         return $this->hasMany(Deal::class)->orderBy('id');
     }
 
+    /**
+     * The volumes, the lines and the sale prices of its estimates belong to what was signed. From then on only an approved request changes them, see App\Support\Change\Changes.
+     * Where the contract was there before the first estimate, nobody has agreed on any line: such files are taken until a change of a line has been approved. One that only gives more days says nothing about the lines.
+     */
+    public function hasAgreedEstimates(): bool
+    {
+        if ($this->contract === null || $this->contract->estimate_amount !== null) {
+            return $this->contract !== null;
+        }
+        $changes = $this->contract->approvedChanges->modelKeys();
+
+        return $changes !== [] && ChangeLine::whereIntegerInRaw('change_id', $changes)->exists();
+    }
+
     /** Documents for the customer. They stay closed until the manager opens them. */
     public function attachments(): MorphMany
     {
@@ -208,6 +222,12 @@ class Project extends Model
     public function isInWork(): bool
     {
         return $this->isTender() ? $this->isUndecided() : ! $this->isClosed();
+    }
+
+    /** There is a contract that may still change. Until it is signed the estimate itself is put right, and nobody has to agree to that. */
+    public function takesChanges(): bool
+    {
+        return ! $this->isClosed() && $this->contract !== null;
     }
 
     /** The page of the card at its present stage. */

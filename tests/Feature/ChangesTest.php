@@ -139,21 +139,24 @@ class ChangesTest extends TestCase
 
     public function test_the_same_thing_is_not_asked_for_twice(): void
     {
+        [$line, $other] = [$this->line('12', '10'), $this->line('13', '10')];
         $this->signed();
-        $url = route('changes.create', [$this->project->id, 'menbe' => 'line:12']);
-        $this->switchTo('foreman')->get($url)->assertOk()->assertSee('value="line:12"', false);
-        $first = $this->changeAsked(['source' => 'line:12']);
+        $this->approve($this->reported([[$line, '12'], [$other, '12']]))->assertSessionHasNoErrors();
+        [$source, $second] = ["line:{$line->id}", "line:{$other->id}"];
+        $url = route('changes.create', [$this->project->id, 'menbe' => $source]);
+        $this->switchTo('foreman')->get($url)->assertOk()->assertSee("value=\"{$source}\"", false);
+        $first = $this->changeAsked(['source' => $source]);
         // Whoever comes the same way finds the request that is there.
         $this->switchTo('manager')->get($url)->assertRedirect(route('changes.show', $first->id))->assertSessionHas('warning', 'Bu barədə dəyişiklik sorğusu artıq açılıb.');
         // Somebody has opened the form before the other one was sent.
-        $this->post(route('changes.create', $this->project->id), $this->changeForm(['source' => 'line:12']))->assertRedirect(route('changes.show', $first->id));
+        $this->post(route('changes.create', $this->project->id), $this->changeForm(['source' => $source]))->assertRedirect(route('changes.show', $first->id));
         $this->assertStringContainsString('başqa əməkdaş artıq açıb', session('warning'));
         $this->assertSame(1, Change::count());
-        $this->changeAsked(['source' => 'line:13']);
-        $this->assertSame(['line:12'], Changes::known($this->project, ['line:12', 'line:14', null])->keys()->all());
+        $this->changeAsked(['source' => $second]);
+        $this->assertSame([$source], Changes::known($this->project, [$source, 'line:999999', null])->keys()->all());
         // Once it is over, one can ask again.
         $this->switchTo('manager')->post(route('changes.withdraw', $first->id), ['reason' => 'Lazım deyil'])->assertSessionHas('success');
-        $this->assertSame(3, $this->changeAsked(['source' => 'line:12'])->number);
+        $this->assertSame(3, $this->changeAsked(['source' => $source])->number);
     }
 
     // ---- whose turn it is
@@ -250,8 +253,7 @@ class ChangesTest extends TestCase
         $this->mayAgree('customer');
         $change = $this->changeAsked();
         $line = $this->line('2', '100');
-        // "send" leads to a page of its own.
-        $names = ['line' => 'Mövqe əlavə et', 'days' => 'Müddət və işlər', 'ready' => 'Hesab hazırdır', 'forward' => 'Rəhbərə göndər', 'approve' => 'Təsdiqlə', 'back' => 'Yenidən hesabla'];
+        $names = ['line' => 'Mövqe əlavə et', 'days' => 'Müddət və işlər', 'ready' => 'Hesab hazırdır', 'forward' => 'Rəhbərə göndər', 'send' => 'Sifarişçiyə göndər', 'approve' => 'Təsdiqlə', 'back' => 'Yenidən hesabla'];
         $mains = function (string $step, array $expected) use (&$change, $names) {
             foreach (self::SEES as $who) {
                 $page = $this->switchTo($who)->get(route('changes.show', $change->id))->assertOk()->getContent();
@@ -625,7 +627,7 @@ class ChangesTest extends TestCase
             ['post', route('changes.files', $id), self::ASKS], ['delete', route('changes.file.drop', [$id, $file + 1000]), self::ASKS], ['post', route('changes.withdraw', $id), self::ASKS],
             ['get', route('changes.line', $id), $counts], ['post', route('changes.line', $id), $counts], ['delete', route('changes.line.drop', [$id, 1]), $counts], ['post', route('changes.amount', $id), $counts], ['post', route('changes.surplus', $id), $counts], ['post', route('changes.ready', $id), $counts],
             ['get', route('changes.days', $id), $leads], ['post', route('changes.days', $id), $leads], ['post', route('changes.forward', $id), $leads], ['post', route('changes.back', $id), $leads], ['post', route('changes.paper', $id), $leads],
-            ['get', route('changes.send', $id), $director], ['post', route('changes.send', $id), $director], ['post', route('changes.approve', $id), $director], ['post', route('changes.refuse', $id), $director],
+            ['get', route('changes.send', $id), $director], ['post', route('changes.send', $id), $director], ['post', route('changes.approve', $id), $director], ['post', route('changes.refuse', $id), $director], ['post', route('changes.file.hide', [$id, $file + 1000]), $leads],
             ['get', route('cabinet.change', [$project, $sheet->id]), [...$leads, 'customer']], ['post', route('cabinet.change', [$project, $sheet->id]), [...$leads, 'customer']],
         ];
         // Not one of them is forgotten here.

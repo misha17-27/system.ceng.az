@@ -153,7 +153,7 @@ class ApprovalRulesTest extends TestCase
     /**
      * The manager opens the page, ticks these boxes and presses one of its two buttons: a browser sends the boxes of the form that the button belongs to, and no others.
      *
-     * @param  array<int|string>  $ticks  values of the boxes, all others are empty
+     * @param  array<int|string>  $ticks  values of the boxes, all others are empty. The boxes for the price and the term of the contract have the same values, see ChangeCustomerTest
      * @return array{string, array<string, mixed>} address and fields
      */
     private function pressed(int $button, array $ticks): array
@@ -165,7 +165,7 @@ class ApprovalRulesTest extends TestCase
         $pressed = $form($path->query('//main//button[.="Yadda saxla"]')->item($button));
         $sent = [];
         foreach ($path->query('//main//input') as $box) {
-            if ($form($box)?->isSameNode($pressed) && ($box->getAttribute('type') !== 'checkbox' || in_array($box->getAttribute('value'), array_map(strval(...), $ticks), true))) {
+            if ($form($box)?->isSameNode($pressed) && ($box->getAttribute('type') !== 'checkbox' || $box->getAttribute('name') !== 'agreed[]' && in_array($box->getAttribute('value'), array_map(strval(...), $ticks), true))) {
                 $sent[] = urlencode($box->getAttribute('name')).'='.urlencode($box->getAttribute('value'));
             }
         }

@@ -465,6 +465,31 @@ class ContractsTest extends TestCase
         $this->assertSame([azn('2300'), '01.02.2027'], $this->now());
     }
 
+    /** The staff may plan a project for itself. Then its page and its form say both days, and nobody takes one for the other. */
+    public function test_the_card_of_a_project_names_the_day_of_the_contract_where_it_has_another_one(): void
+    {
+        $this->line('1', '100');
+        [$card, $form] = [route('projects.show', $this->project->id), route('projects.edit', $this->project->id)];
+        $says = fn (string $who, string $url) => preg_match('~Müqavilə üzrə son gün: \d\d\.\d\d\.\d{4}~u', $this->said($this->switchTo($who)->get($url)->assertOk()), $found) ? $found[0] : null;
+        $this->assertSame([null, null], [$says('manager', $card), $says('manager', $form)]);
+
+        $this->sign($this->project, ['ends_on' => '2027-06-30'])->assertSessionHasNoErrors();
+        $this->project->refresh()->update(['ends_on' => '2027-06-30']);
+        // One day is enough where both are the same. Who is about to change it in the form reads that the contract stays.
+        $this->assertSame([null, 'Müqavilə üzrə son gün: 30.06.2027'], [$says('manager', $card), $says('manager', $form)]);
+        $this->assertStringContainsString('Burada yazılan gün müqaviləni dəyişmir.', $this->said($this->get($form)));
+
+        $this->project->update(['ends_on' => '2027-06-01']);
+        $this->changed('0', 3);
+        foreach (['director', 'manager', 'estimator', 'foreman', 'finance'] as $who) {
+            $this->assertSame('Müqavilə üzrə son gün: 03.07.2027', $says($who, $card), $who);
+        }
+        $this->assertSame([null, null, 'Müqavilə üzrə son gün: 03.07.2027'], [$says('buyer', $card), $says('storekeeper', $card), $says('manager', $form)]);
+        // Nothing is said about the day of a project that has none.
+        $this->project->update(['ends_on' => null]);
+        $this->assertNull($says('manager', $card));
+    }
+
     public function test_every_page_shows_the_present_sum_and_the_present_last_day(): void
     {
         $line = $this->line('1', '8000', more: ['sale_price' => '25']);
@@ -598,12 +623,13 @@ class ContractsTest extends TestCase
         }
         $this->assertSame([1, 'preparing'], [$tender->offers()->count(), $tender->refresh()->status]);
 
-        // An estimate can be added to the project now as to any other: with all its prices.
-        $this->post(route('estimates.upload', $tender->id), ['file' => $this->workbook([[1, 'B01', 'Dam işləri', 'Mismar', null, 'Material', 'kq', 10, null, 2, 0]], 'S-9')]);
-        $this->assertStringContainsString('Satış qiyməti', json_encode(ImportDraft::sole()->data['errors'], JSON_UNESCAPED_UNICODE));
+        // No estimate can be added to the project now, not even with all its prices: more work is a change of the contract.
+        $this->post(route('estimates.upload', $tender->id), ['file' => $this->workbook([[1, 'B01', 'Dam işləri', 'Mismar', null, 'Material', 'kq', 10, 3, 2, 0]], 'S-9')])->assertRedirect(route('projects.show', $tender->id))->assertSessionHas('warning', Estimate::NO_MORE);
+        $this->assertSame(0, ImportDraft::count());
     }
 
-    public function test_a_file_looked_at_before_the_contract_is_not_saved_without_prices_after_it(): void
+    /** In a tender a line may have no price yet, and in what was signed it may not. */
+    public function test_a_file_looked_at_before_the_contract_is_not_saved_after_it(): void
     {
         $tender = $this->tender();
         $this->offer($tender);
@@ -612,7 +638,7 @@ class ContractsTest extends TestCase
         $this->accept($tender);
         $this->switchTo('estimator')->post(route('estimates.store', $draft->id), $draft->data['info'])->assertSessionHasErrors('project');
         $this->sign($tender)->assertSessionHasNoErrors();
-        $this->switchTo('estimator')->post(route('estimates.store', $draft->id), $draft->data['info'])->assertSessionHasErrors(['project' => 'Müqavilədən sonra hər mövqenin satış qiyməti olmalıdır. Faylı yenidən yükləyin.']);
+        $this->switchTo('estimator')->post(route('estimates.store', $draft->id), $draft->data['info'])->assertSessionHasErrors(['project' => Estimate::NO_MORE]);
         $this->assertSame([1, 0], [$tender->estimates()->count(), DB::table('estimate_lines')->whereNull('sale_price')->count()]);
     }
 

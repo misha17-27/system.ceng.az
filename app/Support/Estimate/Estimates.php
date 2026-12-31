@@ -224,6 +224,7 @@ class Estimates
     /**
      * A corrected file takes the place of the present version. A line that is still there stays the same line,
      * and with it stays whatever was asked for, received or done. A line that is gone only leaves the plan.
+     * What was signed with the customer does not change like this: see App\Support\Change\Changes::fromFile().
      *
      * @param  array{dated_on: ?string, note: ?string}  $about
      * @param  callable(EstimateChanges): void  $unchanged  refuses if it is not the comparison the person has looked at
@@ -237,6 +238,9 @@ class Estimates
             }
             $changes = new EstimateChanges($estimate->refresh(), $draft);
             $unchanged($changes);
+            if ($changes->needsRequest()) {
+                throw ValidationException::withMessages(['project' => Estimate::AGREED.' “Dəyişiklik sorğusu aç” düyməsini basın.']);
+            }
             if ($problem = $changes->problems()[0] ?? null) {
                 throw ValidationException::withMessages(['project' => $problem]);
             }
@@ -312,18 +316,27 @@ class Estimates
         return $project->isTender() ? Tenders::change($project, $work) : $project->exclusively($work, $warns);
     }
 
+    /** @return Collection<string, int> the buildings of the project by code, together with those that the file brings */
+    public static function build(EstimateChanges $changes): Collection
+    {
+        $project = $changes->estimate->project;
+        foreach ($changes->newSites() as $code => $name) {
+            $project->sites()->firstOrCreate(['code' => (string) $code], ['name' => $name]);
+        }
+
+        return $project->sites()->pluck('id', 'code');
+    }
+
     private function replace(Estimate $estimate, EstimateChanges $changes, User $user): void
     {
-        foreach ($changes->newSites() as $code => $name) {
-            $estimate->project->sites()->firstOrCreate(['code' => (string) $code], ['name' => $name]);
-        }
-        $sites = $estimate->project->sites()->pluck('id', 'code');
+        $sites = self::build($changes);
         $lines = DB::table('estimate_lines')->where('estimate_id', $estimate->id);
         Planning::leftOut($estimate->project, $gone = $changes->removed()->modelKeys());
         $lines->clone()->whereIntegerInRaw('id', $gone)->update(['removed_in' => $estimate->version + 1, 'removed_after' => EstimateLine::max('id')]);
         // A number can pass from one line to another, so first all of them give up the old ones.
         $numbered = array_filter($changes->pairs(), fn (int $id, int $index) => $changes->line($index)->seq !== $changes->rows[$index]['seq'], ARRAY_FILTER_USE_BOTH);
-        $lines->clone()->whereIntegerInRaw('id', $numbered)->update(['seq' => DB::raw("'~' || id")]);
+        $moved = array_keys(array_filter($changes->left(), fn (string $seq, int $id) => $changes->lines[$id]->seq !== $seq, ARRAY_FILTER_USE_BOTH));
+        $lines->clone()->whereIntegerInRaw('id', [...$numbered, ...$moved])->update(['seq' => DB::raw("'~' || id")]);
         $new = $kept = $changed = [];
         foreach ($changes->rows as $index => $row) {
             $place = ['seq' => $row['seq'], 'position' => $index + 1, 'removed_in' => null, 'removed_after' => null];
@@ -334,6 +347,11 @@ class Estimates
                 $kept[] = [...$values, 'site_id' => $line->site_id, 'id' => $line->id];
                 $changed[] = [$line->id, $line, (object) $values];
             }
+        }
+        $position = count($changes->rows);
+        foreach ($changes->left() as $id => $seq) {
+            $line = $changes->lines[$id];
+            $kept[] = [...$line->only(array_keys(EstimateChanges::FIELDS)), 'seq' => $seq, 'position' => ++$position, 'removed_in' => null, 'removed_after' => null, 'estimate_id' => $estimate->id, 'site_id' => $line->site_id, 'id' => $id];
         }
         foreach (array_chunk($new, 200) as $chunk) {
             EstimateLine::insert($chunk);

@@ -13,6 +13,12 @@ use Illuminate\Support\Collection;
 /** What the customer wants to agree to before it is bought, and who of the customer may answer. */
 class ApprovalRules
 {
+    /** What a representative of the customer may do in a project, see Project::representatives(): what the journal says when the right is given, and when it is taken away. */
+    private const RIGHTS = [
+        'may_approve' => ['layihədə material təsdiq edə bilər', 'layihədə artıq material təsdiq etmir'],
+        'may_agree' => ['layihədə qiymət və müddət dəyişikliyinə razılıq verə bilər', 'layihədə artıq qiymət və müddət dəyişikliyinə razılıq vermir'],
+    ];
+
     /**
      * The sections of the estimates that have material in them, in the order of the estimates.
      *
@@ -41,7 +47,7 @@ class ApprovalRules
      * Both lists of the page at once: what has to be agreed to, and who of the customer may answer.
      *
      * @param  list<string>  $sections  those that are ticked
-     * @param  ?array{Collection<int, User>, list<int>}  $people  of the customer in this project, and the ids of those who are ticked. Null leaves them as they are
+     * @param  ?array{Collection<int, User>, array<string, list<int>>}  $people  of the customer in this project, and by right the ids of those who are ticked. Null leaves them as they are
      * @param  callable  $unchanged  refuses if someone else has changed one of the lists in the meantime
      */
     public function save(Project $project, User $user, bool $whole, array $sections, ?array $people, callable $unchanged): void
@@ -99,19 +105,21 @@ class ApprovalRules
     }
 
     /**
-     * Who answers for the customer. The others see the project and the questions, and no buttons.
+     * Who answers for the customer about materials, and who about another price and another last day of the contract: that need not be the same person. The others see the project and the questions, and no buttons.
      *
      * @param  Collection<int, User>  $people  of the customer in this project
-     * @param  list<int>  $ids  those who are ticked
+     * @param  array<string, list<int>>  $ticked  those who are ticked, by right
      */
-    private function appoint(Project $project, Collection $people, array $ids): void
+    private function appoint(Project $project, Collection $people, array $ticked): void
     {
-        $now = $project->representatives()->modelKeys();
-        foreach ($people as $person) {
-            $may = in_array($person->id, $ids, true);
-            if ($may !== in_array($person->id, $now, true)) {
-                $project->members()->updateExistingPivot($person->id, ['may_approve' => $may]);
-                journal("{$person->full_name}: ".($may ? 'layihədə material təsdiq edə bilər' : 'layihədə artıq material təsdiq etmir'), $project);
+        foreach (self::RIGHTS as $right => $words) {
+            $now = $project->representatives($right)->modelKeys();
+            foreach ($people as $person) {
+                $may = in_array($person->id, $ticked[$right], true);
+                if ($may !== in_array($person->id, $now, true)) {
+                    $project->members()->updateExistingPivot($person->id, [$right => $may]);
+                    journal("{$person->full_name}: {$words[$may ? 0 : 1]}", $project);
+                }
             }
         }
     }

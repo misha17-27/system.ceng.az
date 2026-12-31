@@ -20,6 +20,7 @@
 @if ($approval->comment)<p class="note lines">{{ $approval->comment }}</p>@endif
 @include('partials.files', ['files' => $approval->attachments])
 @if ($holds)<dl class="sums small">@foreach (['Təsdiqlənib' => $use->agreed, 'Alınıb' => $use->bought, 'Yoldadır' => $use->coming, 'Almaq olar' => Brick\Math\BigDecimal::max($use->left, 0)] as $name => $count)<div><dt>{{ $name }}</dt><dd>{{ qty($count) }} {{ $approval->unit() }}</dd></div>@endforeach</dl>@endif</section>@endif
+@include('changes.way', ['text' => 'Buna görə müqavilənin qiyməti, həcmi və ya müddəti dəyişirsə, dəyişiklik sorğusu açın.'])
 
 <section id="mehsul" style="margin-top:28px"><h2>{{ $approval->options->count() > 1 ? 'Məhsullar: sifarişçi birini seçir' : 'Məhsul' }}</h2>
 @include('partials.said', ['at' => 'mehsul'])

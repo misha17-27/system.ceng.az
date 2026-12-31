@@ -19,12 +19,13 @@
 @if ($edits)<form method="post" action="{{ route('approvals.rule.drop', [$project->id, $rule->id]) }}">@csrf @method('delete')<button class="btn quiet" aria-label="{{ $item->name }}: siyahıdan çıxar">Çıxar</button></form>@endif</div>
 @empty<p class="empty">Ayrıca mövqe seçilməyib.</p>@endforelse</section>
 
-<section id="numayende"><h2>Sifarişçi tərəfdən kim təsdiq edir?</h2>
+<section id="numayende"><h2>Sifarişçi tərəfdən kim cavab verir?</h2>
 @if ($people->isEmpty())<p class="empty">Bu layihəyə sifarişçinin hesabı bağlanmayıb. “Əməkdaşlar” bölməsində “Sifarişçi” rolu ilə hesab yaradılmalı və bu layihə seçilməlidir. Hesab yoxdursa, cavabı kağız üzərində alıb sistemə yazmaq olar.</p>
 @can('manage-users')<p><a class="btn quiet" href="{{ route('users.create') }}">Hesab yarat</a></p>@else<p>Hesabı şirkət rəhbəri və ya administrator yarada bilər: ona deyin.</p>@endcan
-@else<p>İşarələnməyən şəxs sorğuları görür, amma cavab verə bilmir.</p>
+@else<p>İşarələnməyən şəxs sorğuları görür, amma cavab verə bilmir. İkinci işarəni sifarişçinin adından müqavilə üzrə qərar verən şəxsə qoyun.</p>
 {{-- One form with the sections above: whichever of the two buttons is pressed, no tick is lost. --}}
 <input type="hidden" name="named" value="1" form="qaydalar"><fieldset @disabled(! $edits)>
-@foreach ($people as $person)<label class="check"><input type="checkbox" name="people[]" value="{{ $person->id }}" form="qaydalar" @checked(old('version') !== null ? in_array((string) $person->id, (array) old('people', []), true) : in_array($person->id, $chosen, true))> <span>{{ $person->full_name }} <span class="hint">{{ $person->phone }}</span></span></label>@endforeach</fieldset>
+@foreach ($people as $person)<fieldset class="also"><legend>{{ $person->full_name }} <span class="hint">{{ $person->phone }}</span></legend>
+@foreach (['people' => 'Material təsdiq edə bilər', 'agreed' => 'Qiymət və müddət dəyişikliyinə razılıq verə bilər'] as $field => $text)<label class="check"><input type="checkbox" name="{{ $field }}[]" value="{{ $person->id }}" form="qaydalar" @checked(old('version') !== null ? in_array((string) $person->id, (array) old($field, []), true) : in_array($person->id, $chosen[$field], true))> <span>{{ $text }}</span></label>@endforeach</fieldset>@endforeach</fieldset>
 @if ($edits)<button class="btn quiet" style="margin-top:14px" form="qaydalar">Yadda saxla</button>@endif @endif</section>
 @endsection

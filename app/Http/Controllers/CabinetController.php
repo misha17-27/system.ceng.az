@@ -4,8 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Approval;
 use App\Models\Attachment;
+use App\Models\Change;
 use App\Models\Project;
 use App\Models\User;
+use App\Support\Change\CustomerView;
 use App\Support\Control\Cabinet;
 use App\Support\Report\Progress;
 use Illuminate\Http\Request;
@@ -16,14 +18,23 @@ class CabinetController extends Controller
     /** Photos on one page. */
     private const PHOTOS = 24;
 
+    /** Changes of the contract on one page. The photos and the documents stand under them. */
+    private const CHANGES = 5;
+
     public function __construct(private Cabinet $cabinet) {}
 
     public function index(Request $request)
     {
         $projects = $request->user()->visibleProjects()->orderByRaw("case when status = 'closed' then 1 else 0 end")->orderByDesc('id')->get();
 
-        return $projects->count() === 1 ? $this->page($request->user(), $projects->first()) : view('cabinet.index', [
-            'projects' => $projects, 'asked' => Approval::whereIntegerInRaw('project_id', $projects->where('status', '!=', 'closed')->modelKeys())->where('status', 'sent')->pluck('project_id')->countBy(),
+        if ($projects->count() === 1) {
+            return $this->page($request->user(), $projects->first());
+        }
+        $open = $projects->where('status', '!=', 'closed')->modelKeys();
+
+        return view('cabinet.index', [
+            'projects' => $projects, 'asked' => Approval::whereIntegerInRaw('project_id', $open)->where('status', 'sent')->pluck('project_id')->countBy(),
+            'changes' => Change::whereIntegerInRaw('project_id', $open)->where('status', 'asked')->pluck('project_id')->countBy(),
         ]);
     }
 
@@ -35,12 +46,13 @@ class CabinetController extends Controller
     private function page(User $user, Project $project)
     {
         $files = fn (string $type) => Attachment::forCabinet($project, $type)->where('visible_to_customer', true);
+        $changes = CustomerView::sent($project)->simplePaginate(self::CHANGES, pageName: 'deyisiklik')->withQueryString()->fragment('deyisiklikler');
 
         return view('cabinet.show', [
-            'project' => $project,
+            'project' => $project, 'changes' => $changes, 'changesFirst' => $changes->isNotEmpty() && (! $changes->onFirstPage() || $changes->first()->status === 'asked'), 'agrees' => $changes->isNotEmpty() && $user->mayAgree($project),
             'asked' => $project->isClosed() ? collect() : CabinetApprovalController::questions($project)->where('status', 'sent')->get(), 'answers' => $user->mayApprove($project),
             'hasApprovals' => Approval::where('project_id', $project->id)->whereNotNull('sent_at')->exists(),
-            'percent' => (new Progress($project))->percent(),
+            'percent' => (new Progress($project))->percent(), 'changed' => $project->contract?->lastInEstimate(),
             'documents' => $files('project')->orderBy('original_name')->orderBy('id')->get(),
             'photos' => $this->photos($files('report')),
         ]);

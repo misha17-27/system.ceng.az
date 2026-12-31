@@ -44,6 +44,8 @@
 @elseif (! $isAsked)<p>Cizgiyə görə çatmayan {{ qty($left) }} {{ $gap->unit() }} üçün sifariş yaza bilərsiniz.</p>@endif
 @if ($left->isPositive())<p><a class="btn {{ $isAsked ? 'quiet' : '' }}" href="{{ route('requests.create', [$project->id, 'ferq' => $gap->ref, ...$item ? ['movqe' => $item->ref()] : ['elave' => 1]]) }}">{{ $isAsked ? 'Yenə sifariş et' : 'Material sifariş et' }}</a></p>@endif</section>@endif
 
+@include('changes.way', ['text' => 'Bu iş müqavilədə yoxdur. Sifarişçinin razılığını almaq üçün dəyişiklik sorğusu açın.'])
+
 @if ($decides)<section id="qerar-yaz"><h2>{{ $last ? 'Qərarı dəyiş' : 'Qərar' }}</h2>
 @if (array_keys($gap->decisions()) === [App\Models\Difference::OPEN])<p>Həcm məlum olana qədər yekun qərar yazılmır. Kimin və hansı tarixə qədər dəqiqləşdirəcəyini yazın.</p>@endif
 <form class="narrow left" style="margin-bottom:0" method="post">@csrf @include('partials.mark', ['version' => $gap->mark()])

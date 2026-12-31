@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
 use App\Models\Site;
+use App\Support\Change\Source;
 use App\Support\Notices;
 use App\Support\Schedule\Gantt;
 use App\Support\Schedule\PlannedWork;
@@ -131,11 +132,11 @@ class ScheduleController extends Controller
         if ($changed->isEmpty()) {
             return redirect()->route('schedule', $id)->with('warning', 'Təsdiq gözləyən dəyişiklik yoxdur.');
         }
-        $stays = $schedule->tasks->reject(fn (ScheduleTask $task) => $task->is_leaving || $task->line->isRemoved());
 
         return view('schedule.review', [
             'project' => $project, 'schedule' => $schedule, 'settled' => $schedule->settled(), 'changed' => $changed->sortBy(fn (ScheduleTask $task) => [$task->wantedDay('starts_on'), $task->id]), 'problems' => Planning::problems($schedule),
-            'ends' => $stays->map(fn (ScheduleTask $task) => $task->wanted('ends_on'))->sort()->last(), 'contract' => $project->contract, 'isFirst' => ScheduleVersion::where('project_id', $id)->doesntExist(),
+            'way' => Source::on($project, $request->user(), fn () => Source::schedule($schedule)),
+            'ends' => $schedule->wantedEnd(), 'contract' => $project->contract, 'isFirst' => ScheduleVersion::where('project_id', $id)->doesntExist(),
         ]);
     }
 

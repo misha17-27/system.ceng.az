@@ -3,6 +3,7 @@
 namespace App\Support\Assistant;
 
 use App\Models\Account;
+use App\Models\Change;
 use App\Models\DailyReport;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
@@ -25,6 +26,9 @@ use App\Models\Supplier;
 use App\Models\Task;
 use App\Models\Tender;
 use App\Models\User;
+use App\Support\Change\Changes;
+use App\Support\Change\ChangeSums;
+use App\Support\Change\Unagreed;
 use App\Support\Control\Control;
 use App\Support\Control\Duties;
 use App\Support\Control\Panel;
@@ -58,6 +62,7 @@ use Illuminate\Database\Eloquent\Collection as Eloquent;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Str;
 
 /**
  * The answers of the assistant, one method for each question, see Assistant. They say what the pages show to the same person, in the same words,
@@ -69,6 +74,9 @@ class Answers
     private const LINES = 25;
 
     private const THINGS = 6;
+
+    /** What people have written may be long: so many letters of it are enough to know what is meant. */
+    private const WORDS = 100;
 
     /** How many of the last operations with money are told. */
     private const LAST = 10;
@@ -91,7 +99,7 @@ class Answers
             $total = Totals::sum($parts->get($project->id, []));
 
             return self::row($project->title(), [
-                Project::STATUSES[$project->status], "sifarişçi {$project->customer->name}", self::term($project), self::isOver($project) ? 'bitmə tarixi keçib' : null, self::percent($project, $total),
+                Project::STATUSES[$project->status], "sifarişçi {$project->customer->name}", self::term($project), self::isOver($project) ? 'bitmə tarixi keçib' : null, self::percent(new Progress($project, $total)),
                 $this->user->seesSale() ? 'satış dəyəri '.self::money($total->sale) : null,
             ]);
         }, 'Sizə hələ layihə təyin edilməyib.'));
@@ -109,14 +117,16 @@ class Answers
         $unpaid = $money ? $this->unpaid($money->debts)->filter(fn (array $row) => $row['invoice']->due_on?->isBefore(today()))->count() : 0;
         $awaited = $user->seesPurchases() && $open ? $this->awaited(collect([$found->id]))->filter(self::isLate(...))->count() : 0;
         $schedule = $user->seesSchedule() && $open ? new Schedule($found) : null;
+        $progress = new Progress($found, $total);
 
         return self::answer(route('projects.show', $found->id), [
-            self::row($found->title(), [Project::STATUSES[$found->status], self::percent($found, $total)]),
+            self::row($found->title(), [Project::STATUSES[$found->status], self::percent($progress), ($changed = $found->contract?->lastInEstimate()) ? "smeta dəyişib: {$this->briefly($changed)}" : null]),
             self::row('Sifarişçi', [$found->customer->name, $found->address]),
             self::term($found) ? self::row('Müddət', [self::term($found), self::isOver($found) ? 'bitmə tarixi keçib' : null]) : null,
             self::row('Smetalar', [$found->estimates->count().' smeta', "{$total->count} mövqe", $user->seesSale() ? 'satış dəyəri '.self::money($total->sale) : null, $user->seesSale() && $total->unpriced ? "{$total->unpriced} mövqenin satış qiyməti hələ yoxdur və cəmə daxil deyil" : null]),
             $user->seesCosts() ? self::row('Plan', ['maya dəyəri '.self::money($total->cost), 'mənfəət '.self::money($total->profit), $total->incomplete ? "natamam: {$total->incomplete} mövqenin alış və ya işçilik qiyməti məlum deyil, onlar cəmə daxil deyil" : null]) : null,
             $user->seesContracts() && $found->contract ? self::row($found->contract->title(), [self::day($found->contract->dated_on), self::money($found->contract->sum()), 'son gün '.self::day($found->contract->endsOn())]) : null,
+            ...$user->seesChanges() && $found->contract ? $this->undecided(Changes::waiting([$found->id])[$found->id] ?? null, $progress) : [],
             ...$money ? $this->spent($found, $money) : [],
             $schedule?->endsOn() ? self::row('İş qrafiki', self::pace($schedule)) : null,
             $late ? "Vaxtı keçmiş tapşırıqlar: {$late}" : null,
@@ -127,6 +137,85 @@ class Answers
             $questions ? "Smeta və cizgilər üzrə açıq suallar: {$questions}" : null,
             self::row('Binalar və sahələr', [Text::some($found->sites->map(fn (Site $site) => "{$site->code} {$site->name}")->all(), self::LINES)]),
             $found->members->isNotEmpty() ? self::row('Komanda', [Text::some($found->members->sortBy('id')->map(fn (User $person) => "{$person->full_name} ({$person->roleNames()})")->values()->all(), self::LINES)]) : null,
+        ]);
+    }
+
+    /** @return list<?string> what is not in the contract yet, and what was done although it is not there */
+    private function undecided(?object $waiting, Progress $progress): array
+    {
+        return [
+            $waiting ? self::row('Gözləyən müqavilə dəyişiklikləri', $this->waiting($waiting)) : null,
+            ($over = Unagreed::inWords($progress, $this->user)) ? "Razılaşdırılmamış iş: {$over}" : null,
+        ];
+    }
+
+    /** @return list<?string> */
+    private function waiting(object $waiting): array
+    {
+        return [...Changes::inWords($waiting, $this->user), $waiting->counting ? "hesablanır: {$waiting->counting}" : null];
+    }
+
+    /** "dəyişiklik № 3, 01.12.2026" */
+    private function briefly(Change $change): string
+    {
+        return Str::lcfirst($change->title()).', '.self::day($change->decided_at);
+    }
+
+    /** What is to be another one in the contract. Of one project everything is told, of several those where something waits. */
+    public function changes(string $project = ''): string
+    {
+        $among = Eloquent::make($this->among($project)->values())->load('contract');
+        if ($among->count() === 1) {
+            return $this->changed($among->first());
+        }
+        $open = $among->filter(fn (Project $project) => $project->contract && ! $project->isClosed())->toBase();
+        $ids = $open->pluck('id')->all();
+        [$waiting, $over] = [Changes::waiting($ids), array_flip(Progress::exceeding($ids))];
+        // First where somebody waits for a decision. Nobody asks for the percent here, so what the estimates come to is not counted.
+        $told = $open->filter(fn (Project $project) => isset($waiting[$project->id]) || isset($over[$project->id]))->sortBy(fn (Project $project) => isset($waiting[$project->id]) ? 0 : 1)->values();
+        $facts = fn (Project $project) => array_filter($this->undecided($waiting[$project->id] ?? null, new Progress($project, Totals::sum([]))));
+
+        return self::answer(route('home'), self::part('Müqavilə dəyişiklikləri', $told, fn (Project $project) => $project->title().'. '.implode('. ', $facts($project)), 'Gözləyən müqavilə dəyişikliyi və razılaşdırılmamış iş yoxdur.'));
+    }
+
+    private function changed(Project $project): string
+    {
+        if (! $contract = $project->contract) {
+            return self::answer(route('changes', $project->id), ["{$project->title()}: müqavilə hələ yazılmayıb, ona görə dəyişiklik də yoxdur."]);
+        }
+        $since = fn (string $what, string $now, string $first) => "{$what} {$now}".($now === $first ? '' : ", ilkin {$first}");
+        [$waiting, $unagreed] = [Changes::waiting([$project->id])[$project->id] ?? null, new Unagreed($project)];
+        $open = Change::open()->with(['site', 'user', 'answers'])->where('project_id', $project->id)->inOrder()->get()->each->setRelation('project', $project)->toBase();
+        $last = $contract->approvedChanges->reverse()->take(self::LAST)->values()->toBase();
+        $sums = $this->user->seesSale() ? ChangeSums::amounts($open->where('status', '!=', 'counting')->concat($last)) : [];
+        $facts = fn (Change $change) => $change->isCounting() ? [] : [isset($sums[$change->id]) && ! $sums[$change->id]->isZero() ? ($sums[$change->id]->isPositive() ? '+' : '').self::money($sums[$change->id]) : null, $change->days ? Change::inDays($change->days) : null];
+        // The other two names of a status say themselves who is waited for.
+        $turn = fn (Change $change) => match ($change->status) {
+            'counting' => 'növbə: '.Text::lower($change->turn()->label()), 'asked' => 'son cavab tarixi '.self::day($change->lastSheet()->answer_by).($change->lastSheet()->isOverdue() ? ', gecikir' : ''), default => null
+        };
+
+        return self::answer(route('changes', $project->id), [
+            self::row("Müqavilə, {$project->title()}", [$this->user->seesSale() ? $since('məbləğ', self::money($contract->sum()), self::money($contract->amount)) : null, $since('son gün', self::day($contract->endsOn()), self::day($contract->ends_on))]),
+            $waiting ? self::row('Gözləyən dəyişikliklər', $this->waiting($waiting)) : 'Gözləyən dəyişiklik yoxdur.',
+        ],
+            self::part('Açıq sorğular', $open, fn (Change $change) => self::row("№ {$change->number} ".Str::limit($change->what, self::WORDS), [Text::lower(Change::STATUSES[$change->status]), $turn($change), ...$facts($change), $change->place(), $change->user->full_name, self::day($change->created_at)])),
+            self::part('Razılaşdırılmamış iş', $unagreed->explained($unagreed->rows->take(self::LINES)), $this->unagreed(...), all: $unagreed->rows->count()),
+            self::part('Son təsdiqlənmiş dəyişikliklər', $last, fn (Change $change) => self::row("№ {$change->number} ".Str::limit($change->what, self::WORDS), [self::day($change->decided_at), ...$facts($change)]), all: $contract->approvedChanges->count()));
+    }
+
+    /** One row of Unagreed: how much of it there is, since when, and what has to be done about it. */
+    private function unagreed(object $row): string
+    {
+        return self::row(Str::limit($row->title, self::WORDS), [
+            qty($row->quantity)." {$row->unit}", $row->since ? date('d.m.Y', strtotime($row->since)).' tarixindən' : null,
+            $this->user->seesSale() && isset($row->line) ? 'satış qiyməti ilə '.($row->sale === null ? self::UNKNOWN : self::money($row->sale)) : null,
+            $this->user->seesCosts() && ($row->source || isset($row->gap)) ? 'maya dəyəri '.($row->cost === null ? self::UNKNOWN : self::money($row->cost).($row->isPartial ?? false ? ' (natamam)' : '')) : null,
+            match (true) {
+                $row->change !== null => Str::lcfirst($row->change->title()),
+                $row->next !== null => "hesabat düzəldilməlidir: davamı {$row->next->code()}",
+                $row->source === null => 'cizgi ilə fərq üzrə qərar lazımdır',
+                default => 'sorğu hələ açılmayıb',
+            },
         ]);
     }
 
@@ -556,27 +645,37 @@ class Answers
         $found = $all->clone()->where('work_date', '>=', $date->format('Y-m-d'))->where('work_date', '<', day_after($last))->with(['project', 'site', 'user', 'corrects', 'works.line.site', ...self::within('materials', ReportMaterial::ITEM)])->orderByDesc('project_id')->orderBy('site_id')->orderBy('id')->get();
 
         $direct = DirectUse::of($found);
+        // What was too much when a report was approved may stand in the estimate by now.
+        $beyond = [];
+        foreach ($found->where('status', 'approved')->groupBy('project_id') as $id => $reports) {
+            $lines = $reports->flatMap->works->filter(fn (ReportWork $work) => $work->over(null)->isPositive())->pluck('estimate_line_id')->unique()->values()->all();
+            $beyond += $lines ? Progress::over($id, $lines) : [];
+        }
 
         return self::answer($project === '' ? route('home') : route('reports', $this->one($project)->id), self::part('Gündəlik hesabatlar, '.self::day($date), $found, fn (DailyReport $report) => self::row("{$report->site->code} {$report->site->name}, {$report->project->title()}", [
             $report->user->full_name, Text::lower(DailyReport::STATUSES[$report->status]).match ($report->status) {
                 'sent' => ', hələ təsdiqlənməyib', 'returned' => ", səbəb: {$report->return_reason}", default => ''
             }, $report->corrects_id ? 'düzəliş'.($report->status === 'approved' ? '' : ', təsdiqlənsə, əvvəlki hesabatı əvəz edəcək') : null, Text::lower(DailyReport::WEATHER[$report->weather]), "{$report->workers} işçi",
-            $report->works->isEmpty() ? null : 'görülən işlər: '.Text::some($this->done($report), self::THINGS),
+            $report->works->isEmpty() ? null : 'görülən işlər: '.Text::some($this->done($report, $beyond), self::THINGS),
             isset($direct[$report->site_id]) ? 'birbaşa istifadə: '.Text::some(array_map(fn (DirectUse $use) => "{$use->item->name} {$use->amount()}", $direct[$report->site_id]), self::THINGS) : null,
             $report->materials->isEmpty() ? null : 'istifadə olunan material: '.Text::some($this->used($report), self::THINGS),
             $report->idle_reason ? "iş dayanıb: {$report->idle_reason}" : null, $report->lost_hours ? 'itirilən saat '.qty($report->lost_hours) : null, $report->plan_tomorrow ? "sabah üçün plan: {$report->plan_tomorrow}" : null,
         ]), self::day($date).' üçün gündəlik hesabat yoxdur.'));
     }
 
-    /** @return list<string> */
-    private function done(DailyReport $report): array
+    /**
+     * @param  array<int, BigDecimal>  $beyond  what is beyond the estimate now, by line, see Progress::over()
+     * @return list<string>
+     */
+    private function done(DailyReport $report, array $beyond): array
     {
         $before = $report->status === 'approved' ? null : Progress::volumes($report->project_id, $report->works->pluck('estimate_line_id')->all(), except: $report->corrects_id);
 
-        return $report->works->map(function (ReportWork $work) use ($before) {
+        return $report->works->map(function (ReportWork $work) use ($before, $beyond) {
             $over = $work->over($before === null ? null : $before[$work->estimate_line_id] ?? 0);
+            $isAgreed = $before === null && ! isset($beyond[$work->estimate_line_id]);
 
-            return "{$work->line->name} ".qty($work->whole())." {$work->line->unit}".($over->isPositive() ? ' (smetadan artıq '.qty($over)." {$work->line->unit}, icra faizinə daxil deyil)" : '');
+            return "{$work->line->name} ".qty($work->whole())." {$work->line->unit}".($over->isPositive() ? ' (smetadan artıq '.qty($over)." {$work->line->unit}, ".($isAgreed ? 'indi smetanın həcminə sığır' : 'icra faizinə daxil deyil').')' : '');
         })->all();
     }
 
@@ -702,9 +801,9 @@ class Answers
         return array_map(fn (string $name) => "{$relation}.{$name}", $names);
     }
 
-    private static function percent(Project $project, Totals $total): string
+    private static function percent(Progress $progress): string
     {
-        $percent = (new Progress($project, $total))->percent();
+        $percent = $progress->percent();
 
         return $percent === null ? 'icra faizi hesablanmır' : 'icra faizi '.qty($percent).'%';
     }

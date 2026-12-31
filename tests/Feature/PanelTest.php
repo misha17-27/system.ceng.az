@@ -10,12 +10,13 @@ use App\Support\Money\Debts;
 use Brick\Math\BigDecimal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\BuildsProject;
+use Tests\ChecksChanges;
 use Tests\TestCase;
 
 /** The director's panel: every figure opens the operations it is made of, and they add up to it. */
 class PanelTest extends TestCase
 {
-    use BuildsProject, RefreshDatabase;
+    use BuildsProject, ChecksChanges, RefreshDatabase;
 
     private EstimateLine $roof;
 
@@ -168,6 +169,53 @@ class PanelTest extends TestCase
         $this->assertSame('2', $this->page('gecikme')[0]);
         $this->project->update(['status' => 'closed']);
         $this->assertSame(['0', []], $this->page('gecikme'));
+    }
+
+    /** Nobody has agreed to it yet, so no figure counts it in: neither the sum of the estimates nor the percent. It stands beside them, and leads to the list of the changes. */
+    public function test_what_waits_to_be_agreed_to_and_what_was_done_without_it(): void
+    {
+        $empty = $this->makeProject('Bağça');
+        $cell = function (Project $project): string {
+            $row = collect(explode('<tr>', $this->switchTo('director')->get(route('panel'))->assertOk()->assertSee('<th class="n">Dəyişikliklər</th>', false)->getContent()))->first(fn (string $row) => str_contains($row, "\">{$project->name}</a>"));
+            preg_match('~data-l="Dəyişikliklər"><a href="'.preg_quote(route('changes', $project->id), '~').'">(.*?)</a>~s', $row, $found);
+
+            return $this->said($found[1]);
+        };
+        $this->approve($this->reported([[$this->roof, '80']], daysAgo: 2))->assertSessionHasNoErrors();
+        $this->approve($this->reported([[$this->roof, '25']], daysAgo: 1))->assertSessionHasNoErrors();
+        // Without a contract nobody has agreed to anything, and the estimate itself is put right.
+        $this->assertSame(['yoxdur', 'yoxdur'], [$cell($this->project), $cell($empty)]);
+        $this->signed(['amount' => '2700']);
+        $figures = fn () => array_map(fn (string $what) => (string) (new Panel($this->project->fresh()))->figure($what), ['icra', 'smeta']);
+        $before = $figures();
+        // 5 × 22
+        $this->assertSame('razılaşdırılmamış iş: 110,00', $cell($this->project));
+
+        // Only what somebody stands behind has a sum and days, the others are counted.
+        $change = $this->changeForwarded($this->changeDays($this->changeRow($this->changeAsked(), $this->paint, '50'), 3));
+        $this->changeAsked();
+        $this->changeAsked();
+        $this->assertSame('+500,00 +3 iş günü hesablanır: 2 razılaşdırılmamış iş: 110,00', $cell($this->project));
+        $this->assertSame($before, $figures());
+        // Sent to the customer, it still waits.
+        $this->mayAgree('customer');
+        $this->changeSent($change);
+        $this->assertStringStartsWith('+500,00 +3 iş günü', $cell($this->project));
+        $this->pressApprove($this->changeAnswered($change->answers()->sole()))->assertSessionHas('success');
+        $this->assertSame('hesablanır: 2 razılaşdırılmamış iş: 110,00', $cell($this->project));
+        $this->assertNotSame($before, $figures());
+
+        // A request that changes no sum and no days is still one that waits.
+        $free = $this->changeAsked();
+        $this->changeNew($free, 'Örtük lenti', '20', '0');
+        $this->changeForwarded($free);
+        $this->assertStringStartsWith('qərar gözləyir: 1 hesablanır: 2', $cell($this->project));
+        // Of something without a price nobody knows how much it is.
+        $this->approve($this->reported([[$this->line('9', '10', more: ['sale_price' => null]), '12']]))->assertSessionHasNoErrors();
+        $this->assertStringEndsWith('razılaşdırılmamış iş: 110,00 natamam', $cell($this->project));
+        $this->roof->forceFill(['quantity' => '105'])->save();
+        $this->assertStringEndsWith('razılaşdırılmamış iş: qiymət yoxdur', $cell($this->project));
+        $this->assertSame('yoxdur', $cell($empty));
     }
 
     public function test_an_empty_project_and_closed_projects(): void

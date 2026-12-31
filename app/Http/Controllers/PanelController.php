@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Project;
+use App\Support\Change\Changes;
 use App\Support\Control\Overdue;
 use App\Support\Control\Panel;
 use App\Support\Money\Sums;
@@ -18,12 +19,12 @@ class PanelController extends Controller
     {
         $closed = $this->word($request, 'hal') === 'bagli';
         $projects = $request->user()->visibleProjects();
-        $page = $projects->clone()->where('status', $closed ? '=' : '!=', 'closed')->orderByDesc('id')->simplePaginate(self::PROJECTS, pageName: 'sehife')->withQueryString();
+        $page = $projects->clone()->with('contract')->where('status', $closed ? '=' : '!=', 'closed')->orderByDesc('id')->simplePaginate(self::PROJECTS, pageName: 'sehife')->withQueryString();
         [$overdue, $sums, $sources] = [new Overdue($ids = $page->pluck('id')->all()), new Sums($ids), Supply::sourcesOf($ids)];
 
         return view('panel.index', [
             'closed' => $closed, 'closedCount' => $projects->where('status', 'closed')->count(),
-            'panels' => $page->through(fn (Project $project) => new Panel($project, $overdue, $sums, $sources[$project->id])),
+            'panels' => $page->through(fn (Project $project) => new Panel($project, $overdue, $sums, $sources[$project->id])), 'changes' => Changes::waiting($ids),
         ]);
     }
 

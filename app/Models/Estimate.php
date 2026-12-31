@@ -14,6 +14,11 @@ class Estimate extends Model
 
     public const FROM_FILE = 'Bu smetanın yeni versiyası Excel faylı ilə saxlanılıb. İndi mövqelər yalnız fayl ilə dəyişir.';
 
+    /** Why a corrected file does not change what was signed, see Project::hasAgreedEstimates(). */
+    public const AGREED = 'Müqavilə var: həcmlər, mövqelər və satış qiymətləri yalnız təsdiqlənmiş dəyişikliklə dəyişir.';
+
+    public const NO_MORE = 'Müqavilədən sonra yeni smeta əlavə olunmur. Yeni işləri hazırkı smetanın faylına yazın.';
+
     /** What the present version was made by. */
     public const ORIGINS = ['file' => 'ilkin smeta', 'contract' => 'müqavilə smetası', 'update' => 'yenilənmiş smeta', 'change' => 'dəyişiklik'];
 

@@ -8,10 +8,13 @@
 {{-- The customer has agreed to the days of the contract. How the staff plans the work inside of them is its own affair. --}}
 @php([$starts, $ends] = $project->contract ? [$project->contract->starts_on, $project->contract->endsOn()] : [$project->starts_on, $project->ends_on])
 @if ($starts || $ends)<dl class="sums small">@if ($starts)<div><dt>Başlama tarixi</dt><dd>{{ $starts->format('d.m.Y') }}</dd></div>@endif @if ($ends)<div><dt>Bitmə tarixi</dt><dd>{{ $ends->format('d.m.Y') }}</dd></div>@endif</dl>@endif
+{{-- What waits for the customer stands above, and what is over does not push it down. --}}
+@includeWhen($changesFirst, 'cabinet.changes')
 @if ($asked->isNotEmpty())<section id="tesdiq"><h2>{{ $answers ? 'Sizdən cavab gözlənilir' : 'Təsdiq gözləyən materiallar' }}</h2>
 @foreach ($asked as $approval)@include('cabinet.question')@endforeach</section>@endif
 @if ($hasApprovals)<p><a class="btn quiet" href="{{ route('cabinet.approvals', $project->id) }}">Materialların təsdiqi: bütün qərarlar</a></p>@endif
-<section><h2>İcra faizi</h2><div class="progress">@if ($percent === null)<p>Faiz hələ hesablanmır.</p>@else<b>{{ qty($percent) }}%</b><progress max="100" value="{{ $percent }}" aria-label="İcra faizi"></progress>@endif</div></section>
+@includeWhen(! $changesFirst && $changes->isNotEmpty(), 'cabinet.changes')
+<section><h2>İcra faizi</h2><div class="progress">@if ($percent === null)<p>Faiz hələ hesablanmır.</p>@else<b>{{ qty($percent) }}%</b><progress max="100" value="{{ $percent }}" aria-label="İcra faizi"></progress>@include('changes.since', ['mayOpen' => false])@endif</div></section>
 <section id="senedler"><h2>Sənədlər</h2>
 @if ($documents->isEmpty())<p class="empty">Hələ sənəd yoxdur.</p>@else @include('partials.files', ['files' => $documents])@endif</section>
 <section id="fotolar"><h2>Fotolar</h2>

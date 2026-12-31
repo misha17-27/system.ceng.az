@@ -15,12 +15,13 @@ use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\AsksAssistant;
 use Tests\BuildsProject;
+use Tests\ChecksChanges;
 use Tests\TestCase;
 
 /** Step 14: what the assistant answers. The figures are those of the pages, and so are the rights. */
 class AssistantTest extends TestCase
 {
-    use AsksAssistant, BuildsProject, RefreshDatabase;
+    use AsksAssistant, BuildsProject, ChecksChanges, RefreshDatabase;
 
     private const STAFF = ['manager', 'estimator', 'foreman', 'buyer', 'storekeeper', 'finance', 'pricer'];
 
@@ -474,9 +475,9 @@ class AssistantTest extends TestCase
     {
         $all = ['projects', 'project', 'stock', 'estimate', 'tasks', 'schedule', 'notifications', 'search'];
         $more = [
-            'director' => ['requests', 'purchases', 'suppliers', 'debts', 'cash', 'reports', 'control', 'tenders'], 'manager' => ['requests', 'purchases', 'suppliers', 'reports', 'control', 'tenders'],
-            'estimator' => ['requests', 'reports', 'tenders'], 'foreman' => ['requests', 'reports'], 'buyer' => ['requests', 'purchases', 'suppliers', 'debts', 'cash'],
-            'storekeeper' => ['requests', 'purchases', 'suppliers'], 'pricer' => ['requests', 'purchases', 'suppliers'], 'finance' => ['purchases', 'suppliers', 'debts', 'cash'],
+            'director' => ['changes', 'requests', 'purchases', 'suppliers', 'debts', 'cash', 'reports', 'control', 'tenders'], 'manager' => ['changes', 'requests', 'purchases', 'suppliers', 'reports', 'control', 'tenders'],
+            'estimator' => ['changes', 'requests', 'reports', 'tenders'], 'foreman' => ['changes', 'requests', 'reports'], 'buyer' => ['requests', 'purchases', 'suppliers', 'debts', 'cash'],
+            'storekeeper' => ['requests', 'purchases', 'suppliers'], 'pricer' => ['requests', 'purchases', 'suppliers'], 'finance' => ['changes', 'purchases', 'suppliers', 'debts', 'cash'],
         ];
         foreach ($more as $who => $names) {
             $this->assertEqualsCanonicalizing([...$all, ...$names], $this->mayAsk($who), $who);
@@ -535,6 +536,129 @@ class AssistantTest extends TestCase
         (new Change(['project_id' => $won->id, 'number' => 1, 'what' => 'Əlavə iş', 'asked_by' => 'phone', 'user_id' => $this->people['foreman']->id, 'form_key' => $this->key()]))
             ->forceFill(['status' => 'approved', 'amount' => '50', 'days' => 3, 'decided_at' => now()])->save();
         $this->assertStringContainsString(', 3 000,00 AZN, son gün 03.07.2027', $this->asks('finance', 'project', ['project' => $won->code]));
+    }
+
+    /** What was signed, what it is now, what waits and whose turn it is, as on the page of the changes. */
+    public function test_what_is_to_become_of_the_contract(): void
+    {
+        $page = 'Səhifə: '.route('changes', $this->project->id);
+        $this->assertAnswer(['L-001 Məktəb: müqavilə hələ yazılmayıb, ona görə dəyişiklik də yoxdur.', $page], $this->asks('director', 'changes'));
+        $this->signed(['amount' => '37400']);
+        $this->assertAnswer(['Müqavilə, L-001 Məktəb: məbləğ 37 400,00 AZN, son gün 30.06.2027', 'Gözləyən dəyişiklik yoxdur.', $page], $this->asks('manager', 'changes'));
+        $this->assertStringNotContainsString('dəyişiklikləri', $this->asks('manager', 'project'));
+
+        // One has been approved, one is with the customer, one with the director, and two are being counted.
+        $this->changeInForce($this->roof, '50', days: 3);
+        $asked = $this->changeDays($this->changeRow($this->changeAsked(['what' => 'Dam daha 10 m²']), $this->roof, '10'), 2);
+        $this->mayAgree('customer');
+        $this->changeSent($this->changeForwarded($asked), answerBy: '2026-12-28');
+        $this->changeForwarded($this->changeRow($this->changeAsked(['what' => 'Sement azalır'], 'manager'), $this->cement, '-100'));
+        $this->changeAsked(['what' => 'Hasar']);
+        $this->changeCounted($this->changeRow($this->changeAsked(['what' => 'Boya']), $this->roof, '1'));
+        $answer = [
+            // 50 × 22, then 10 × 22 − 100 × 22
+            'Müqavilə, L-001 Məktəb: məbləğ 38 500,00 AZN, ilkin 37 400,00 AZN, son gün 03.07.2027, ilkin 30.06.2027',
+            'Gözləyən dəyişikliklər: -1 980,00 AZN, +2 iş günü, qərar gözləyən sorğu: 2, hesablanır: 2',
+            'Açıq sorğular:',
+            '- № 5 Boya: hesablanır, növbə: layihə rəhbəri, B01 Bina B01, Foreman, 24.12.2026',
+            '- № 4 Hasar: hesablanır, növbə: smeta mühəndisi, B01 Bina B01, Foreman, 24.12.2026',
+            '- № 3 Sement azalır: şirkət rəhbərinin qərarı, -2 200,00 AZN, B01 Bina B01, Manager, 24.12.2026',
+            '- № 2 Dam daha 10 m²: sifarişçinin cavabı, son cavab tarixi 28.12.2026, +220,00 AZN, +2 iş günü, B01 Bina B01, Foreman, 24.12.2026',
+            'Son təsdiqlənmiş dəyişikliklər:',
+            '- № 1 Sifarişçi ikinci mərtəbədə daha 40 m² istəyir: 24.12.2026, +1 100,00 AZN, +3 iş günü',
+            $page,
+        ];
+        $this->assertAnswer($answer, $this->asks('finance', 'changes'));
+        // The foreman reads the volumes and the days, and no sum.
+        $without = array_map(fn (string $line) => str_replace('Müqavilə, L-001 Məktəb: ,', 'Müqavilə, L-001 Məktəb:', preg_replace('/(məbləğ |, ilkin |, |: )[+-]?[\d ]+,\d\d AZN/u', '$2', $line)), $answer);
+        $without[0] = 'Müqavilə, L-001 Məktəb: son gün 03.07.2027, ilkin 30.06.2027';
+        $without[1] = 'Gözləyən dəyişikliklər: +2 iş günü, qərar gözləyən sorğu: 2, hesablanır: 2';
+        $this->assertAnswer($without, $said = $this->asks('foreman', 'changes'));
+        $this->assertStringNotContainsString('AZN', $said);
+        $this->travelTo('2026-12-30 10:00');
+        $this->assertStringContainsString('son cavab tarixi 28.12.2026, gecikir', $this->asks('director', 'changes'));
+
+        // The page of the project says it in one line, and why the percent is another one.
+        $answer = $this->asks('finance', 'project');
+        $this->assertStringContainsString('icra faizi 0%, smeta dəyişib: dəyişiklik № 1, 24.12.2026'."\n", $answer);
+        $this->assertStringContainsString("38 500,00 AZN, son gün 03.07.2027\nGözləyən müqavilə dəyişiklikləri: -1 980,00 AZN, +2 iş günü, qərar gözləyən sorğu: 2, hesablanır: 2\n", $answer);
+        $this->assertStringContainsString("\nGözləyən müqavilə dəyişiklikləri: +2 iş günü, qərar gözləyən sorğu: 2, hesablanır: 2\n", $this->asks('foreman', 'project'));
+        $this->assertStringNotContainsString('müqavilə dəyişiklikləri', $this->asks('buyer', 'project'));
+    }
+
+    /** Somebody has done it or bought it, and nobody has agreed to pay for it. */
+    public function test_what_nobody_has_agreed_to_pay_for(): void
+    {
+        $this->roof->forceFill(['sale_price' => '25', 'purchase_price' => '12', 'labor_price' => '5'])->save();
+        $this->signed(['amount' => '39000']);
+        $line = $this->ordered($this->roof, '40', '3.5', ['movqe' => null, 'esas' => 'yox', 'name' => 'Ankraj', 'unit' => 'ədəd', 'site_id' => $this->roof->site_id, 'extra_reason' => 'Bərkitmə']);
+        $this->receive($line, '40');
+        $this->approve($report = $this->reported([[$this->roof, '505']], daysAgo: 1))->assertSessionHasNoErrors();
+        $this->approve($this->reported([[$this->cement, '1200']]))->assertSessionHasNoErrors();
+        $work = '- B01-014 Dam örtüyü: 5 m², 23.12.2026 tarixindən, satış qiyməti ilə 125,00 AZN, maya dəyəri 85,00 AZN, sorğu hələ açılmayıb';
+        $bolts = 'Ankraj: 40 ədəd, 24.12.2026 tarixindən, maya dəyəri 140,00 AZN, sorğu hələ açılmayıb';
+        $told = $this->asks('director', 'changes');
+        $this->assertStringContainsString("Gözləyən dəyişiklik yoxdur.\n\nRazılaşdırılmamış iş:\n{$work}\n- ", $told);
+        $this->assertStringContainsString($bolts, $told);
+        // Costs are for those who see them, and sums for those who see sums.
+        foreach (['manager' => [1, 0], 'finance' => [1, 0], 'foreman' => [0, 0]] as $who => [$sale, $cost]) {
+            $told = $this->asks($who, 'changes');
+            $this->assertSame([(bool) $sale, (bool) $cost], [str_contains($told, '125,00'), str_contains($told, 'maya')], $who);
+            $this->assertStringContainsString('B01-014 Dam örtüyü: 5 m², 23.12.2026 tarixindən', $told);
+            $this->assertStringContainsString('Ankraj: 40 ədəd, 24.12.2026 tarixindən, sorğu hələ açılmayıb', $told);
+        }
+        $this->assertStringContainsString("\nRazılaşdırılmamış iş: 1 mövqe, 125,00 AZN\n", $this->asks('manager', 'project'));
+        $this->assertStringContainsString("\nRazılaşdırılmamış iş: 1 mövqe\n", $this->asks('foreman', 'project'));
+        $this->assertStringContainsString('Dam örtüyü 505 m² (smetadan artıq 5 m², icra faizinə daxil deyil)', $this->asks('foreman', 'reports', ['day' => '2026-12-23']));
+
+        // Asked for, it is told with the number of the request; agreed to, it is gone, also from what the report of that day says.
+        $change = $this->changeRow($this->changeAsked(), $this->roof, '5');
+        $this->assertStringContainsString('satış qiyməti ilə 125,00 AZN, dəyişiklik № 1'."\n", $this->asks('manager', 'changes'));
+        $this->changeApproved($change);
+        $this->assertStringNotContainsString('B01-014', $this->asks('manager', 'changes'));
+        $this->assertStringNotContainsString('Razılaşdırılmamış', $this->asks('manager', 'project'));
+        $this->assertStringContainsString('Dam örtüyü 505 m² (smetadan artıq 5 m², indi smetanın həcminə sığır)', $this->asks('foreman', 'reports', ['day' => '2026-12-23']));
+
+        // What goes on under another number has to be put right in the report, and what the drawings ask for has to be decided on first.
+        $this->changeInForce($this->roof, '10', '30');
+        $this->approve($this->reported([[$this->roof, '4']], who: 'director'))->assertSessionHasNoErrors();
+        $next = EstimateLine::where('id', '>', $this->cement->id)->where('name', 'Dam örtüyü')->sole()->load('site')->code();
+        $this->assertStringContainsString("- B01-014 Dam örtüyü: 4 m², 24.12.2026 tarixindən, satış qiyməti ilə 100,00 AZN, hesabat düzəldilməlidir: davamı {$next}\n", $this->asks('manager', 'changes'));
+        $this->volume($this->drawing(), 'Ankraj', '60', ['unit' => 'ədəd']);
+        $this->assertStringContainsString('Ankraj: 40 ədəd, 24.12.2026 tarixindən, cizgi ilə fərq üzrə qərar lazımdır', $this->asks('manager', 'changes'));
+    }
+
+    /** Without the name of a project the assistant tells about those where something waits. */
+    public function test_what_waits_in_all_projects(): void
+    {
+        [$second, $quiet, $open] = [$this->makeProject('Bağça'), $this->makeProject('Sakit'), $this->makeProject('Müqaviləsiz')];
+        foreach ([$second, $quiet, $open] as $project) {
+            $project->members()->syncWithoutDetaching(array_column($this->people, 'id'));
+        }
+        $this->assertStringStartsWith('Gözləyən müqavilə dəyişikliyi və razılaşdırılmamış iş yoxdur.', $this->asks('manager', 'changes'));
+        $this->signed(['amount' => '37400']);
+        $this->signed(['number' => 'M-16'], $second);
+        $this->signed(['number' => 'M-17'], $quiet);
+        $this->approve($this->reported([[$this->roof, '505']], daysAgo: 1))->assertSessionHasNoErrors();
+        $this->changeAsked(project: $second);
+        $this->assertAnswer([
+            'Müqavilə dəyişiklikləri:', '- L-002 Bağça. Gözləyən müqavilə dəyişiklikləri: hesablanır: 1', '- L-001 Məktəb. Razılaşdırılmamış iş: 1 mövqe, 110,00 AZN', 'Səhifə: '.route('home'),
+        ], $this->asks('manager', 'changes'));
+        $this->assertStringContainsString('- L-001 Məktəb. Razılaşdırılmamış iş: 1 mövqe'."\n", $this->asks('foreman', 'changes'));
+        $second->members()->detach($this->people['foreman']);
+        $this->assertStringNotContainsString('L-002', $this->asks('foreman', 'changes'));
+        $this->assertStringContainsString('“bağça” adlı layihə tapılmadı', $this->unclear('foreman', 'changes', ['project' => 'bağça']));
+
+        // However many younger projects there are, nobody is told that all is well while the oldest one has something. What does not fit is counted.
+        foreach (range(1, 26) as $number) {
+            ($young = $this->makeProject("Ev {$number}"))->members()->syncWithoutDetaching([$this->people['manager']->id]);
+            $this->signed(['number' => "E-{$number}"], $young);
+        }
+        $this->assertStringContainsString("\n- L-001 Məktəb. Razılaşdırılmamış iş: 1 mövqe, 110,00 AZN\n", $this->asks('director', 'changes'));
+        Change::insert(Project::where('id', '>', $open->id)->pluck('id')->map(fn (int $id) => [...Change::firstOrFail()->only(['number', 'status', 'what', 'asked_by', 'user_id']), 'project_id' => $id, 'form_key' => $this->key(), 'created_at' => now(), 'updated_at' => now()])->all());
+        $told = $this->asks('director', 'changes');
+        $this->assertStringContainsString("- {$young->title()}. Gözləyən müqavilə dəyişiklikləri: hesablanır: 1\n", $told);
+        $this->assertStringContainsString("\nvə daha 3\n", $told);
     }
 
     public function test_nothing_is_told_about_the_projects_of_others(): void

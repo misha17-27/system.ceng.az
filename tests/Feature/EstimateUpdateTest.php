@@ -21,13 +21,14 @@ use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use Tests\BuildsProject;
+use Tests\ChecksChanges;
 use Tests\MakesWorkbook;
 use Tests\TestCase;
 
 /** A corrected file for an estimate that is here already: what it changes is shown first, and nothing that was done gets lost. */
 class EstimateUpdateTest extends TestCase
 {
-    use BuildsProject, MakesWorkbook, RefreshDatabase;
+    use BuildsProject, ChecksChanges, MakesWorkbook, RefreshDatabase;
 
     /** What the lines of the other tests say, in the order of the template. */
     private const ROW = ['section' => 'Dam işləri', 'name' => 'Dam örtüyü', 'spec' => null, 'kind' => 'İş və material', 'unit' => 'm²', 'quantity' => '500', 'sale_price' => '22', 'purchase_price' => '12', 'labor_price' => '5', 'sum' => null, 'note' => null];
@@ -216,8 +217,11 @@ class EstimateUpdateTest extends TestCase
         $this->bring($small, '40');
         // 100 × 10 + 100 × 14 + 100 × 20
         $this->switchTo('manager')->post(route('contracts.create', $this->project->id), $this->contractForm(['amount' => '4400']))->assertSessionHasNoErrors();
-        // A thinner pipe is put in above, and every number below it moves on.
-        $this->renewed([$this->row('1', '10', $pipe('Ø16', '8')), $this->row('2', '100', $pipe('Ø20', '10')), $this->row('3', '100', $pipe('ø25', '14')), $this->row('4', '100', $pipe('Ø32', '20'))]);
+        // A thinner pipe is put in above, and every number below it moves on. The pipe itself has to be agreed on first.
+        $rows = [$this->row('1', '10', $pipe('Ø16', '8')), $this->row('2', '100', $pipe('Ø20', '10')), $this->row('3', '100', $pipe('ø25', '14')), $this->row('4', '100', $pipe('Ø32', '20'))];
+        $this->changeApproved($this->changeFromFile($rows));
+        $this->assertSame(['1' => 'Ø20', '2' => 'Ø25', '3' => 'Ø32', '4' => 'Ø16'], $this->estimate->lines()->pluck('spec', 'seq')->all());
+        $this->renewed($rows);
         $this->assertSame(['Ø16' => '8.0000', 'Ø20' => '10.0000', 'ø25' => '14.0000', 'Ø32' => '20.0000'], $this->estimate->lines()->pluck('sale_price', 'spec')->all());
         $this->assertSame([$small->id, $middle->id, $big->id], $this->estimate->lines()->where('spec', '!=', 'Ø16')->pluck('id')->all());
         $this->assertNumbers(['40', '4480'], [$this->stock($small->refresh())->at('stock'), Totals::of($this->project)->sale]);
@@ -225,7 +229,7 @@ class EstimateUpdateTest extends TestCase
         // The first ones go away: it is they that are shown, and not those that had their numbers.
         $page = $this->compared([$this->row('1', '100', $pipe('Ø25', '14')), $this->row('2', '100', $pipe('Ø32', '20'))]);
         $this->assertStringContainsString('Yeni nömrə 2 Yeni 0 Çıxarılan 2', $page);
-        $this->assertStringContainsString('B01-001 Boru Dam işləri, Ø16 10 m yoxdur B01-002 Boru Dam işləri, Ø20 100 m qəbul', $this->listed('cixan'));
+        $this->assertStringContainsString('B01-001 Boru Dam işləri, Ø16 10 m yoxdur Smetadan çıxır B01-002 Boru Dam işləri, Ø20 100 m qəbul Smetadan çıxır', $this->listed('cixan'));
         // Their marks say which is which, so nobody is called to look, but whoever wants can choose.
         $this->assertStringNotContainsString('smetada təkrarlanır', $page);
         $this->assertStringContainsString('B01-003 → B01-001 Boru Dam işləri, Ø25 Bu, əvvəlki hansı mövqedir?', $this->listed('nomre'));
@@ -579,23 +583,30 @@ class EstimateUpdateTest extends TestCase
         $contract = $this->contract($tender);
         $estimate = $tender->estimates()->sole();
         $line = $estimate->lines()->sole();
-        $page = $this->compared([$this->row('1', '120', ['sale_price' => '30', 'purchase_price' => null, 'labor_price' => '6']), $this->row('2', '10', ['name' => 'Novça', 'unit' => 'm', 'sale_price' => null])], $estimate);
+        $this->project = $tender->refresh();
+        $this->project->members()->syncWithoutDetaching(array_column($this->people, 'id'));
+        $rows = fn (?string $gutter) => [$this->row('1', '120', ['sale_price' => '30', 'purchase_price' => null, 'labor_price' => '6']), $this->row('2', '10', ['name' => 'Novça', 'unit' => 'm', 'sale_price' => $gutter])];
+        $page = $this->compared($rows(null), $estimate);
         $this->assertStringContainsString('Faylda satış qiyməti 30,00. Müqavilə qiyməti qalır: 22,00.', $this->listed('deyisen', $estimate));
-        $this->assertStringContainsString('müqavilənin məbləği (2 200,00 AZN) dəyişmir', $page);
-        $this->assertStringContainsString('B01-002 Novça: yeni mövqenin satış qiyməti yazılmayıb', $page);
-        $this->assertStringNotContainsString('kimi saxla', $page);
+        $this->assertStringContainsString('Müqavilənin məbləği, indi 2 200,00 AZN Dəyişiklik təsdiqlənsə məlum deyil Fərq natamam 1 mövqenin satış qiyməti yazılmayıb.', $page);
+        $this->assertStringNotContainsString('Versiya 3 kimi saxla', $page);
         $this->keep(estimate: $estimate)->assertSessionHasErrors('project');
+        $this->assertSame(['100', 2], [qty($line->refresh()->quantity), $estimate->refresh()->version]);
 
-        $this->renewed([$this->row('1', '120', ['sale_price' => '30', 'purchase_price' => null, 'labor_price' => '6']), $this->row('2', '10', ['name' => 'Novça', 'unit' => 'm', 'sale_price' => '8'])], estimate: $estimate);
+        // The volume and the gutter are agreed on, at 22 and 8. The labour concerns the company alone and comes with the next version.
+        $this->changeApproved($this->changeFromFile($rows('8'), $estimate));
+        $this->assertSame(['120.0000', '22.0000', '12.0000', '5.0000'], array_values($line->refresh()->only(['quantity', 'sale_price', 'purchase_price', 'labor_price'])));
+        $this->assertStringContainsString('müqavilənin məbləği (2 720,00 AZN) dəyişmir', $this->compared($rows('8'), $estimate));
+        $this->keep(estimate: $estimate)->assertSessionHasNoErrors();
         // The empty purchase price has changed nothing.
         $this->assertSame(['120.0000', '22.0000', '12.0000', '6.0000'], array_values($line->refresh()->only(['quantity', 'sale_price', 'purchase_price', 'labor_price'])));
-        $this->assertSame(['2720.00', '2200.00', 3], [(string) Totals::of($tender)->sale, (string) $contract->refresh()->amount, $estimate->version]);
+        $this->assertSame(['2720.00', '2200.00', '2720.00', 4], [(string) Totals::of($tender)->sale, (string) $contract->refresh()->amount, (string) $contract->sum(), $estimate->refresh()->version]);
         // A file whose only news is a price that the contract does not let in changes nothing.
         $page = $this->compared([$this->row('1', '120', ['sale_price' => '31', 'labor_price' => '6']), $this->row('2', '10', ['name' => 'Novça', 'unit' => 'm', 'sale_price' => '8'])], $estimate);
         $this->assertStringContainsString('Bu fayl smetada heç nəyi dəyişmir', $page);
         $this->assertStringContainsString('Faylda satış qiyməti 31,00', $page);
         $this->keep(estimate: $estimate)->assertSessionHasErrors('project');
-        $this->assertSame(3, $estimate->refresh()->version);
+        $this->assertSame(4, $estimate->refresh()->version);
     }
 
     public function test_a_line_that_the_contract_does_not_have_comes_back_with_the_price_of_the_file(): void
@@ -609,32 +620,29 @@ class EstimateUpdateTest extends TestCase
         $this->offer($tender, '22');
         $this->contract($tender);
         $this->assertSame(3, $estimate->refresh()->agreed_version);
+        $this->project = $tender->refresh();
+        $this->project->members()->syncWithoutDetaching(array_column($this->people, 'id'));
         $rows = fn (?string $first, ?string $second) => [$this->row('1', '100'), $this->row('2', '50', ['sale_price' => $first, ...$gutter]), $this->row('3', '5', ['name' => 'Qapı', 'unit' => 'dəst', 'sale_price' => $second])];
 
-        $page = $this->compared($rows(null, null), $estimate);
-        foreach (['B01-002 Novça', 'B01-003 Qapı'] as $line) {
-            $this->assertStringContainsString("{$line}: bu mövqe müqavilədə yoxdur. Onun satış qiymətini faylda yazın.", $page);
-        }
-        $this->keep(estimate: $estimate)->assertSessionHasErrors('project');
-
+        // The price that stands with them now is not one that anybody has agreed to.
+        $this->assertStringContainsString('2 mövqenin satış qiyməti yazılmayıb.', $this->compared($rows(null, null), $estimate));
         $this->compared($rows('30', '450'), $estimate);
         $list = $this->listed('qayidan', $estimate);
         foreach (['Satış: yazılmayıb → 30,00', 'Satış: 7,00 → 450,00'] as $text) {
             $this->assertStringContainsString($text, $list);
         }
         $this->assertStringNotContainsString('Müqavilə qiyməti qalır', $list);
-        $this->keep(estimate: $estimate)->assertSessionHasNoErrors();
+        $this->changeApproved($this->changeFromFile($rows('30', '450'), $estimate));
         $this->assertSame([$plain->id, '30.0000', $priced->id, '450.0000'], $estimate->lines()->where('seq', '!=', '1')->get()->flatMap(fn (EstimateLine $line) => [$line->id, $line->sale_price])->all());
         // The project goes on with it: 10 of 50 m at 30, of 100 × 22 + 50 × 30 + 5 × 450.
-        $this->project = $tender->refresh();
-        $this->project->members()->syncWithoutDetaching(array_column($this->people, 'id'));
         $this->approve($this->reported([[$plain->refresh(), '10']]))->assertSessionHasNoErrors();
         $this->assertSame('5.0', $this->percent());
 
-        // From now on these prices are agreed on too: another file does not change them, and neither does a version in which the lines are missing.
-        $this->renewed([$this->row('1', '100')], estimate: $estimate);
-        $this->renewed($rows('35', null), estimate: $estimate);
-        $this->assertSame(['30.0000', '450.0000'], [$plain->refresh()->sale_price, $priced->refresh()->sale_price]);
+        // From now on these prices are agreed on too: another file does not change them, and neither does a change in which the lines are missing. Of the gutter 10 m are done and stay.
+        $this->changeApproved($this->changeFromFile([$this->row('1', '100')], $estimate));
+        $this->assertSame(['10.0000', true], [$plain->refresh()->quantity, $priced->refresh()->isRemoved()]);
+        $this->changeApproved($this->changeFromFile($rows('35', null), $estimate));
+        $this->assertSame(['50.0000', '30.0000', '5.0000', '450.0000', false], [...array_values($plain->refresh()->only(['quantity', 'sale_price'])), ...array_values($priced->refresh()->only(['quantity', 'sale_price'])), $priced->isRemoved()]);
     }
 
     public function test_what_was_taken_out_before_a_contract_without_a_tender_was_never_agreed_on(): void
@@ -643,18 +651,24 @@ class EstimateUpdateTest extends TestCase
         $this->renewed([$this->row('1', '100')]);
         // 100 × 22: the gutter is not in it.
         $this->switchTo('manager')->post(route('contracts.create', $this->project->id), $this->contractForm(['amount' => '2200']))->assertSessionHasNoErrors();
-        $this->renewed([$this->row('1', '100', ['sale_price' => '25']), $this->row('2', '50', ['name' => 'Novça', 'unit' => 'm', 'sale_price' => '30'])]);
-        $this->assertSame(['22.0000', '30.0000'], [$roof->refresh()->sale_price, $gutter->refresh()->sale_price]);
+        $change = $this->changeFromFile([$this->row('1', '100', ['sale_price' => '25']), $this->row('2', '50', ['name' => 'Novça', 'unit' => 'm', 'sale_price' => '30'])]);
+        $this->assertSame([$gutter->id], $change->lines()->pluck('estimate_line_id')->all());
+        $this->changeApproved($change);
+        $this->assertSame(['22.0000', '30.0000', '3700.00'], [$roof->refresh()->sale_price, $gutter->refresh()->sale_price, (string) $this->project->refresh()->contract->sum()]);
     }
 
     public function test_a_price_that_the_contract_refuses_is_no_change(): void
     {
         [$this->line('1', '100'), $this->line('2', '50', more: ['name' => 'Novça', 'unit' => 'm'])];
         $this->switchTo('manager')->post(route('contracts.create', $this->project->id), $this->contractForm(['amount' => '3300']))->assertSessionHasNoErrors();
-        $page = $this->compared([$this->row('1', '100', ['sale_price' => '25']), $this->row('2', '51', ['name' => 'Novça', 'unit' => 'm'])]);
+        $rows = fn (string $quantity, string $labor) => [$this->row('1', '100', ['sale_price' => '25']), $this->row('2', $quantity, ['name' => 'Novça', 'unit' => 'm', 'labor_price' => $labor])];
+        $page = $this->compared($rows('50', '6'));
         $this->assertStringContainsString('Dəyişən 1 Qiyməti qalır 1 Yeni nömrə 0 Yeni 0 Çıxarılan 0 Dəyişmir 0', $page);
         $this->assertStringContainsString('B01-001 Dam örtüyü Dam işləri Faylda satış qiyməti 25,00. Müqavilə qiyməti qalır: 22,00.', $this->listed('qiymet'));
         $this->keep()->assertSessionHas('success', 'Versiya 2 saxlanıldı. Dəyişən: 1, nömrəsi dəyişən: 0, yeni: 0, çıxarılan: 0.');
+        // It does not ask for a change of the contract either: the request is about the gutter alone.
+        $change = $this->changeFromFile($rows('51', '6'));
+        $this->assertSame(['volume', '1.0000', '22.0000'], array_values($change->lines()->sole()->only(['what', 'quantity', 'sale_price'])));
     }
 
     public function test_sums_that_are_not_known_are_not_shown_as_zero(): void

@@ -16,6 +16,7 @@ use App\Support\Approval\ApprovalRules;
 use App\Support\Approval\Approvals;
 use App\Support\Approval\ApprovalSheet;
 use App\Support\Approval\Clearance;
+use App\Support\Change\Source;
 use App\Support\Notices;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
@@ -84,6 +85,7 @@ class ApprovalController extends Controller
         return view('approvals.show', [
             'approval' => $approval, 'project' => $project, 'versions' => $versions, 'isLast' => $versions->first()->is($approval),
             'edits' => $isOpen && $approval->canBeEditedBy($user), 'sends' => $isOpen && $user->sendsApprovals(), 'renews' => $isOpen && $user->editsApprovals(),
+            'way' => Source::on($project, $user, fn () => Source::approval($approval)),
             'prices' => $user->seesAgreedPrices(), 'people' => $project->representatives(), 'papers' => self::PAPERS,
             'use' => $approval->status === 'approved' ? Clearance::usage($project, collect([$approval]))[$id] : null, 'already' => $isGoingOn ? Clearance::already($approval) : null,
             // An answer on the last day would come too late for the work.

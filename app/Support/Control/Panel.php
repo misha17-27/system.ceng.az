@@ -3,6 +3,7 @@
 namespace App\Support\Control;
 
 use App\Models\Approval;
+use App\Models\Change;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Expense;
@@ -29,6 +30,7 @@ use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /** One project on the director's panel: seven figures, and the operations each of them is made of. */
 class Panel
@@ -265,6 +267,7 @@ class Panel
             ->concat($warnings->purchases()->where('isProblem', true)->map(fn (Warning $warning) => ['title' => "Material: {$warning->title}", 'hint' => $warning->risk, 'url' => route('schedule', [$this->project->id, 'gorunus' => 'materiallar'])]))
             ->concat($invoices)
             ->concat($this->overdue->approvals($this->project)->map(fn (Approval $approval) => $row("{$approval->title()}: {$approval->name()}", 'Sifarişçi cavab verməli idi', $approval->decide_by, route('approvals.show', $approval->id))))
+            ->concat($this->overdue->changes($this->project)->map(fn (Change $change) => $row("{$change->title()}: ".Str::limit($change->what, 100), 'Sifarişçi cavab verməli idi', $change->lastSheet()->answer_by, route('changes.show', $change->id))))
             ->concat($this->overdue->orders($this->project)->map(fn (PurchaseOrder $order) => $row("{$order->title()}, {$order->supplier->name}", 'Material gəlməli idi', $order->expected_on, route('orders.show', $order->id))))
             ->values();
     }
