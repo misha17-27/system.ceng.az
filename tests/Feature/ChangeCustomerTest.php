@@ -192,7 +192,7 @@ class ChangeCustomerTest extends TestCase
         $this->assertStringContainsString("name=\"ticked[]\" value=\"{$prices->id}\"", $page);
     }
 
-    /** The wrong tick, a list with our prices. The director closes it on the page of the request, whoever has read it meanwhile, and with the next sheet it can be ticked anew. */
+    /** The wrong tick, a list with our prices. Whoever leads the project and notices it first closes it on the page of the request, and with the next sheet the director may tick it anew. */
     public function test_a_file_ticked_by_mistake_is_closed_again(): void
     {
         $this->mayAgree('customer');
@@ -200,9 +200,9 @@ class ChangeCustomerTest extends TestCase
         [$photo, $letter, $prices] = $change->attachments()->get()->all();
         $sheet = $this->changeSent($change, [$photo->id, $prices->id]);
         $this->switchTo('customer')->get(route('files.show', $prices->id))->assertOk();
-        // Everybody who sees the request sees what the customer opens, and only the director, who has ticked it, closes it.
+        // Everybody who sees the request sees what the customer opens. Only the director opens it, but closing it must not wait for the director.
         $url = route('changes.file.hide', [$change->id, $prices->id]);
-        foreach (['manager' => false, 'foreman' => false, 'director' => true] as $who => $closes) {
+        foreach (['estimator' => false, 'foreman' => false, 'finance' => false, 'director' => true, 'manager' => true] as $who => $closes) {
             $page = $this->switchTo($who)->get(route('changes.show', $change->id))->assertOk()->getContent();
             $this->assertSame([2, $closes ? 2 : 0], [substr_count($page, 'Sifarişçi görür</span>'), substr_count($page, 'Sifarişçidən gizlət</button>')], $who);
             $closes || $this->post($url)->assertForbidden();
@@ -214,9 +214,12 @@ class ChangeCustomerTest extends TestCase
         $this->get(route('files.show', $prices->id))->assertNotFound();
         $this->get(route('files.show', $photo->id))->assertOk();
         // Pressed once more nothing happens, and nothing is written down a second time.
+        $other = $this->changeAsked();
         $entries = LogEntry::count();
         $this->switchTo('director')->post($url)->assertSessionHas('success');
         $this->post(route('changes.file.hide', [$change->id, $prices->id + 100]))->assertRedirect();
+        $this->post(route('changes.file.hide', [$other->id, $photo->id]))->assertRedirect();
+        $this->assertTrue($photo->refresh()->visible_to_customer);
         $this->assertSame($entries, LogEntry::count());
 
         $this->changesBy('director')->giveBack($change->refresh(), $this->people['director'], 'Səhv fayl');

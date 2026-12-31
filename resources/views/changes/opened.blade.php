@@ -1,2 +1,2 @@
-{{-- The customer opens this file. Whoever has ticked it may have ticked the wrong one. --}}
-<span class="tag active plain">Sifarişçi görür</span>@if (auth()->user()->isDirector() && ! $project->isClosed())<form method="post" action="{{ route('changes.file.hide', [$change->id, $file->id]) }}">@csrf<button class="btn quiet" aria-label="{{ $name }}: sifarişçidən gizlət">Sifarişçidən gizlət</button></form>@endif
+{{-- The customer opens this file. If the tick was put at the wrong one, whoever leads the project closes it here. --}}
+<span class="tag active plain">Sifarişçi görür</span>@if (auth()->user()->editsProjects() && ! $project->isClosed())<form method="post" action="{{ route('changes.file.hide', [$change->id, $file->id]) }}">@csrf<button class="btn quiet" aria-label="{{ $name }}: sifarişçidən gizlət">Sifarişçidən gizlət</button></form>@endif

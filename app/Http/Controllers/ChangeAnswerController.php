@@ -106,7 +106,7 @@ class ChangeAnswerController extends Controller
         return $this->back($change)->with(...$sheet->wasRecentlyCreated ? ['success', "Vərəq sifarişçiyə göndərildi. Cavab {$sheet->answer_by->format('d.m.Y')} tarixinə qədər gözlənilir."] : ['warning', 'Bu vərəq artıq göndərilib, təkrar göndərilmədi.']);
     }
 
-    /** A tick was put at the wrong file. The customer opens it no longer, and with the next sheet it can be ticked anew. */
+    /** The director has put a tick at the wrong file. The customer opens it no longer, and with the next sheet it can be ticked anew. */
     public function hide(Request $request, Cabinet $cabinet, int $id, int $line)
     {
         $change = $this->openChange($request, $id);
