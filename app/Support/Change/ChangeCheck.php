@@ -13,6 +13,7 @@ use App\Rules\Amount;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Report\Progress;
 use App\Support\Supply\Items;
+use App\Support\Supply\Need;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -46,6 +47,9 @@ class ChangeCheck
 
     /** @var ?list<object{text: string, url: string, what: string}> see touched() */
     private ?array $touched = null;
+
+    /** @var ?list<object{items: list<EstimateLine|ExtraMaterial>, need: Need, more: BigDecimal, row: ?ChangeLine}> see heaps() */
+    private ?array $heaps = null;
 
     /** @var ?list<object{item: EstimateLine|ExtraMaterial, quantity: BigDecimal, money: ?BigDecimal}> see surplus() */
     private ?array $surplus = null;
@@ -316,6 +320,31 @@ class ChangeCheck
     }
 
     /**
+     * The materials that the request is about. A line and its part at another price are one heap, and so is a line with what was bought before there was one.
+     *
+     * @return list<object{items: list<EstimateLine|ExtraMaterial>, need: Need, more: BigDecimal, row: ?ChangeLine}> "items": what the request names of it; "need": as it is today; "more": by how much the need changes; "row": what makes a line out of something that was bought outside the estimate
+     */
+    public function heaps(): array
+    {
+        if ($this->heaps !== null) {
+            return $this->heaps;
+        }
+        [$heaps, $more, $project] = [[], $this->sums->positions(), $this->change->project];
+        $outside = $this->sums->rows->whereNotNull('extra_material_id')->mapWithKeys(fn (ChangeLine $row) => [$this->change->status === 'approved' ? $row->estimate_line_id : "e{$row->extra_material_id}" => $row]);
+        $items = $more ? Items::many($project, array_keys($more))->reject(fn (EstimateLine|ExtraMaterial $item) => $item instanceof EstimateLine && $item->kind === 'work')->values() : collect();
+        $needs = $items->isEmpty() ? [] : Supply::needs($project, $items);
+        foreach ($items as $item) {
+            // Two lines of the request may be about one heap.
+            $codes = [$ref = $item->ref(), ...array_map(strval(...), array_keys($needs[$ref]->others))];
+            sort($codes, SORT_STRING);
+            $heap = $heaps[$codes[0]] ??= (object) ['items' => [], 'need' => $needs[$ref], 'more' => BigDecimal::zero(), 'row' => $outside[$ref] ?? null];
+            [$heap->items[], $heap->more] = [$item, $heap->more->plus($more[$ref])];
+        }
+
+        return $this->heaps = array_values($heaps);
+    }
+
+    /**
      * Material that is used, here or on its way, and that nobody needs once the request is in force. If the drawings need more than the estimate, nothing is called left over.
      * Of a request that is in force already it is what is still too much today.
      *
@@ -326,27 +355,17 @@ class ChangeCheck
         if ($this->surplus !== null) {
             return $this->surplus;
         }
-        [$this->surplus, $heaps, $more, $project, $isInForce] = [[], [], $this->sums->positions(), $this->change->project, $this->change->status === 'approved'];
-        $outside = $this->sums->rows->whereNotNull('extra_material_id')->mapWithKeys(fn (ChangeLine $row) => [$isInForce ? $row->estimate_line_id : "e{$row->extra_material_id}" => $row]);
-        $items = $more ? Items::many($project, array_keys($more))->reject(fn (EstimateLine|ExtraMaterial $item) => $item instanceof EstimateLine && $item->kind === 'work')->values() : collect();
-        $needs = $items->isEmpty() ? [] : Supply::needs($project, $items);
-        foreach ($items as $item) {
-            // Two lines of the request may be about one heap.
-            $codes = [$ref = $item->ref(), ...array_map(strval(...), array_keys($needs[$ref]->others))];
-            sort($codes, SORT_STRING);
-            $heaps[$codes[0]] ??= [$item, $needs[$ref], BigDecimal::zero()];
-            $heaps[$codes[0]][2] = $heaps[$codes[0]][2]->plus($more[$ref]);
-        }
-        foreach ($heaps as [$item, $need, $volume]) {
+        [$this->surplus, $isInForce] = [[], $this->change->status === 'approved'];
+        foreach ($this->heaps() as $heap) {
             // What was too much before is not made by a request that needs more of it. What was bought outside the estimate was never needed for anything else.
-            $row = $outside[$item->ref()] ?? null;
-            if ($need->beyond !== null || ! $row && ! $volume->isNegative()) {
+            [$item, $need] = [$heap->items[0], $heap->need];
+            if ($need->beyond !== null || ! $heap->row && ! $heap->more->isNegative()) {
                 continue;
             }
-            $needed = ($need->plan ?? BigDecimal::zero())->plus($isInForce ? 0 : $volume);
+            $needed = ($need->plan ?? BigDecimal::zero())->plus($isInForce ? 0 : $heap->more);
             $left = $need->provided()->plus($need->elsewhere())->minus(BigDecimal::max($needed, 0));
             if ($left->isPositive()) {
-                $price = $item instanceof EstimateLine ? $item->purchase_price : $row?->purchase_price;
+                $price = $item instanceof EstimateLine ? $item->purchase_price : $heap->row?->purchase_price;
                 $this->surplus[] = (object) ['item' => $item, 'quantity' => $left, 'money' => $price === null ? null : $left->multipliedBy($price)->toScale(2, RoundingMode::HalfUp)];
             }
         }

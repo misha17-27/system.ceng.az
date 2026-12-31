@@ -55,7 +55,8 @@ class Surplus
         return $found;
     }
 
-    private static function said(EstimateLine $line, BigDecimal $more, Need $need): string
+    /** "Kafel (B01-002): 40 m² artıqdır, indi cəmi 60 m² lazımdır" */
+    public static function said(EstimateLine $line, BigDecimal $more, Need $need): string
     {
         return "{$line->name} ({$line->code()}): ".qty($more)." {$line->unit} ".match (true) {
             $need->isOpen => 'artıq ola bilər, cizgi ilə fərq yenidən yoxlanmalıdır',
