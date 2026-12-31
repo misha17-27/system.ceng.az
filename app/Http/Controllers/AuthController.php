@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\LogEntry;
 use App\Models\User;
 use App\Support\Role;
 use Illuminate\Http\Request;
@@ -68,6 +69,10 @@ class AuthController extends Controller
         } elseif (Auth::attempt(['username' => $username, 'password' => $data['password'], 'is_active' => true])) {
             RateLimiter::clear($key);
             $request->session()->regenerate();
+            // For the card of the customer. The staff is not watched like that.
+            if ($request->user()->hasRole(Role::Customer)) {
+                journal(LogEntry::SIGNED_IN);
+            }
 
             return redirect()->intended(route('home'));
         } else {

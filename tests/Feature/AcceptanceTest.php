@@ -717,7 +717,7 @@ class AcceptanceTest extends TestCase
         [$rashad, $leyla] = [$this->representative('Rəşad Quliyev', 'rashad', $garden), $this->representative('Leyla Əliyeva', 'leyla', $garden, $school)];
         $this->representIn($garden, $rashad);
         $this->representIn($school, $leyla);
-        $this->assertSays(['L-003 Məktəb binası Müqavilə yazılmayıb İcrada L-002 Bağça Müqavilə yazılmayıb İcrada', 'Leyla Əliyeva L-002 Bağça, L-003 Məktəb binası Rəşad Quliyev L-002 Bağça'], $this->page('customers.edit', $customer->id));
+        $this->assertSays(['L-003 Məktəb binası Müqavilə yazılmayıb İcrada L-002 Bağça Müqavilə yazılmayıb İcrada', 'Leyla Əliyeva L-002 Bağça, L-003 Məktəb binası Son giriş: 22.02.2027 09:00 Rəşad Quliyev L-002 Bağça Son giriş: 22.02.2027 09:00'], $this->page('customers.edit', $customer->id));
 
         $asks = function (Project $project, string $model): Approval {
             $this->project = $project;
