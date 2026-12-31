@@ -584,6 +584,9 @@ class AssistantTest extends TestCase
         $this->assertStringContainsString("38 500,00 AZN, son gün 03.07.2027\nGözləyən müqavilə dəyişiklikləri: -1 980,00 AZN, +2 iş günü, qərar gözləyən sorğu: 2, hesablanır: 2\n", $answer);
         $this->assertStringContainsString("\nGözləyən müqavilə dəyişiklikləri: +2 iş günü, qərar gözləyən sorğu: 2, hesablanır: 2\n", $this->asks('foreman', 'project'));
         $this->assertStringNotContainsString('müqavilə dəyişiklikləri', $this->asks('buyer', 'project'));
+        // One among many that came from the schedule, and whose days somebody has taken away again.
+        $this->changeAsked(['what' => 'İşlər gec bitir'], 'manager')->forceFill(['source' => 'schedule'])->save();
+        $this->assertStringContainsString('- № 6 İşlər gec bitir: hesablanır, növbə: ', $this->asks('director', 'changes'));
     }
 
     /** Somebody has done it or bought it, and nobody has agreed to pay for it. */
