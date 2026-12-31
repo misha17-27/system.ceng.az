@@ -7,6 +7,7 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Invoice;
 use App\Models\MaterialRequest;
+use App\Models\Performer;
 use App\Models\Project;
 use App\Models\StockMovement;
 use App\Models\Supplier;
@@ -22,7 +23,7 @@ use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
- * What was typed or said in the search field. "borc Metal", "qalıq sement", "smeta Məktəb" and "təchizatçı Metal"
+ * What was typed or said in the search field. "borc Metal", "borc Rauf", "qalıq sement", "smeta Məktəb" and "təchizatçı Metal"
  * name a page; anything else is looked for in all that the person may see. Sums of money never get here:
  * they are on the pages the search leads to, and those check the rights again.
  */
@@ -90,6 +91,7 @@ class Search
             'Tenderlər' => $this->tenders($words),
             'Smeta mövqeləri' => $this->positions($words)->map($this->positionRow(...)),
             'Təchizatçılar' => $this->suppliersLike($words, fn (Supplier $supplier) => "{$supplier->name} {$supplier->voen} {$supplier->categories}"),
+            'Ustalar və podratçılar' => $this->performers($words),
             'İnvoyslar' => $this->invoices($words),
             'Material sifarişləri' => $this->requests($words),
         ], fn (Collection $rows) => $rows->isNotEmpty());
@@ -103,14 +105,14 @@ class Search
         return collect($words)->every(fn (string $word) => str_contains($text, $word));
     }
 
+    /** To each those debts that the page shows him: the estimator who sees prices has nothing but the masters. */
     private function debts(): Collection
     {
-        if (! $this->user->seesCash()) {
-            return collect();
-        }
+        $isCash = $this->user->seesCash();
 
-        return $this->suppliersLike($this->rest, fn (Supplier $supplier) => "{$supplier->name} {$supplier->voen}", '#hesablasma')
-            ->concat($this->projects->filter(fn (Project $project) => self::fits($this->rest, $project->title()))->map(fn (Project $project) => $this->projectRow($project, '#maliyye'))->values());
+        return ($isCash ? $this->suppliersLike($this->rest, fn (Supplier $supplier) => "{$supplier->name} {$supplier->voen}", '#hesablasma') : collect())
+            ->concat($this->user->seesWages() ? $this->performers($this->rest, byName: true) : [])
+            ->concat($isCash ? $this->projects->filter(fn (Project $project) => self::fits($this->rest, $project->title()))->map(fn (Project $project) => $this->projectRow($project, '#maliyye')) : []);
     }
 
     private function suppliers(): Collection
@@ -122,6 +124,14 @@ class Search
     {
         return $this->user->seesPurchases() ? Supplier::orderBy('name')->get()->toBase()->filter(fn (Supplier $supplier) => self::fits($words, $text($supplier)))->values()
             ->map(fn (Supplier $supplier) => ['url' => route('suppliers.show', $supplier->id).$place, 'title' => $supplier->name, 'hint' => (string) $supplier->categories, 'value' => $supplier->phone]) : collect();
+    }
+
+    /** @param bool $byName  not by what they do: "borc metal" means the supplier, not everybody who works with metal */
+    private function performers(array $words, bool $byName = false): Collection
+    {
+        return $this->user->seesWorkers() ? Performer::matching(implode(' ', $words))->with('crew')->get()->toBase()
+            ->filter(fn (Performer $performer) => ! $byName || self::fits($words, Performer::KINDS[$performer->kind]." {$performer->name} {$performer->phone}"))->values()
+            ->map(fn (Performer $performer) => ['url' => route('performers.show', $performer->id), 'title' => $performer->name, 'hint' => $performer->trade(), 'value' => $performer->phone]) : collect();
     }
 
     private function estimates(): Collection
