@@ -120,7 +120,7 @@ class Attendance
     /**
      * The same beside the daily reports of the day, for whoever is writing one of them. A correction speaks of the people of the report it corrects, so only one of the two counts.
      *
-     * @return object{came: ?int, written: int, left: ?int} how many came, how many of them other reports speak of, and how many are left for this one
+     * @return object{came: ?int, written: int, left: ?int, isKept: bool} how many came, how many of them other reports speak of, how many are left for this one, and whether anything is said about it at all
      */
     public static function reported(int $projectId, Carbon $day, ?DailyReport $except = null): object
     {
@@ -128,7 +128,13 @@ class Attendance
         $written = (int) DailyReport::current()->where('project_id', $projectId)->where('work_date', '>=', $day->format('Y-m-d'))->where('work_date', '<', day_after($day->format('Y-m-d')))
             ->where(fn ($counts) => $counts->whereNull('corrects_id')->orWhere('status', 'approved'))->whereKeyNot(array_filter([$except?->id, $except?->corrects_id]))->sum('workers');
 
-        return (object) ['came' => $came, 'written' => $written, 'left' => $came === null ? null : max(0, $came - $written)];
+        return (object) ['came' => $came, 'written' => $written, 'left' => $came === null ? null : max(0, $came - $written), 'isKept' => self::isKept($projectId, $day, $came)];
+    }
+
+    /** Whether a daily report says anything about who came that day: where nobody works on terms there is no attendance either. @param ?int $came see present() */
+    public static function isKept(int $projectId, Carbon $day, ?int $came): bool
+    {
+        return $came !== null || Deal::where('project_id', $projectId)->whereNotNull('performer_id')->inForce($day->format('Y-m-d'))->exists();
     }
 
     /** @param Collection<int, object> $rows see sheet() */

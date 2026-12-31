@@ -455,29 +455,18 @@ class LabourReportsTest extends TestCase
         $this->assertSame(array_map(fn (array $asked) => $asked[1], $counts), array_map(fn (array $asked) => $asked[2], $counts));
     }
 
-    public function test_how_many_people_were_there(): void
+    /** Then there is no attendance either, and the report is as it was. The numbers stand in AttendanceTest. */
+    public function test_where_nobody_works_on_terms_nothing_is_said_about_the_attendance(): void
     {
-        $box = fn () => $this->formOn($this->switchTo('foreman')->get(route('reports.create', $this->project->id)), route('reports.create', $this->project->id))['workers'];
+        $page = fn () => $this->said($this->switchTo('foreman')->get(route('reports.create', $this->project->id)));
         $report = $this->report('manager', more: ['workers' => '5']);
-        // Nobody is there who could have been marked: the report is as it was.
-        $this->assertSame(['', false], [$box(), str_contains($this->seen($report), 'Davamiyyət')]);
-        $crew = $this->deal('Rəşadın dəstəsi', 'day', '30', more: ['starts_on' => '2026-12-01', 'performer_kind' => 'crew']);
+        $this->assertStringNotContainsStringIgnoringCase('davamiyyət', $page().$this->seen($report));
+        $this->deal('Rəşadın dəstəsi', 'day', '30', more: ['starts_on' => '2026-12-01', 'performer_kind' => 'crew']);
+        $this->assertStringContainsString('üçün davamiyyət hələ yazılmayıb.', $page());
         $this->assertStringContainsString('İşçi sayı 5 Davamiyyət hələ yazılmayıb', $this->seen($report));
-        $people = array_map(fn (string $name) => $this->deal($name, 'day', '35', more: ['starts_on' => '2026-12-01']), ['Elşən', 'Rauf', 'Tural', 'Vaqif', 'Nicat']);
-        $this->mark($crew, '2026-12-20', people: 5);
-        foreach ($people as $at => $one) {
-            $this->mark($one, '2026-12-20', share: ['0.5', '1', '1', '1', '0'][$at]);
-        }
-        $this->mark($people[4], '2026-12-19');
-        $this->assertStringContainsString('İşçi sayı 5 Davamiyyətdə: 9 nəfər', $this->seen($report));
-        $page = $this->switchTo('foreman')->get(route('reports.create', $this->project->id))->assertSee('Davamiyyətdə bu gün 9 nəfər var, 5 nəfər başqa hesabatlarda yazılıb.');
-        $this->assertSame('4', $this->formOn($page, route('reports.create', $this->project->id))['workers']);
-        // A correction that nobody has approved yet does not count the same people twice.
-        $this->post(route('reports.send', $report->id));
-        $this->report('foreman', 'B02', ['workers' => '4']);
-        $this->switchTo('foreman')->get(route('reports.create', $this->project->id))->assertSee('Davamiyyətdə bu gün 9 nəfər var, hamısı başqa hesabatlarda yazılıb.');
-        $this->assertSame('', $box());
-        $this->travelTo('2026-12-21 18:00');
-        $this->assertSame('', $box());
+        // They have left again.
+        $this->leave(Deal::latest('id')->first())->assertSessionHasNoErrors();
+        $this->travelTo(today()->addDays(2)->setTime(18, 0));
+        $this->assertStringNotContainsStringIgnoringCase('davamiyyət', $page());
     }
 }

@@ -3,8 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\EstimateLine;
-use App\Models\Invoice;
-use App\Models\Receipt;
 use App\Models\StockMovement;
 use App\Support\Money\ProjectMoney;
 use App\Support\Supply\ItemStock;
