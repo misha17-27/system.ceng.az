@@ -2,6 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\Accrual;
+use App\Models\Attendance;
+use App\Models\DayOff;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\BuildsProject;
 use Tests\TestCase;
@@ -42,6 +45,28 @@ class BrokenInputTest extends TestCase
         $this->assertDatabaseHas('users', ['username' => 'elvin.m']);
     }
 
+    /** Who came, the salaries and the days off: forms with a list of people in them. */
+    public function test_the_forms_about_masters_take_no_broken_lists(): void
+    {
+        $man = (string) $this->deal('Elşən', 'day', '35')->performer_id;
+        [$day, $month, $off] = [route('attendance', [$this->project->id, 'gun' => today()->format('Y-m-d')]), route('salaries', [$this->project->id, 'ay' => today()->format('Y-m')]), route('days-off')];
+        $broken = [
+            $day => [['rows' => '1'], ['rows' => [$man => ['1']]], ['people' => '6'], ['name' => ['Rauf']], ['action' => ['left']], ['action' => 'left', 'left_id' => [$man]]],
+            $month => [['ticked' => '1'], ['ticked' => [['1']]], ['unmarked' => ['1']], ['version' => ['x']]],
+            $off => [['kind' => ['holiday']], ['kind' => 'leave', 'whose' => ["p{$man}"]], ['kind' => 'holiday', 'starts_on' => ['2027-01-01']]],
+        ];
+        $this->switchTo('manager');
+        foreach ($broken as $url => $forms) {
+            foreach ($forms as $form) {
+                $this->post($url, ['form_key' => $this->key(), ...$form])->assertStatus(400);
+            }
+        }
+        foreach ([route('attendance', [$this->project->id, 'gun' => ['x']]), route('salaries', [$this->project->id, 'ay' => ['x']]), route('days-off', ['sehife' => ['2']])] as $url) {
+            $this->get($url)->assertStatus(400);
+        }
+        $this->assertSame([0, 0, 0], [Attendance::count(), Accrual::count(), DayOff::count()]);
+    }
+
     public function test_text_that_the_database_cannot_keep_is_refused(): void
     {
         $bank = $this->account();
@@ -71,7 +96,7 @@ class BrokenInputTest extends TestCase
     public function test_a_page_number_out_of_all_bounds_shows_the_beginning_of_the_list(): void
     {
         $this->switchTo('director');
-        foreach (['invoices', 'payments', 'expenses', 'purchases', 'journal'] as $list) {
+        foreach (['invoices', 'payments', 'expenses', 'purchases', 'days-off', 'journal'] as $list) {
             foreach (['-1', 'x', ''] as $page) {
                 $this->get(route($list, ['sehife' => $page]))->assertOk();
             }

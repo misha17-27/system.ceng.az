@@ -27,7 +27,8 @@ class Salary
     /** Why a working day, or half of it, is taken off. */
     public const ELSEWHERE = 'Başqa layihədə';
 
-    public const LEAVE_ELSEWHERE = 'Məzuniyyət başqa layihədə hesablanır';
+    /** Of a leave and of an illness. */
+    public const LEAVE_ELSEWHERE = 'İstirahət günü başqa layihədə hesablanır';
 
     /**
      * One row for the terms of everybody who is paid by the month or by the day and was there in that month.
@@ -293,12 +294,11 @@ class Salary
     private static function problem(object $row, bool $isTicked, bool $unmarkedWorked): ?string
     {
         $isDue = $row->deal->kind === 'day' ? $row->marks !== [] : $row->accrual === null && $row->to <= today()->format('Y-m-d');
-        $days = fn () => Text::some(array_map(fn (string $day) => Carbon::parse($day)->format('d.m.Y'), $row->unmarked), 5);
 
         return match (true) {
             ! $isDue => null,
             $row->amount === null => 'qiymət yazılmayıb',
-            $row->unmarked !== [] && $row->elsewhere => "başqa layihədə də maaşı var. Bu günlərdə harada işlədiyini qeyd edin: {$days()}",
+            $row->unmarked !== [] && $row->elsewhere => 'başqa layihədə də maaşı var. Bu günlərdə harada işlədiyini qeyd edin: '.SalaryRows::named($row->unmarked),
             $row->unmarked !== [] && ! $unmarkedWorked => count($row->unmarked).' gün qeyd olunmayıb',
             $row->asksTick && ! $isTicked => 'başqa layihədə də maaşı var. Onun sətrini ayrıca işarələyin',
             default => null,

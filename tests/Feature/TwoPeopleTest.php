@@ -93,6 +93,8 @@ class TwoPeopleTest extends TestCase
     private function together(string|array $who, string|array $action, array $first, ?array $second = null): array
     {
         DB::disconnect();
+        // The signals of the time before would let both go at once, and not together.
+        File::delete(File::glob("{$this->folder}/{ready,go}-*", GLOB_BRACE));
         $people = [];
         foreach ([1 => $first, 2 => $second ?? $first] as $number => $what) {
             [$person, $does] = [is_array($who) ? $who[$number - 1] : $who, is_array($action) ? $action[$number - 1] : $action];
@@ -724,7 +726,6 @@ class TwoPeopleTest extends TestCase
             $this->assertSame([$first[$round] === 'passed' ? 'yes' : null, 'counting'], [$sheet->refresh()->answer, $sheet->change()->sole()->status]);
         }
 
-        File::delete(File::glob("{$this->folder}/{ready,go}-*", GLOB_BRACE));
         $sheets = $sent();
         [1 => $first, 2 => $second] = $this->together(['customer', 'second'], 'sheet', $say($sheets, 'yes'), $say($sheets, 'no'));
         foreach ($sheets as $round => $sheet) {
@@ -840,6 +841,44 @@ class TwoPeopleTest extends TestCase
         $this->assertSame(['1500.00'], Accrual::pluck('amount')->unique()->values()->all() ?: ['1500.00']);
     }
 
+    /** Both have the same day open, and about a man, or about how many of a crew came, each of them says something else. One hears that the list has changed, and what the other one has said stands there. */
+    public function test_a_day_marked_by_two_at_once_is_as_one_of_them_said(): void
+    {
+        [$first, $second, $masters] = [[], [], []];
+        foreach (range(1, self::ROUNDS) as $round) {
+            $isCrew = $round > self::ROUNDS / 2;
+            $masters[] = $id = $this->deal($this->performer("Usta {$round}", $isCrew ? 'crew' : 'person'), 'day', '35', more: ['starts_on' => '2026-12-01'])->performer_id;
+            [$first[], $second[]] = array_map(fn (string $answer) => "{$this->project->id}:{$id}:{$answer}:2026-12-0{$round}", $isCrew ? ['6', '4'] : ['1', '0.5']);
+        }
+        $answers = $this->together(['foreman', 'manager'], 'attend', $first, $second);
+        foreach ($masters as $round => $id) {
+            $this->assertNotSame($answers[1][$round], $answers[2][$round]);
+            $isFirst = $answers[1][$round] === 'passed';
+            $mark = Attendance::where('performer_id', $id)->sole();
+            $this->assertSame([$this->people[$isFirst ? 'foreman' : 'manager']->id, explode(':', ($isFirst ? $first : $second)[$round])[2]], [$mark->user_id, $mark->people === null ? $mark->answer() : (string) $mark->people]);
+        }
+    }
+
+    /** A day is marked at the moment in which its month is confirmed in the same project. Either the mark was there first, and whoever confirms looks at the list once more, or the day is paid for and does not change any more. */
+    public function test_a_day_marked_while_its_month_is_confirmed_counts_or_is_refused(): void
+    {
+        $months = array_map(fn (int $round) => today()->startOfMonth()->subMonths($round), range(1, self::ROUNDS));
+        $from = ['starts_on' => end($months)->format('Y-m-d')];
+        [$salary, $wage] = [$this->deal('Vaqif', 'month', '1500', more: $from), $this->deal('Tural', 'day', '35', more: $from)];
+        $days = array_map(function (int $round, Carbon $month) use ($salary, $wage): string {
+            $this->mark($wage, $day = Workdays::day(Workdays::from($month) + 3)->format('Y-m-d'));
+
+            return "{$this->project->id}:".($round < self::ROUNDS / 2 ? "{$salary->performer_id}:0" : "{$wage->performer_id}:0.5").":{$day}";
+        }, array_keys($months), $months);
+        [1 => $confirmed, 2 => $marked] = $this->together(['manager', 'foreman'], ['salary', 'attend'], array_map(fn (Carbon $month) => $month->format('Y-m-d'), $months), $days);
+        foreach (array_keys($months) as $round) {
+            $this->assertNotSame($confirmed[$round], $marked[$round]);
+        }
+        $count = count(array_keys($confirmed, 'passed'));
+        $this->assertSame([2 * $count, $count, self::ROUNDS - $count], [Accrual::count(), Attendance::whereNotNull('accrual_id')->count(), Attendance::whereNull('accrual_id')->where('share', '<', 1)->count()]);
+        $this->assertSame((string) (1535 * $count).'.00', (string) $this->wages()->of($this->project->id)->accrued);
+    }
+
     public function test_a_holiday_written_by_two_at_once_stands_there_once(): void
     {
         $days = array_map(fn (int $round) => "2027-0{$round}-10:2027-0{$round}-12", range(1, self::ROUNDS));
@@ -909,7 +948,6 @@ class TwoPeopleTest extends TestCase
         }
         $this->assertSame(array_fill(0, self::ROUNDS, [1, 'asked']), $sent($changes));
 
-        File::delete(File::glob("{$this->folder}/{ready,go}-*", GLOB_BRACE));
         $changes = $ready();
         $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $this->together('director', 'send', array_map(fn (Change $change) => "{$change->id}:{$this->key()}", $changes)));
         $this->assertSame(array_fill(0, self::ROUNDS, [1, 'asked']), $sent($changes));
@@ -977,7 +1015,6 @@ class TwoPeopleTest extends TestCase
         }
         $this->assertSame([self::ROUNDS, self::ROUNDS], [Change::count(), ImportDraft::count()]);
 
-        File::delete(File::glob("{$this->folder}/{ready,go}-*", GLOB_BRACE));
         $answers = $this->together('manager', 'ask', array_map($file('manager'), $twice));
         $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
         $this->assertSame([2 * self::ROUNDS, 2 * self::ROUNDS, self::ROUNDS], [Change::count(), ChangeLine::count(), ImportDraft::count()]);

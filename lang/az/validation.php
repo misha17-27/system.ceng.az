@@ -16,6 +16,7 @@ return [
     'in' => 'Siyahıdan seçin.',
     'exists' => 'Siyahıdan seçin.',
     'integer' => 'Siyahıdan seçin.',
+    'digits_between' => 'Siyahıdan seçin.',
     'array' => 'Siyahıdan seçin.',
     'distinct' => 'Seçim təkrarlanır.',
     'date_format' => 'Tarix düzgün deyil.',

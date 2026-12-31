@@ -10,6 +10,7 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\ImportDraft;
 use App\Models\Notice;
+use App\Models\Performer;
 use App\Models\PreparationTemplate;
 use App\Models\Project;
 use App\Models\Receipt;
@@ -177,6 +178,19 @@ class SpeedTest extends TestCase
         $gate = $this->deal("Dəmirçi {$number}", 'fixed', '900', more: ['lines' => [['name' => 'Dirəklər', 'amount' => '400'], ['name' => 'Qapı', 'amount' => '500']]]);
         $this->price($daily, '40', $day(1))->assertSessionHasNoErrors();
         $this->mark($daily, $day(0));
+        // A month that is over is confirmed, the day is saved with a crew and somebody new at the gate, who leaves again, and there are days off of every kind.
+        $clerk = $this->deal("Mühəndis {$number}", 'month', '1500', more: ['starts_on' => '2026-11-01']);
+        $crew = $this->deal($this->performer("Briqada {$number}", 'crew'), 'day', '30', more: ['starts_on' => $day(-$number)]);
+        $this->mark($clerk, '2026-11-02', '2026-11-30');
+        $this->mark($crew, $day(-$number), people: 5);
+        $url = route('salaries', [$project->id, 'ay' => '2026-11']);
+        $this->switchTo('manager')->post($url, ['version' => $this->versionOf($url)])->assertSessionHas('success');
+        $url = route('attendance', [$project->id, 'gun' => $day(0)]);
+        $this->switchTo('foreman')->post($url, ['version' => $this->versionOf($url), 'form_key' => $this->key(), 'rows' => [$clerk->performer_id => '1', $daily->performer_id => '0.5'], 'people' => [$crew->performer_id => '6'], 'name' => "Kərim {$number}"])->assertSessionHas('success');
+        $this->post($url, ['version' => $this->versionOf($url), 'form_key' => $this->key(), 'action' => 'left', 'left_id' => Performer::firstWhere('name', "Kərim {$number}")->id, 'left_on' => $day(0)])->assertSessionHas('success');
+        foreach (['holiday' => null, 'leave' => "p{$clerk->performer_id}", 'illness' => "u{$this->people['foreman']->id}"] as $kind => $whose) {
+            $this->switchTo('manager')->post(route('days-off'), ['kind' => $kind, 'whose' => $whose, 'starts_on' => $day(10 * $number), 'form_key' => $this->key()])->assertSessionHas('success');
+        }
         $this->accrue($deal, '4');
         $this->accrue($partner, '3');
         $this->payPerformer($deal, $this->bank, '20');
