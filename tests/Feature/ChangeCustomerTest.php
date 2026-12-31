@@ -875,6 +875,17 @@ class ChangeCustomerTest extends TestCase
         $this->switchTo('customer')->get(route('files.show', $sheet->attachments()->sole()->id))->assertOk()->assertHeader('Content-Disposition', 'inline; filename=foto-'.$sheet->attachments()->sole()->id.'.jpg');
     }
 
+    /** The form is open while the director sends the same numbers to the cabinet: the paper is the answer to just that sheet, and nobody is asked any more. */
+    public function test_a_paper_from_a_page_that_was_opened_before_the_sheet_went_out(): void
+    {
+        $this->mayAgree('customer');
+        $change = $this->changeForwarded($this->fortyMore());
+        $page = $this->switchTo('manager')->get(route('changes.show', $change->id))->getContent();
+        $sheet = $this->changeSent($change);
+        $this->pressPaper($change, page: $page)->assertSessionHas('success', 'Sifarişçinin cavabı yazıldı.');
+        $this->assertSame([1, 'yes', 'deciding', []], [$change->answers()->count(), $sheet->refresh()->answer, $change->refresh()->status, $this->unread('customer')]);
+    }
+
     /** Agreed to in the cabinet, and signed by hand weeks later: that paper changes nothing any more and belongs to both sides. */
     public function test_the_signed_sheet_may_come_after_the_approval(): void
     {
