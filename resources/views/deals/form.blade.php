@@ -33,7 +33,7 @@
 
 @if ($writesPrice)@include('partials.input', ['name' => 'price', 'label' => $deal::PRICES[$kind].', AZN', 'optional' => true, 'value' => $rate ? box($rate->price) : '', 'extra' => ['inputmode' => 'decimal', 'autocomplete' => 'off'], 'hint' => implode(' ', array_filter([
     App\Support\Labour\Deals::planned($kind, $line, auth()->user()), $kind === 'day' ? 'Briqadada bir nəfər üçün.' : null, 'Hələ bilmirsinizsə, boş saxlayın: məbləğ “məlum deyil” qalacaq.']))])
-@else<p class="note">Qiyməti maliyyəçi və ya şirkət rəhbəri yazacaq.</p>@endif
+@else<p class="note">Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazacaq.</p>@endif
 @if ($kind === 'fixed')@php($typed = old('lines', []))@php($rows = max(count(is_array($typed) ? $typed : []), min(20, $deal->stages->count() + 4)))
 <details class="more" style="margin:0 0 18px" @if ($deal->stages->isNotEmpty() || $errors->hasAny(['stages', 'lines.*'])) open @endif><summary class="btn quiet">Mərhələlərlə ödənilir?</summary><p class="hint">Hər mərhələ bitəndə öz məbləği hesablanır. Mərhələlərin cəmi bütün işin məbləğinə bərabər olmalıdır. Artıq sətirləri boş saxlayın.</p>
 @error('stages')<p class="wrong" role="alert">{{ $message }}</p>@enderror

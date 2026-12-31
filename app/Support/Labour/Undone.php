@@ -40,6 +40,13 @@ readonly class Undone
         'wage_over' => 'Artıq hesablamanı ləğv edin və ya “Əvvəl hesablaşılıb” həcmini azaldın.',
     ];
 
+    /** The same for whoever cannot do it himself: whom it waits for. What is not here anybody can do who closes a project. */
+    public const OTHERS = [
+        'wage_price' => 'Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazır.',
+        'accrual' => 'Özünüz yazdığınızı başqa layihə rəhbəri və ya şirkət rəhbəri təsdiqləyir.',
+        'package' => 'Montajın məbləğini maliyyə əməkdaşı və ya şirkət rəhbəri yazır.',
+    ];
+
     /** Who puts it right, see User. About a single accrual the accrual itself knows it. */
     private const RIGHTS = [
         'terms' => 'editsTerms', 'wage_price' => 'editsPrices', 'salary' => 'approvesReports', 'left' => 'editsTerms', 'package' => 'editsMoney', 'montage' => 'approvesReports', 'wage_over' => 'approvesReports',
@@ -53,7 +60,7 @@ readonly class Undone
      * @param  string  $name  who or what it is about. Neither here nor in the hint is there ever a sum
      * @param  string  $url  where it is put right
      * @param  string  $page  where everybody can read about it who sees the masters
-     * @param  string  $mark  whoever has read of it is told again when this changes
+     * @param  string  $mark  whoever has read of it is told again when this changes. Several things stand between "|", and then only a new one of them is told
      * @param  bool  $ofMachine  the terms are those of a machine: it stands there before anybody has said how it is paid
      */
     private function __construct(
@@ -110,7 +117,8 @@ readonly class Undone
             if (isset($asked[$id])) {
                 $add('montage', $id, $deal->said(), implode(', ', $asked[$id]), "{$page}#montaj");
             }
-            foreach ($row->due as $month) {
+            // Without a price a month cannot be confirmed: that is said above, to whoever writes it.
+            foreach (Wages::lacksPrice($row) ? [] : $row->due as $month) {
                 $months[$month][] = $id;
             }
         }
@@ -125,14 +133,15 @@ readonly class Undone
         foreach ($months as $month => $ids) {
             // Somebody has left and is paid at once. When the month is over it is everybody's turn, and that has to be said again.
             $isOver = $month < today()->format('Y-m');
-            $add('salary', $month, self::monthName($month), count($who = $names($ids)).' nəfər: '.Text::some($who, 5), $to('salaries', [$project->id, 'ay' => $month], route('deals', $project->id)), mark: $isOver ? 'over' : 'left');
+            $left = array_unique(array_map(fn (int $id) => "left{$rows[$id]->performer_id}", $ids));
+            $add('salary', $month, self::monthName($month), count($who = $names($ids)).' nəfər: '.Text::some($who, 5), $to('salaries', [$project->id, 'ay' => $month], route('deals', $project->id)), mark: $isOver ? 'over' : implode('|', $left));
         }
         foreach ($jobs as $job) {
             $partners = $byJob[$job->id];
             $who = implode(', ', $names($partners->pluck('id')->all()));
             if ($job->left->isPositive()) {
-                // Whoever still works there is asked first, and otherwise the last one who did.
-                $deal = $partners->first(fn (Deal $deal) => ! $deal->hasEnded()) ?? $partners->sortBy('starts_on')->last();
+                // Whoever works there today is asked first, and otherwise the last one who did. For somebody who has not begun yet nothing can be written.
+                $deal = $partners->first(fn (Deal $deal) => $deal->isInForce(today())) ?? $partners->sortBy(fn (Deal $deal) => [! $deal->starts_on->isFuture(), $deal->starts_on])->last();
                 $add('left', $job->id, qty($job->left)." {$job->unit}, {$deal->work()}", $who, route('deals.show', $deal->id));
             }
             if ($job->over->isPositive()) {
@@ -156,10 +165,15 @@ readonly class Undone
         return $this->accrual === null ? $user->{self::RIGHTS[$this->kind]}() || $this->ofMachine && $user->editsTerms() : $this->accrual->canBeDecidedBy($user);
     }
 
-    /** What this person can do about it. */
+    /** What this person has to do about it: whoever has no box for a price is not asked for one. */
     public function advice(User $user): string
     {
-        return $this->ofMachine && ! $user->editsPrices() ? 'Haqqı saatla hesablanmırsa, bunu texnikanın səhifəsində dəyişin. Qiyməti maliyyəçi və ya şirkət rəhbəri yazır.' : self::ADVICE[$this->kind];
+        return match (true) {
+            $user->editsPrices() => self::ADVICE[$this->kind],
+            $this->ofMachine => 'Haqqı saatla hesablanmırsa, bunu texnikanın səhifəsində dəyişin. '.self::OTHERS['wage_price'],
+            $this->kind === 'terms' => 'Haqqının necə hesablandığını yazın.',
+            default => self::ADVICE[$this->kind],
+        };
     }
 
     /** Who has written down what waits for a decision. Null where nothing does. */

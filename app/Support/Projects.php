@@ -10,9 +10,11 @@ use App\Models\Performer;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Site;
+use App\Models\Task;
 use App\Models\Transfer;
 use App\Models\User;
 use App\Support\Change\Changes;
+use App\Support\Change\Unagreed;
 use App\Support\Control\Duties;
 use App\Support\Estimate\Estimates;
 use App\Support\Labour\Deals;
@@ -132,10 +134,13 @@ class Projects
         $unbilled = array_filter(Coverage::load([$project->id]), fn (Coverage $goods) => collect($goods->open)->contains(fn (BigDecimal $rest) => $rest->isPositive()));
         $stock = Supply::amounts($project->id);
         $counts = array_filter([
+            // The defects that were found before the handover are tasks as well.
+            'Bitməyib: %d tapşırıq' => Task::open()->where('project_id', $project->id)->count(),
             // Two suppliers may have brought the same material.
             'Gəlib, amma invoysu yoxdur: %d material' => collect($unbilled)->keys()->unique(fn (string $key) => Str::afterLast($key, '.'))->count(),
             // Unlike the rest of this list they do not wait until the project is opened again, see Changes::close().
             'Qərar verilməyib: %d dəyişiklik sorğusu. Layihə bağlananda geri götürüləcək' => Change::open()->where('project_id', $project->id)->count(),
+            'Razılaşdırılmamış iş və material: %d mövqe' => $project->contract ? (new Unagreed($project))->rows->count() : 0,
             'Təsdiq gözləyir: %d hesabat' => DailyReport::where('project_id', $project->id)->where('status', 'sent')->count(),
             'Təsdiq gözləyir: %d material köçürməsi' => Transfer::where('project_id', $project->id)->where('status', 'waiting')->count(),
             'Təchizatçıdan hələ tam gəlməyib: %d sifariş' => PurchaseOrder::where('project_id', $project->id)->whereIn('status', PurchaseOrder::OPEN)->count(),
@@ -144,9 +149,23 @@ class Projects
             'Anbarda və sahədə qalıb: %d material' => count(array_filter($stock, fn (ItemStock $item) => $item->onHand()->isPositive())),
         ]);
         $sums = new Sums([$project->id]);
-        $undone = Undone::of($project, $sums->wages())->groupBy('kind')->map(fn (Collection $some, string $kind) => [Undone::KINDS[$kind].': '.Text::some($some->pluck('name')->all(), 5), route('deals', $project->id).'#ne-etmeli']);
+        $undone = Undone::of($project, $sums->wages())->groupBy('kind')->map(fn (Collection $some, string $kind) => self::undone($project, $user, $kind, $some));
 
         return [...array_map('sprintf', array_keys($counts), $counts), ...$undone->values(), ...self::unpaidDays($project), ...self::machines($project), ...self::owed(new ProjectMoney($project, $sums), $user)];
+    }
+
+    /**
+     * "Nə etmək lazımdır" on the page of the masters shows only what this person can put right himself. Of the rest the question says whose it is, and leads to where he can read about it.
+     *
+     * @param  Collection<int, Undone>  $some  all of one kind
+     * @return array{string, string}
+     */
+    private static function undone(Project $project, User $user, string $kind, Collection $some): array
+    {
+        $mine = $some->filter(fn (Undone $one) => $one->isFor($user));
+        $others = $mine->count() < $some->count() && isset(Undone::OTHERS[$kind]) ? '. '.Undone::OTHERS[$kind] : '';
+
+        return [Undone::KINDS[$kind].': '.Text::some($some->pluck('name')->all(), 5).$others, $mine->isEmpty() ? $some[0]->url($user) : route('deals', $project->id).'#ne-etmeli'];
     }
 
     /**
@@ -159,9 +178,15 @@ class Projects
         $today = today()->format('Y-m-d');
         // Whoever has left before has a month that is over, see Undone.
         $rows = array_filter(Salary::of($project->id, today()), fn (object $row) => $row->accrual === null && $row->days->isPositive() && $row->from <= $today && ($row->deal->ends_on === null || substr($row->deal->ends_on, 0, 10) >= $today));
-        $names = $rows === [] ? [] : Performer::whereIntegerInRaw('id', array_map(fn (object $row) => $row->deal->performer_id, $rows))->orderBy('id')->pluck('name')->all();
+        $names = $rows === [] ? [] : Performer::whereIntegerInRaw('id', array_map(fn (object $row) => $row->deal->performer_id, $rows))->orderBy('id')->pluck('name', 'id')->all();
+        // Whose last day is today has left already: his days can be confirmed at once.
+        [$leaving, $working] = collect($rows)->partition(fn (object $row) => $row->deal->ends_on !== null && substr($row->deal->ends_on, 0, 10) === $today)->map(fn (Collection $some) => array_values(array_intersect_key($names, $some->keyBy(fn (object $row) => $row->deal->performer_id)->all())));
+        $say = fn (array $names, string $what) => 'Bu ayın maaşı hələ təsdiqlənməyib: '.Text::some($names, 5).". {$what}";
 
-        return $names === [] ? [] : [['Bu ayın maaşı hələ təsdiqlənməyib: '.Text::some($names, 5).'. Əvvəlcə “İşdən çıxıb” yazın və günlərini təsdiqləyin.', route('deals', $project->id)]];
+        return array_values(array_filter([
+            $leaving === [] ? null : [$say($leaving, 'Günlərini təsdiqləyin.'), route('salaries', [$project->id, 'ay' => substr($today, 0, 7)])],
+            $working === [] ? null : [$say($working, 'Əvvəlcə “İşdən çıxıb” yazın və günlərini təsdiqləyin.'), route('deals', $project->id)],
+        ]));
     }
 
     /**
@@ -184,7 +209,8 @@ class Projects
         if ($parts === []) {
             return [];
         }
-        $sees = $user->seesCash();
+        // Whoever may not know what masters earn could count it out of the other sums.
+        $sees = $user->seesCash() && ! $money->isClosedTo($user);
         $named = array_map(fn (string $part) => $whom[$part].($sees && count($parts) > 1 ? ' '.azn($parts[$part]) : ''), array_keys($parts));
 
         return ['Ödənilməmiş borc'.($sees ? ': '.azn($money->debt).' AZN' : ' var').' ('.implode($sees ? '; ' : ', ', $named).'). Borc ödənilənə qədər layihəni “Təhvil verilib” statusunda saxlamaq daha yaxşıdır.'];

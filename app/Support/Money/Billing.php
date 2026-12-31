@@ -3,6 +3,7 @@
 namespace App\Support\Money;
 
 use App\Models\Attachment;
+use App\Models\ChangeLine;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Invoice;
@@ -213,7 +214,7 @@ class Billing
                 Notices::extras($same->first()->project, $same->pluck('extraMaterial'));
             }
             Notices::payments($invoice->supplier_id);
-            Mounting::tell($lines->pluck('project_id')->unique()->all());
+            Mounting::tell($lines);
 
             return true;
         });
@@ -299,7 +300,7 @@ class Billing
             if ($invoice->refresh()->status !== 'posted') {
                 throw ValidationException::withMessages(['project' => 'Bu invoys artıq ləğv edilib.']);
             }
-            $lines = $invoice->lines()->with('project')->get();
+            $lines = $invoice->lines()->with(['project', 'labour'])->get();
             $this->mustBeOpen($lines);
             $linked = Mounting::linked($invoice);
             $invoice->status = 'cancelled';
@@ -308,7 +309,7 @@ class Billing
             $lines->pluck('project_id')->unique()->each(fn (int $id) => Notices::extrasChecked($id));
             Notices::payments($invoice->supplier_id);
             Notices::montageOff($invoice, $linked);
-            Mounting::tell($lines->pluck('project_id')->unique()->all());
+            Mounting::tell($lines);
             journal("{$invoice->title()} ləğv edildi: {$reason}", $this->onlyProject($lines));
         });
     }
@@ -316,8 +317,8 @@ class Billing
     /**
      * How the invoice agrees with what has arrived and with the prices the same goods have in earlier documents. Installation never arrives, so there is nothing to compare it with.
      *
-     * @return array<int, array{billed: BigDecimal, received: BigDecimal, missing: BigDecimal, agreed: array<string, string>}> by line of goods: all invoices of this supplier,
-     *                                                                                      all that came from them, the difference, and other prices with the place they stand in
+     * @return array<int, array{billed: BigDecimal, received: BigDecimal, missing: BigDecimal, agreed: array<string, string>, elsewhere: array<string, BigDecimal>}> by line of goods: all invoices of this supplier,
+     *                                                                                      all that came from them, the difference, other prices with the place they stand in, and elsewhere()
      */
     public function compare(Invoice $invoice): array
     {
@@ -337,10 +338,39 @@ class Billing
             $found[$line->id] = [
                 'billed' => $billed, 'received' => $received, 'missing' => BigDecimal::max($billed->minus($received), 0),
                 'agreed' => $line->price === null ? [] : array_filter($agreed, fn (string $price) => ! BigDecimal::of($price)->isEqualTo($line->price), ARRAY_FILTER_USE_KEY),
+                'elsewhere' => [],
             ];
+        }
+        foreach ($this->elsewhere($invoice, $lines->filter(fn (InvoiceLine $line) => $found[$line->id]['missing']->isPositive())) as $id => $goods) {
+            $found[$id]['elsewhere'] = $goods;
         }
 
         return $found;
+    }
+
+    /**
+     * The rest of a line that goes on at another price looks just like it, and whoever types an invoice by hand easily takes the wrong one of them. Then the goods have come from this supplier, only under another code.
+     *
+     * @param  Collection<int, InvoiceLine>  $lines  for which too little has come
+     * @return array<int, array<string, BigDecimal>> by line the codes, and how much came under them that is in no invoice yet
+     */
+    private function elsewhere(Invoice $invoice, Collection $lines): array
+    {
+        $alike = $lines->isEmpty() ? [] : ChangeLine::alike($projectIds = $lines->pluck('project_id')->unique()->values()->all());
+        if (! $refs = $lines->flatMap(fn (InvoiceLine $line) => $alike[$line->ref()] ?? [])->unique()->values()->all()) {
+            return [];
+        }
+        $left = [];
+        foreach (Coverage::load($projectIds, $invoice->supplier_id, draft: $invoice->isDraft() ? $invoice->id : null, refs: $refs) as $coverage) {
+            $left += array_filter($coverage->open, fn (BigDecimal $quantity) => $quantity->isPositive());
+        }
+        $goods = [];
+        foreach (ReceiptLine::with(ReceiptLine::ITEM)->findMany(array_keys($left)) as $came) {
+            [$ref, $code] = [$came->ref(), $came->item()->code()];
+            $goods[$ref][$code] = $left[$came->id]->plus($goods[$ref][$code] ?? 0);
+        }
+
+        return $lines->mapWithKeys(fn (InvoiceLine $line) => [$line->id => array_replace([], ...array_values(array_intersect_key($goods, array_flip($alike[$line->ref()] ?? []))))])->all();
     }
 
     /** @return array<string, array<string, string>> the price in the last order of this supplier, by "project.position" */

@@ -593,8 +593,8 @@ class AcceptanceTest extends TestCase
         $this->assertSays(["{$rows[0]} 100 m² Anbara alınıb", "{$rows[1]} 8 m³ Anbara alınıb", "{$rows[2]} 2 000 ədəd Anbara alınıb"], $this->page('receipts.show', $receipt->id, 'storekeeper'));
         $this->assertSays(["{$rows[0]} 100 m² 0 m² 100 m²", "{$rows[1]} 8 m³ 0 m³ 8 m³", "{$rows[2]} 2 000 ədəd 0 ədəd 2 000 ədəd"], $this->page('stock', $this->project->id, 'storekeeper'));
         $this->assertSays([
-            "Yoxlama gözləyən materiallar {$wood} Taxta, m³ Səbəb: Dam örtüyünün altlığı Əsas material: B01-014 Dam örtüyü. Yazdı: Storekeeper Təsdiqlə",
-            "{$screws} Şrup, ədəd Səbəb: Bərkitmə Əsas material: B01-014 Dam örtüyü. Yazdı: Storekeeper Təsdiqlə",
+            "Yoxlama gözləyən materiallar {$wood} Taxta, m³ Səbəb: Dam örtüyünün altlığı Əsas material: B01-014 Dam örtüyü. Yazdı: Storekeeper Gəlib: 8 m³ Büdcədə yoxdur, qiyməti məlum deyil Məsul: Estimator Təsdiqlə",
+            "{$screws} Şrup, ədəd Səbəb: Bərkitmə Əsas material: B01-014 Dam örtüyü. Yazdı: Storekeeper Gəlib: 2 000 ədəd Büdcədə yoxdur, qiyməti məlum deyil Məsul: Estimator Təsdiqlə",
         ], $this->page('stock', $this->project->id, 'estimator'));
     }
 
@@ -610,15 +610,15 @@ class AcceptanceTest extends TestCase
         $cable = ExtraMaterial::sole();
         $item = [$this->project->id, $cable->ref()];
 
-        $record = "Yoxlama gözləyən materiallar {$cable->code()} Elektrik kabeli, m Səbəb: Müvəqqəti işıqlandırma Ayrıca material. Yazdı: Storekeeper";
-        $this->assertSays(["{$record} Smeta mühəndisi təsdiq edənə qədər sahəyə verilmir."], $this->page('stock', $this->project->id, 'storekeeper'));
+        $record = "Yoxlama gözləyən materiallar {$cable->code()} Elektrik kabeli, m Səbəb: Müvəqqəti işıqlandırma Ayrıca material. Yazdı: Storekeeper Gəlib: 200 m";
+        $this->assertSays(["{$record} Məsul: Estimator Smeta mühəndisi təsdiq edənə qədər sahəyə verilmir."], $this->page('stock', $this->project->id, 'storekeeper'));
         $this->assertSays(['Bu material smetada yoxdur. Smeta mühəndisi təsdiq edənə qədər sahəyə verilmir.', 'Anbarda 200 m Sahədə 0 m'], $waiting = $this->page('stock.item', $item, 'storekeeper'));
         $this->assertHides(['Sahəyə ver', 'Başqa binaya ver'], $waiting);
         $this->move($cable, 'ver', '10')->assertSessionHasErrors(['quantity' => 'Bu material smetada yoxdur. Smeta mühəndisi təsdiq edənə qədər verilmir.']);
         $this->post(route('extras.approve', $cable->id))->assertForbidden();
 
         $this->assertSays(['Material yoxlama gözləyir Elektrik kabeli L-002 Yaşayış binası'], $this->page('notices', [], 'estimator'));
-        $this->assertSays(["{$record} Təsdiqlə"], $this->page('stock', $this->project->id, 'estimator'));
+        $this->assertSays(["{$record} Büdcədə yoxdur, qiyməti məlum deyil Məsul: Estimator Təsdiqlə"], $this->page('stock', $this->project->id, 'estimator'));
         $this->post(route('extras.approve', $cable->id))->assertSessionHas('success');
         $this->assertHides(['Yoxlama gözləyən materiallar', 'yoxlama gözləyir'], $this->page('stock', $this->project->id, 'storekeeper'));
         $this->move($cable, 'ver', '10')->assertSessionHasNoErrors();
@@ -814,7 +814,7 @@ class AcceptanceTest extends TestCase
         [$rashad, $leyla] = [$this->representative('Rəşad Quliyev', 'rashad', $garden), $this->representative('Leyla Əliyeva', 'leyla', $garden, $school)];
         $this->representIn($garden, $rashad);
         $this->representIn($school, $leyla);
-        $this->assertSays(['L-003 Məktəb binası Müqavilə yazılmayıb İcrada L-002 Bağça Müqavilə yazılmayıb İcrada', 'Leyla Əliyeva L-002 Bağça, L-003 Məktəb binası Rəşad Quliyev L-002 Bağça'], $this->page('customers.edit', $customer->id));
+        $this->assertSays(['L-003 Məktəb binası Müqavilə yazılmayıb İcrada L-002 Bağça Müqavilə yazılmayıb İcrada', 'Leyla Əliyeva L-002 Bağça, L-003 Məktəb binası (materialları təsdiqləyir) Son giriş: 22.02.2027 09:00 Rəşad Quliyev L-002 Bağça (materialları təsdiqləyir) Son giriş: 22.02.2027 09:00'], $this->page('customers.edit', $customer->id));
 
         $asks = function (Project $project, string $model): Approval {
             $this->project = $project;
@@ -997,7 +997,7 @@ class AcceptanceTest extends TestCase
         $this->assertSays([
             'Qəbul təsdiqləndi. Material dərhal istifadə olunub, anbara yazılmayıb.', 'UM-001 Beton Smeta S-1, Beton işləri Dərhal istifadə olunub: Bina 01, 60 m³; Bina 02, 30 m³ 90 m³ Dərhal istifadə olunub',
         ], $this->said($this->followingRedirects()->post($save, ['action' => 'post', 'lines' => [$line->id => ['quantity' => '90', 'uses' => $line->refresh()->usesMark()]]])));
-        $this->assertSays(['Qismən qəbul edilib', 'UM-001 Beton Smeta S-1, Beton işləri Material sifarişi № 1 100 m³ 90 m³ 10 m³ 80,00 8 000,00'], $this->page('orders.show', $order->id, 'buyer'));
+        $this->assertSays(['Qismən qəbul edilib', 'Hələ gəlməyib 800,00 AZN', 'UM-001 Beton Smeta S-1, Beton işləri Material sifarişi № 1 100 m³ 90 m³ 10 m³ 800,00 AZN 80,00 8 000,00'], $this->page('orders.show', $order->id, 'buyer'));
         $this->assertSays(['UM-001 Beton Smeta S-1, Beton işləri 0 m³ 0 m³ 0 m³'], $this->page('stock', $this->project->id, 'storekeeper'));
 
         // The invoice of the supplier comes on top, and nothing is counted a second time.

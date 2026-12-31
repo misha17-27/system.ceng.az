@@ -177,6 +177,7 @@ class ExpenseController extends Controller
      */
     private function toPayment(Project $project, int $performer, array $data, bool $hadFile): RedirectResponse
     {
+        Money::mustBeNoExpense($data['form_key']);
         $works = Deal::ofPeople()->where('project_id', $project->id)->where('performer_id', $performer)->exists();
         $who = Performer::findOrFail($performer)->name.' bu layihədə '.($works ? 'razılaşma ilə işləyir' : 'texnikasını icarəyə verir');
         $text = isset($data['account_id'])

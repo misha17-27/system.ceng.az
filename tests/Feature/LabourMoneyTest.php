@@ -171,6 +171,30 @@ class LabourMoneyTest extends TestCase
         $this->assertSame([['300,00', '300,00'], ['300,00', '300,00']], [$this->figure('maya'), $this->figure('borc')]);
     }
 
+    /** Only the manager and the director can answer, and in a closed project nobody. All the others read what it means, and are sent nowhere. */
+    public function test_whoever_cannot_answer_is_not_asked(): void
+    {
+        $line = $this->line('14', '100');
+        $this->divide($this->invoice([[$line, '100', '9']])->lines()->sole(), '300', '100');
+        $this->accepted($line, '100', [$this->deal('Elşən', 'volume', '3', $line)->id => '100']);
+        $this->people['finance']->forceFill(['can_view_costs' => true])->save();
+        $means = 'Təkrar ola bilər: təchizatçının invoysundakı montaj ilə ustanın gördüyü iş eyni ola bilər.';
+        $link = '#ne-etmeli">Təkrar ola bilər';
+        $finance = $this->money('finance');
+        $this->assertStringContainsString('Təkrar ola bilər: 300,00 AZN', $finance);
+        $this->assertStringContainsString($means, $finance);
+        $this->get(route('projects.show', $this->project->id))->assertDontSee($link, false);
+        $this->assertStringNotContainsString($means, $this->money());
+        $this->get(route('projects.show', $this->project->id))->assertSee($link, false);
+        $panel = fn () => $this->said($this->switchTo('director')->get(route('panel.show', [$this->project->id, 'maya']))->assertOk());
+        $this->assertStringContainsString('iş eyni ola bilər. “Eyni işdir?” sualına cavab verin', $panel());
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->assertStringContainsString($means, $this->money());
+        $this->get(route('projects.show', $this->project->id))->assertDontSee($link, false);
+        $this->assertStringContainsString('Təkrar ola bilər: 300,00 AZN. Təchizatçının invoysundakı montaj ilə ustanın gördüyü iş eyni ola bilər.', $panel());
+        $this->assertStringNotContainsString('cavab verin', $panel());
+    }
+
     /** 500 earned, and 300 of it are in the invoice: 200 are his. */
     public function test_of_the_same_work_only_the_rest_is_his(): void
     {

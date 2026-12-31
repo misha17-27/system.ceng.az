@@ -123,6 +123,15 @@ class PlannedWork
         return BigRational::of($volume)->dividedBy($this->rate())->toScale(1, RoundingMode::HalfUp)->toScale(0, RoundingMode::Up)->toInt();
     }
 
+    /** By how many working days its last day moves with another volume, if it goes as fast as it is planned. A day that is only begun is a day. */
+    public function longer(BigDecimal $volume): int
+    {
+        // How fast the rest goes says nothing about what should have been done before the plan was changed.
+        $rate = $volume->isLessThan($this->base) ? BigRational::of($this->quantity)->dividedBy($this->end - $this->start + 1) : $this->rate();
+
+        return max($this->start - $this->end, BigRational::of($volume->minus($this->quantity))->dividedBy($rate)->toScale(0, RoundingMode::Ceiling)->toInt());
+    }
+
     /** How much should be done by now. */
     public function planned(): BigDecimal
     {

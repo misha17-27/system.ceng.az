@@ -16,6 +16,9 @@ use Illuminate\Support\Facades\DB;
  */
 class Wages
 {
+    /** The line of the estimate that the installation in an invoice belongs to. Goods that were bought outside the estimate may have got a line of their own since, with a change of the contract. */
+    public const LINE = 'case when invoice_lines.is_labour then invoice_lines.estimate_line_id else coalesce(part.estimate_line_id, invoice_lines.estimate_line_id, (select line_id from extra_materials where extra_materials.id = invoice_lines.extra_material_id)) end';
+
     /**
      * @var array<int, object> the terms by their id, whole, with: rates (how many prices are written), price (of today), accrued, waiting (sums), done (the quantity of both), confirmed, waits, unpriced (how many accruals), earlier (how many of the confirmed ones are older than this month),
      *                         deducted (is in an invoice already), held (nobody knows how much of an invoice it is), counted (what is left: the cost and the debt), months (that are over and not confirmed; of a day wage one for all of them), due (which months these are, see Salary::due()), never (in force on no day)
@@ -36,6 +39,12 @@ class Wages
 
     /** @var array<string, true> "deal.invoice line": nobody has said yet whether these are the same work */
     public array $asked = [];
+
+    /** @var list<array{int, int}> the terms and the line of an invoice that are the same work, as somebody has answered */
+    private array $same = [];
+
+    /** @var array<int, array<int, BigDecimal>> how much of what is deducted is taken off which line of an invoice, by that line and by the terms */
+    private array $taken = [];
 
     /** @param list<int> $projectIds */
     public function __construct(private readonly array $projectIds)
@@ -95,7 +104,7 @@ class Wages
             ->whereIntegerInRaw('invoice_lines.project_id', $this->projectIds)->where('invoices.status', 'posted')->orderBy('invoices.dated_on')->orderBy('invoice_lines.id')
             ->get([
                 'invoice_lines.id', 'invoice_lines.project_id', 'invoice_lines.invoice_id', 'invoices.number', 'invoice_lines.is_labour', 'invoice_lines.quantity', 'invoice_lines.price', 'part.quantity as part_quantity', 'part.amount as part_amount',
-                DB::raw('case when invoice_lines.is_labour then invoice_lines.estimate_line_id else coalesce(part.estimate_line_id, invoice_lines.estimate_line_id) end as line'),
+                DB::raw(self::LINE.' as line'),
             ]);
         foreach ($rows as $row) {
             $row->amount = match (true) {
@@ -142,15 +151,79 @@ class Wages
                 if ($row->amount === null && ! in_array($answer, ['shared', 'other'], true)) {
                     [$unclear[$deal->id], $row->holds[]] = [true, $deal->id];
                 } elseif ($row->amount !== null && $answer === 'same') {
-                    $part = BigDecimal::min($row->left, $deal->accrued->minus($deal->deducted));
-                    [$row->left, $deal->deducted] = [$row->left->minus($part), $deal->deducted->plus($part)];
+                    $this->same[] = [$deal->id, $row->id];
                 }
+            }
+        }
+        if ($this->same !== []) {
+            [$rest, $left] = [array_column($this->deals, 'accrued', 'id'), array_column($this->montage, 'left', 'id')];
+            self::pour($this->same, $rest, $left, $this->taken);
+            foreach ($this->same as [$deal, $line]) {
+                [$this->montage[$line]->left, $this->deals[$deal]->deducted] = [$left[$line], $this->deals[$deal]->accrued->minus($rest[$deal])];
             }
         }
         foreach ($this->deals as $deal) {
             $rest = $deal->accrued->minus($deal->deducted);
             [$deal->held, $deal->counted] = isset($unclear[$deal->id]) ? [$rest, Debts::sum([])] : [$deal->held, $rest];
         }
+    }
+
+    /**
+     * What masters have earned goes into the invoices that are the same work, the oldest first, as much as there is room for. If somebody finds his only invoice filled by another one who has room in a second invoice, that one moves over: otherwise the same work would be counted twice.
+     *
+     * @param  list<array{int, int}>  $pairs  the terms and the line of an invoice
+     * @param  array<int, BigDecimal>  $rest  by terms: what is in no invoice yet
+     * @param  array<int, ?BigDecimal>  $left  by line: how much room there still is
+     * @param  array<int, array<int, BigDecimal>>  $taken  by line and by terms, see $taken
+     */
+    private static function pour(array $pairs, array &$rest, array &$left, array &$taken): void
+    {
+        $lines = [];
+        foreach ($pairs as [$deal, $line]) {
+            $lines[$deal][] = $line;
+            $part = BigDecimal::min($left[$line], $rest[$deal]);
+            [$left[$line], $rest[$deal], $taken[$line][$deal]] = [$left[$line]->minus($part), $rest[$deal]->minus($part), $part->plus($taken[$line][$deal] ?? 0)];
+        }
+        foreach (array_keys($lines) as $deal) {
+            while ($rest[$deal]->isPositive() && $way = self::wayOut($deal, $lines, $left, $taken)) {
+                $last = $way[array_key_last($way)][1];
+                // Everybody on the way but himself gives up a part of the line that the one before him goes into.
+                $part = BigDecimal::min($rest[$deal], $left[$last], ...array_map(fn (int $at) => $taken[$way[$at - 1][1]][$way[$at][0]], array_slice(array_keys($way), 1)));
+                foreach ($way as $at => [$who, $line]) {
+                    $taken[$line][$who] = $part->plus($taken[$line][$who] ?? 0);
+                    if ($at > 0) {
+                        $before = $way[$at - 1][1];
+                        $taken[$before][$who] = $taken[$before][$who]->minus($part);
+                    }
+                }
+                [$rest[$deal], $left[$last]] = [$rest[$deal]->minus($part), $left[$last]->minus($part)];
+            }
+        }
+    }
+
+    /** @return ?list<array{int, int}> who goes into which line, himself first, so that the last of them finds room; null: there is none */
+    private static function wayOut(int $deal, array $lines, array $left, array $taken): ?array
+    {
+        [$ways, $met] = [[$deal => []], []];
+        for ($queue = [$deal]; $queue !== [];) {
+            $who = array_shift($queue);
+            foreach ($lines[$who] ?? [] as $line) {
+                if (isset($met[$line])) {
+                    continue;
+                }
+                [$met[$line], $way] = [true, [...$ways[$who], [$who, $line]]];
+                if ($left[$line]->isPositive()) {
+                    return $way;
+                }
+                foreach ($taken[$line] ?? [] as $other => $part) {
+                    if ($part->isPositive() && ! isset($ways[$other])) {
+                        [$ways[$other], $queue[]] = [$way, $other];
+                    }
+                }
+            }
+        }
+
+        return null;
     }
 
     /** How much of a job was accepted in the days of its terms, and how much of that somebody has been paid for. */
@@ -252,14 +325,11 @@ class Wages
         $here = fn (array $rows, string $key = 'project_id') => array_filter($rows, fn (object $row) => $row->{$key} === $projectId);
         [$deals, $montage, $jobs, $debts] = [$here($this->deals), $here($this->montage), $here($this->jobs), $here($this->debts, 'project')];
         // So much less would be counted if all that is asked about were the same work: no more than somebody has earned, and no more than the invoice has.
-        [$twice, $earned, $left] = [Debts::sum([]), array_column($deals, 'counted', 'id'), array_column($montage, 'left', 'id')];
-        foreach (array_keys($this->asked) as $pair) {
-            [$deal, $line] = explode('.', $pair);
-            if (isset($earned[$deal], $left[$line])) {
-                $part = BigDecimal::min($earned[$deal], $left[$line]);
-                [$earned[$deal], $left[$line], $twice] = [$earned[$deal]->minus($part), $left[$line]->minus($part), $twice->plus($part)];
-            }
-        }
+        [$earned, $left] = [array_column($deals, 'counted', 'id'), array_column($montage, 'left', 'id')];
+        $pairs = array_filter([...$this->same, ...array_map(fn (string $pair) => array_map(intval(...), explode('.', $pair)), array_keys($this->asked))], fn (array $pair) => isset($earned[$pair[0]], $left[$pair[1]]));
+        [$rest, $taken] = [$earned, $this->taken];
+        self::pour($pairs, $rest, $left, $taken);
+        $twice = Debts::sum($earned)->minus(Debts::sum($rest));
 
         return (object) [
             'accrued' => Debts::sum(array_column($deals, 'counted')), 'montage' => Debts::sum(array_filter(array_column($montage, 'amount'))),

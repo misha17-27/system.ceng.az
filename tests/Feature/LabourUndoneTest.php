@@ -6,6 +6,7 @@ use App\Models\DailyReport;
 use App\Models\Deal;
 use App\Models\EstimateLine;
 use App\Models\Project;
+use App\Support\Control\Waiting;
 use App\Support\Labour\Accruing;
 use App\Support\Labour\Deals;
 use App\Support\Labour\Labour;
@@ -83,8 +84,9 @@ class LabourUndoneTest extends TestCase
         $this->assertSame([[], null, false], [$this->undone(), $this->toDo('director'), $this->isPart()]);
         $deal = $this->arrived('Elşən', '2026-12-18');
         $this->assertSame([['terms: Elşən | 18.12.2026 tarixindən'], true], [$this->undone(), $this->isPart()]);
-        foreach (['manager', 'director'] as $who) {
-            $this->assertSame('Nə etmək lazımdır Şərtlər yazılmayıb: 1 Haqqının necə hesablandığını və qiymətini yazın. Elşən 18.12.2026 tarixindən', $this->toDo($who));
+        // The manager has no box for the price, so he is not asked for it.
+        foreach (['manager' => '', 'director' => ' və qiymətini'] as $who => $price) {
+            $this->assertSame("Nə etmək lazımdır Şərtlər yazılmayıb: 1 Haqqının necə hesablandığını{$price} yazın. Elşən 18.12.2026 tarixindən", $this->toDo($who));
             $this->get(route('deals', $this->project->id))->assertSee('<a class="row" href="'.route('deals.edit', $deal->id).'">', false);
         }
         $this->assertSame([null, null, null], array_map($this->toDo(...), ['foreman', 'estimator', 'finance']));
@@ -323,25 +325,79 @@ class LabourUndoneTest extends TestCase
         $this->accrue($this->deal('Elşən', 'fixed', '100', more: ['title' => 'Hasar']), who: 'director');
         [$vaqif, $kamran] = [$this->deal('Vaqif', 'month', '1500', more: ['starts_on' => '2026-12-01']), $this->deal('Kamran', 'day', '35')];
         $this->deal('Orxan', 'month', '1200', more: ['starts_on' => '2026-12-25']);
-        $undone = ['Şərtlər yazılmayıb: Tural', 'Hesablama təsdiq gözləyir: Rauf, Darvaza'];
+        // Nobody decides about what he has written himself.
+        $undone = ['Şərtlər yazılmayıb: Tural', 'Hesablama təsdiq gözləyir: Rauf, Darvaza. Özünüz yazdığınızı başqa layihə rəhbəri və ya şirkət rəhbəri təsdiqləyir.'];
+        $toDirector = ['Şərtlər yazılmayıb: Tural', 'Hesablama təsdiq gözləyir: Rauf, Darvaza'];
         $rest = 'Borc ödənilənə qədər layihəni “Təhvil verilib” statusunda saxlamaq daha yaxşıdır.';
         $month = fn (string $names) => "Bu ayın maaşı hələ təsdiqlənməyib: {$names}. Əvvəlcə “İşdən çıxıb” yazın və günlərini təsdiqləyin.";
         $this->assertSame([...$undone, $month('Vaqif'), "Ödənilməmiş borc var (ustalar və texnika üzrə). {$rest}"], $points('manager'));
-        $this->assertSame([...$undone, $month('Vaqif'), "Ödənilməmiş borc: 100,00 AZN (ustalar və texnika üzrə). {$rest}"], $points('director'));
+        $this->assertSame([...$toDirector, $month('Vaqif'), "Ödənilməmiş borc: 100,00 AZN (ustalar və texnika üzrə). {$rest}"], $points('director'));
         $this->get($page)->assertSee('<a href="'.route('deals', $this->project->id).'#ne-etmeli">Şərtlər yazılmayıb: Tural</a>', false);
         // A day wage waits as soon as he has been there.
         $this->mark($kamran, '2026-12-21');
         $this->spend('50');
-        $this->assertSame([...$undone, $month('Vaqif; Kamran'), "Ödənilməmiş borc: 150,00 AZN (ustalar və texnika üzrə 100,00; əlavə xərclər üzrə 50,00). {$rest}"], $points('director'));
+        $this->assertSame([...$toDirector, $month('Vaqif; Kamran'), "Ödənilməmiş borc: 150,00 AZN (ustalar və texnika üzrə 100,00; əlavə xərclər üzrə 50,00). {$rest}"], $points('director'));
         // He leaves today and is paid today.
         $this->leave($vaqif)->assertSessionHasNoErrors();
+        $this->assertSame(['Bu ayın maaşı hələ təsdiqlənməyib: Vaqif. Günlərini təsdiqləyin.', $month('Kamran')], array_slice($points('manager'), 2, 2));
         $this->leave($kamran)->assertSessionHasNoErrors();
-        $this->assertContains($month('Vaqif; Kamran'), $points('manager'));
+        $this->assertContains('Bu ayın maaşı hələ təsdiqlənməyib: Vaqif; Kamran. Günlərini təsdiqləyin.', $points('manager'));
+        $this->get($page)->assertSee('<a href="'.route('salaries', [$this->project->id, 'ay' => '2026-12']).'">Bu ayın maaşı', false);
         $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
         $this->assertSame([...$undone, "Ödənilməmiş borc var (ustalar və texnika üzrə, əlavə xərclər üzrə). {$rest}"], $points('manager'));
         // Whoever has left before has a month that is over.
         $this->leave($this->deal('Əli', 'month', '1000', more: ['starts_on' => '2026-12-01']), '2026-12-18')->assertSessionHasNoErrors();
         $this->assertSame([...$undone, 'Ay təsdiqlənməyib: Dekabr 2026'], array_slice($points('manager'), 0, 3));
+    }
+
+    /** The manager closes the project, and finance knows the prices. He is told whose it is, and led to where he can read about it: the block "Nə etmək lazımdır" has only what is his. */
+    public function test_the_question_before_closing_leads_to_what_it_names(): void
+    {
+        $asked = function (string $who): array {
+            preg_match('/<details class="danger" id="bagla".*?<ul>(.*?)<\/ul>/s', $this->switchTo($who)->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertOk()->getContent(), $list);
+            preg_match_all('/<a href="([^"]+)">(.*?)<\/a>/s', $list[1], $found);
+
+            return array_combine($found[2], $found[1]);
+        };
+        [$vuqar, $rauf] = [$this->deal('Vüqar', 'day'), $this->deal('Rauf', 'fixed', '900', more: ['title' => 'Darvaza'])];
+        $mine = $this->accrue($rauf);
+        $line = $this->line('2', '100');
+        $elshan = $this->deal('Elşən', 'volume', '5', $line, ['starts_on' => '2026-12-14']);
+        $row = $this->invoice([[$line, '100', '9']])->lines()->sole();
+        $this->divide($row, null)->assertSessionHasNoErrors();
+        $this->accepted($line, '60', [$elshan->id => '60'], daysAgo: 1);
+        $block = route('deals', $this->project->id).'#ne-etmeli';
+        $asks = $asked('manager');
+        $this->assertSame([
+            'Qiymət yazılmayıb: Vüqar, Günlük. Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazır.' => route('deals.show', $vuqar->id).'#qiymet',
+            'Hesablama təsdiq gözləyir: Rauf, Darvaza. Özünüz yazdığınızı başqa layihə rəhbəri və ya şirkət rəhbəri təsdiqləyir.' => route('accruals.show', $mine->id),
+            'Paket bölünməyib: İnvoys № '.$row->invoice->number.', Dam örtüyü (B01-002). Montajın məbləğini maliyyə əməkdaşı və ya şirkət rəhbəri yazır.' => route('deals.show', $elshan->id).'#montaj',
+            'Eyni işdir? Cavab yazılmayıb: Elşən, Dam örtüyü (B01-002)' => $block,
+        ], array_slice($asks, 0, 4));
+        foreach (array_slice(array_values($asks), 0, 3) as $at => $url) {
+            $this->assertStringContainsString([$missing = 'Qiymət hələ yazılmayıb. Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazır.', 'Şirkət rəhbərinin qərarı gözlənilir', 'Montajın məbləği invoysda ayrılmayıb'][$at], $this->said($this->get($url)->assertOk()));
+        }
+        // Whoever writes the price reads of it above the box for it, and once it is there nothing is missing.
+        $this->assertStringNotContainsString($missing, $this->said($this->switchTo('finance')->get(route('deals.show', $vuqar->id))->assertOk()));
+        $this->price($vuqar, '45')->assertSessionHasNoErrors();
+        $this->assertStringNotContainsString('yazılmayıb. Qiyməti', $this->said($this->switchTo('manager')->get(route('deals.show', $vuqar->id))->assertOk()));
+        $this->assertStringNotContainsString('45,00', $this->said($this->get(route('deals.show', $vuqar->id))));
+        // The director can do all of it. Whoever has something of his own there finds it in the block.
+        $this->assertSame([$block], array_values(array_unique(array_slice(array_values($asked('director')), 0, 4))));
+        $this->assertStringNotContainsString('yazır', implode(' ', array_keys($asked('director'))));
+    }
+
+    /** Whoever sees the cash but not what people earn is told that there is a debt, and to whom. The total would say the rest. */
+    public function test_the_question_before_closing_says_no_sum_that_is_closed(): void
+    {
+        $this->accrue($this->deal('Elşən', 'fixed', '1234.56'), who: 'director');
+        $this->spend('50');
+        $this->people['both'] = $this->person('both', [Role::Manager, Role::Buyer]);
+        $this->project->members()->attach($this->people['both']);
+        $page = $this->said($this->switchTo('both')->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertOk());
+        $this->assertStringContainsString('Ödənilməmiş borc var (ustalar və texnika üzrə, əlavə xərclər üzrə).', $page);
+        $this->assertStringNotContainsString('234,56', $page);
+        $this->assertStringNotContainsString('284,56', $page);
     }
 
     /** In a closed project nobody can do anything about it: the page says why the sum is not whole, and asks nobody. */
@@ -409,5 +465,32 @@ class LabourUndoneTest extends TestCase
         $says();
         $this->travelTo('2027-02-01 10:00');
         $says();
+    }
+
+    /** Zaur shares the work, but begins only in January, and nothing can be written for him before that. */
+    public function test_unpaid_work_leads_to_somebody_who_has_begun(): void
+    {
+        $this->accepted($this->plaster, '60', daysAgo: 5);
+        $zaur = $this->deal('Zaur', 'volume', '8', $this->plaster, ['starts_on' => '2027-01-10']);
+        $share = ['job' => (string) $zaur->refresh()->job_id];
+        $former = $this->deal('Tural', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-01', 'ends_on' => '2026-12-17', ...$share]);
+        $url = fn () => Undone::of($this->project->fresh())->firstWhere('kind', 'left')->url($this->people['manager']);
+        $this->assertSame(route('deals.show', $former->id), $url());
+        $this->switchTo('manager')->get($url())->assertSee('>Hesabla</a>', false);
+        $now = $this->deal('Fərid', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-10', ...$share]);
+        $this->assertSame(route('deals.show', $now->id), $url());
+    }
+
+    /** Only the price is missing: the manager can do nothing about the month, and finance is asked for the price. */
+    public function test_a_month_without_a_price_is_not_asked_for(): void
+    {
+        $deal = $this->deal('Vüqar', 'month', more: ['starts_on' => '2026-12-01']);
+        $this->mark($deal, '2026-12-01', '2026-12-31');
+        $this->travelTo('2027-01-04 10:00');
+        $this->assertSame(['wage_price: Vüqar, Aylıq maaş | 01.12.2026 tarixindən'], $this->undone());
+        $waits = fn () => str_contains(Waiting::of($this->people['manager'])->toJson(JSON_UNESCAPED_UNICODE), 'Dekabr 2026, 1 nəfər');
+        $this->assertSame([null, false], [$this->toDo('manager'), $waits()]);
+        $this->price($deal, '1500', '2026-12-01')->assertSessionHasNoErrors();
+        $this->assertSame([['salary: Dekabr 2026 | 1 nəfər: Vüqar'], true], [$this->undone(), $waits()]);
     }
 }

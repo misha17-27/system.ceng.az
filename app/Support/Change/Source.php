@@ -37,7 +37,7 @@ class Source
     /**
      * @param  string  $key  as the request keeps it: "line:12", "extra:5", "gap:c123", "approval:7", "schedule"
      * @param  ?Change  $change  the request that is about the same already
-     * @param  array  $about  what the form is filled in with. The customer reads it, so it never names a price
+     * @param  array  $about  what the form is filled in with. The customer reads the words, so they never name a price or say how much is done already
      * @param  ?Closure(): list<array{?EstimateLine, array}>  $rows  see Changes::open(). A page that only shows the button does not ask
      * @param  int  $days  the last day of the contract moves by so many working days
      */
@@ -87,8 +87,8 @@ class Source
         [$line, $much] = [$row->line, qty($row->quantity)." {$row->unit}"];
         // What was taken out comes back as it was, and what is there keeps its price.
         [$text, $said] = $line->isRemoved()
-            ? ["{$row->title} smetadan çıxarılıb, amma {$much} görülüb. Bu iş müqaviləyə qaytarılmalıdır.", ['quantity' => (string) $row->quantity, 'price' => $line->sale_price]]
-            : ["{$row->title}: {$row->about}. Artıq görülən {$much} müqaviləyə əlavə olunmalıdır.", ['quantity' => (string) $row->quantity]];
+            ? ["{$row->title} smetadan çıxarılıb, amma bu iş lazımdır: müqaviləyə {$much} qaytarılmalıdır.", ['quantity' => (string) $row->quantity, 'price' => $line->sale_price]]
+            : ["{$row->title}: smetada ".qty($line->plan())." {$row->unit} var, amma daha çoxu lazımdır. Müqaviləyə {$much} əlavə olunmalıdır.", ['quantity' => (string) $row->quantity]];
 
         return new self($row->source, $row->change, [...self::at($line->site), 'what' => $text, 'done_quantity' => (string) $row->quantity, 'done_unit' => $row->unit], fn () => [[$line, $said]]);
     }
@@ -181,7 +181,8 @@ class Source
         if (! $known && ! in_array($approval->status, ['approved', 'changes'], true)) {
             return null;
         }
-        $items = $approval->items->map(fn (ApprovalItem $row) => $row->item());
+        // Only the page of the question itself has read its positions already.
+        $items = $approval->loadMissing(array_map(fn (string $name) => "items.{$name}", ApprovalItem::ITEM))->items->map(fn (ApprovalItem $row) => $row->item());
         $names = $items->map(fn (EstimateLine|ExtraMaterial $item) => "{$item->code()} {$item->name}")->implode(', ');
         $answer = $approval->status === 'approved' ? "Sifarişçi “{$approval->name()}” materialını təsdiqləyib" : 'Sifarişçi başqa material istəyir';
         $words = $approval->status === 'changes' && filled($approval->comment) ? ". Sifarişçi yazıb: {$approval->comment}" : '';

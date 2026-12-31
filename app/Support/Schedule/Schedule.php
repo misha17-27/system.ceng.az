@@ -75,13 +75,14 @@ class Schedule
     /** @return Collection<int, ScheduleTask> by id, each with its line, the person who answers for it and what has to end before it */
     private static function read(Project $project, ?array $lines, ?Collection $tasks): Collection
     {
+        $areTogether = $tasks !== null;
         $tasks ??= ScheduleTask::present()->where('project_id', $project->id)->when($lines !== null, fn (Builder $query) => $query->whereIntegerInRaw('estimate_line_id', $lines))->orderBy('id')->get()->toBase();
         if ($tasks->isEmpty()) {
             return $tasks;
         }
         $tasks = $tasks->keyBy('id');
-        // The material of these works is in the same buildings and estimates, see WorkMaterial::of().
-        relate($tasks, 'line', 'estimate_line_id', EstimateLine::ofProject($project->load(['sites', 'estimates']), $tasks->map(fn (ScheduleTask $task) => $task->getAttributes()['estimate_line_id']), isLoaded: true));
+        // The material of these works is in the same buildings and estimates, see WorkMaterial::of(). A page with several projects has read them for all of them together.
+        relate($tasks, 'line', 'estimate_line_id', EstimateLine::ofProject($areTogether ? $project->loadMissing(['sites', 'estimates']) : $project->load(['sites', 'estimates']), $tasks->map(fn (ScheduleTask $task) => $task->getAttributes()['estimate_line_id']), isLoaded: true));
         if (! $tasks->first()->relationLoaded('responsible')) {
             relate($tasks, 'responsible', 'responsible_id', User::whereIntegerInRaw('id', $tasks->map(fn (ScheduleTask $task) => $task->getAttributes()['responsible_id'])->filter()->unique())->get());
         }
@@ -324,6 +325,20 @@ class Schedule
             ->distinct()->pluck('schedule_tasks.estimate_line_id')->all();
 
         return $lines ? WorkMaterial::of(new self($project, $lines), $refs, $check, $isShared) : collect();
+    }
+
+    /**
+     * Of many projects those where firstNeeds() may find something: mostly nothing has to be asked project by project.
+     *
+     * @param  list<int>  $projectIds
+     * @param  list<string>  $refs  materials of these projects
+     * @return list<int>
+     */
+    public static function speaking(array $projectIds, array $refs): array
+    {
+        $named = Supply::only(DB::table('schedule_materials')->join('schedule_tasks', 'schedule_tasks.id', '=', 'schedule_materials.task_id')->whereIn(aside('project_id'), $projectIds)->whereNull('removed_in'), 'schedule_materials', $refs);
+
+        return [...$named->distinct()->pluck('project_id')->all(), ...DrawingCheck::sharing($projectIds)];
     }
 
     /**

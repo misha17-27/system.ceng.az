@@ -29,7 +29,7 @@ use Illuminate\Validation\ValidationException;
 class Accruing
 {
     /** No sum of a page is so large, and the database has no room for it. */
-    private const MOST = '1000000000000';
+    public const MOST = '1000000000000';
 
     private const TOO_MUCH = 'Məbləğ həddən artıq böyük alınır. Həcmi və qiyməti yoxlayın.';
 
@@ -409,6 +409,12 @@ class Accruing
         // Of a whole sum there is no quantity: it is worth its price.
         $worth = fn (Accrual $accrual) => self::sum(BigDecimal::of($accrual->quantity ?? 1), ($price = self::priceOf($rates, $accrual->to_on)) === null ? null : BigDecimal::of($price));
         rewrite('accruals', $open->map(fn (Accrual $accrual) => [...$accrual->getAttributes(), ...$worth($accrual), 'updated_at' => now()->format('Y-m-d H:i:s')])->values()->all());
+        // Whoever has divided it did so with the former sum. The parts are never more than the whole, so then it has to be divided again.
+        $parts = $open->isEmpty() ? collect() : AccrualShare::whereNull('replaced_at')->whereIntegerInRaw('accrual_id', $open->modelKeys())->toBase()->get(['accrual_id', 'amount'])->groupBy('accrual_id');
+        $tooMuch = $parts->isEmpty() ? collect() : $open->filter(fn (Accrual $accrual) => $parts->has($accrual->id) && Debts::sum($parts[$accrual->id]->map(fn (object $part) => decimal($part->amount)))->isGreaterThan($worth($accrual)['amount'] ?? 0));
+        if ($tooMuch->isNotEmpty()) {
+            AccrualShare::whereNull('replaced_at')->whereIntegerInRaw('accrual_id', $tooMuch->pluck('id'))->update(['replaced_at' => now()]);
+        }
         self::end(DB::table('accruals')->whereIntegerInRaw('id', $wrong->modelKeys()), self::REPRICED, $user);
         self::write($wrong->map(fn (Accrual $accrual) => [
             ...array_diff_key($accrual->getAttributes(), ['id' => 1, 'form_key' => 1, 'created_at' => 1, 'updated_at' => 1]), ...$worth($accrual), 'posted_on' => today()->format('Y-m-d 00:00:00'),

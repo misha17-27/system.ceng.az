@@ -12,7 +12,7 @@
 @if ($rents)<p class="note">Texnikasını icarəyə verir. Onun invoysunu və ya qəbzini ödənişə əlavə edin, ayrıca invoys kimi yazmayın: xərc iki dəfə sayılar.</p>
 @elseif ($performer->kind === 'company')<p class="note">Kim invoys göndərirsə, o təchizatçıdır: onun invoyslarını @can('see-purchases')<a href="{{ route('suppliers') }}">“Təchizatçılar” bölməsində</a>@else “Təchizatçılar” bölməsində @endcan yazın.</p>@endif
 <section id="layiheler"><h2>Layihələr</h2>
-@if ($projects->isEmpty())<p class="empty">{{ $isElsewhere ? 'Sizin layihələrdə onunla razılaşma yoxdur, amma başqa layihədə var.' : 'Onunla hələ razılaşma yoxdur. Layihədə “Razılaşma yaz” və ya “Texnika gəldi” düyməsini basın.' }}</p>
+@if ($projects->isEmpty())<p class="empty">{{ $isElsewhere ? 'Sizin layihələrdə onunla razılaşma yoxdur, amma başqa layihədə var.' : 'Onunla hələ razılaşma yoxdur. '.App\Support\Labour\Performers::begin($user) }}</p>
 @else
 <table class="grid"><thead><tr><th>Layihə</th><th>Nə iş görür?</th>@if ($wages)<th class="n">Razılaşılıb</th><th class="n">Hesablanıb</th><th class="n">Ödənilib</th><th class="n">Borc</th><th class="n">Avans</th>@endif</tr></thead><tbody>
 @foreach ($projects as $project)<tr><td class="what"><strong><a href="{{ route('deals', $project->id) }}">{{ $project->title() }}</a></strong></td>
@@ -23,5 +23,5 @@
 <p class="hint">Bir layihənin avansı başqa layihənin borcunu bağlamır, ona görə bu iki məbləğ bir-birindən çıxılmır.</p>@endif
 @endif</section>
 @includeWhen($wages, 'performers.payments')
-@if ($canDrop && $user->marksWorkers())<section>@include('partials.danger', ['bag' => 'sil', 'action' => route('performers.drop', $performer->id), 'text' => 'Kartı sil', 'question' => 'Onunla heç bir layihədə razılaşma yoxdur. Kart siyahıdan silinsin?', 'yes' => 'Bəli, sil', 'deletes' => true])</section>@endif
+@if ($canDrop && $user->marksWorkers())<section>@include('partials.danger', ['bag' => 'sil', 'action' => route('performers.drop', $performer->id), 'text' => 'Kartı sil', 'question' => 'Onunla heç bir layihədə razılaşma yoxdur. Kart siyahıdan silinsin?', 'yes' => 'Bəli, sil', 'deletes' => true])</section>@elseif ($kept && $user->marksWorkers())<p class="hint">{{ $kept }}</p>@endif
 @endsection

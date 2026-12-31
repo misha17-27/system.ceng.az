@@ -12,6 +12,7 @@ readonly class Need
      * @param  ?BigDecimal  $beyond  what the drawings need more than the estimate has, once it is decided that the company provides it
      * @param  array<string, self>  $others  the same material under other codes, as much of it as is there for this one, see Shares
      * @param  bool  $isOpen  the drawings needed more, the numbers have changed since that was decided, and nobody has looked at it again
+     * @param  list<object{order_id: int, supplier: string, expected_on: ?string, left: BigDecimal}>  $orders  what brings the part that is on its way, the nearest day first
      */
     public function __construct(
         public ?BigDecimal $plan,
@@ -22,6 +23,7 @@ readonly class Need
         public ?BigDecimal $beyond = null,
         public array $others = [],
         public bool $isOpen = false,
+        public array $orders = [],
     ) {}
 
     /** Everything that is needed. Null when nobody has said how much that is. */

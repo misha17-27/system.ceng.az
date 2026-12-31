@@ -7,6 +7,7 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\LogEntry;
 use App\Models\Notice;
+use App\Models\Project;
 use App\Models\ScheduleTask;
 use App\Support\Approval\ApprovalRules;
 use App\Support\Approval\Clearance;
@@ -148,6 +149,36 @@ class ApprovalRulesTest extends TestCase
         $this->people['customer']->roles()->create(['role' => 'foreman']);
         $this->assertSame([], $this->project->fresh()->representatives()->modelKeys());
         $this->assertFalse($this->people['customer']->fresh()->mayApprove($this->project));
+    }
+
+    /** Whoever has to call the customer reads on the card whose word counts, and in which project. */
+    public function test_the_card_of_the_customer_says_who_answers_for_what_in_which_project(): void
+    {
+        [$rauf, $leyla, $nigar] = [$this->people['customer'], $this->person('leyla', [Role::Customer]), $this->person('nigar', [Role::Customer])];
+        $rauf->update(['full_name' => 'Rauf Əliyev']);
+        $bridge = $this->makeProject('Körpü');
+        $bridge->forceFill(['customer_id' => $this->project->customer_id])->save();
+        $bridge->members()->attach(array_column([$this->people['manager'], $rauf, $leyla], 'id'));
+        $this->project->members()->attach([$leyla->id, $nigar->id]);
+        $gives = function (Project $project, array $people, array $agreed): void {
+            $url = route('approvals.rules', $project->id);
+            $this->switchTo('manager')->post($url, ['version' => $this->versionOf($url), 'named' => '1', 'people' => array_column($people, 'id'), 'agreed' => array_column($agreed, 'id')])->assertSessionHas('success', 'Saxlanıldı.');
+        };
+        $card = fn (string $who = 'director') => preg_replace('/^.* Sistemə giriş | Giriş vermək .*$| Girişi rəhbər .*$| Son giriş: məlum deyil/u', '', $this->said($this->switchTo($who)->get(route('customers.edit', $this->project->customer_id))->assertOk()));
+        $this->assertSame('Leyla L-001 Məktəb, L-002 Körpü Nigar L-001 Məktəb Rauf Əliyev L-001 Məktəb, L-002 Körpü', $card());
+
+        $gives($this->project, [$rauf], [$leyla]);
+        $gives($bridge, [$leyla], [$leyla]);
+        $says = 'Leyla L-001 Məktəb (qiymət və müddət dəyişikliyini təsdiqləyir), L-002 Körpü (materialları, qiymət və müddət dəyişikliyini təsdiqləyir) Nigar L-001 Məktəb Rauf Əliyev L-001 Məktəb';
+        $this->assertSame("{$says} (materialları təsdiqləyir), L-002 Körpü", $card());
+        $this->assertSame("{$says} (materialları təsdiqləyir), L-002 Körpü", $card('manager'));
+
+        // One who is switched off, or who begins to work for the company, answers for nobody.
+        $rauf->forceFill(['is_active' => false])->save();
+        $this->assertSame("{$says}, L-002 Körpü Deaktiv", $card());
+        $rauf->forceFill(['is_active' => true])->save();
+        $rauf->roles()->create(['role' => 'foreman']);
+        $this->assertSame("{$says}, L-002 Körpü", $card());
     }
 
     /**

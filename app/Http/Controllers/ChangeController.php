@@ -136,7 +136,9 @@ class ChangeController extends Controller
     {
         $change = $this->openChange($request, $id);
         if (! $change->canBeDescribedBy($request->user())) {
-            throw new HttpResponseException($this->back($change)->with('warning', $change->isCounting() ? 'Bu sorğunu onu yazan əməkdaş düzəldir.' : 'Sorğunun vəziyyəti: “'.Change::STATUSES[$change->status].'”. Onu indi dəyişmək olmaz.'));
+            $typed = $request->isMethod('get') ? $request->old('what') : $request->input('what');
+            throw new HttpResponseException($this->back($change)->with('warning', ($change->isCounting() ? 'Bu sorğunu onu yazan əməkdaş düzəldir.' : 'Sorğunun vəziyyəti: “'.Change::STATUSES[$change->status].'”. Onu indi dəyişmək olmaz.')
+                .(blank($typed) || $typed === $change->what ? '' : " Yazdığınız saxlanılmadı: “{$typed}”.")));
         }
 
         return $change;
@@ -193,7 +195,13 @@ class ChangeController extends Controller
         $change = Source::open($this->changes, $project, $request->user(), [...$key, ...$about], $photos, $papers);
 
         $isMine = $change->user_id === $request->user()->id;
-        $advice = $change->canBeDescribedBy($request->user()) ? 'Lazımdırsa, onu'.($photos || $papers ? ' və seçdiyiniz faylları' : '').' burada əlavə edin.' : "Lazımdırsa, bunu {$change->user->full_name} adlı əməkdaşa deyin.";
+        // Whoever has opened it cannot change its words either once it was handed on.
+        $advice = match (true) {
+            $change->canBeDescribedBy($request->user()) => 'Lazımdırsa, onu'.($photos || $papers ? ' və seçdiyiniz faylları' : '').' burada əlavə edin.',
+            $change->user->is_active && $change->canBeDescribedBy($change->user) => "Lazımdırsa, bunu {$change->user->full_name} adlı əməkdaşa deyin.",
+            $request->user()->editsProjects() => 'Lazımdırsa, “Yenidən hesabla” düyməsini basın və orada əlavə edin.',
+            default => 'Lazımdırsa, bunu layihə rəhbərinə deyin.',
+        };
 
         return $this->back($change)->with(...match (true) {
             $change->wasRecentlyCreated => ['success', 'Göndərildi. İndi dəyişiklik hesablanacaq, nəticəsi sizə bildiriləcək.'],
@@ -234,7 +242,7 @@ class ChangeController extends Controller
     public function withdraw(Request $request, int $id)
     {
         $change = $this->openChange($request, $id);
-        $done = $this->changes->withdraw($change, $request->user(), $this->reason($request, 'gerigotur'));
+        $done = $this->sayWhy($request, $change, 'withdraw', 'gerigotur');
 
         return $this->back($change)->with(...$done ? ['success', 'Sorğu geri götürüldü.'] : ['warning', 'Bu sorğu artıq geri götürülüb.']);
     }

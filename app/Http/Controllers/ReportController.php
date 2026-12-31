@@ -12,6 +12,7 @@ use App\Models\Site;
 use App\Models\StockMovement;
 use App\Rules\Amount;
 use App\Support\Change\Unagreed;
+use App\Support\Control\Duties;
 use App\Support\Labour\Attendance;
 use App\Support\Money\Wages;
 use App\Support\Notices;
@@ -26,6 +27,7 @@ use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
@@ -126,10 +128,12 @@ class ReportController extends Controller
         $sites = $project->sites;
         $buildings = $sites->where('code', '!=', Site::GENERAL);
         $last = DailyReport::where('project_id', $id)->where('user_id', $request->user()->id)->orderByDesc('id')->value('site_id');
+        // Whoever has been told that a day is missing comes to write about that day, see Notices::reports().
+        $day = $this->word($request, 'gun') === ($missing = Duties::lastWorkday()) ? Carbon::parse($missing) : today();
 
         return view('reports.form', [
-            'project' => $project, 'sites' => $sites, 'people' => Attendance::reported($id, today()),
-            'report' => new DailyReport(['site_id' => $last ?? ($buildings->count() === 1 ? $buildings->first()->id : null), 'work_date' => today()]),
+            'project' => $project, 'sites' => $sites, 'people' => Attendance::reported($id, $day),
+            'report' => new DailyReport(['site_id' => $last ?? ($buildings->count() === 1 ? $buildings->first()->id : null), 'work_date' => $day]),
         ]);
     }
 

@@ -144,8 +144,28 @@ class UnagreedTest extends TestCase
         $block = $this->block();
         $this->assertStringContainsString('smetadan çıxarılıb görülüb 30 m²', $block);
         $this->assertStringContainsString('məlum deyil', $block);
-        $this->assertStringContainsString('1 mövqenin satış qiyməti məlum deyil', $block);
+        $this->assertStringContainsString('Satış qiyməti məlum olmayan işlər bu cəmə daxil deyil: 1.', $block);
         $this->assertStringContainsString('300,83', $block);
+    }
+
+    /** 12 m of a fence for which nobody has a price yet: that is not nothing. */
+    public function test_work_that_stands_only_in_a_request_has_no_price_and_is_not_worth_nothing(): void
+    {
+        $line = $this->line('1', '100', more: ['sale_price' => '25']);
+        $this->signed();
+        $this->changeAsked(['what' => 'Həyətin arxa hasarı uzanıb', 'done_quantity' => '12', 'done_unit' => 'm', 'files' => [$this->picture()]]);
+        foreach (['director', 'finance'] as $who) {
+            $block = $this->block($who);
+            $this->assertStringContainsString('Görülən işin satış qiyməti məlum deyil.', $block, $who);
+            $this->assertStringNotContainsString('0,00 AZN', $block, $who);
+        }
+        $this->done($line, '104');
+        $this->assertStringContainsString('Görülən işin cəmi, satış qiyməti ilə: 100,00 AZN . Satış qiyməti məlum olmayan işlər bu cəmə daxil deyil: 1.', $this->block('finance'));
+        $this->assertStringNotContainsString('satış qiyməti', $this->block('foreman'));
+        // Material alone is no work: it stands in no estimate and has no sale price that anybody waits for.
+        $this->assertSame(1, (new Unagreed($this->project))->unpriced());
+        $this->extra('Ankraj', '40', '3.5');
+        $this->assertSame(1, (new Unagreed($this->project))->unpriced());
     }
 
     // ---- who sees what
@@ -244,15 +264,15 @@ class UnagreedTest extends TestCase
             $this->assertStringContainsString($text, $block);
         }
         $this->assertStringNotContainsString('Hələ görülməyib', $block);
-        // Until somebody counts it nobody knows what it is worth, and that is not a price that is missing.
-        $this->assertSame(0, (new Unagreed($this->project))->unpriced());
+        // Until somebody counts it nobody knows what it is worth.
+        $this->assertSame(1, (new Unagreed($this->project))->unpriced());
 
         // The same work stands in the list once: by its line, if the request is about that.
         $this->done($line, '105');
         $this->changeRow($done, $line, '5');
         $this->assertSame(['B01-001 Dam örtüyü 5 m² 110.00'], $this->rows());
         $this->assertStringContainsString('Dəyişiklik № 2 Hesablanır', $this->block());
-        $this->switchTo('manager')->post(route('changes.withdraw', $done->id), ['reason' => 'Sökülür'])->assertSessionHas('success');
+        $this->changeEnded('withdraw', $done, 'Sökülür')->assertSessionHas('success');
         $this->assertStringContainsString('Sorğu aç', $this->block());
     }
 
@@ -268,11 +288,16 @@ class UnagreedTest extends TestCase
         $this->assertSame(['5', '2', $change->id], [qty($row->quantity), qty($row->asked), $row->change->id]);
         $block = $this->block();
         $this->assertStringContainsString('Sorğuda +2 m² yazılıb, artıq iş isə 5 m². Sorğunu düzəldin.', $block);
+        // Neither of these can put it right.
+        foreach (['foreman', 'finance'] as $who) {
+            $this->assertStringContainsString('artıq iş isə 5 m².', $theirs = $this->block($who));
+            $this->assertStringNotContainsString('Sorğunu düzəldin', $theirs, $who);
+        }
         $this->assertStringNotContainsString('Sorğu aç', $block);
         $this->changeRow($change, $line, '5');
         $this->assertStringNotContainsString('Sorğunu düzəldin', $this->block());
         // One that makes the line smaller is not about this work.
-        $this->switchTo('manager')->post(route('changes.withdraw', $change->id), ['reason' => 'Lazım deyil'])->assertSessionHas('success');
+        $this->changeEnded('withdraw', $change)->assertSessionHas('success');
         $this->changeRow($this->changeAsked(), $other = $this->line('2', '50'), '-20');
         $this->approve($this->reported([[$other, '52']]))->assertSessionHasNoErrors();
         $this->assertSame([null, null], (new Unagreed($this->project))->rows->pluck('change')->all());
@@ -318,6 +343,20 @@ class UnagreedTest extends TestCase
     }
 
     /** 60 of 100 are done, and then the customer has 40 more: on the same day it is not 60% any more but 42,9%. Whoever reads it is told why, and so is the customer. */
+    /** After that nobody can ask the customer any more. */
+    public function test_whoever_closes_the_project_reads_of_it(): void
+    {
+        $line = $this->line('1', '100', more: ['sale_price' => '25']);
+        $this->done($line, '105');
+        $question = fn () => $this->said($this->switchTo('director')->get(route('projects.show', $this->project->id).'?bagla=1')->assertOk());
+        // Without a contract there is nothing that anybody could have agreed to.
+        $this->assertStringNotContainsString('Razılaşdırılmamış iş və material', $question());
+        $this->signed();
+        $this->assertStringContainsString('Razılaşdırılmamış iş və material: 1 mövqe', $question());
+        $this->changeInForce($line, '5');
+        $this->assertStringNotContainsString('Razılaşdırılmamış iş və material', $question());
+    }
+
     public function test_a_percent_that_has_become_less_says_why(): void
     {
         $line = $this->line('1', '100', more: ['sale_price' => '25']);

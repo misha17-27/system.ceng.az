@@ -49,7 +49,7 @@ class SupplierController extends Controller
             ->orderByDesc('happened_on')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: $page)->withQueryString()->fragment('odenisler');
 
         return [
-            'debts' => $debts->mapWithKeys(fn (SupplierDebt $debt) => [$projects[$debt->projectId]->title() => $debt]), 'mine' => $projects->keys()->all(),
+            'debts' => $debts->mapWithKeys(fn (SupplierDebt $debt) => [$projects[$debt->projectId]->title() => $debt]), 'late' => InvoiceRows::late($debts->all()), 'mine' => $projects->keys()->all(),
             'invoices' => $invoices->setCollection($rows->of($invoices->getCollection(), $all)),
             'payments' => $paid(MoneyOperation::PAYMENTS, PaymentController::FULL, 'odenis'),
             // They are taken off what was paid, so whoever adds up this page has to see them.

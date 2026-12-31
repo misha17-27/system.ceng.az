@@ -156,6 +156,34 @@ class ProjectsTest extends TestCase
         $this->get($question)->assertOk()->assertDontSee('Bəli, layihəni bağla');
     }
 
+    /** Before a building is handed over its defects are given out as tasks, and in a closed project nobody can finish them any more. */
+    public function test_the_question_before_closing_begins_with_the_tasks_that_nobody_has_finished(): void
+    {
+        $page = route('projects.show', [$this->project->id, 'bagla' => 1]);
+        $says = fn () => $this->said($this->switchTo('manager')->get($page)->assertOk()->assertSee('Bəli, layihəni bağla'));
+        $this->reported([[$this->line('1', '100'), '10']]);
+        $this->assertStringContainsString('Layihədə hələ açıq qalıb: Təsdiq gözləyir: 1 hesabat', $says());
+
+        // One is new, two are being worked on, one of them is late, and a fourth belongs to another project.
+        [$new, $late, $crack] = [$this->task(), $this->task('storekeeper', ['due_on' => today()->format('Y-m-d')]), $this->task(more: ['title' => 'Fasaddakı çatı düzəlt'])];
+        [$school, $this->project] = [$this->project, $this->makeProject('Bağça')];
+        $this->project->members()->attach(array_column($this->people, 'id'));
+        $this->task();
+        $this->project = $school;
+        foreach (['storekeeper' => $late, 'foreman' => $crack] as $who => $task) {
+            $this->switchTo($who)->post(route('tasks.move', $task->id), ['action' => 'start'])->assertSessionHasNoErrors();
+        }
+        $this->travelTo(now()->addDays(3));
+        $this->assertStringContainsString('Layihədə hələ açıq qalıb: Bitməyib: 3 tapşırıq Təsdiq gözləyir: 1 hesabat', $says());
+
+        // Finished and cancelled ones are not waited for.
+        $this->switchTo('foreman')->post(route('tasks.move', $crack->id), ['action' => 'done'])->assertSessionHasNoErrors();
+        $this->switchTo('manager')->post(route('tasks.cancel', $new->id), ['reason' => 'Lazım deyil', 'version' => $this->versionOf(route('tasks.show', $new->id))])->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Bitməyib: 1 tapşırıq', $says());
+        $this->switchTo('storekeeper')->post(route('tasks.move', $late->id), ['action' => 'done'])->assertSessionHasNoErrors();
+        $this->assertStringNotContainsString('Bitməyib', $says());
+    }
+
     /** Somebody still waits for what lies in the store for a request, and nothing can be handed out in a closed project. What was only put aside for a building waits for nobody. */
     public function test_the_question_before_closing_names_what_requests_have_not_got_yet(): void
     {

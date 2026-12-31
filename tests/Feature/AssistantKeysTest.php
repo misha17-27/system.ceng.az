@@ -234,7 +234,9 @@ class AssistantKeysTest extends TestCase
 
     public function test_the_steps_for_the_phone_are_shown_only_on_an_open_address(): void
     {
-        $this->switchTo('director')->get(route('assistant'))->assertSee('Köməkçi faylı')->assertSee('Hazırda o, internetdə deyil')->assertDontSee('Add custom connector');
+        $this->switchTo('director')->get(route('assistant'))->assertSee('Köməkçi faylı')->assertSee('Hazırda o, internetdə deyil')->assertDontSee('Add custom connector')
+            // With the key saved people do not know where to ask, and try it in the search of the site.
+            ->assertSeeInOrder(['Açarı yapışdırın', 'Claude-da yeni söhbət açın', 'icazə verin', 'Saytın yuxarısındakı axtarış Claude ilə bağlı deyil']);
         $this->get('https://tikinti.test/komekci')->assertSee('Add custom connector')->assertSee('https://tikinti.test/mcp')->assertDontSee('Hazırda o, internetdə deyil');
     }
 }

@@ -155,8 +155,16 @@ class ChangesTest extends TestCase
         $this->changeAsked(['source' => $second]);
         $this->assertSame([$source], Changes::known($this->project, [$source, 'line:999999', null])->keys()->all());
         // Once it is over, one can ask again.
-        $this->switchTo('manager')->post(route('changes.withdraw', $first->id), ['reason' => 'Lazım deyil'])->assertSessionHas('success');
+        $this->changeEnded('withdraw', $first)->assertSessionHas('success');
         $this->assertSame(3, $this->changeAsked(['source' => $source])->number);
+    }
+
+    /** Three photos would go over the phone and be lost, only because a choice is missing. */
+    public function test_the_browser_asks_who_wanted_it_before_anything_is_sent(): void
+    {
+        $this->signed();
+        $page = $this->switchTo('foreman')->get(route('changes.create', $this->project->id))->assertOk()->getContent();
+        $this->assertMatchesRegularExpression('/<select id="asked_by" name="asked_by"[^>]* required="required"/', $page);
     }
 
     // ---- whose turn it is
@@ -175,7 +183,8 @@ class ChangesTest extends TestCase
         };
         $counts = 'Smeta mühəndisi hesablayır: Estimator.';
         $first = 'Müqavilənin məbləği və ya müddəti dəyişir, ona görə əvvəlcə sifarişçi razı olmalıdır.';
-        $reads(estimator: 'Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın.', manager: "{$counts} Siz də mövqe əlavə edə bilərsiniz.", director: "{$counts} Siz də mövqe əlavə edə bilərsiniz.", foreman: $counts, finance: $counts);
+        $days = 'Yalnız müddət dəyişirsə, “Müddət və işlər” düyməsini basın.';
+        $reads(estimator: 'Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın. Yalnız müddət dəyişirsə, heç nə yazmayın: onu layihə rəhbəri yazır.', manager: "{$counts} {$days} Siz də mövqe əlavə edə bilərsiniz.", director: "{$counts} Siz də mövqe əlavə edə bilərsiniz.", foreman: $counts, finance: $counts);
         $this->changeRow($change, $line, '40');
         $reads(estimator: 'Növbə sizdədir: hesabı yoxlayın, sonra “Hesab hazırdır” düyməsini basın.', manager: $counts, director: "{$counts} Gözləmədən qərar verə bilərsiniz. {$first}", foreman: $counts);
         $this->changeCounted($change);
@@ -194,7 +203,7 @@ class ChangesTest extends TestCase
         // Where nobody else counts, the manager does.
         $this->project->members()->detach($this->people['estimator']->id);
         $change = $this->changeAsked();
-        $reads(manager: 'Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın.', foreman: 'Layihə rəhbəri hesablayır: Manager.', director: 'Layihə rəhbəri hesablayır: Manager. Siz də mövqe əlavə edə bilərsiniz.');
+        $reads(manager: "Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın. {$days}", foreman: 'Layihə rəhbəri hesablayır: Manager.', director: 'Layihə rəhbəri hesablayır: Manager. Siz də mövqe əlavə edə bilərsiniz.');
         $change->forceFill(['source' => 'schedule'])->save();
         $reads(manager: 'Növbə sizdədir: müqavilənin müddəti neçə iş günü dəyişməlidir? Yazın.', director: 'Layihə rəhbəri müddəti yazır: Manager. Siz də yaza bilərsiniz.');
     }
@@ -260,6 +269,11 @@ class ChangesTest extends TestCase
                 preg_match_all('~<(?:a|button|summary) class="btn"[^>]*>([^<]+)<~', Str::between($page, '<main', '</main>'), $found);
                 $button = (new ChangeTurn(new ChangeCheck($change->fresh()), $this->people[$who]))->button();
                 $this->assertSame([$expected[$who] ?? null, array_filter([$names[$button] ?? null])], [$button, $found[1]], "{$step}: {$who}");
+                // It stands before all white ones. That of the manager has a form of its own above them.
+                if ($button !== null && $button !== 'forward') {
+                    preg_match('~<(?:a|button|summary) class="(btn[^"]*)"~', Str::after($page, '<div class="actions" style="margin-top:28px">'), $first);
+                    $this->assertSame('btn', $first[1], "{$step}: {$who}");
+                }
             }
         };
         $mains('nothing is counted yet', ['director' => 'line', 'manager' => 'line', 'estimator' => 'line']);
@@ -286,7 +300,46 @@ class ChangesTest extends TestCase
         $change->forceFill(['source' => 'schedule'])->save();
         $mains('the schedule ends too late', ['director' => 'days', 'manager' => 'days']);
         $this->changeDays($change, 3);
-        $mains('the days are written', ['estimator' => 'ready', 'director' => 'send']);
+        $mains('the days are written', ['manager' => 'forward', 'director' => 'send']);
+    }
+
+    /** As long as something stands in the way, the one orange button leads there: the next step would only be refused. */
+    public function test_the_main_button_leads_to_what_is_missing(): void
+    {
+        $this->signed();
+        $change = $this->changeAsked();
+        // It was found on the site, and nobody knows yet what it costs.
+        $row = $this->changeNew($change, 'Köhnə hasarın sökülməsi', '30', '12', ['unit' => 'm']);
+        $row->forceFill(['sale_price' => null])->save();
+        $see = function (string $who) use (&$change): array {
+            $page = $this->switchTo($who)->get(route('changes.show', $change->id))->assertOk()->getContent();
+            preg_match_all('~<(?:a|button|summary) class="btn"(?: href="([^"]+)")?[^>]*>([^<]+)<~', Str::between($page, '<main', '</main>'), $found);
+            preg_match('~<p class="note">([^<]+)</p>~', $page, $text);
+
+            return [array_combine($found[2], $found[1]), $text[1]];
+        };
+        [$mend, $counts, $checks] = ['Növbə sizdədir: əvvəlcə aşağıda yazılanları düzəldin.', "Smeta mühəndisi hesablayır: {$this->people['estimator']->full_name}.", "Layihə rəhbəri yoxlayır: {$this->people['manager']->full_name}."];
+        $this->assertSame([['Düzəlt' => route('changes.line', [$change->id, 'setir' => $row->id])], $mend], $see('estimator'));
+        // The director need not wait for the others, but there is nothing to decide on yet. The manager may count it as well, and is not offered to say that it is counted.
+        $this->assertSame([[[], $counts], [[], $counts]], [$see('director'), $see('manager')]);
+        $this->assertStringNotContainsString('Hesab hazırdır', $this->pageOf($change, 'manager'));
+        $row->forceFill(['sale_price' => '12'])->save();
+        $this->assertSame([['Hesab hazırdır' => ''], 'Növbə sizdədir: hesabı yoxlayın, sonra “Hesab hazırdır” düyməsini basın.'], $see('estimator'));
+
+        // Two works share a line that gets smaller. That does not stop the estimator: it is for whoever leads the project.
+        $line = $this->line('12', '100');
+        $this->inForce($line, '60', '2027-01-11', '2027-01-16');
+        $this->inForce($line, '40', '2027-01-18', '2027-01-23');
+        $this->changeRow($change, $line, '-20');
+        $this->assertSame(['Hesab hazırdır' => ''], $see('estimator')[0]);
+        $this->changeCounted($change);
+        $days = ['Düzəlt' => route('changes.days', $change->id)];
+        $this->assertSame([[$days, $mend], [[], $checks], [[], $checks]], array_map($see, ['manager', 'director', 'estimator']));
+        // The same if it is with the director already: the works can be put right until the decision, and what the estimator has counted cannot.
+        $this->moveTo($change, 'deciding');
+        $this->assertSame([[$days, $mend], [[], 'Şirkət rəhbərinin qərarı gözlənilir.']], array_map($see, ['director', 'manager']));
+        $row->forceFill(['sale_price' => null])->save();
+        $this->assertSame([['Yenidən hesabla' => ''], 'Qərar sizindir, amma sorğu hesablanandan sonra vəziyyət dəyişib, səbəbi aşağıda yazılıb. Əvvəlcə onu yenidən hesablayın.'], $see('director'));
     }
 
     public function test_the_director_is_not_told_to_count_where_there_is_no_estimator(): void
@@ -307,7 +360,7 @@ class ChangesTest extends TestCase
         $this->moveTo($change, 'deciding');
         $this->switchTo('estimator')->post($url, ['reason' => 'Bir də baxın'])->assertForbidden();
         $this->switchTo('manager')->post($url)->assertSessionHasErrorsIn('geri', 'reason');
-        $this->post($url, ['reason' => 'Qiymət 27 olmalıdır'])->assertSessionHas('success', 'Sorğu yenidən hesablanır.');
+        $this->changeEnded('back', $change, 'Qiymət 27 olmalıdır')->assertSessionHas('success', 'Sorğu yenidən hesablanır.');
         $this->assertSame(['counting', null, 'Qiymət 27 olmalıdır'], [$change->refresh()->status, $change->counted_at, $change->return_reason]);
         $this->assertSame(['estimator'], $this->told('change', $change));
         $this->post($url, ['reason' => 'Qiymət 27 olmalıdır'])->assertSessionHasNoErrors()->assertSessionHas('warning', 'Bu sorğu artıq yenidən hesablanır.');
@@ -349,7 +402,7 @@ class ChangesTest extends TestCase
         $this->switchTo('director')->get(route('home'));
         $this->assertCount(2, $said('change_due'));
         // Taken back, it needs nobody any more.
-        $this->switchTo('manager')->post(route('changes.withdraw', $change->id), ['reason' => 'Lazım deyil'])->assertSessionHas('success');
+        $this->changeEnded('withdraw', $change)->assertSessionHas('success');
         $this->assertSame(0, Notice::whereIn('type', ['change_ask', 'change_due'])->count());
     }
 
@@ -394,7 +447,7 @@ class ChangesTest extends TestCase
     /** What the customer has got, without the page that sends it. */
     private function sheetOf(Change $change, array $more = []): ChangeAnswer
     {
-        $sheet = $change->answers()->make(['what' => $change->what, 'lines' => [], 'amount' => '1000', 'days' => 3, 'answer_by' => '2026-12-30', 'form_key' => $this->key()]);
+        $sheet = $change->answers()->make(['what' => $change->what, 'lines' => [], 'amount' => '1000', 'vat' => 'ƏDV-siz', 'days' => 3, 'answer_by' => '2026-12-30', 'form_key' => $this->key()]);
         $sheet->forceFill(['sent_by' => $this->people['director']->id, 'sent_at' => now(), ...$more])->save();
 
         return $sheet;
@@ -418,13 +471,13 @@ class ChangesTest extends TestCase
         $this->signed();
         $other = $this->person('prorab2', [Role::Foreman]);
         $this->project->members()->attach($other);
-        $take = fn (Change $change, User|string $who, array $typed = ['reason' => 'Sifarişçi fikrini dəyişib']) => $this->switchTo($who)->post(route('changes.withdraw', $change->id), $typed);
+        $take = fn (Change $change, User|string $who, string $reason = 'Sifarişçi fikrini dəyişib') => $this->changeEnded('withdraw', $change, $reason, $who);
 
         // The author as long as it is counted, with a reason.
         $change = $this->changeAsked();
         $take($change, $other)->assertSessionHasErrors('project');
         $take($change, 'estimator')->assertSessionHasErrors('project');
-        $take($change, 'foreman', [])->assertSessionHasErrorsIn('gerigotur', ['reason' => 'Səbəbi yazın.']);
+        $take($change, 'foreman', '')->assertSessionHasErrorsIn('gerigotur', ['reason' => 'Səbəbi yazın.']);
         $this->assertSame('counting', $change->refresh()->status);
         $take($change, 'foreman')->assertSessionHas('success', 'Sorğu geri götürüldü.');
         $this->assertSame(['withdrawn', 'foreman', 'Sifarişçi fikrini dəyişib'], [$change->refresh()->status, $change->decider->username, $change->decide_reason]);
@@ -628,6 +681,7 @@ class ChangesTest extends TestCase
             ['get', route('changes.line', $id), $counts], ['post', route('changes.line', $id), $counts], ['delete', route('changes.line.drop', [$id, 1]), $counts], ['post', route('changes.amount', $id), $counts], ['post', route('changes.surplus', $id), $counts], ['post', route('changes.ready', $id), $counts],
             ['get', route('changes.days', $id), $leads], ['post', route('changes.days', $id), $leads], ['post', route('changes.forward', $id), $leads], ['post', route('changes.back', $id), $leads], ['post', route('changes.paper', $id), $leads],
             ['get', route('changes.send', $id), $director], ['post', route('changes.send', $id), $director], ['post', route('changes.approve', $id), $director], ['post', route('changes.refuse', $id), $director], ['post', route('changes.file.hide', [$id, $file + 1000]), $leads],
+            ['post', route('changes.paper.drop', [$id, $file + 1000]), $leads],
             ['get', route('cabinet.change', [$project, $sheet->id]), [...$leads, 'customer']], ['post', route('cabinet.change', [$project, $sheet->id]), [...$leads, 'customer']],
         ];
         // Not one of them is forgotten here.

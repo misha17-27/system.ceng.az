@@ -24,5 +24,5 @@
 @include('machines.more', ['hasPrice' => ! $machine?->is_own])</details>
 @include('machines.elsewhere')
 <button class="btn wide">Gəldiyini yaz</button></form>
-@unless ($machine?->is_own)<p class="hint">Qiyməti burada yazmaq lazım deyil: onu sonra maliyyəçi və ya rəhbər yazır.</p>@endunless</div>
+@unless ($machine?->is_own)<p class="hint">Qiyməti burada yazmaq lazım deyil: onu sonra maliyyə əməkdaşı və ya şirkət rəhbəri yazır.</p>@endunless</div>
 @endsection

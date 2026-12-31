@@ -94,4 +94,10 @@ class SupplierDebt
     {
         return BigDecimal::max($this->invoiced->minus($this->returned)->minus($this->paid), 0)->toScale(2);
     }
+
+    /** @param list<int> $late the invoices whose last day has passed, see InvoiceRows::late() */
+    public function overdue(array $late): BigDecimal
+    {
+        return Debts::sum(array_intersect_key($this->left, array_flip($late)));
+    }
 }

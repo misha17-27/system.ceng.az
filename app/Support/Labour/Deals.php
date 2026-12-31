@@ -30,6 +30,9 @@ class Deals
     /** The answer that this is no work somebody else has terms for, see jobs(). */
     public const OTHER = 'other';
 
+    /** Said beside the tick that takes the marks of somebody back who had left before them. */
+    public const TAKES = 'Bəli, son gündən sonra işləməyib. Həmin günlərin qeydləri silinsin';
+
     public function __construct(private readonly Performers $performers) {}
 
     /**
@@ -128,10 +131,10 @@ class Deals
         return $isWritten;
     }
 
-    /** Terms that were written by mistake. */
-    public function drop(Deal $deal, callable $unchanged): void
+    /** Terms that were written by mistake. @param ?string $taken see marked(): the days on which he was marked go with them, but only if somebody has said so */
+    public function drop(Deal $deal, callable $unchanged, ?string $taken = null): void
     {
-        Labour::change($deal->project, function () use ($deal, $unchanged) {
+        Labour::change($deal->project, function () use ($deal, $unchanged, $taken) {
             $deal->refresh();
             $unchanged();
             if (self::isUsed($deal)) {
@@ -139,12 +142,41 @@ class Deals
                     : 'Bu texnikanın işlədiyi vaxt, hesablama və ya sahibinə ödəniş yazılıb, ona görə silinmir. Gedibsə, “Getdi” düyməsini basın.');
             }
             $said = $deal->loadMissing(Deal::NAMED)->said();
+            $marked = self::marked($deal);
+            if ($marked !== null && $marked->mark !== $taken) {
+                throw ValidationException::withMessages(['project' => "{$deal->performer->name} ".self::onDays($marked->days).' ərazidə qeyd olunub. Razılaşma səhvən yazılıbsa, aşağıda silinmə sualında bu günlərə də işarə qoyun. İşləyibsə, razılaşmanı silməyin, düzəldin.', 'taken' => $marked->mark]);
+            }
             $this->handOver($deal);
             $deal->forceFill(['job_id' => null])->save();
             $deal->delete();
-            $this->mustCover($deal, 'project');
-            journal(($deal->machine_id === null ? 'Razılaşma' : 'Texnikanın bu layihəyə gəlişi')." silindi: {$said}", $deal->project);
+            if ($deal->machine_id === null) {
+                self::uncovered($deal)->delete();
+            }
+            journal(($deal->machine_id === null ? 'Razılaşma' : 'Texnikanın bu layihəyə gəlişi')." silindi: {$said}".($marked === null ? '' : ". Qeyd olunan günləri də silindi: {$marked->text}"), $deal->project);
         });
+    }
+
+    /**
+     * The days on which he came that belong to these terms alone. If the terms go, they go, too.
+     *
+     * @return ?object{days: list<string>, text: string, mark: string} mark: whoever agrees has seen just these days
+     */
+    public static function marked(Deal $deal): ?object
+    {
+        return $deal->performer_id === null || $deal->machine_id !== null ? null : self::seenDays(self::uncovered($deal, isGone: true)->where('share', '>', 0));
+    }
+
+    private static function seenDays(Query $marks): ?object
+    {
+        $days = $marks->orderBy('work_date')->pluck('work_date')->map(fn (string $day) => substr($day, 0, 10))->all();
+
+        return $days === [] ? null : (object) ['days' => $days, 'text' => SalaryRows::namedAll($days), 'mark' => seen($days)];
+    }
+
+    /** "19.12.2026 tarixində" or "19, 21 dekabr günlərində". @param list<string> $days */
+    private static function onDays(array $days): string
+    {
+        return count($days) === 1 ? Carbon::parse($days[0])->format('d.m.Y').' tarixində' : SalaryRows::namedAll($days).' günlərində';
     }
 
     /** Something says what was done by these terms, a draft of a report too, or he has got money in this project. */
@@ -483,9 +515,9 @@ class Deals
      *
      * @return bool false if he had left before
      */
-    public function leave(Performer $performer, Project $project, Carbon $day): bool
+    public function leave(Performer $performer, Project $project, Carbon $day, ?string $taken = null): bool
     {
-        return Labour::change($project, function () use ($performer, $project, $day) {
+        return Labour::change($project, function () use ($performer, $project, $day, $taken) {
             Salary::hold([$performer->id]);
             $deals = fn (): Builder => Deal::ofPeople()->where('project_id', $project->id)->where('performer_id', $performer->id);
             $open = $deals()->where(fn (Builder $last) => $last->whereNull('ends_on')->orWhere('ends_on', '>=', day_after($day->format('Y-m-d'))));
@@ -493,15 +525,18 @@ class Deals
                 return false;
             }
             [$last, $why] = self::lastWork($deals()->pluck('id')->all());
-            $came = DB::table('attendances')->where('project_id', $project->id)->where('performer_id', $performer->id)->where('share', '>', 0)->max('work_date');
-            if ($came > $last) {
-                [$last, $why] = [$came, 'ərazidə qeyd olunub'];
-            }
             if ($last !== null && $last >= day_after($day->format('Y-m-d'))) {
                 $this->refuse('day', "{$performer->name} ".Carbon::parse($last)->format('d.m.Y')." tarixində {$why}. Son gün bundan əvvəl ola bilməz.");
             }
+            // Nobody was paid for these days, so they may be a mistake: he went along with the others every morning.
+            $marks = DB::table('attendances')->where('project_id', $project->id)->where('performer_id', $performer->id)->where('share', '>', 0)->where('work_date', '>=', day_after($day->format('Y-m-d')));
+            $came = self::seenDays(clone $marks);
+            if ($came !== null && $came->mark !== $taken) {
+                throw ValidationException::withMessages(['day' => "{$performer->name} ".self::onDays($came->days).' ərazidə qeyd olunub. İşləyibsə, son günü düzəldin. İşləməyibsə, aşağıda işarə qoyun.', 'taken' => $came->mark]);
+            }
+            $marks->delete();
             $open->update(['ends_on' => $day]);
-            journal("İşdən çıxıb: {$performer->name}, son gün {$day->format('d.m.Y')}", $project);
+            journal("İşdən çıxıb: {$performer->name}, son gün {$day->format('d.m.Y')}".($came === null ? '' : ". Sonrakı günlərin qeydləri silindi: {$came->text}"), $project);
 
             return true;
         });
@@ -554,22 +589,27 @@ class Deals
      * Every day on which he came belongs to some terms of his: otherwise nobody would ever count it. What says that he did not come goes with the terms. Nobody marks at the gate who only rents out a machine.
      *
      * @param  Deal  $former  the terms as they were before
-     * @param  ?string  $field  where the refusal stands; at the day that was moved, unless it is said here
      */
-    private function mustCover(Deal $former, ?string $field = null): void
+    private function mustCover(Deal $former): void
     {
         if ($former->machine_id !== null) {
             return;
         }
-        $free = DB::table('attendances')->where('project_id', $former->project_id)->where('performer_id', $former->performer_id)->where('work_date', '>=', $former->starts_on->format('Y-m-d'))
-            ->when($former->ends_on, fn (Query $query) => $query->where('work_date', '<', day_after($former->ends_on->format('Y-m-d'))))
-            ->whereNotExists(fn (Query $terms) => $terms->from('deals')->whereNull('deals.machine_id')->whereColumn('deals.project_id', 'attendances.project_id')->whereColumn('deals.performer_id', 'attendances.performer_id')->whereColumn('deals.starts_on', '<=', 'attendances.work_date')
-                ->where(fn (Query $last) => $last->whereNull('deals.ends_on')->orWhereColumn('deals.ends_on', '>=', 'attendances.work_date')));
-        if ($day = (clone $free)->where('share', '>', 0)->min('work_date')) {
-            $day = Carbon::parse($day);
-            $this->refuse($field ?? ($day->isBefore(today()) || $day->isToday() ? $this->moved($former, $day) : 'project'), "{$former->performer->name} {$day->format('d.m.Y')} tarixində ərazidə qeyd olunub. ".($field === null ? 'Bu gün razılaşmanın günləri arasında qalmalıdır.' : 'Əvvəlcə “Kim gəlib?” səhifəsində həmin günün qeydini dəyişin.'));
+        $free = self::uncovered($former);
+        if ($came = self::seenDays((clone $free)->where('share', '>', 0))) {
+            [$day, $isOne] = [Carbon::parse($came->days[0]), count($came->days) === 1];
+            $this->refuse($day->isFuture() ? 'project' : $this->moved($former, $day), "{$former->performer->name} ".self::onDays($came->days).' ərazidə qeyd olunub. '.($isOne ? 'Bu gün razılaşmanın günləri arasında qalmalıdır.' : 'Bu günlər razılaşmanın günləri arasında qalmalıdır.'));
         }
         $free->delete();
+    }
+
+    /** The marks of the days of these terms that no terms of his have among them. @param bool $isGone as if these terms were not there any more */
+    private static function uncovered(Deal $former, bool $isGone = false): Query
+    {
+        return DB::table('attendances')->where('project_id', $former->project_id)->where('performer_id', $former->performer_id)->where('work_date', '>=', $former->starts_on->format('Y-m-d'))
+            ->when($former->ends_on, fn (Query $query) => $query->where('work_date', '<', day_after($former->ends_on->format('Y-m-d'))))
+            ->whereNotExists(fn (Query $terms) => $terms->from('deals')->whereNull('deals.machine_id')->whereColumn('deals.project_id', 'attendances.project_id')->whereColumn('deals.performer_id', 'attendances.performer_id')->whereColumn('deals.starts_on', '<=', 'attendances.work_date')->when($isGone, fn (Query $others) => $others->where('deals.id', '!=', $former->id))
+                ->where(fn (Query $last) => $last->whereNull('deals.ends_on')->orWhereColumn('deals.ends_on', '>=', 'attendances.work_date')));
     }
 
     /** Which box of the form has left this day out. */
@@ -584,13 +624,24 @@ class Deals
         };
     }
 
+    /** Whether anybody has terms here that closing the project would end, see closeAll(). */
+    public static function goOn(Project $project): bool
+    {
+        return self::afterToday($project)->exists();
+    }
+
+    /** @return Builder<Deal> */
+    private static function afterToday(Project $project): Builder
+    {
+        return Deal::where('project_id', $project->id)->where(fn (Builder $last) => $last->whereNull('ends_on')->orWhere('ends_on', '>=', day_after(today()->format('Y-m-d'))));
+    }
+
     /** From the day a project is closed nobody comes and nothing is earned there any more, and its machines may stand somewhere else. It happens inside the transaction that closes it, see Projects::close(). */
     public static function closeAll(Project $project): void
     {
         Project::labourChanged();
-        $open = fn (): Builder => Deal::where('project_id', $project->id)->where(fn (Builder $last) => $last->whereNull('ends_on')->orWhere('ends_on', '>=', day_after(today()->format('Y-m-d'))));
-        $open()->whereNotNull('machine_id')->update(['ends_on' => today(), 'gone_time' => now()->format('H:i')]);
-        $open()->update(['ends_on' => today()]);
+        self::afterToday($project)->whereNotNull('machine_id')->update(['ends_on' => today(), 'gone_time' => now()->format('H:i')]);
+        self::afterToday($project)->update(['ends_on' => today()]);
     }
 
     /** What the estimate says about the price of such work, in words, for whoever may see it. Null where it says nothing. */

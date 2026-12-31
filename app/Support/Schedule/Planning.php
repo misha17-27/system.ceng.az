@@ -445,6 +445,8 @@ class Planning
     private static function saveAll(Collection $tasks): void
     {
         rewrite('schedule_tasks', $tasks->filter(fn (ScheduleTask $task) => $task->isDirty())->map(fn (ScheduleTask $task) => ['updated_at' => now()] + $task->getAttributes())->values()->all());
+        // One of them may be saved once more, and then only what differs from the row as it is now is written.
+        $tasks->each->syncOriginal();
     }
 
     /**
@@ -485,6 +487,21 @@ class Planning
     private static function from(ScheduleTask $task, BigDecimal $done, int $goesOn): array
     {
         return ['from_on' => Workdays::day(max($goesOn, Workdays::from($task->starts_on))), 'from_quantity' => (string) $done];
+    }
+
+    /**
+     * The new days of a work follow from its new volume and the speed it had. Nobody has said that it makes up for what it is behind: it is behind still, and goes no faster than before.
+     *
+     * @return array{}|array{from_on: Carbon, from_quantity: string} from where its plan is counted. Nothing: from its first day, as it has not begun
+     */
+    private static function counted(PlannedWork $work, int $today): array
+    {
+        return match (true) {
+            ! $work->hasBegun() => [],
+            // All of it should have been done by now, and what is added can only be done from today on, see ChangeDays::propose().
+            $today > $work->end => ['from_on' => Workdays::day($today), 'from_quantity' => (string) $work->quantity],
+            default => $work->task->only(['from_on', 'from_quantity']),
+        };
     }
 
     /**
@@ -531,10 +548,11 @@ class Planning
      * Puts it into force. What waits for an approval goes on waiting, only not for the works of the change itself. Null if nothing changes in the plan in force.
      *
      * @param  array<int, ?array{BigDecimal|string, int, int}>  $changes  see foresee(). Of a line that is gone also the works that nobody has approved yet
+     * @param  array<int>  $written  the works whose volume and days somebody has written down. What the others get follows from the change
      */
-    public function enact(Project $project, User $user, string $reason, string $formKey, array $changes): ?ScheduleVersion
+    public function enact(Project $project, User $user, string $reason, string $formKey, array $changes, array $written): ?ScheduleVersion
     {
-        return $project->exclusively(function () use ($project, $user, $reason, $formKey, $changes) {
+        return $project->exclusively(function () use ($project, $user, $reason, $formKey, $changes, $written) {
             if ($known = ScheduleVersion::firstWhere('form_key', $formKey)) {
                 return $known;
             }
@@ -548,11 +566,14 @@ class Planning
             $settled = $schedule->settle($tasks->pluck('estimate_line_id')->all(), fn (ScheduleTask $task) => array_key_exists($task->id, $new) ? ($new[$task->id] ? [$new[$task->id][0], Carbon::parse($new[$task->id][1]), Carbon::parse($new[$task->id][2])] : null)
                 : ($task->isInForce() ? [$task->quantity, $task->starts_on, $task->ends_on] : null));
             $number = self::nextNumber($project);
-            $said = $tasks->map(function (ScheduleTask $task) use ($schedule, $new, $settled, $changes, $number) {
+            $said = $tasks->map(function (ScheduleTask $task) use ($schedule, $new, $settled, $changes, $written, $number) {
                 $wanted = $task->isChanged() && ! array_key_exists($task->id, $changes) ? [$task->is_leaving, ...array_map($task->wanted(...), ScheduleTask::PLAN), $task->length()] : null;
-                $wasDone = $schedule->works->get($task->id)?->isDone() ?? false;
+                $work = $schedule->works->get($task->id);
+                $wasDone = $work?->isDone() ?? false;
+                $counted = $new[$task->id] === null || in_array($task->id, $written, true) ? [] : self::counted($work, $schedule->now);
                 $new[$task->id] === null ? $task->forceFill(['is_leaving' => true]) : $task->forceFill(['is_leaving' => false])->want(...$new[$task->id]);
                 $change = $this->enforce($task, $settled[$task->estimate_line_id][$task->id] ?? BigDecimal::zero(), $schedule->line($task->estimate_line_id)->goesOn, $number, $wasDone);
+                $task->forceFill($counted);
                 if ($wanted) {
                     [$isLeaving, $quantity, $starts, $ends, $length] = $wanted;
                     $first = max(Workdays::from($starts), Workdays::from($task->starts_on));
@@ -563,6 +584,10 @@ class Planning
             })->values()->all();
             self::saveAll($tasks);
             LineProgress::keep($schedule, $settled);
+            // Works and edits that nobody has approved yet wait for these as well, see change(). What is done may belong to another work of its line now, and that one has begun.
+            if ($schedule->changed()->isNotEmpty()) {
+                $this->arrange(new Schedule($project));
+            }
 
             return $this->write($project, $user, $number, $reason, $said, $formKey);
         }, warns: false);

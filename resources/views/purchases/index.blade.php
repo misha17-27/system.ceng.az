@@ -23,9 +23,12 @@
 @if ($bag->has('stock'))<p class="wrong" role="alert">{{ $bag->first('stock') }}</p>@endif</div>
 <button class="btn wide">Qərarı saxla</button>
 @else
-<p class="hint">{{ $line->part->stock->at('stock')->isPositive() ? 'Anbarda sərbəst material yoxdur. '.($isTold ? '' : $told) : 'Anbarda yoxdur.' }}</p><input type="hidden" name="stock" value="0">
+@if ($line->alike)@php($lies = collect($line->alike)->map(fn ($quantity, $code) => "{$code}, ".qty($quantity)." {$item->unit}")->implode('; '))
+@if ($line->isThere)<p class="note warning">Anbarda bu kodla yoxdur, amma eyni material başqa kodla var: {{ $lies }}. Yenisini almayın: sifarişi göndərən əməkdaş materialı həmin kodla yazsın.</p>
+@else<p class="hint">Anbarda bu kodla yoxdur. Eyni material başqa kodla var, amma bu sifarişə çatmır: {{ $lies }}.</p>@endif
+@else<p class="hint">{{ $line->part->stock->at('stock')->isPositive() ? 'Anbarda sərbəst material yoxdur. '.($isTold ? '' : $told) : 'Anbarda yoxdur.' }}</p>@endif<input type="hidden" name="stock" value="0">
 @if ($bag->has('stock'))<p class="wrong" role="alert">{{ $bag->first('stock') }}</p>@endif
-<button class="btn wide">Satın al</button>
+<button class="btn {{ $line->isThere ? 'quiet ' : '' }}wide">Satın al</button>
 @endif</form></div>
 @empty<p class="empty">Qərar gözləyən material yoxdur. Sahədən yeni sifariş gələndə burada görünəcək.</p>@endforelse</section>
 @if ($toBuy->isNotEmpty())<section><h2>Satın alınmalıdır</h2>

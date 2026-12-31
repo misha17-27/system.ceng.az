@@ -4,7 +4,7 @@
 @section('content')
 @php($day = fn (string $field) => $task->wanted($field)?->format('Y-m-d'))
 <div class="narrow"><p class="crumb"><a href="{{ $new ? route('schedule.create', $project->id) : route('schedule.show', $task->id) }}">{{ $new ? 'Başqa mövqe seç' : $task->title }}</a></p>
-<h1>{{ $new ? 'Qrafikə iş əlavə et' : 'İşi düzəlt' }}</h1><p class="hint"><span class="code">{{ $line->code() }}</span> {{ $line->name }}<br>Smetada: {{ qty($line->plan()) }} {{ $line->unit }}. {{ $new ? 'Hələ qrafikə yazılmayıb' : 'Bu işə ən çox yazmaq olar' }}: {{ qty($left) }} {{ $line->unit }}.</p>
+<h1>{{ $new ? 'Qrafikə iş əlavə et' : 'İşi düzəlt' }}</h1><p class="hint"><span class="code">{{ $line->code() }}</span> {{ $line->name }}. {{ $line->chosenHint() }}<br>Smetada: {{ qty($line->plan()) }} {{ $line->unit }}. {{ $new ? 'Hələ qrafikə yazılmayıb' : 'Bu işə ən çox yazmaq olar' }}: {{ qty($left) }} {{ $line->unit }}.</p>
 @if ($done->isPositive())<p class="note">Artıq görülüb, amma qrafikdə yoxdur: {{ qty($done) }} {{ $line->unit }}. Bütün həcmi və ya yalnız qalan hissəni yaza bilərsiniz: sistem görülən işi nəzərə alacaq.</p>@endif
 @if ($new && $left->isZero())<p class="note warning">Bu mövqenin bütün həcmi artıq qrafikdədir. Onu bölmək üçün əvvəlcə mövcud işin həcmini azaldın.</p>@endif
 <form method="post" action="{{ $new ? route('schedule.create', $project->id) : route('schedule.edit', $task->id) }}">@csrf

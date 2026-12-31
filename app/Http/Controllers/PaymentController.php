@@ -10,6 +10,7 @@ use App\Models\Performer;
 use App\Models\Project;
 use App\Models\Supplier;
 use App\Rules\Amount;
+use App\Support\Labour\Performers;
 use App\Support\Money\Cash;
 use App\Support\Money\Debts;
 use App\Support\Money\Money;
@@ -89,10 +90,11 @@ class PaymentController extends Controller
         foreach (array_filter(explode(' ', Text::fold($query))) as $word) {
             $suppliers = $suppliers->filter(fn (Supplier $supplier) => str_contains(Text::fold("{$supplier->name} {$supplier->voen}"), $word));
         }
-        $rows = $found->filter(fn (object $sums) => $performers->has($sums->performer))->map(function (object $sums) use ($performers, $projects): object {
+        $names = Performers::apart($performers);
+        $rows = $found->filter(fn (object $sums) => $performers->has($sums->performer))->map(function (object $sums) use ($performers, $names, $projects): object {
             $who = $performers[$sums->performer];
 
-            return (object) ['name' => $who->name, 'about' => collect([Performer::KINDS[$who->kind], $who->speciality, $projects[$sums->project]->title()])->filter()->implode(', '), 'debt' => $sums->debt, 'url' => route('payments.create', ['usta' => $who->id, 'layihe' => $sums->project])];
+            return (object) ['name' => $names[$who->id], 'about' => collect([Performer::KINDS[$who->kind], $who->speciality, $projects[$sums->project]->title()])->filter()->implode(', '), 'debt' => $sums->debt, 'url' => route('payments.create', ['usta' => $who->id, 'layihe' => $sums->project])];
         })->concat($suppliers->map(fn (Supplier $supplier) => (object) ['name' => $supplier->name, 'about' => collect(['Təchizatçı', $supplier->categories])->filter()->implode(', '), 'debt' => $debts->get($supplier->id, BigDecimal::zero()), 'url' => route('payments.create', ['techizatci' => $supplier->id])]));
 
         return view('payments.choose', ['rows' => $this->paged($rows->sortBy(fn (object $row) => [! $row->debt->isPositive(), Text::fold($row->name), $row->about])), 'query' => $query, 'lists' => $lists]);

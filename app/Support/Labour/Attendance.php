@@ -26,6 +26,9 @@ class Attendance
     /** Said to whoever has marked a day while a colleague was doing the same. */
     public const CHANGED = 'Siz qeyd edərkən bu günün siyahısı dəyişib. Fərqli sətirlərin yanında indi nə yazıldığı göstərilir: yoxlayın və yenidən yadda saxlayın.';
 
+    /** The other project has no name here: whoever marks the day may not see it. */
+    private const ELSEWHERE = 'Bu gün başqa layihədə qeyd olunub. Burada da yazmaq olmaz. Burada işləyibsə, layihə rəhbəri o biri layihədəki qeydi dəyişməlidir.';
+
     public function __construct(private readonly Performers $performers) {}
 
     /**
@@ -34,9 +37,10 @@ class Attendance
      * rows: by master, in the order of their names. terms: what he works on that day; mark: what was saved, with share, people, by; off: his leave or illness; elsewhere: so much of the day other projects have marked, null if none;
      * counts: a number of people is asked, not a share; closed: why the mark does not change any more; accrual: the pay in this project that closes it; suggested: what is chosen before anybody has said anything, null if nothing is.
      *
+     * @param  bool  $isAll  everybody has come on a day on which nobody was expected
      * @return object{rest: ?string, count: ?int, version: string, rows: Collection<int, object{performer: Performer, terms: Collection<int, Deal>, mark: ?object, off: ?DayOff, elsewhere: ?BigDecimal, counts: bool, closed: ?string, accrual: ?int, suggested: ?string}>}
      */
-    public static function sheet(Project $project, Carbon $day): object
+    public static function sheet(Project $project, Carbon $day, bool $isAll = false): object
     {
         [$date, $next] = [$day->format('Y-m-d'), day_after($day->format('Y-m-d'))];
         $terms = Deal::ofPeople()->with([...Deal::NAMED, 'performer.crew'])->where('project_id', $project->id)->inForce($date)->orderBy('id')->get()->groupBy('performer_id')->toBase();
@@ -56,8 +60,8 @@ class Attendance
             $rest = $holiday === null ? 'Bazar günüdür.' : 'Bayramdır'.($holiday->name === null ? '.' : ": {$holiday->name}.");
         }
         $off = $off->whereNotNull('performer_id')->keyBy('performer_id');
-        [$paid, $last] = [self::paid($project, $people, $date), self::last($project, $people, $date)];
-        $rows = $terms->map(function (Collection $terms, int $id) use ($here, $elsewhere, $off, $rest, $paid, $last, $project) {
+        [$paid, $last] = [self::paid($project, $people, $date, $off->keys()->all()), self::last($project, $people, $date)];
+        $rows = $terms->map(function (Collection $terms, int $id) use ($here, $elsewhere, $off, $rest, $paid, $last, $project, $isAll) {
             [$performer, $mark] = [$terms[0]->performer, $here[$id] ?? null];
             $month = isset($paid[$id]) ? $paid[$id]->firstWhere('project_id', $project->id) ?? $paid[$id][0] : null;
             $isHere = $mark?->accrual_id !== null || $month?->project_id === $project->id;
@@ -71,7 +75,7 @@ class Attendance
                     default => null,
                 },
             ];
-            if ($rest === null && $row->off === null && $row->elsewhere === null && $row->closed === null) {
+            if (($rest === null || $isAll) && $row->off === null && $row->elsewhere === null && $row->closed === null) {
                 $row->suggested = $row->counts ? (isset($last[$id]) ? (string) $last[$id] : null) : '1';
             }
 
@@ -81,11 +85,13 @@ class Attendance
         return (object) ['rest' => $rest, 'rows' => $rows, 'count' => $here === [] ? null : self::sum($here), 'version' => self::version($rows)];
     }
 
-    /** What closes the day: a salary that was confirmed for it. In other projects as well, or he would be paid for it twice; by the calendar nobody looks at the marks, so there it does not. @return Collection<int, Collection<int, object>> by master */
-    private static function paid(Project $project, array $people, string $day): Collection
+    /** What closes the day: a salary that was confirmed for it. In other projects as well, or he would be paid for it twice; by the calendar nobody looks at the marks, so there it does not, and neither does a day that was marked there: it was paid by its mark, and nobody marks more than one day a day. @param list<int> $off those who have leave on this day: that was paid there whatever was marked @return Collection<int, Collection<int, object>> by master */
+    private static function paid(Project $project, array $people, string $day, array $off): Collection
     {
         return DB::table('accruals')->join('deals', 'deals.id', '=', 'accruals.deal_id')->whereIntegerInRaw('deals.performer_id', $people)->whereNotNull('accruals.month_days')->whereIn('accruals.status', Accrual::LIVE)
-            ->where('accruals.from_on', '<', day_after($day))->where('accruals.to_on', '>=', $day)->where(fn (Builder $where) => $where->where('accruals.project_id', $project->id)->orWhere('deals.month_rule', 'workdays'))
+            ->where('accruals.from_on', '<', day_after($day))->where('accruals.to_on', '>=', $day)->where(fn (Builder $where) => $where->where('accruals.project_id', $project->id)->orWhere(fn (Builder $other) => $other->where('deals.month_rule', 'workdays')
+                ->where(fn (Builder $whole) => $whole->whereIntegerInRaw('deals.performer_id', $off)->orWhereNotExists(fn (Builder $mark) => $mark->selectRaw('1')->from('attendances')->whereColumn('attendances.performer_id', 'deals.performer_id')->whereColumn('attendances.project_id', 'accruals.project_id')
+                    ->where('attendances.work_date', '>=', $day)->where('attendances.work_date', '<', day_after($day))))))
             ->orderBy('accruals.id')->get(['accruals.id', 'accruals.project_id', 'deals.performer_id'])->groupBy('performer_id');
     }
 
@@ -140,7 +146,7 @@ class Attendance
     /** @param Collection<int, object> $rows see sheet() */
     private static function version(Collection $rows): string
     {
-        return seen($rows->map(fn (object $row) => [$row->performer->id, $row->mark === null ? null : [(string) decimal($row->mark->share), $row->mark->people], (string) $row->elsewhere, $row->closed, $row->off?->id])->values());
+        return seen($rows->map(fn (object $row) => [$row->performer->id, $row->counts, $row->mark === null ? null : [(string) decimal($row->mark->share), $row->mark->people], (string) $row->elsewhere, $row->closed, $row->off?->id])->values());
     }
 
     /**
@@ -168,7 +174,7 @@ class Attendance
                     continue;
                 }
                 if ($problem = self::problem($row, $typed[$id])) {
-                    $wrong[($row->counts ? 'people' : 'rows').".{$id}"] = $problem;
+                    $wrong[($row->counts ? 'people' : 'rows').".{$id}"] = $problem.($problem === self::ELSEWHERE ? ' Hələlik burada “Qeyd etmə” seçin.' : '');
                 } elseif ($typed[$id] === null) {
                     $drop[] = $row->mark->id;
                 } else {
@@ -184,7 +190,7 @@ class Attendance
                 $write[$own->performer->id] = [$own->counts, $answer];
             }
             // Pressed twice all of it is written already, and then no colleague is to blame.
-            if (($said !== [] || $own !== null) && self::version($sheet->rows) !== $version) {
+            if (($said !== [] || $own !== null || self::isLost($answers, $sheet->rows)) && self::version($sheet->rows) !== $version) {
                 $wrong = ['project' => self::CHANGED, ...$wrong];
             }
             if ($wrong) {
@@ -200,14 +206,33 @@ class Attendance
         });
     }
 
+    /** Something was answered about somebody who is not on the list any more, or of whom something else is asked now: a crew has become one person. @param Collection<int, object> $rows see sheet() */
+    private static function isLost(array $answers, Collection $rows): bool
+    {
+        foreach (['shares' => false, 'people' => true] as $kind => $counts) {
+            foreach ($answers[$kind] as $id => $answer) {
+                if ($answer !== null && ($rows[$id] ?? null)?->counts !== $counts) {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
     /** Somebody at the gate. The project manager says later how he is paid. */
     private function arrive(Project $project, User $user, Carbon $day, array $new, string $key): Deal
     {
         // The key of the form belongs to these terms: whoever writes the next man in it means another card.
         $performer = $this->performers->take($user, Arr::except($new, 'form_key'));
+        if ($performer->isPerson() && $new['kind'] !== 'person') {
+            // The number of the man who leads a crew is often known as his own.
+            throw ValidationException::withMessages(blank($new['same']) ? ['phone' => "Bu telefon siyahıda bir ustanındır: {$performer->name}. ".($new['kind'] === 'crew' ? 'Briqadanı' : 'Podratçını').' telefonsuz və ya başqa nömrə ilə yazın. Usta tək gəlibsə, “Kimdir?” xanasında “Usta” seçin.']
+                : ['same' => "{$performer->name} bir nəfərdir. ".($new['kind'] === 'crew' ? 'Briqadadırsa' : 'Podratçıdırsa').', “Xeyr, başqa adamdır” seçin. Usta tək gəlibsə, “Kimdir?” xanasında “Usta” seçin.']);
+        }
         $deals = Deal::ofPeople()->where('project_id', $project->id)->where('performer_id', $performer->id);
         if ((clone $deals)->inForce($day->format('Y-m-d'))->exists()) {
-            throw ValidationException::withMessages(['name' => "{$performer->name} bu siyahıda artıq var. Onu yuxarıda qeyd edin, bu xananı isə boşaldın."]);
+            throw ValidationException::withMessages(['name' => "{$performer->name} bu siyahıda artıq var. Onu yuxarıda qeyd edin, burada isə adını, telefonunu və sayı silin."]);
         }
         $problem = match (true) {
             $performer->isPerson() && ($new['people'] ?? 1) !== 1 => "{$performer->name} bir nəfərdir. Briqadadırsa, “Kimdir?” xanasında “Briqada” seçin.",
@@ -256,7 +281,7 @@ class Attendance
             return null;
         }
 
-        return $row->elsewhere->isLessThan(1) ? 'Bu gün başqa layihədə yarım gün qeyd olunub. Burada ən çox “Yarım gün” yazmaq olar.' : 'Bu gün başqa layihədə qeyd olunub. Burada da yazmaq olmaz.';
+        return $row->elsewhere->isLessThan(1) ? 'Bu gün başqa layihədə yarım gün qeyd olunub. Burada ən çox “Yarım gün” yazmaq olar.' : self::ELSEWHERE;
     }
 
     /**

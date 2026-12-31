@@ -8,6 +8,7 @@ use App\Models\InvoiceLine;
 use App\Models\InvoiceLineLabour;
 use App\Models\LogEntry;
 use App\Models\MontageAnswer;
+use App\Models\Notice;
 use App\Models\ReceiptLine;
 use App\Support\Labour\Accruing;
 use App\Support\Labour\Mounting;
@@ -15,6 +16,7 @@ use App\Support\Money\Billing;
 use App\Support\Money\ProjectMoney;
 use App\Support\Money\Sums;
 use App\Support\Role;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Tests\BuildsProject;
@@ -470,6 +472,32 @@ class MontageTest extends TestCase
         $this->assertArrayNotHasKey($first, $this->wages()->met);
         $new = $this->billed(true);
         $this->assertContains("{$deal->id}.{$new->id}", $asked());
+    }
+
+    /** Most invoices are for goods alone, and what masters are owed does not follow from them. In five years it takes most of a second to count that, and in every project of the invoice. */
+    public function test_an_invoice_for_goods_does_not_count_the_masters(): void
+    {
+        $this->deal('Elşən', 'volume', '8', $this->line, ['starts_on' => '2026-12-14']);
+        $asked = 0;
+        DB::listen(function (QueryExecuted $query) use (&$asked): void {
+            $asked += (int) str_contains($query->sql, 'as rates');
+        });
+        $times = function (callable $work) use (&$asked): int {
+            $asked = 0;
+            $work();
+
+            return $asked;
+        };
+        $cancel = fn (InvoiceLine $row) => $this->switchTo('finance')->post(route('invoices.cancel', $row->invoice_id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $goods = $this->invoice([[$this->line, '10', '9']], post: false)->lines()->sole();
+        $this->assertSame([0, 0], [$times(fn () => $this->postInvoice($goods->invoice)->assertSessionHasNoErrors()), $times(fn () => $cancel($goods))]);
+        // Installation in the price or beside it is asked about at once, and no more when the invoice is gone.
+        foreach ([true, false] as $isOnePrice) {
+            $row = $this->billed($isOnePrice);
+            $told = fn () => Notice::where('type', 'montage')->count();
+            $this->assertSame([1, 1], [$told(), min(1, $times(fn () => $cancel($row)))]);
+            $this->assertSame(0, $told());
+        }
     }
 
     /** The list of what waits takes the terms out of the database, and the sums count them: both have to mean the same ones, whatever has been written about the installation and whoever has answered. */

@@ -19,7 +19,7 @@ class PanelController extends Controller
     {
         $closed = $this->word($request, 'hal') === 'bagli';
         $projects = $request->user()->visibleProjects();
-        $page = $projects->clone()->with('contract')->where('status', $closed ? '=' : '!=', 'closed')->orderByDesc('id')->simplePaginate(self::PROJECTS, pageName: 'sehife')->withQueryString();
+        $page = $projects->clone()->with(['contract', 'sites', 'estimates'])->where('status', $closed ? '=' : '!=', 'closed')->orderByDesc('id')->simplePaginate(self::PROJECTS, pageName: 'sehife')->withQueryString();
         [$overdue, $sums, $sources] = [new Overdue($ids = $page->pluck('id')->all()), new Sums($ids), Supply::sourcesOf($ids)];
 
         return view('panel.index', [
@@ -32,10 +32,11 @@ class PanelController extends Controller
     {
         $panel = new Panel($this->project($request, $project));
         $rows = $panel->behind($figure);
+        $page = $this->paged($rows);
         $unknown = $rows->filter(fn (array $row) => array_key_exists('value', $row) && $row['value'] === null)->count();
 
         return view('panel.show', [
-            'panel' => $panel, 'project' => $panel->project, 'what' => $figure, 'all' => $rows->count(), 'rows' => $page = $this->paged($rows),
+            'panel' => $panel, 'project' => $panel->project, 'what' => $figure, 'all' => $rows->count(), 'rows' => $page->setCollection($panel->shown($figure, $page->getCollection())),
             'unknown' => $unknown, 'partly' => $figure === 'maya' ? $panel->money()->usedUnknown() - $unknown : 0,
             // Where there is one building, it would say the same sum once more.
             'buildings' => $figure === 'maya' && $page->onFirstPage() && $panel->project->onlySite() === null ? $panel->buildings() : collect(),

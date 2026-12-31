@@ -155,19 +155,25 @@ class Change extends Model
         return $this->status === 'counting';
     }
 
-    /** Whoever counts it has finished. In a team without an estimator nobody has to say so. */
+    /** Whoever counts it has finished. In a team without an estimator nobody has to say so, nor where the days alone change. */
     public function isCounted(): bool
     {
-        return ! $this->isCounting() || $this->counted_at !== null || ! $this->project->hasPerson(Role::Estimator);
+        return ! $this->isCounting() || $this->counted_at !== null || $this->isAboutDays() || ! $this->project->hasPerson(Role::Estimator);
     }
 
-    /** It was opened because the schedule ends later than the contract, and nothing is written in it yet: what it is about are the days, and these are for the manager to write. */
-    public function wantsDays(): bool
+    /** It was opened because the schedule ends later than the contract, and neither a line nor a sum is written in it: there is nothing to count, and the days are for the manager. */
+    public function isAboutDays(): bool
     {
         // A list of requests has not read their rows.
         $hasLines = fn () => $this->relationLoaded('lines') ? $this->lines->isNotEmpty() : $this->lines()->exists();
 
-        return $this->source === 'schedule' && $this->isCounting() && $this->days === 0 && $this->amount === null && ! $hasLines();
+        return $this->source === 'schedule' && $this->isCounting() && $this->amount === null && ! $hasLines();
+    }
+
+    /** Nobody has written yet how many days they are. */
+    public function wantsDays(): bool
+    {
+        return $this->days === 0 && $this->isAboutDays();
     }
 
     /** Whose turn it is. Null if it is the customer's, or nobody's any more. A team without an estimator has one step less, and where nobody manages the project the director does. */
@@ -176,7 +182,7 @@ class Change extends Model
         return match (true) {
             $this->status === 'deciding' => Role::Director,
             ! $this->isCounting() => null,
-            ! $this->isCounted() && ! $this->wantsDays() => Role::Estimator,
+            ! $this->isCounted() => Role::Estimator,
             $this->project->hasPerson(Role::Manager) => Role::Manager,
             default => Role::Director,
         };
@@ -185,10 +191,10 @@ class Change extends Model
     /** The other way round: the requests where turn() is a role of this person, in a team that they belong to. Of a project without a manager that is every director. */
     public function scopeWhereTurnOf(Builder $query, User $user): void
     {
-        // As in wantsDays(). Of a request without a source the database would say neither yes nor no.
-        $wantsDays = fn (Builder $query) => $query->whereNotNull('source')->where('source', 'schedule')->where('days', 0)->whereNull('amount')->whereDoesntHave('lines');
+        // As in isAboutDays(). Of a request without a source the database would say neither yes nor no.
+        $isAboutDays = fn (Builder $query) => $query->whereNotNull('source')->where('source', 'schedule')->whereNull('amount')->whereDoesntHave('lines');
         $hasEstimator = fn (Builder $project) => $project->whereHas('members', fn (Builder $members) => $members->where('is_active', true)->whereHas('roles', fn (Builder $roles) => $roles->where('role', Role::Estimator->value)));
-        $counted = fn (Builder $query) => $query->whereNotNull('counted_at')->orWhere($wantsDays)->orWhereDoesntHave('project', $hasEstimator);
+        $counted = fn (Builder $query) => $query->whereNotNull('counted_at')->orWhere($isAboutDays)->orWhereDoesntHave('project', $hasEstimator);
         $query->where(fn (Builder $query) => $query
             ->when($user->isDirector(), fn (Builder $query) => $query->orWhere('status', 'deciding'))
             ->when($user->hasRole(Role::Estimator), fn (Builder $query) => $query->orWhere(fn (Builder $query) => $query->where('status', 'counting')->whereNot($counted)
@@ -205,6 +211,12 @@ class Change extends Model
             'deciding' => $user->editsProjects() && $this->answers->isEmpty(),
             default => false,
         };
+    }
+
+    /** The customer had it beside one of the sheets, even if it was closed to them since. */
+    public function wasShown(Attachment $file): bool
+    {
+        return $file->visible_to_customer || $this->answers->contains(fn (ChangeAnswer $sheet) => in_array($file->id, $sheet->files ?? [], true));
     }
 
     /** More photos and papers may come until it is decided. */

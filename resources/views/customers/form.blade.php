@@ -16,7 +16,9 @@
 @if ($project->isTender())@include('partials.status', ['status' => $project->tender->state(), 'names' => App\Models\Tender::STATUSES])@else<span class="tag {{ $project->status }}">{{ $project::STATUSES[$project->status] }}</span>@endif</a>
 @empty<p class="empty">Bu sifarişçi üçün hələ tender və ya layihə yoxdur.</p>@endforelse</section>
 <section><h2>Sistemə giriş</h2>
-@forelse ($guests as $guest)<div class="row"><strong>{{ $guest->full_name }}</strong><span class="hint">{{ $guest->memberProjects->map->title()->implode(', ') }}</span>@unless ($guest->is_active)<span class="tag closed">Deaktiv</span>@endunless</div>
+@forelse ($guests as $guest)<div class="row"><strong>{{ $guest->full_name }}</strong><span class="hint">{{ $guest->memberProjects->map(fn ($project) => $project->title().(($does = App\Support\Approval\ApprovalRules::answersFor($guest, $project)) ? " ({$does})" : ''))->implode(', ') }}<br>
+{{-- Whoever has a password of their own was here before the sign-ins were written down. Of a password that was given, for the first time or anew, it is only known that nobody has come with it. --}}
+@if ($guest->signed_in_at)Son giriş: {{ $guest->signed_in_at->format('d.m.Y H:i') }} @else{{ $guest->must_change_password ? 'Verilən parolla hələ daxil olmayıb' : 'Son giriş: məlum deyil' }}@endif</span>@unless ($guest->is_active)<span class="tag closed">Deaktiv</span>@endunless</div>
 @empty<p class="empty">Sifarişçidən hələ heç kimə giriş verilməyib.</p>@endforelse
 <p class="hint">@can('manage-users')Giriş vermək üçün <a href="{{ route('users') }}">“Əməkdaşlar” bölməsində</a> hesab yaradın: “Sifarişçi” rolunu və layihəni seçin.@else Girişi rəhbər və ya administrator “Əməkdaşlar” bölməsində verir (rol: Sifarişçi).@endcan</p></section>@endif
 @endsection

@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Route;
 class Notice extends Model
 {
     public const TYPES = [
-        'request' => 'Material sifarişi', 'order_check' => 'Təchizatçıya sifarişi yoxlayın', 'report' => 'Hesabat təsdiq gözləyir', 'returned' => 'Hesabat geri qaytarılıb',
+        'request' => 'Material sifarişi', 'order_check' => 'Təchizatçıya sifarişi yoxlayın', 'report' => 'Hesabat təsdiq gözləyir', 'returned' => 'Hesabat geri qaytarılıb', 'report_due' => 'Gündəlik hesabat göndərilməyib',
         'due' => 'Ödəniş vaxtı yaxınlaşır', 'late' => 'Ödəniş vaxtı keçib', 'extra' => 'Material yoxlama gözləyir', 'task' => 'Yeni tapşırıq',
         'tender' => 'Tender üzrə xatırlatma', 'offer' => 'Qiymət təklifi təsdiq gözləyir', 'offer_back' => 'Qiymət təklifi geri qaytarılıb', 'offer_ok' => 'Qiymət təklifi təsdiqlənib', 'contract' => 'Yeni müqavilə',
         'difference' => 'Smeta yoxlaması üzrə sual', 'preparation' => 'Hazırlıq işi',
@@ -22,7 +22,7 @@ class Notice extends Model
         'handout' => 'Material sahəyə verilməlidir',
         'transfer_ask' => 'Material köçürməsini təsdiqləyin', 'transfer_answer' => 'Material köçürməsinin nəticəsi',
         'reserve' => 'Rezervi dəyişmək lazımdır',
-        'change' => 'Dəyişiklik sizi gözləyir', 'change_ask' => 'Dəyişikliyə cavab verin', 'change_due' => 'Dəyişikliyə cavab gözlənilir', 'change_result' => 'Dəyişikliyin nəticəsi',
+        'change' => 'Müqavilə dəyişikliyi', 'change_ask' => 'Dəyişikliyə cavab verin', 'change_due' => 'Dəyişikliyə cavab gözlənilir', 'change_result' => 'Dəyişikliyin nəticəsi',
         'change_work' => 'İş qrafiki dəyişib', 'change_stock' => 'Materialın həcmi dəyişib',
         'terms' => Undone::KINDS['terms'], 'wage_price' => Undone::KINDS['wage_price'], 'accrual' => Undone::KINDS['accrual'], 'salary' => Undone::KINDS['salary'], 'package' => Undone::KINDS['package'], 'montage' => Undone::KINDS['montage'], 'wage_over' => Undone::KINDS['wage_over'],
         'accrual_back' => 'Hesablama rədd edilib', 'montage_off' => 'Montajı olan invoys ləğv edilib', 'wages' => 'Maaşlar təsdiqlənib',
@@ -30,7 +30,7 @@ class Notice extends Model
 
     /** The right that opens the page it leads to, see User. */
     private const RIGHTS = [
-        'request' => 'seesRequests', 'order_check' => 'seesPurchases', 'report' => 'seesReports', 'returned' => 'seesReports',
+        'request' => 'seesRequests', 'order_check' => 'seesPurchases', 'report' => 'seesReports', 'returned' => 'seesReports', 'report_due' => 'writesReports',
         'due' => 'seesMoney', 'late' => 'seesMoney', 'extra' => 'seesStock', 'task' => 'seesTasks',
         'tender' => 'seesTenders', 'offer' => 'seesTenders', 'offer_back' => 'seesTenders', 'offer_ok' => 'seesTenders', 'contract' => 'seesContracts',
         'difference' => 'checksDrawings', 'preparation' => 'seesPreparations',
@@ -77,6 +77,8 @@ class Notice extends Model
         return match ($kind) {
             'request' => route('requests.show', $id),
             'report' => route('reports.show', $id),
+            // What was begun is only to be sent. Of one project the form opens on the day that is missing, and of several the person has to choose.
+            'reports' => isset($this->data['draft']) ? route('reports.show', $this->data['draft']) : ($this->data['isOnly'] ? route('reports.create', [$this->project_id, 'gun' => $this->data['day'][0]]) : route('home')),
             'invoice' => route('invoices.show', $id),
             'task' => route('tasks.show', $id),
             'extras' => route('stock', $id),
@@ -87,7 +89,8 @@ class Notice extends Model
             'contract' => route('contracts.show', $id),
             'difference' => route('gaps.show', explode('/', $id)),
             'preparations' => route('preparations', explode('/', $id)[0]),
-            'schedule' => route('schedule', $id),
+            // Which request has changed it stands behind the project, see Enactment::tell().
+            'schedule' => route('schedule', explode('/', $id)[0]),
             'materials' => route('schedule', [$id, 'gorunus' => 'materiallar']),
             'order' => route('orders.show', $id),
             'approval' => route('approvals.show', $id),
@@ -97,8 +100,8 @@ class Notice extends Model
             'transfer' => route('transfers.show', $id),
             'change' => route('changes.show', $id),
             'agreement' => route('cabinet.change', explode('/', $id)),
-            // One material, or the whole list if there are several of them.
-            'stock' => str_contains($id, '/') ? route('stock.item', explode('/', $id)) : route('stock', $id),
+            // The project, one material or nothing if there are several of them, and the request that has changed it.
+            'stock' => ([$project, $item] = explode('/', $id)) && $item !== '' ? route('stock.item', [$project, $item]) : route('stock', $project),
             'workers' => route('deals', explode('/', $id)[0]).'#ne-etmeli',
             // Not every page of the masters is there yet, and then the nearest one is.
             'salaries' => Route::has('salaries') ? route('salaries', $id) : route('deals', $id),

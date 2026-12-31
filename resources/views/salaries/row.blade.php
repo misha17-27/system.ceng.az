@@ -1,6 +1,6 @@
 {{-- One salary, or the days of one who is paid by the day. Without the right to the prices there are no sums here, only days. --}}
 @php($link = fn (int $accrual, string $text) => Route::has('accruals.show') ? '<a href="'.e(route('accruals.show', $accrual)).'">'.e($text).'</a>' : e($text))
-<tr><td class="what"><strong><a href="{{ route('deals.show', $row->id) }}">{{ $row->performer->name }}</a></strong>@foreach ($row->about as $line)<span class="hint">{{ $line }}</span>@endforeach
+<tr><td class="what"><strong><a href="{{ route('deals.show', $row->id) }}">{{ $row->name }}</a></strong>@foreach ($row->about as $line)<span class="hint">{{ $line }}</span>@endforeach
 @foreach ($row->earlier as $accrual)<span class="hint">{!! $link($accrual->id, "Təsdiqlənib: {$accrual->about()}") !!}, {{ qty($accrual->quantity) }} {{ $row->times === null ? 'gün' : 'nəfər' }}{{ $sees ? ', '.azn($accrual->amount).' AZN' : '' }}</span>@endforeach
 @if ($edits && $row->asksTick)<div><label class="check"><input type="checkbox" name="ticked[]" value="{{ $row->id }}" @checked(in_array((string) $row->id, (array) old('ticked'), true))><span>Başqa layihədə də aylıq maaşı var. Burada da tam ödənilsin</span></label></div>@endif</td>
 <td class="n" data-l="Gün">@if ($row->of !== null){{ qty($row->days) }} / {{ $row->of }}@elseif ($row->times === null){{ qty($row->days) }}@else<div>{{ $row->times }} gün <div class="hint">cəmi {{ qty($row->days) }} nəfər</div></div>@endif</td>

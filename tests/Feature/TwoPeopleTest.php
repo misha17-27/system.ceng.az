@@ -36,7 +36,10 @@ use App\Models\ScheduleVersion;
 use App\Models\StockMovement;
 use App\Models\StockReserve;
 use App\Models\Transfer;
+use App\Models\User;
+use App\Support\Control\Duties;
 use App\Support\Estimate\Estimates;
+use App\Support\Notices;
 use App\Support\Report\Progress;
 use App\Support\Role;
 use App\Support\Schedule\Workdays;
@@ -95,6 +98,8 @@ class TwoPeopleTest extends TestCase
     private function together(string|array $who, string|array $action, array $first, ?array $second = null): array
     {
         DB::disconnect();
+        // The signals of the time before would let both go at once, and not together.
+        File::delete(File::glob("{$this->folder}/{ready,go}-*", GLOB_BRACE));
         $people = [];
         foreach ([1 => $first, 2 => $second ?? $first] as $number => $what) {
             [$person, $does] = [is_array($who) ? $who[$number - 1] : $who, is_array($action) ? $action[$number - 1] : $action];
@@ -356,6 +361,70 @@ class TwoPeopleTest extends TestCase
         $this->assertSame(self::ROUNDS, StockMovement::where('kind', 'use')->count());
         $this->assertNumbers(['60', '40'], [$this->stock($item)->used(), $this->stock($item)->at('site')]);
         $this->assertSame('60.0', $this->percent());
+    }
+
+    /**
+     * Foremen who have not written about the last working day, each in this project and in another one, with what they have begun.
+     *
+     * @return array<int, array{User, Project, DailyReport}>
+     */
+    private function owing(): array
+    {
+        [$line, $day] = [$this->line('1', '1000'), Duties::lastWorkday()];
+        $rows = array_map(function (int $round): array {
+            $this->people["usta{$round}"] = $foreman = $this->person("usta{$round}", [Role::Foreman]);
+            $foreman->memberProjects()->attach([$this->project->id, ($other = $this->makeProject("Körpü {$round}"))->id]);
+
+            return [$foreman, $other];
+        }, range(1, self::ROUNDS));
+        Duties::sync();
+        DB::table('report_duties')->update(['starts_on' => $day]);
+
+        return array_map(function (array $row, int $round) use ($line, $day): array {
+            $this->fill($report = $this->report("usta{$round}", more: ['work_date' => $day]), [[$line, '1']]);
+
+            return [...$row, $report];
+        }, $rows, range(1, self::ROUNDS));
+    }
+
+    /** One project after another is closed, and in the same moment a foreman of it sends what was missing, from another project. Nobody asks for it any more, and those who have not sent theirs are still asked. */
+    public function test_a_report_sent_while_another_project_is_closed_is_not_asked_for_again(): void
+    {
+        $rows = $this->owing();
+        foreach ($rows as [$foreman]) {
+            Notices::daily($foreman)['reports_on']();
+        }
+        $this->assertSame(self::ROUNDS, Notice::where('type', 'report_due')->count());
+        $late = $this->people['foreman'];
+        Notices::daily($late)['reports_on']();
+        $answers = $this->together(['foreman', 'director'], ['submit', 'shut'], array_map(fn (array $row) => $row[2]->id, $rows), array_map(fn (array $row) => $row[1]->id, $rows));
+        $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
+        $this->assertSame(self::ROUNDS, DailyReport::where('status', 'sent')->count());
+        $this->assertSame([$late->id], Notice::where('type', 'report_due')->pluck('notifiable_id')->all());
+    }
+
+    /** The first page of the day looks for a missing report, and on another screen the same person is just sending it. */
+    public function test_a_report_sent_while_the_day_begins_is_not_asked_for(): void
+    {
+        $rows = $this->owing();
+        $answers = $this->together('foreman', ['submit', 'first'], array_map(fn (array $row) => $row[2]->id, $rows), array_map(fn (array $row) => $row[0]->id, $rows));
+        $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
+        $this->assertSame(0, Notice::where('type', 'report_due')->count());
+    }
+
+    /** Whoever saves the card of a foreman holds that person and then wants all projects, to have them counted again. Whoever sends the report holds the project, and must not want the person as well. */
+    public function test_a_report_sent_while_the_card_of_its_author_is_saved_keeps_nobody_waiting(): void
+    {
+        $rows = $this->owing();
+        foreach ($rows as [$foreman]) {
+            Notices::daily($foreman)['reports_on']();
+        }
+        $answers = $this->together(['foreman', 'director'], ['submit', 'staff'], array_map(fn (array $row) => $row[2]->id, $rows), array_map(fn (array $row) => "{$row[0]->id}:storekeeper", $rows));
+        $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
+        $this->assertSame(0, Notice::where('type', 'report_due')->count());
+        foreach ($rows as [$foreman]) {
+            $this->assertEqualsCanonicalizing(['foreman', 'storekeeper'], $foreman->roles()->pluck('role')->all());
+        }
     }
 
     public function test_two_payments_of_60_from_a_cash_box_with_100_only_one_passes(): void
@@ -726,7 +795,6 @@ class TwoPeopleTest extends TestCase
             $this->assertSame([$first[$round] === 'passed' ? 'yes' : null, 'counting'], [$sheet->refresh()->answer, $sheet->change()->sole()->status]);
         }
 
-        File::delete(File::glob("{$this->folder}/{ready,go}-*", GLOB_BRACE));
         $sheets = $sent();
         [1 => $first, 2 => $second] = $this->together(['customer', 'second'], 'sheet', $say($sheets, 'yes'), $say($sheets, 'no'));
         foreach ($sheets as $round => $sheet) {
@@ -896,6 +964,44 @@ class TwoPeopleTest extends TestCase
         }
     }
 
+    /** Both have the same day open, and about a man, or about how many of a crew came, each of them says something else. One hears that the list has changed, and what the other one has said stands there. */
+    public function test_a_day_marked_by_two_at_once_is_as_one_of_them_said(): void
+    {
+        [$first, $second, $masters] = [[], [], []];
+        foreach (range(1, self::ROUNDS) as $round) {
+            $isCrew = $round > self::ROUNDS / 2;
+            $masters[] = $id = $this->deal($this->performer("Usta {$round}", $isCrew ? 'crew' : 'person'), 'day', '35', more: ['starts_on' => '2026-12-01'])->performer_id;
+            [$first[], $second[]] = array_map(fn (string $answer) => "{$this->project->id}:{$id}:{$answer}:2026-12-0{$round}", $isCrew ? ['6', '4'] : ['1', '0.5']);
+        }
+        $answers = $this->together(['foreman', 'manager'], 'attend', $first, $second);
+        foreach ($masters as $round => $id) {
+            $this->assertNotSame($answers[1][$round], $answers[2][$round]);
+            $isFirst = $answers[1][$round] === 'passed';
+            $mark = Attendance::where('performer_id', $id)->sole();
+            $this->assertSame([$this->people[$isFirst ? 'foreman' : 'manager']->id, explode(':', ($isFirst ? $first : $second)[$round])[2]], [$mark->user_id, $mark->people === null ? $mark->answer() : (string) $mark->people]);
+        }
+    }
+
+    /** A day is marked at the moment in which its month is confirmed in the same project. Either the mark was there first, and whoever confirms looks at the list once more, or the day is paid for and does not change any more. */
+    public function test_a_day_marked_while_its_month_is_confirmed_counts_or_is_refused(): void
+    {
+        $months = array_map(fn (int $round) => today()->startOfMonth()->subMonths($round), range(1, self::ROUNDS));
+        $from = ['starts_on' => end($months)->format('Y-m-d')];
+        [$salary, $wage] = [$this->deal('Vaqif', 'month', '1500', more: $from), $this->deal('Tural', 'day', '35', more: $from)];
+        $days = array_map(function (int $round, Carbon $month) use ($salary, $wage): string {
+            $this->mark($wage, $day = Workdays::day(Workdays::from($month) + 3)->format('Y-m-d'));
+
+            return "{$this->project->id}:".($round < self::ROUNDS / 2 ? "{$salary->performer_id}:0" : "{$wage->performer_id}:0.5").":{$day}";
+        }, array_keys($months), $months);
+        [1 => $confirmed, 2 => $marked] = $this->together(['manager', 'foreman'], ['salary', 'attend'], array_map(fn (Carbon $month) => $month->format('Y-m-d'), $months), $days);
+        foreach (array_keys($months) as $round) {
+            $this->assertNotSame($confirmed[$round], $marked[$round]);
+        }
+        $count = count(array_keys($confirmed, 'passed'));
+        $this->assertSame([2 * $count, $count, self::ROUNDS - $count], [Accrual::count(), Attendance::whereNotNull('accrual_id')->count(), Attendance::whereNull('accrual_id')->where('share', '<', 1)->count()]);
+        $this->assertSame((string) (1535 * $count).'.00', (string) $this->wages()->of($this->project->id)->accrued);
+    }
+
     public function test_a_holiday_written_by_two_at_once_stands_there_once(): void
     {
         $days = array_map(fn (int $round) => "2027-0{$round}-10:2027-0{$round}-12", range(1, self::ROUNDS));
@@ -965,7 +1071,6 @@ class TwoPeopleTest extends TestCase
         }
         $this->assertSame(array_fill(0, self::ROUNDS, [1, 'asked']), $sent($changes));
 
-        File::delete(File::glob("{$this->folder}/{ready,go}-*", GLOB_BRACE));
         $changes = $ready();
         $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $this->together('director', 'send', array_map(fn (Change $change) => "{$change->id}:{$this->key()}", $changes)));
         $this->assertSame(array_fill(0, self::ROUNDS, [1, 'asked']), $sent($changes));
@@ -1033,7 +1138,6 @@ class TwoPeopleTest extends TestCase
         }
         $this->assertSame([self::ROUNDS, self::ROUNDS], [Change::count(), ImportDraft::count()]);
 
-        File::delete(File::glob("{$this->folder}/{ready,go}-*", GLOB_BRACE));
         $answers = $this->together('manager', 'ask', array_map($file('manager'), $twice));
         $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
         $this->assertSame([2 * self::ROUNDS, 2 * self::ROUNDS, self::ROUNDS], [Change::count(), ChangeLine::count(), ImportDraft::count()]);

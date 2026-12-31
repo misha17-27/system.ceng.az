@@ -10,6 +10,7 @@ use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\ImportDraft;
 use App\Models\Notice;
+use App\Models\Performer;
 use App\Models\PreparationTemplate;
 use App\Models\Project;
 use App\Models\Receipt;
@@ -157,7 +158,7 @@ class SpeedTest extends TestCase
         foreach (range(1, 2 * $number) as $row) {
             $this->changeNew($change, "Qapı {$row}", '2', '150');
         }
-        $sheet = $change->answers()->forceCreate(['what' => $change->what, 'lines' => [], 'amount' => '0', 'days' => 3, 'sent_by' => $this->people['director']->id, 'sent_at' => now(), 'answer_by' => $day(7), 'form_key' => $this->key()]);
+        $sheet = $change->answers()->forceCreate(['what' => $change->what, 'lines' => [], 'amount' => '0', 'vat' => 'ƏDV-siz', 'days' => 3, 'sent_by' => $this->people['director']->id, 'sent_at' => now(), 'answer_by' => $day(7), 'form_key' => $this->key()]);
         $waits = $this->askedOfTheCustomer($signed, $number);
 
         $estimate = $this->loadedEstimate("Y-{$number}");
@@ -177,6 +178,19 @@ class SpeedTest extends TestCase
         $gate = $this->deal("Dəmirçi {$number}", 'fixed', '900', more: ['lines' => [['name' => 'Dirəklər', 'amount' => '400'], ['name' => 'Qapı', 'amount' => '500']]]);
         $this->price($daily, '40', $day(1))->assertSessionHasNoErrors();
         $this->mark($daily, $day(0));
+        // A month that is over is confirmed, the day is saved with a crew and somebody new at the gate, who leaves again, and there are days off of every kind.
+        $clerk = $this->deal("Mühəndis {$number}", 'month', '1500', more: ['starts_on' => '2026-11-01']);
+        $crew = $this->deal($this->performer("Briqada {$number}", 'crew'), 'day', '30', more: ['starts_on' => $day(-$number)]);
+        $this->mark($clerk, '2026-11-02', '2026-11-30');
+        $this->mark($crew, $day(-$number), people: 5);
+        $url = route('salaries', [$project->id, 'ay' => '2026-11']);
+        $this->switchTo('manager')->post($url, ['version' => $this->versionOf($url)])->assertSessionHas('success');
+        $url = route('attendance', [$project->id, 'gun' => $day(0)]);
+        $this->switchTo('foreman')->post($url, ['version' => $this->versionOf($url), 'form_key' => $this->key(), 'rows' => [$clerk->performer_id => '1', $daily->performer_id => '0.5'], 'people' => [$crew->performer_id => '6'], 'name' => "Kərim {$number}"])->assertSessionHas('success');
+        $this->post($url, ['version' => $this->versionOf($url), 'form_key' => $this->key(), 'action' => 'left', 'left_id' => Performer::firstWhere('name', "Kərim {$number}")->id, 'left_on' => $day(0)])->assertSessionHas('success');
+        foreach (['holiday' => null, 'leave' => "p{$clerk->performer_id}", 'illness' => "u{$this->people['foreman']->id}"] as $kind => $whose) {
+            $this->switchTo('manager')->post(route('days-off'), ['kind' => $kind, 'whose' => $whose, 'starts_on' => $day(10 * $number), 'form_key' => $this->key()])->assertSessionHas('success');
+        }
         $this->accrue($deal, '4');
         $this->accrue($partner, '3');
         $this->payPerformer($deal, $this->bank, '20');
@@ -237,7 +251,7 @@ class SpeedTest extends TestCase
         }, [1, 2]);
         $forward = function (Change $change): void {
             $this->switchTo('estimator')->post(route('changes.ready', $change->id))->assertSessionHas('success');
-            $this->switchTo('manager')->post(route('changes.forward', $change->id))->assertSessionHas('success');
+            $this->pressForward($change)->assertSessionHas('success');
         };
         $send = function (Change $change) use ($forward): ChangeAnswer {
             $forward($change);
@@ -250,7 +264,7 @@ class SpeedTest extends TestCase
         $sheet = $send($first);
         $this->switchTo('customer')->get($url = route('cabinet.change', [$project->id, $sheet->id]))->assertOk();
         $this->post($url, ['answer' => 'no', 'comment' => 'Çox bahadır'])->assertSessionHas('success');
-        $this->switchTo('director')->post(route('changes.back', $first->id), ['reason' => 'Bir də baxın'])->assertSessionHas('success');
+        $this->changeEnded('back', $first, 'Bir də baxın', 'director')->assertSessionHas('success');
         $forward($first);
         $url = route('changes.show', $first->id);
         $this->post(route('changes.paper', $first->id), ['form_key' => $this->key(), 'version' => $this->versionOf($url), 'answer' => 'yes', 'name' => 'Rauf Quliyev', 'dated_on' => today()->format('Y-m-d'), 'files' => [$this->upload('imzali.pdf', self::PDF)]])->assertSessionHas('success');
@@ -295,7 +309,7 @@ class SpeedTest extends TestCase
     private function pages(array $opened = []): array
     {
         // What a new day brings up to date is asked about only once, with the first page.
-        $isNoNewDay = array_fill_keys(['reminded_on', 'tenders_on', 'warned_on'], today()->format('Y-m-d'));
+        $isNoNewDay = array_fill_keys(['reminded_on', 'tenders_on', 'warned_on', 'reports_on'], today()->format('Y-m-d'));
         $counts = [];
         foreach (Route::getRoutes()->getRoutes() as $route) {
             [$name, $address] = [$route->getName(), $route->uri()];
@@ -352,6 +366,30 @@ class SpeedTest extends TestCase
         }
         $this->assertSame([], $grown);
         $this->assertNoTableIsReadWhole();
+    }
+
+    /** Everything that anybody does stands in the journal, and the card of a customer asks it for a few sign-ins. */
+    public function test_the_last_sign_ins_are_found_without_reading_the_journal(): void
+    {
+        $opened = function (): int {
+            $this->statements = [];
+            $this->switchTo('director')->get(route('customers.edit', $this->project->customer_id))->assertOk()->assertSeeText('Son giriş');
+
+            return end($this->asked)[1];
+        };
+        // The first visit also asks for the roles of the director.
+        $opened();
+        $few = $opened();
+        $this->project->members()->attach(array_map(fn (int $number) => $this->person("nümayəndə{$number}", [Role::Customer])->id, range(1, 5)));
+        $this->assertSame($few, $opened());
+
+        $asked = array_values(array_filter(array_keys($this->statements), fn (string $sql) => str_contains($sql, 'log_entries')));
+        $this->assertCount(1, $asked);
+        // In a nearly empty table PostgreSQL reads all of it, unless it is told not to.
+        $isLite = DB::getDriverName() === 'sqlite';
+        $isLite || DB::statement('set local enable_seqscan to off');
+        $plan = json_encode(DB::select(($isLite ? 'explain query plan ' : 'explain ').$asked[0], $this->statements[$asked[0]]));
+        $this->assertStringContainsString($isLite ? 'SEARCH log_entries USING INDEX log_entries_sign_ins_index (user_id=?)' : 'using log_entries_sign_ins_index on log_entries', $plan);
     }
 
     /** Nearly everything that people press in a day is a draft, a request, a task or a photo. In a big project it takes a second or two to count the warnings again, and none of them follows from these. */

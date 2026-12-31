@@ -44,7 +44,7 @@ class Mounting
             }
             [$last, $isPosted] = [$row->labour, ! $row->invoice->isDraft()];
             // Nobody but its author has read a draft, so there is nothing to give a reason for.
-            $data = [...$data, 'estimate_line_id' => $data['estimate_line_id'] === $row->estimate_line_id ? null : $data['estimate_line_id'], 'reason' => $isPosted ? $data['reason'] ?? null : null];
+            $data = [...$data, 'estimate_line_id' => $data['estimate_line_id'] === ($row->estimate_line_id ?? $row->extraMaterial->line_id) ? null : $data['estimate_line_id'], 'reason' => $isPosted ? $data['reason'] ?? null : null];
             if ($last ? self::isSaid($last, $data) : $data['amount'] === self::NONE) {
                 return false;
             }
@@ -60,7 +60,7 @@ class Mounting
                 $said = $data['amount'] === self::NONE ? 'qiymətdə montaj yoxdur' : ($last ? 'qiymətin montaj hissəsi dəyişdirildi' : 'qiymətə montaj da daxildir');
                 // Without the reason: it usually says a sum, so it stands next to the sums, see before().
                 journal("{$row->invoice->title()}, {$row->item()->name}: {$said}", $row->project);
-                self::tell([$row->project_id]);
+                Labour::recount([$row->project_id]);
             }
 
             return true;
@@ -160,11 +160,10 @@ class Mounting
     /** @return Builder<Deal> the terms that somebody still has to say this about: the same as Wages::$asked, for a list that takes them out of the database */
     public static function unanswered(): Builder
     {
-        $line = 'case when invoice_lines.is_labour then invoice_lines.estimate_line_id else coalesce(part.estimate_line_id, invoice_lines.estimate_line_id) end';
         // The marks are few, and the terms and the lines of all invoices are many, so it goes from the marks to the terms and not the other way round.
         $asked = DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')
             ->leftJoin('invoice_line_labours as part', fn ($join) => $join->on('part.invoice_line_id', '=', 'invoice_lines.id')->whereRaw('part.id = (select max(id) from invoice_line_labours where invoice_line_id = invoice_lines.id)'))
-            ->join('deals as terms', fn ($join) => $join->whereRaw("terms.estimate_line_id = {$line}")->on(aside('terms.project_id'), '=', 'invoice_lines.project_id'))
+            ->join('deals as terms', fn ($join) => $join->whereRaw('terms.estimate_line_id = '.Wages::LINE)->on(aside('terms.project_id'), '=', 'invoice_lines.project_id'))
             ->whereRaw('invoice_lines.id in (select id from invoice_lines where is_labour union select invoice_line_id from invoice_line_labours)')->where('invoices.status', 'posted')
             ->where(fn (Query $montage) => $montage->where('invoice_lines.is_labour', true)->orWhereNull('part.amount')->orWhere('part.amount', '>', 0))
             ->whereNotExists(fn (Query $answer) => $answer->selectRaw('1')->from('montage_answers')->whereColumn('montage_answers.deal_id', 'terms.id')->whereColumn('montage_answers.invoice_line_id', 'invoice_lines.id'));
@@ -205,12 +204,15 @@ class Mounting
     }
 
     /**
-     * What an invoice says about installation changes what masters are owed and what is asked about them.
+     * What an invoice says about installation changes what masters are owed and what is asked about them. Goods alone change nothing of that, and most invoices have nothing else.
      *
-     * @param  iterable<int>  $projectIds
+     * @param  iterable<InvoiceLine>  $lines  each with its labour
      */
-    public static function tell(iterable $projectIds): void
+    public static function tell(iterable $lines): void
     {
-        Labour::recount($projectIds);
+        $projectIds = collect($lines)->filter(fn (InvoiceLine $line) => $line->is_labour || $line->labour !== null)->pluck('project_id')->unique()->all();
+        if ($projectIds !== []) {
+            Labour::recount($projectIds);
+        }
     }
 }

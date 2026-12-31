@@ -24,8 +24,26 @@ class ChangeTurn
         [$this->change, $this->sums, $this->role] = [$check->change, $check->sums, $check->change->turn()];
     }
 
-    /** @return ?string "line", "days", "ready", "forward", "send", "approve" or "back". Null: this person has nothing to do with it now */
+    /** @return ?string "line", "days", "ready", "forward", "send", "approve", "back" or "mend": something stands in the way, see toMend(). Null: this person has nothing to do with it now */
     public function button(): ?string
+    {
+        $next = $this->next();
+        if (! in_array($next, ['ready', 'forward', 'send', 'approve'], true) || ! $this->missing($next)) {
+            return $next;
+        }
+
+        // Whoever need not wait for the others does not do their work for them either.
+        return $this->isMine() ? 'mend' : null;
+    }
+
+    /** Only one role has the turn, but some may do its work as well. */
+    private function isMine(): bool
+    {
+        return $this->role !== null && $this->user->hasRole($this->role);
+    }
+
+    /** What this person would press if nothing stood in the way. */
+    private function next(): ?string
     {
         $isDirector = $this->user->isDirector();
 
@@ -45,10 +63,26 @@ class ChangeTurn
     private function decision(): string
     {
         return match (true) {
-            ! $this->change->isCounting() && ($this->sums->isRefused() || $this->check->mustRecount()) => 'back',
+            ! $this->change->isCounting() && ($this->sums->isRefused() || $this->check->mustRecount() || array_filter($this->missing('send'), fn (object $one) => ! $this->may($one->what))) => 'back',
             $this->sums->isAgreed() => 'approve',
             default => 'send',
         };
+    }
+
+    /**
+     * What stands in the way of a step. The works are for whoever leads the project: "Hesab hazırdır" does not wait for them, see Changes::ready().
+     *
+     * @return list<object{text: string, url: string, right: string, what: string}> see ChangeCheck::problems()
+     */
+    public function missing(string $step): array
+    {
+        return array_values(array_filter([...$this->check->touched(), ...$this->check->problems()], fn (object $one) => $step !== 'ready' || $one->right === 'countsChanges'));
+    }
+
+    /** Where the button "mend" leads: to the first thing that stands in the way. */
+    public function toMend(): string
+    {
+        return collect($this->missing((string) $this->next()))->firstOrFail(fn (object $one) => $this->may($one->what))->url;
     }
 
     /** Whether this can be done now by this person, as the orange button or beside it. */
@@ -89,22 +123,21 @@ class ChangeTurn
     /** What is waited for, in a sentence or two: to whoever has to do it, and to everybody else. Whoever may do it although somebody else has the turn reads both. */
     public function text(): string
     {
-        $button = $this->button();
-        // Only one role has the turn, but some may do its work as well.
-        $isMine = $this->role !== null && $this->user->hasRole($this->role);
+        [$button, $isMine] = [$this->button(), $this->isMine()];
         $decides = $isMine ? 'Qərar sizindir.' : 'Gözləmədən qərar verə bilərsiniz.';
 
         return match (true) {
             ! $this->change->isOpen() => $this->ending(),
             $this->change->status === 'asked' => $this->asked($this->change->lastSheet()),
             $button === null => $this->others(),
-            $button === 'line' => $isMine ? 'Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın.' : "{$this->others()} Siz də mövqe əlavə edə bilərsiniz.",
+            $button === 'line' => $isMine ? "Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın.{$this->daysAlone()}" : "{$this->others()} Siz də mövqe əlavə edə bilərsiniz.",
             $button === 'days' => $isMine ? 'Növbə sizdədir: müqavilənin müddəti neçə iş günü dəyişməlidir? Yazın.' : "{$this->others()} Siz də yaza bilərsiniz.",
             default => ($isMine ? '' : "{$this->others()} ").match ($button) {
+                'mend' => 'Növbə sizdədir: əvvəlcə aşağıda yazılanları düzəldin.',
                 'ready' => 'Növbə sizdədir: hesabı yoxlayın, sonra “Hesab hazırdır” düyməsini basın.',
                 'forward' => 'Növbə sizdədir: hesabı yoxlayın və şirkət rəhbərinə göndərin.',
-                'send' => "{$decides} Müqavilənin məbləği və ya müddəti dəyişir, ona görə əvvəlcə sifarişçi razı olmalıdır.",
-                'back' => $this->sums->isRefused() ? 'Sifarişçi razı deyil. Yenidən hesablayın və ya rədd edin.' : 'Qərar sizindir, amma sorğu hesablanandan sonra smeta dəyişib. Əvvəlcə onu yenidən hesablayın.',
+                'send' => $decides.($this->sums->isLessForTheSame() ? ' Məbləğ dəyişmir, amma iş azalır, ona görə əvvəlcə sifarişçi razı olmalıdır.' : ' Müqavilənin məbləği və ya müddəti dəyişir, ona görə əvvəlcə sifarişçi razı olmalıdır.'),
+                'back' => $this->sums->isRefused() ? 'Sifarişçi razı deyil. Yenidən hesablayın və ya rədd edin.' : 'Qərar sizindir, amma sorğu hesablanandan sonra vəziyyət dəyişib, səbəbi aşağıda yazılıb. Əvvəlcə onu yenidən hesablayın.',
                 'approve' => ($this->sums->needsConsent() ? "Sifarişçi razıdır: {$this->sums->answer()->answeredText()}." : 'Müqavilənin məbləği və müddəti dəyişmir, ona görə sifarişçidən soruşulmur.')." {$decides}",
             },
         };
@@ -125,11 +158,30 @@ class ChangeTurn
         $names = $this->change->project->loadMissing('members.roles')->members->filter(fn (User $person) => $person->is_active && $person->hasRole($this->role))->pluck('full_name')->implode(', ');
 
         return match (true) {
-            $this->role === Role::Estimator => "Smeta mühəndisi hesablayır: {$names}.",
+            $this->role === Role::Estimator => "Smeta mühəndisi hesablayır: {$names}.{$this->daysAlone()}",
             $this->change->wantsDays() => "Layihə rəhbəri müddəti yazır: {$names}.",
             // Without an estimator the manager counts it as well.
-            $this->change->counted_at === null => "Layihə rəhbəri hesablayır: {$names}.",
+            $this->change->counted_at === null && ! $this->change->isAboutDays() => "Layihə rəhbəri hesablayır: {$names}.",
             default => "Layihə rəhbəri yoxlayır: {$names}.",
+        };
+    }
+
+    /** Maybe only the last day of the contract changes. Then there is nothing to count, and the days are for whoever leads the project: neither of the two has to wait for the other. */
+    private function daysAlone(): string
+    {
+        if ($this->sums->rows->isNotEmpty() || $this->change->amount !== null) {
+            return '';
+        }
+        $hasManager = $this->change->project->hasPerson(Role::Manager);
+
+        return match (true) {
+            $this->user->hasRole($hasManager ? Role::Manager : Role::Director) => match (true) {
+                $this->change->days === 0 => ' Yalnız müddət dəyişirsə, “Müddət və işlər” düyməsini basın.',
+                $this->may('ready') => ' Yalnız müddət dəyişirsə, “Hesab hazırdır” düyməsini basın.',
+                default => '',
+            },
+            $this->user->hasRole(Role::Estimator) => ' Yalnız müddət dəyişirsə, heç nə yazmayın: onu '.($hasManager ? 'layihə' : 'şirkət').' rəhbəri yazır.',
+            default => '',
         };
     }
 

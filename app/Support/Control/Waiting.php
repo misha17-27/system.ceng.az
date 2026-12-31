@@ -82,7 +82,8 @@ class Waiting
     private function months(): object
     {
         $confirmed = fn (Builder $query) => $query->where('status', 'confirmed');
-        $deals = $this->inCharge(Deal::whereIn('kind', Deal::TIME), Role::Manager)->when($this->project, fn (Builder $query) => $query->where('project_id', $this->project->id))
+        // A month without a price cannot be confirmed: that is said to whoever writes prices.
+        $deals = $this->inCharge(Deal::whereIn('kind', Deal::TIME)->has('rates'), Role::Manager)->when($this->project, fn (Builder $query) => $query->where('project_id', $this->project->id))
             ->withCount(['accruals as confirmed' => $confirmed, 'accruals as earlier' => fn (Builder $query) => $confirmed($query)->where('from_on', '<', today()->startOfMonth()->format('Y-m-d'))])
             ->orderBy('id')->toBase()->get()->keyBy('id');
         [$due, $people] = [Salary::due($deals->all()), []];

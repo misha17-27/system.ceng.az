@@ -79,6 +79,20 @@ class PurchaseOrder extends Model
         return $known->isEmpty() ? null : $known->reduce(fn (BigDecimal $sum, BigDecimal|string $part) => $sum->plus($part), BigDecimal::zero()->toScale(2));
     }
 
+    /**
+     * What has not come yet is worth, line by line. The delivery is left out: it is no material that is missing.
+     *
+     * @param  array<int, BigDecimal>  $received  see Supply::received()
+     * @return ?array{?BigDecimal, bool} the sum, null if nothing of it is known, and whether a price is missing in it. Null instead of both: nothing is waited for
+     */
+    public function rest(array $received): ?array
+    {
+        $lines = $this->lines->filter(fn (PurchaseOrderLine $line) => $this->isOpen() && $line->left($received)->isPositive());
+        $known = $lines->map(fn (PurchaseOrderLine $line) => $line->total($line->left($received)))->whereNotNull();
+
+        return $lines->isEmpty() ? null : [$known->isEmpty() ? null : BigDecimal::sum(...$known), $known->count() < $lines->count()];
+    }
+
     public function totalText(): string
     {
         $total = $this->total();

@@ -37,9 +37,16 @@ class PurchaseOrderLine extends Model
         return $this->belongsTo(Approval::class);
     }
 
-    public function total(): ?BigDecimal
+    /** @param array<int, BigDecimal> $received by order line, see Supply::received() */
+    public function left(array $received): BigDecimal
+    {
+        return BigDecimal::max(decimal($this->attributes['quantity'])->minus($received[$this->id] ?? 0), 0);
+    }
+
+    /** @param ?BigDecimal $quantity if only so much of it is asked about */
+    public function total(?BigDecimal $quantity = null): ?BigDecimal
     {
         // As they are in the database, see EstimateLine::number().
-        return isset($this->attributes['price']) ? decimal($this->attributes['quantity'])->multipliedBy(decimal($this->attributes['price']))->toScale(2, RoundingMode::HalfUp) : null;
+        return isset($this->attributes['price']) ? ($quantity ?? decimal($this->attributes['quantity']))->multipliedBy(decimal($this->attributes['price']))->toScale(2, RoundingMode::HalfUp) : null;
     }
 }

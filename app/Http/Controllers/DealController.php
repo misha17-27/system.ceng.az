@@ -65,7 +65,7 @@ class DealController extends Controller
     public function index(Request $request, int $id)
     {
         $project = $this->project($request, $id);
-        Notices::seen($request->user(), "workers:{$id}", "salaries:{$id}");
+        Notices::seen($request->user(), "workers:{$id}", "workers:{$id}/", "salaries:{$id}");
         $wages = new Wages([$id]);
         $mine = array_column($wages->debts, null, 'performer');
         $names = Performer::whereIntegerInRaw('id', array_keys($mine))->pluck('name', 'id')->map(Text::fold(...))->sort();
@@ -94,7 +94,7 @@ class DealController extends Controller
             'deal' => $deal, 'project' => $deal->project, 'wages' => $wages, 'row' => $wages->deals[$id], 'partners' => $deal->isCompared() ? $deal->partners()->with('performer')->whereKeyNot($id)->get() : collect(),
             'history' => $request->user()->seesWages() ? $deal->history()->with('user')->get() : collect(),
             'accruals' => $deal->accruals()->with(['stage', 'user'])->simplePaginate(self::PAGE, pageName: 'hesablama')->fragment('hesablamalar'), 'done' => Accrual::live()->whereIntegerInRaw('stage_id', $deal->stages->modelKeys())->get()->keyBy('stage_id'),
-            'room' => Accruing::room($deal, $wages), 'edits' => $edits, 'canDrop' => $edits && ! Deals::isUsed($deal), 'version' => Deals::version($deal), ...$deal->machine_id === null ? [] : $this->timeOf($deal),
+            'room' => Accruing::room($deal, $wages), 'edits' => $edits, 'canDrop' => $canDrop = $edits && ! Deals::isUsed($deal), 'marked' => $canDrop ? Deals::marked($deal) : null, 'version' => Deals::version($deal), ...$deal->machine_id === null ? [] : $this->timeOf($deal),
         ]);
     }
 
@@ -111,7 +111,10 @@ class DealController extends Controller
             return view('deals.kind', ['project' => $project, 'deal' => null, 'ways' => array_keys(self::KINDS), 'unwritten' => Deal::with('performer')->whereNull('kind')->where('project_id', $id)->orderBy('id')->get(), 'to' => fn (string $word) => $this->to($project, $word)]);
         }
 
-        return $this->form($request, new Deal(['project_id' => $id]), $project, $kind);
+        // The list of accepted work without terms knows from which day on they are needed.
+        $day = $this->word($request, 'gun');
+
+        return $this->form($request, new Deal(['project_id' => $id, 'starts_on' => validator(['gun' => $day], ['gun' => self::DAY])->passes() && $day !== '' ? $day : null]), $project, $kind);
     }
 
     /** Where a way of paying leads. Volume belongs to a line of the estimate, so that one is chosen first. */
@@ -356,12 +359,12 @@ class DealController extends Controller
             return $this->go($request, $deal);
         }
         $isLeaving = $this->inBag('getdi', function () use ($request, $deal) {
-            $day = $request->validate(['day' => [...$this->days(), 'before_or_equal:today']], ['day.required' => 'Son iş gününü yazın.', 'day.before_or_equal' => 'Bu gün hələ gəlməyib. Son iş gününü yazın.'])['day'];
+            $data = $request->validate(['taken' => 'nullable|string|max:100', 'day' => [...$this->days(), 'before_or_equal:today']], ['day.required' => 'Son iş gününü yazın.', 'day.before_or_equal' => 'Bu gün hələ gəlməyib. Son iş gününü yazın.']);
 
-            return $this->deals->leave($deal->performer, $deal->project, Carbon::parse($day));
+            return $this->deals->leave($deal->performer, $deal->project, Carbon::parse($data['day']), $data['taken'] ?? null);
         });
 
-        return back(fallback: route('deals.show', $id))->with(...$isLeaving ? ['success', "İşdən çıxıb: {$deal->performer->name}. Qayıtsa, yeni razılaşma yazın."] : ['warning', "{$deal->performer->name} artıq işdən çıxıb."]);
+        return back(fallback: route('deals.show', $id))->with(...$isLeaving ? ['success', "İşdən çıxıb: {$deal->performer->name}. Qayıtsa, yeni razılaşma yazılır."] : ['warning', "{$deal->performer->name} artıq işdən çıxıb."]);
     }
 
     public function destroy(Request $request, int $id, int $line)
@@ -369,7 +372,7 @@ class DealController extends Controller
         $project = $this->openProject($request, $id);
         // A second press finds nothing, and that is just what was asked for.
         if ($deal = Deal::with(['project', ...Deal::NAMED])->where('project_id', $id)->find($line)) {
-            $this->deals->drop($deal, $this->unchanged($request, $deal));
+            $this->deals->drop($deal, $this->unchanged($request, $deal), $request->string('taken')->value());
         }
 
         return redirect()->route('deals', $project->id)->with('success', $deal?->machine ? "Silindi: {$deal->machine->title()}." : 'Razılaşma silindi.');

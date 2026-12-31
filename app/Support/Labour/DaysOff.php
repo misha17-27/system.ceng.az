@@ -6,6 +6,7 @@ use App\Models\DayOff;
 use App\Models\Performer;
 use App\Models\User;
 use App\Support\Control\Control;
+use App\Support\Notices;
 use App\Support\Text;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
@@ -29,11 +30,13 @@ class DaysOff
     public static function whom(User $user): array
     {
         $since = today()->startOfMonth()->subMonth()->format('Y-m-d');
-        $masters = Performer::where('kind', 'person')->whereHas('deals', fn (Builder $query) => $query->ofPeople()->where(fn (Builder $query) => $query->whereNull('ends_on')->orWhere('ends_on', '>=', $since)))->get(['id', 'name', 'speciality']);
+        $masters = Performer::where('kind', 'person')->whereHas('deals', fn (Builder $query) => $query->ofPeople()->where(fn (Builder $query) => $query->whereNull('ends_on')->orWhere('ends_on', '>=', $since)))->get(['id', 'kind', 'name', 'phone', 'speciality']);
+
+        $names = Performers::apart($masters);
 
         return array_filter([
             'Əməkdaşlar' => Control::people($user)->setEagerLoads([])->where('is_active', true)->get()->mapWithKeys(fn (User $person) => ["u{$person->id}" => $person->full_name])->all(),
-            'Ustalar' => $masters->sortBy(fn (Performer $performer) => Text::fold($performer->name))->mapWithKeys(fn (Performer $performer) => ["p{$performer->id}" => implode(', ', array_filter([$performer->name, $performer->speciality]))])->all(),
+            'Ustalar' => $masters->sortBy(fn (Performer $performer) => Text::fold($performer->name))->mapWithKeys(fn (Performer $performer) => ["p{$performer->id}" => $names[$performer->id].($performer->speciality === null || str_ends_with($names[$performer->id], ", {$performer->speciality}") ? '' : ", {$performer->speciality}")])->all(),
         ]);
     }
 
@@ -54,6 +57,7 @@ class DaysOff
             }
             $off = DayOff::create([...Arr::only($data, ['kind', 'starts_on', 'ends_on', 'name']), ...$whose, 'user_id' => $user->id, 'form_key' => $key]);
             journal("İstirahət günü yazıldı: {$off->said()}, {$off->period()}");
+            self::told($off);
 
             return $off;
         });
@@ -76,12 +80,21 @@ class DaysOff
         }
     }
 
+    /** On a day off nobody owes a report, and what comes after it is in time until later. The masters write none. */
+    private static function told(DayOff $off): void
+    {
+        if ($off->performer_id === null) {
+            Notices::reports($off->person_id);
+        }
+    }
+
     /** Salaries that have been confirmed stay as they are. */
     public function drop(DayOff $off): void
     {
         all_or_nothing(function () use ($off) {
             if (DayOff::whereKey($off->id)->delete()) {
                 journal("İstirahət günü silindi: {$off->said()}, {$off->period()}");
+                self::told($off);
             }
         });
     }

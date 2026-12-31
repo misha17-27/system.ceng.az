@@ -102,7 +102,7 @@ class ChangeSourcesTest extends TestCase
 
         $source = "line:{$line->id}";
         $this->assertSame([
-            'what' => 'B01-001 Dam örtüyü: smetada 100 m², görülüb 105 m². Artıq görülən 5 m² müqaviləyə əlavə olunmalıdır.',
+            'what' => 'B01-001 Dam örtüyü: smetada 100 m² var, amma daha çoxu lazımdır. Müqaviləyə 5 m² əlavə olunmalıdır.',
             'source' => $source, 'done_quantity' => '5', 'done_unit' => 'm²',
         ], $this->filledIn($source));
         $form = $this->switchTo('foreman')->get($this->form($source))->getContent();
@@ -143,7 +143,7 @@ class ChangeSourcesTest extends TestCase
         $this->assertSame(['volume 8,5 25'], $this->rowsOf($change));
         // What the person has written stays what the person has written.
         $this->assertSame('5.0000', $change->done_quantity);
-        $this->switchTo('manager')->post(route('changes.withdraw', $change->id), ['reason' => 'Səhv'])->assertSessionHas('success');
+        $this->changeEnded('withdraw', $change, 'Səhv')->assertSessionHas('success');
 
         // Nothing is beyond the estimate any more: what somebody has typed is not lost, and the estimator will see that there is nothing to count.
         $line->forceFill(['quantity' => '200'])->save();
@@ -158,7 +158,7 @@ class ChangeSourcesTest extends TestCase
         $this->signed();
         $this->approve($this->reported([[$gone, '30'], [$free, '12']], daysAgo: 1));
         $gone->forceFill(['removed_in' => $gone->estimate_id])->save();
-        $this->assertSame('B01-001 Dam örtüyü smetadan çıxarılıb, amma 30 m² görülüb. Bu iş müqaviləyə qaytarılmalıdır.', $this->filledIn("line:{$gone->id}")['what']);
+        $this->assertSame('B01-001 Dam örtüyü smetadan çıxarılıb, amma bu iş lazımdır: müqaviləyə 30 m² qaytarılmalıdır.', $this->filledIn("line:{$gone->id}")['what']);
         $change = $this->openedFrom("line:{$gone->id}");
         $this->assertSame(['add 30 10'], $this->rowsOf($change));
         $this->assertSame($gone->id, $change->lines()->sole()->estimate_line_id);
@@ -202,6 +202,14 @@ class ChangeSourcesTest extends TestCase
         foreach (['foreman' => 1, 'finance' => 0] as $who => $links) {
             $this->assertSame($links, substr_count($this->switchTo($who)->get(route('changes', $this->project->id))->getContent(), $link), $who);
         }
+        // Whoever writes no reports reads what is wrong, and is not told to put it right.
+        foreach (['finance' => [route('changes', $this->project->id)], 'estimator' => [route('changes', $this->project->id), $url]] as $who => $addresses) {
+            foreach ($addresses as $address) {
+                $page = $this->page($address, $who);
+                $this->assertMatchesRegularExpression("/Hesabat düzəldilməlidir ?: artıq hissə {$code} mövqeyinə yazılmalıdır\\./u", $page, $who);
+                $this->assertStringNotContainsString('Hesabatı düzəldin', $page, $who);
+            }
+        }
         $this->switchTo('foreman')->get($this->form("line:{$line->id}"))->assertRedirect(route('changes', $this->project->id))->assertSessionHas('warning', Source::GONE);
 
         // As soon as the other line is full as well, the customer has to be asked.
@@ -242,7 +250,7 @@ class ChangeSourcesTest extends TestCase
         $this->reported([[$other, '3']]);
         $change = $this->changeRow($this->changeAsked(['done_quantity' => '8', 'done_unit' => 'm2', 'files' => [$this->picture()]]), $other, '20');
         $this->changeApproved($change);
-        $this->assertSame('Dəyişiklik № 2: Təsdiqlənib. Artıq görülən iş (5 m2) gündəlik hesabata yazılmalıdır', $told($change));
+        $this->assertSame('Dəyişiklik № 2: Təsdiqlənib. Artıq görülən iş (5 m2) gündəlik hesabatda hələ yoxdursa, yazılmalıdır', $told($change));
 
         // Two doors are not square metres.
         $change = $this->changeAsked(['done_quantity' => '2', 'done_unit' => 'ədəd', 'files' => [$this->picture()]]);
@@ -418,6 +426,12 @@ class ChangeSourcesTest extends TestCase
         $third = $this->sendToCustomer($this->askCustomer($this->line('3', '50'), '50'));
         $this->customerSays($third, 'refused', ['comment' => 'Lazım deyil'])->assertSessionHasNoErrors();
         $this->switchTo('manager')->get($this->form("approval:{$third->id}"))->assertSessionHas('warning', Source::GONE);
+
+        // One answer about two positions: the form names both.
+        [$fourth, $fifth] = [$this->line('4', '50'), $this->line('5', '20')];
+        $both = $this->sendToCustomer($this->askCustomer($fourth, '50', ['lines' => [$fifth->ref() => ['on' => '1', 'quantity' => '20']]]));
+        $this->customerSays($both)->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Mövqe: B01-004 Dam örtüyü, B01-005 Dam örtüyü', $this->filledIn("approval:{$both->id}", 'manager')['what']);
     }
 
     /** The contract ends on 30.06.2027, a Wednesday, and the works on 12.07.2027, a Monday: ten working days later. */
@@ -472,10 +486,20 @@ class ChangeSourcesTest extends TestCase
         $late()->assertSessionHas('warning', "Bu barədə sorğunu başqa əməkdaş artıq açıb. Yazdığınız saxlanılmadı: “Sütun 5 m² artıqdır”. Lazımdırsa, bunu {$this->people['foreman']->full_name} adlı əməkdaşa deyin.");
         $this->switchTo('foreman');
         $late()->assertSessionHas('warning', 'Bu barədə sorğunu siz artıq açmısınız. Yazdığınız saxlanılmadı: “Sütun 5 m² artıqdır”. Lazımdırsa, onu burada əlavə edin.');
+        // Handed on, it is the manager's: not even the foreman who has opened it can change its words now.
+        $this->changeCounted($change);
+        $this->changeForwarded($change);
+        foreach (['second' => 'başqa əməkdaş artıq açıb', 'foreman' => 'siz artıq açmısınız'] as $who => $opened) {
+            $this->switchTo($who);
+            $late()->assertSessionHas('warning', "Bu barədə sorğunu {$opened}. Yazdığınız saxlanılmadı: “Sütun 5 m² artıqdır”. Lazımdırsa, bunu layihə rəhbərinə deyin.");
+        }
+        $this->changeSent($change);
         $this->switchTo('manager');
+        $late()->assertSessionHas('warning', 'Bu barədə sorğunu başqa əməkdaş artıq açıb. Yazdığınız saxlanılmadı: “Sütun 5 m² artıqdır”. Lazımdırsa, “Yenidən hesabla” düyməsini basın və orada əlavə edin.');
+        $this->assertStringContainsString('Yenidən hesabla', $this->said($this->get(route('changes.show', $change->id))->assertOk()));
         $this->assertSame([1, 0], [Change::count(), $change->attachments()->count()]);
         // Taken back, it stands in nobody's way.
-        $this->post(route('changes.withdraw', $change->id), ['reason' => 'Lazım deyil'])->assertSessionHas('success');
+        $this->changeEnded('withdraw', $change)->assertSessionHas('success');
         $this->assertSame(2, substr_count($this->page(route('reports.show', $report->id)), self::BUTTON));
     }
 

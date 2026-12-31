@@ -100,6 +100,6 @@ class Shares
         }
         $own = $this->alone[$ref] ?? new Need(null, BigDecimal::zero(), BigDecimal::zero(), BigDecimal::zero(), BigDecimal::zero());
 
-        return new Need($plan, $own->used, $own->onHand, $own->onWay, $own->requested, $beyond, array_map(fn (array $share) => new Need(null, $share[0], BigDecimal::zero(), BigDecimal::zero(), $share[1]), $others), $open !== []);
+        return new Need($plan, $own->used, $own->onHand, $own->onWay, $own->requested, $beyond, array_map(fn (array $share) => new Need(null, $share[0], BigDecimal::zero(), BigDecimal::zero(), $share[1]), $others), $open !== [], $own->orders);
     }
 }
