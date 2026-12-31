@@ -29,11 +29,13 @@ class DaysOff
     public static function whom(User $user): array
     {
         $since = today()->startOfMonth()->subMonth()->format('Y-m-d');
-        $masters = Performer::where('kind', 'person')->whereHas('deals', fn (Builder $query) => $query->where(fn (Builder $query) => $query->whereNull('ends_on')->orWhere('ends_on', '>=', $since)))->get(['id', 'name', 'speciality']);
+        $masters = Performer::where('kind', 'person')->whereHas('deals', fn (Builder $query) => $query->where(fn (Builder $query) => $query->whereNull('ends_on')->orWhere('ends_on', '>=', $since)))->get(['id', 'kind', 'name', 'phone', 'speciality']);
+
+        $names = Performers::apart($masters);
 
         return array_filter([
             'Əməkdaşlar' => Control::people($user)->setEagerLoads([])->where('is_active', true)->get()->mapWithKeys(fn (User $person) => ["u{$person->id}" => $person->full_name])->all(),
-            'Ustalar' => $masters->sortBy(fn (Performer $performer) => Text::fold($performer->name))->mapWithKeys(fn (Performer $performer) => ["p{$performer->id}" => implode(', ', array_filter([$performer->name, $performer->speciality]))])->all(),
+            'Ustalar' => $masters->sortBy(fn (Performer $performer) => Text::fold($performer->name))->mapWithKeys(fn (Performer $performer) => ["p{$performer->id}" => $names[$performer->id].($performer->speciality === null || str_ends_with($names[$performer->id], ", {$performer->speciality}") ? '' : ", {$performer->speciality}")])->all(),
         ]);
     }
 

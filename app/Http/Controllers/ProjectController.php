@@ -156,7 +156,10 @@ class ProjectController extends Controller
         $project = $this->project($request, $id);
         $isOpened = $this->projects->reopen($project, $this->reason($request, 'ac'));
 
-        return redirect()->route('projects.show', $id)->with(...$isOpened ? ['success', 'Layihə yenidən açıldı.'] : ['warning', 'Bu layihə onsuz da açıqdır.']);
+        // Closing has written a last day into all terms, and nobody knows for whom it is still true.
+        $terms = $project->deals()->exists() ? ' Layihə bağlananda bütün razılaşmalar bitib: kim hələ işləyirsə, onun razılaşmasını açın, “Düzəliş et” düyməsini basın və son günü silin.' : '';
+
+        return redirect()->route('projects.show', $id)->with(...$isOpened ? ['success', "Layihə yenidən açıldı.{$terms}"] : ['warning', 'Bu layihə onsuz da açıqdır.']);
     }
 
     public function createSite(Request $request, int $id)

@@ -333,4 +333,22 @@ class LabourNoticesTest extends TestCase
         $this->assertSame(2, $counted['deals']);
         $this->assertWarningsAreTrue();
     }
+
+    /** Whoever leaves is paid at once. The manager has read of the first one, and of the next one he has to be told as well. */
+    public function test_the_next_one_who_leaves_in_the_same_month(): void
+    {
+        [$vaqif, $rauf] = [$this->deal('Vaqif', 'day', '35', more: ['starts_on' => '2026-12-14']), $this->deal('Rauf', 'day', '35', more: ['starts_on' => '2026-12-14'])];
+        $this->mark($vaqif, '2026-12-14', '2026-12-19');
+        $this->mark($rauf, '2026-12-14', '2026-12-19');
+        $this->leave($vaqif, '2026-12-19')->assertSessionHasNoErrors();
+        $this->assertSame(['manager, salary: Dekabr 2026: 1 nəfər: Vaqif'], $this->unread());
+        $this->opened('manager');
+        $this->leave($rauf, '2026-12-20')->assertSessionHasNoErrors();
+        $this->assertSame(['manager, salary: Dekabr 2026: 2 nəfər: Vaqif; Rauf'], $this->unread());
+        // One of the two is done: about the other one nothing is new.
+        $this->opened('manager');
+        $vaqif->refresh()->forceFill(['ends_on' => null])->save();
+        Labour::recount([$this->project->id]);
+        $this->assertSame([[], 'Dekabr 2026: 1 nəfər: Rauf'], [$this->unread(), Notice::where('type', 'salary')->sole()->data['text']]);
+    }
 }

@@ -8,6 +8,7 @@ use App\Models\Deal;
 use App\Models\EstimateLine;
 use App\Models\LogEntry;
 use App\Models\Site;
+use App\Support\Labour\Accruing;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
@@ -383,5 +384,21 @@ class AccrualPagesTest extends TestCase
             $this->get($url)->assertNotFound();
         }
         $this->post(route('accruals.cancel', $accrual->id), ['reason' => 'Səhv'])->assertNotFound();
+    }
+
+    /** 1 500 waits, divided 900 + 400, and the price becomes 1 000: the parts would be more than the whole, so it is divided anew. A higher price leaves them alone. */
+    public function test_the_parts_are_never_more_than_a_new_price(): void
+    {
+        $roof = $this->line('2', '10', more: ['name' => 'Dam', 'kind' => 'work']);
+        $deal = $this->deal('Elşən', 'fixed', '1500', more: ['title' => 'Evin təmiri', 'starts_on' => '2026-12-01']);
+        $accrual = $this->accrue($deal);
+        $director = $this->people['director'];
+        app(Accruing::class)->divide($accrual, $director, [['estimate_line_id' => $this->plaster->id, 'amount' => '900'], ['estimate_line_id' => $roof->id, 'amount' => '400']], Accruing::version($accrual));
+        $parts = fn () => [$accrual->refresh()->amount, $accrual->shares()->pluck('amount')->all()];
+        $this->switchTo('director')->button(route('deals.show', $deal->id), route('deals.price', $deal->id), ['price' => '1300'])->assertSessionHasNoErrors();
+        $this->assertSame(['1300.00', ['900.00', '400.00']], $parts());
+        $this->button(route('deals.show', $deal->id), route('deals.price', $deal->id), ['price' => '1000'])->assertSessionHasNoErrors();
+        $this->assertSame(['1000.00', []], $parts());
+        $this->get(route('accruals.show', $accrual->id))->assertOk()->assertDontSee(azn('900').' AZN');
     }
 }

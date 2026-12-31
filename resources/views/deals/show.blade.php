@@ -7,7 +7,7 @@
 <div class="head"><div><h1>{{ $performer->name }}</h1><p class="hint"><a href="{{ route('performers.show', $performer->id) }}">{{ $performer->trade() }}</a>. <a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p></div>
 @if ($deal->hasEnded() || ! $open)<span class="tag">Bitib</span>@elseif ($deal->starts_on->isFuture())<span class="tag preparing">Hələ başlamayıb</span>@elseif ($deal->ends_on?->isToday())<span class="tag preparing">Bu gün son iş günüdür</span>@else<span class="tag active">İşləyir</span>@endif</div>
 @if ($deal->isUnknown())<p class="note warning">Şərtlər yazılmayıb: haqqının necə hesablandığı bilinmir. Ərazidə olduğu günlər qeyd olunur.@unless ($edits) Şərtləri layihə rəhbəri yazır.@endunless</p>@endif
-<dl class="facts"><div><dt>Haqqı</dt><dd>{{ $deal->kindName() }}@if ($deal->month_rule), {{ Str::lower($deal::MONTH_RULES[$deal->month_rule]) }}@endif</dd></div>
+<dl class="facts"><div><dt>Haqqı</dt><dd>{{ $deal->kindName() }}@if ($deal->month_rule), {{ App\Support\Text::lower($deal::MONTH_RULES[$deal->month_rule]) }}@endif</dd></div>
 @if ($deal->line)<div><dt>Smetada</dt><dd><span class="code">{{ $deal->line->code() }}</span> {{ $deal->line->name }}@if ($deal->line->isRemoved()) <span class="partial">smetadan çıxarılıb</span>@endif</dd></div>@endif
 @if ($deal->title)<div><dt>Nə iş görür?</dt><dd>{{ $deal->title }}</dd></div>@endif
 <div><dt>Bina</dt><dd>{{ $deal->site ? "{$deal->site->code} {$deal->site->name}" : $deal::EVERYWHERE }}</dd></div>
@@ -18,7 +18,7 @@
 @if (Brick\Math\BigDecimal::of($deal->settled_quantity)->isPositive())<div><dt>Əvvəl hesablaşılıb</dt><dd>{{ $amount($deal->settled_quantity) }}</dd></div>@endif
 @if ($ahead = App\Support\Labour\Deals::remaining($row))<div><dt>İşin qalan hissəsi</dt><dd>{{ $amount($ahead) }}</dd></div>@endif @endif
 @if ($partners->isNotEmpty())<div><dt>Eyni işi bölüşür</dt><dd>@foreach ($partners as $partner)<a href="{{ route('deals.show', $partner->id) }}">{{ $partner->performer->name }}</a>@if (! $loop->last), @endif @endforeach</dd></div>@endif</dl>
-@if ($room)<p class="hint">@unless ($deal->isCompared())Ölçü vahidi fərqlidir, hesabatla tutuşdurulmur. @endunless{{ $room->text }}</p>@endif
+@if ($room && ! ($deal->isCompared() && $wages->jobs[$deal->job_id]->accepted->isZero() && $room->over->isZero()))<p class="hint">@unless ($deal->isCompared())Ölçü vahidi fərqlidir, hesabatla tutuşdurulmur. @endunless{{ $room->text }}</p>@endif
 @include('deals.earn')
 @if ($edits)<div class="actions">@if ($deal->isUnknown())<a class="btn" href="{{ route('deals.edit', $deal->id) }}">Şərtləri yaz</a>@else<a class="btn quiet" href="{{ route('deals.edit', $deal->id) }}">Düzəliş et</a><a class="btn quiet" href="{{ route('deals.create', [$project->id, 'kimi' => $deal->id]) }}">Eyni şərtlərlə daha biri</a>@endif</div>@endif
 
@@ -40,6 +40,8 @@
 @if ($canLeave)@php($bag = $errors->getBag('getdi'))<details class="danger" id="getdi" @if ($bag->any()) open @endif><summary class="btn quiet">İşdən çıxıb</summary>
 <form method="post" action="{{ route('deals.leave', $deal->id) }}">@csrf<p>{{ $performer->name }} bu layihədə daha işləmir? Onun bu layihədəki bütün razılaşmalarına son gün yazılacaq. Qayıtsa, yeni razılaşma yazılır.</p>
 <div class="field @if ($bag->has('day')) bad @endif"><label for="last-day">Son iş günü</label><input id="last-day" type="date" name="day" value="{{ $bag->any() ? old('day') : today()->format('Y-m-d') }}" max="{{ today()->format('Y-m-d') }}" required>
-@if ($bag->has('day'))<p class="wrong" role="alert">{{ $bag->first('day') }}</p>@endif</div><button class="btn bad">Bəli, çıxıb</button></form></details>@endif
-@if ($canDrop)@include('partials.danger', ['bag' => 'sil', 'action' => route('deals.drop', [$project->id, $deal->id]), 'text' => 'Razılaşmanı sil', 'question' => 'Razılaşma səhvən yazılıb? Onun üzrə hələ heç nə hesablanmayıb və ödənilməyib. Silinsin?', 'yes' => 'Bəli, sil', 'mark' => $version, 'deletes' => true])@endif</div></section>@endif
+@if ($bag->has('day'))<p class="wrong" role="alert">{{ $bag->first('day') }}</p>@endif</div>
+@if ($bag->has('taken'))<label class="check" style="margin-bottom:18px"><input type="checkbox" name="taken" value="{{ $bag->first('taken') }}"><span>{{ App\Support\Labour\Deals::TAKES }}</span></label>@endif
+<button class="btn bad">Bəli, çıxıb</button></form></details>@endif
+@if ($canDrop)@include('partials.danger', ['bag' => 'sil', 'action' => route('deals.drop', [$project->id, $deal->id]), 'text' => 'Razılaşmanı sil', 'question' => 'Razılaşma səhvən yazılıb? Onun üzrə hələ heç nə hesablanmayıb və ödənilməyib. Silinsin?', 'yes' => 'Bəli, sil', 'mark' => $version, 'deletes' => true, 'isAsked' => $errors->has('taken'), 'agrees' => $marked === null ? null : ['taken', $marked->mark, "Onun qeyd olunan günləri də silinsin: {$marked->text}"]])@endif</div></section>@endif
 @endsection

@@ -218,7 +218,7 @@ class AttendanceTest extends TestCase
         $this->save(['Rəşadın dəstəsi' => '6'], project: $bridge)->assertSessionHasNoErrors();
         $this->assertSame(['Elşən' => '', 'Rəşadın dəstəsi' => ''], $this->shown($this->get($this->day())->assertSee('Bu gün başqa layihədə qeyd olunub')->assertDontSee('Körpü')));
         $id = $this->performerId('Elşən');
-        $this->save(['Elşən' => '0.5'])->assertSessionHasErrors(["rows.{$id}" => 'Bu gün başqa layihədə qeyd olunub. Burada da yazmaq olmaz.']);
+        $this->save(['Elşən' => '0.5'])->assertSessionHasErrors(["rows.{$id}" => 'Bu gün başqa layihədə qeyd olunub. Burada da yazmaq olmaz. Burada işləyibsə, layihə rəhbəri o biri layihədəki qeydi dəyişməlidir. Hələlik burada “Qeyd etmə” seçin.']);
         // Of a crew some may be here and some there.
         $this->save(['Elşən' => '0', 'Rəşadın dəstəsi' => '3'])->assertSessionHasNoErrors();
         $this->assertSame([['Elşən' => '0', 'Rəşadın dəstəsi' => '3 nəfər'], 3], [$this->marks(), Attendance::present($this->project->id, today())]);
@@ -300,7 +300,7 @@ class AttendanceTest extends TestCase
         $this->post($address, [...$form, 'name' => 'Tural', 'phone' => '', 'version' => $this->versionOf($url)])->assertSessionHasNoErrors();
         $this->assertSame([2, 2, 2], [Performer::count(), Deal::count(), Mark::count()]);
         // He is on this list, so he is marked there.
-        $this->save(typed: ['name' => 'Kiminsə adı', 'phone' => '+994 55 111-22-33'])->assertSessionHasErrors(['name' => 'Rauf Həsənov bu siyahıda artıq var. Onu yuxarıda qeyd edin, bu xananı isə boşaldın.']);
+        $this->save(typed: ['name' => 'Kiminsə adı', 'phone' => '+994 55 111-22-33'])->assertSessionHasErrors(['name' => 'Rauf Həsənov bu siyahıda artıq var. Onu yuxarıda qeyd edin, burada isə adını, telefonunu və sayı silin.']);
         // In another project he is not, and his card is taken by his phone. By his name alone the page asks.
         $bridge = $this->bridge();
         $this->save(typed: ['name' => 'Rauf', 'phone' => '0551112233'], day: '2026-12-26', project: $bridge)->assertSessionHas('success', '26.12.2026 yadda saxlanıldı: 1 nəfər gəlib. Siyahıdakı kart götürüldü: Rauf Həsənov, usta, 055 111 22 33.');
@@ -342,7 +342,7 @@ class AttendanceTest extends TestCase
         $leave(['left_id' => (string) $id, 'left_on' => ''])->assertSessionHasErrors(['left_on' => 'Son iş gününü yazın.']);
         $leave(['left_id' => (string) $id, 'left_on' => '2026-12-29'])->assertSessionHasErrors(['left_on' => 'Bu gün hələ gəlməyib. Son iş gününü yazın.']);
         // The refusal names the day, and the page comes back as it was.
-        $page = $leave(['left_id' => (string) $id, 'left_on' => '2026-12-25', "rows[{$rauf->performer_id}]" => '0.5'], looks: true)->assertSee('Elşən 26.12.2026 tarixində ərazidə qeyd olunub. Son gün bundan əvvəl ola bilməz.')->assertSee('id="getdi" style="margin-top:20px"  open', false);
+        $page = $leave(['left_id' => (string) $id, 'left_on' => '2026-12-25', "rows[{$rauf->performer_id}]" => '0.5'], looks: true)->assertSee('Elşən 26.12.2026 tarixində ərazidə qeyd olunub. İşləyibsə, son günü düzəldin. İşləməyibsə, aşağıda işarə qoyun.')->assertSee('id="getdi" style="margin-top:20px"  open', false);
         // It stands far down on the page, so the cursor waits there.
         $this->assertSame('left_on', $this->pageOf($page)->query('//*[@autofocus]')->item(0)->getAttribute('name'));
         $this->assertSame([['Elşən' => '1', 'Rauf' => '0.5'], null], [$this->shown($page), $elshan->refresh()->ends_on]);
@@ -608,5 +608,113 @@ class AttendanceTest extends TestCase
     private function performerId(string $name): int
     {
         return Performer::firstWhere('name', $name)->id;
+    }
+
+    /** A Sunday on which all of them work: one press chooses it for everybody, and nothing is saved by it. */
+    public function test_everybody_has_come_on_a_day_off(): void
+    {
+        [$elshan] = [$this->works('Elşən'), $this->works('Rauf'), $this->works('Tural'), $this->works('Zaur'), $crew = $this->crew()];
+        $this->mark($crew, '2026-12-24', people: 6);
+        DayOff::create(['kind' => 'illness', 'starts_on' => '2026-12-27', 'ends_on' => '2026-12-27', 'performer_id' => $this->performerId('Tural'), 'user_id' => $this->people['manager']->id, 'form_key' => $this->key()]);
+        $this->mark(Performer::firstWhere('name', 'Zaur'), '2026-12-27', project: tap($this->bridge(), fn (Project $bridge) => $this->works('Zaur', project: $bridge)));
+        $page = $this->switchTo('foreman')->get($this->day('2026-12-27'))->assertSee('Bazar günüdür. Kim işləyibsə, onu qeyd edin. Hamı işləyibsə, “Hamı gəlib” düyməsini basın.');
+        $this->assertSame(['Elşən' => '', 'Rauf' => '', 'Rəşadın dəstəsi' => '', 'Tural' => '', 'Zaur' => ''], $this->shown($page));
+        $all = $this->day('2026-12-27').'&hami=1';
+        $this->assertSame($all, $this->pageOf($page)->query('//main//a[.="Hamı gəlib"]')->item(0)->getAttribute('href'));
+        $page = $this->get($all)->assertOk()->assertDontSee('Hamı gəlib')->assertSee('“Gəlib” seçilib, amma hələ yadda saxlanılmayıb. Gəlməyəni və yarım gün işləyəni dəyişin. “Neçə nəfər gəlib?” xanasındakı sayı yoxlayın. Sonra aşağıda “Günü yadda saxla” düyməsini basın.');
+        // Of somebody who is ill or was somewhere else that day nobody has said that he came here.
+        $this->assertSame(['Elşən' => '1', 'Rauf' => '1', 'Rəşadın dəstəsi' => '6', 'Tural' => '', 'Zaur' => ''], $this->shown($page));
+        $this->assertSame([], $this->marks('2026-12-27'));
+        // Whoever has not come needs no mark on such a day, so the fourth answer is still there.
+        $this->press($all, 'Günü yadda saxla', ["rows[{$this->performerId('Rauf')}]" => ''])->assertSessionHasNoErrors()->assertRedirect($this->day('2026-12-27'));
+        $this->assertSame(['Elşən' => '1', 'Rəşadın dəstəsi' => '6 nəfər'], $this->marks('2026-12-27'));
+        // On a working day everybody is chosen already, whatever the address says, and whoever only reads chooses nobody.
+        $this->get($this->day('2026-12-26'))->assertDontSee('Hamı gəlib');
+        $this->get($this->day('2026-12-26').'&hami=1')->assertSee('“Gəlib” seçilmiş adamları yoxlayın')->assertDontSee('hələ yadda saxlanılmayıb');
+        $this->switchTo('finance')->get($this->day('2026-12-20'))->assertOk()->assertDontSee('Hamı gəlib');
+    }
+
+    /** The phone of a crew is that of its head, and he has a card of his own. */
+    public function test_a_crew_with_the_phone_of_a_man(): void
+    {
+        $this->performer('Rəşad', 'person', ['phone' => '050 123 45 67']);
+        $crew = ['name' => 'Rəşadın dəstəsi', 'phone' => '0501234567', 'performer_kind' => 'crew', 'came' => '6'];
+        $this->save(typed: $crew)->assertSessionHasErrors(['phone' => 'Bu telefon siyahıda bir ustanındır: Rəşad. Briqadanı telefonsuz və ya başqa nömrə ilə yazın. Usta tək gəlibsə, “Kimdir?” xanasında “Usta” seçin.']);
+        $this->save(typed: [...$crew, 'performer_kind' => 'company'])->assertSessionHasErrors(['phone' => 'Bu telefon siyahıda bir ustanındır: Rəşad. Podratçını telefonsuz və ya başqa nömrə ilə yazın. Usta tək gəlibsə, “Kimdir?” xanasında “Usta” seçin.']);
+        $this->assertSame([1, 0], [Performer::count(), Mark::count()]);
+        $this->save(typed: [...$crew, 'phone' => ''])->assertSessionHasNoErrors();
+        $this->assertSame(['Rəşadın dəstəsi' => '6 nəfər'], $this->marks());
+        // The name is that of a man, and somebody has answered that it is he.
+        $man = $this->performer('Zaur');
+        $typed = ['name' => 'Zaur', 'performer_kind' => 'crew', 'came' => '3', 'form_key' => $this->key(), 'same' => (string) $man->id, 'version' => $this->versionOf($this->day())];
+        $this->from($this->day())->post($this->day('2026-12-28'), $typed)->assertSessionHasErrors(['same' => 'Zaur bir nəfərdir. Briqadadırsa, “Xeyr, başqa adamdır” seçin. Usta tək gəlibsə, “Kimdir?” xanasında “Usta” seçin.']);
+        $this->post($this->day('2026-12-28'), [...$typed, 'same' => 'other'])->assertSessionHasNoErrors();
+        $this->assertSame('3 nəfər', $this->marks()['Zaur']);
+    }
+
+    /** Whoever does what the refusal says gets on. */
+    public function test_the_boxes_of_somebody_who_is_on_the_list_are_emptied(): void
+    {
+        $this->works('Rəşad', ['phone' => '050 123 45 67']);
+        $typed = ['name' => 'Rəşad', 'phone' => '050 123 45 67', 'came' => '1'];
+        $this->save(typed: $typed)->assertSessionHasErrors(['name' => 'Rəşad bu siyahıda artıq var. Onu yuxarıda qeyd edin, burada isə adını, telefonunu və sayı silin.']);
+        $this->save(typed: array_fill_keys(array_keys($typed), ''))->assertSessionHasNoErrors();
+        $this->assertSame(['Rəşad' => '1'], $this->marks());
+    }
+
+    /** Two men have one name: beside it stands the phone, or what he does if nobody knows his phone. */
+    public function test_two_men_of_one_name(): void
+    {
+        $this->works('Vaqif');
+        foreach ([['phone' => '050 111 11 11'], ['speciality' => 'suvaqçı'], ['phone' => '055 222 22 22', 'speciality' => 'elektrik']] as $more) {
+            $this->deal($this->performer('Rauf Əliyev', 'person', $more), 'day', '40', more: ['starts_on' => '2026-12-01']);
+        }
+        $this->switchTo('foreman');
+        $this->assertSame(['Rauf Əliyev, 050 111 11 11', 'Rauf Əliyev, usta, suvaqçı', 'Rauf Əliyev, 055 222 22 22', 'Vaqif'], array_keys($this->shown()));
+        $page = $this->switchTo('manager')->get(route('days-off'))->assertOk();
+        $masters = array_map(fn ($option) => $option->textContent, iterator_to_array($this->pageOf($page)->query('//select[@name="whose"]//option[starts-with(@value, "p")]')));
+        $this->assertSame(['Rauf Əliyev, 050 111 11 11', 'Rauf Əliyev, usta, suvaqçı', 'Rauf Əliyev, 055 222 22 22, elektrik', 'Vaqif'], $masters);
+        foreach (Performer::where('name', 'Rauf Əliyev')->get() as $performer) {
+            $this->mark($performer, '2026-12-28');
+        }
+        $this->confirmSalaries('2026-12');
+        $this->account();
+        $first = fn (string $url, string $path): array => array_map(fn ($node) => $node->textContent, iterator_to_array($this->pageOf($this->switchTo('finance')->get($url)->assertOk())->query($path)));
+        $names = ['Rauf Əliyev, 050 111 11 11', 'Rauf Əliyev, 055 222 22 22', 'Rauf Əliyev, usta, suvaqçı'];
+        foreach ([[route('payments.list', $this->project->id), '//main//table//td[1]//a'], [route('payments.create'), '//main//a[contains(@class, "row")]/strong'], [route('salaries', [$this->project->id, 'ay' => '2026-12']), '//main//table//td[1]//strong/a']] as [$url, $path]) {
+            $this->assertSame($names, collect($first($url, $path))->filter(fn (string $name) => str_starts_with($name, 'Rauf'))->sort()->values()->all(), $url);
+            $this->assertContains('Vaqif', $first($url, $path));
+        }
+    }
+
+    /** He stopped coming, and every morning he went along with the others. One refusal names all the days, and a tick takes them back. */
+    public function test_marks_after_the_true_last_day(): void
+    {
+        [$deal, $rauf] = [$this->works('Vüqar', kind: 'day'), $this->works('Rauf', kind: 'day')];
+        $this->mark($deal, '2026-12-01', '2026-12-26');
+        $this->mark($rauf, '2026-12-01', '2026-12-26');
+        $said = 'Vüqar 19 – 26 dekabr günlərində ərazidə qeyd olunub. İşləyibsə, son günü düzəldin. İşləməyibsə, aşağıda işarə qoyun.';
+        $left = fn (array $typed, bool $looks = false) => $this->switchTo('foreman')->press($this->day(), 'Bəli, çıxıb', ['left_id' => (string) $deal->performer_id, ...$typed], $looks);
+        $page = $left(['left_on' => '2026-12-18'], looks: true)->assertSee($said)->assertSee('Bəli, son gündən sonra işləməyib. Həmin günlərin qeydləri silinsin');
+        $seen = $this->pageOf($page)->query('//input[@name="taken"]')->item(0);
+        $this->assertFalse($seen->hasAttribute('checked'));
+        // The tick is about the days that were named, and not about others.
+        $left(['left_on' => '2026-12-12'])->assertSessionHasErrors(['left_on', 'taken']);
+        $form = ['form_key' => $this->key(), 'action' => 'left', 'left_id' => (string) $deal->performer_id, 'taken' => $seen->getAttribute('value')];
+        $this->from($this->day())->post($this->day('2026-12-28'), [...$form, 'left_on' => '2026-12-12'])->assertSessionHasErrors(['left_on', 'taken']);
+        $this->assertSame([46, null], [Mark::count(), $deal->refresh()->ends_on]);
+        $this->post($this->day('2026-12-28'), [...$form, 'left_on' => '2026-12-18'])->assertSessionHasNoErrors();
+        $this->assertSame(['2026-12-18', 16, 23], [$deal->refresh()->ends_on->format('Y-m-d'), Mark::where('performer_id', $deal->performer_id)->count(), Mark::where('performer_id', $rauf->performer_id)->count()]);
+        $this->assertSame('İşdən çıxıb: Vüqar, son gün 18.12.2026. Sonrakı günlərin qeydləri silindi: 19 – 26 dekabr', LogEntry::latest('id')->value('text'));
+        // The same on the page of his terms, and what was paid for is not taken back by a tick.
+        $url = route('deals.show', $rauf->id);
+        $page = $this->press($url, 'Bəli, çıxıb', ['day' => '2026-12-24'], looks: true)->assertSee('Rauf 25, 26 dekabr günlərində ərazidə qeyd olunub.');
+        $taken = $this->pageOf($page)->query('//input[@name="taken"]')->item(0)->getAttribute('value');
+        $this->confirmSalaries('2026-12');
+        $leave = fn () => $this->switchTo('foreman')->from($url)->post(route('deals.leave', $rauf->id), ['day' => '2026-12-24', 'taken' => $taken]);
+        $leave()->assertSessionHasErrorsIn('getdi', ['day' => 'Rauf 26.12.2026 tarixində haqqı hesablanıb. Son gün bundan əvvəl ola bilməz.']);
+        app(Accruing::class)->cancel(Accrual::where('deal_id', $rauf->id)->sole(), $this->people['director'], 'Səhv');
+        $leave()->assertSessionHasNoErrors();
+        $this->assertSame(['2026-12-24', 21], [$rauf->refresh()->ends_on->format('Y-m-d'), Mark::where('performer_id', $rauf->performer_id)->count()]);
     }
 }

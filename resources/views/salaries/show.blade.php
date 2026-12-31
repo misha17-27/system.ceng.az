@@ -31,7 +31,7 @@
 <table class="grid"><thead><tr><th>Kim</th><th class="n">Gün</th>@if ($sees)<th class="n">Qiymət</th><th class="n">Məbləğ</th>@endif<th style="width:230px">Vəziyyət</th></tr></thead><tbody>
 @foreach ($list->rows as $row)@include('salaries.row')@endforeach</tbody></table>
 @if ($list->unmarked && ! $project->isClosed())@include('salaries.unmarked')@endif
-@if ($can)@if ($list->isHelpedByTick())<div style="margin-top:20px"><label class="check"><input type="checkbox" name="unmarked" value="1" @checked(old('unmarked'))><span>Qeyd olunmayan günləri işlənmiş say</span></label><p class="hint">İşarə qoymasanız, günü qeyd olunmayanlar təsdiqlənmir, qalanları təsdiqlənir.</p></div>@endif
+@if ($can)@if ($list->isHelpedByTick())<div style="margin-top:20px"><label class="check"><input type="checkbox" name="unmarked" value="1" @checked(old('unmarked'))><span>Qeyd olunmayan günləri işlənmiş say</span></label><p class="hint">İşarə yalnız aylıq maaşlara aiddir. Qoymasanız, günü qeyd olunmayan aylıq maaşlar təsdiqlənmir, qalanları təsdiqlənir.</p></div>@endif
 <div class="actions" style="margin-top:20px"><button class="btn">Hamısını təsdiqlə</button></div></form>@endif
 @endif
 
