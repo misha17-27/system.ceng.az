@@ -249,10 +249,10 @@ class ChangeSums
         return $this->change->days !== 0 || ! $this->amount()->isZero() || $this->isUnknown() || $this->isLessForTheSame();
     }
 
-    /** The contract stays as it is, and the customer would get less for it. */
+    /** The contract stays as it is, and the customer would get less for it. What a line is worth that has no sale price nobody knows, and less of it is less. */
     public function isLessForTheSame(): bool
     {
-        return $this->change->days === 0 && $this->amount()->isZero() && $this->worth()->isNegative();
+        return $this->change->days === 0 && $this->amount()->isZero() && ($this->worth()->isNegative() || $this->rows->contains(fn (ChangeLine $row) => $row->sale_price === null && decimal($row->quantity)->isNegative()));
     }
 
     /** What the customer has said about exactly this, last of all. An answer to other rows, another sum or other days is none. */

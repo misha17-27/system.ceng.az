@@ -486,7 +486,17 @@ class ChangeSourcesTest extends TestCase
         $late()->assertSessionHas('warning', "Bu barədə sorğunu başqa əməkdaş artıq açıb. Yazdığınız saxlanılmadı: “Sütun 5 m² artıqdır”. Lazımdırsa, bunu {$this->people['foreman']->full_name} adlı əməkdaşa deyin.");
         $this->switchTo('foreman');
         $late()->assertSessionHas('warning', 'Bu barədə sorğunu siz artıq açmısınız. Yazdığınız saxlanılmadı: “Sütun 5 m² artıqdır”. Lazımdırsa, onu burada əlavə edin.');
+        // Handed on, it is the manager's: not even the foreman who has opened it can change its words now.
+        $this->changeCounted($change);
+        $this->changeForwarded($change);
+        foreach (['second' => 'başqa əməkdaş artıq açıb', 'foreman' => 'siz artıq açmısınız'] as $who => $opened) {
+            $this->switchTo($who);
+            $late()->assertSessionHas('warning', "Bu barədə sorğunu {$opened}. Yazdığınız saxlanılmadı: “Sütun 5 m² artıqdır”. Lazımdırsa, bunu layihə rəhbərinə deyin.");
+        }
+        $this->changeSent($change);
         $this->switchTo('manager');
+        $late()->assertSessionHas('warning', 'Bu barədə sorğunu başqa əməkdaş artıq açıb. Yazdığınız saxlanılmadı: “Sütun 5 m² artıqdır”. Lazımdırsa, “Yenidən hesabla” düyməsini basın və orada əlavə edin.');
+        $this->assertStringContainsString('Yenidən hesabla', $this->said($this->get(route('changes.show', $change->id))->assertOk()));
         $this->assertSame([1, 0], [Change::count(), $change->attachments()->count()]);
         // Taken back, it stands in nobody's way.
         $this->changeEnded('withdraw', $change)->assertSessionHas('success');

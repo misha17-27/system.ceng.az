@@ -195,7 +195,13 @@ class ChangeController extends Controller
         $change = Source::open($this->changes, $project, $request->user(), [...$key, ...$about], $photos, $papers);
 
         $isMine = $change->user_id === $request->user()->id;
-        $advice = $change->canBeDescribedBy($request->user()) ? 'Lazımdırsa, onu'.($photos || $papers ? ' və seçdiyiniz faylları' : '').' burada əlavə edin.' : "Lazımdırsa, bunu {$change->user->full_name} adlı əməkdaşa deyin.";
+        // Whoever has opened it cannot change its words either once it was handed on.
+        $advice = match (true) {
+            $change->canBeDescribedBy($request->user()) => 'Lazımdırsa, onu'.($photos || $papers ? ' və seçdiyiniz faylları' : '').' burada əlavə edin.',
+            $change->user->is_active && $change->canBeDescribedBy($change->user) => "Lazımdırsa, bunu {$change->user->full_name} adlı əməkdaşa deyin.",
+            $request->user()->editsProjects() => 'Lazımdırsa, “Yenidən hesabla” düyməsini basın və orada əlavə edin.',
+            default => 'Lazımdırsa, bunu layihə rəhbərinə deyin.',
+        };
 
         return $this->back($change)->with(...match (true) {
             $change->wasRecentlyCreated => ['success', 'Göndərildi. İndi dəyişiklik hesablanacaq, nəticəsi sizə bildiriləcək.'],

@@ -389,9 +389,10 @@ class ChangeLinesTest extends TestCase
         $this->ask($this->line('1', '10', project: $school), '5', ['movqe' => null, 'esas' => 'yox', 'name' => 'Boru', 'unit' => 'm', 'site_id' => $bridge->sites()->create(['code' => 'B01', 'name' => 'Körpü'])->id, 'extra_reason' => 'Lazımdır']);
         $extra = ExtraMaterial::sole();
         $change = $this->changeAsked();
-        $nothing = 'Layihənin smetası hələ yüklənməyib. Yalnız məbləğ və ya müddət dəyişirsə, bunu sorğunun səhifəsində yazın.';
+        $nothing = 'Layihənin smetası hələ yüklənməyib. Yalnız məbləğ dəyişirsə, bunu sorğunun səhifəsində yazın. Müddəti layihə rəhbəri yazır.';
         $this->page($change)->assertSee($nothing)->assertDontSee('Yeni mövqe')->assertDontSee('Boru');
         $this->page($change, ['q' => 'boru'])->assertSee($nothing);
+        $this->page($change, who: 'manager')->assertSee('Layihənin smetası hələ yüklənməyib. Yalnız məbləğ və ya müddət dəyişirsə, bunu sorğunun səhifəsində yazın.');
         $this->page($change, who: 'director')->assertSee('Əvvəlcə layihənin səhifəsində “Smeta yüklə” düyməsini basın.');
         $this->switchTo('estimator');
         // The forms cannot be reached by an old address either.

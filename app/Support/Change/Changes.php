@@ -502,7 +502,8 @@ class Changes
             $check = new ChangeCheck($change);
             $unchanged && $unchanged($check);
             $check->mustHold();
-            $change->forceFill(['status' => 'deciding', 'counted_at' => $change->counted_at ?? self::countedAt($check->sums), 'note' => $note, 'return_reason' => null])->save();
+            // The numbers may have been put right once more since they were ready.
+            $change->forceFill(['status' => 'deciding', 'counted_at' => self::countedAt($check->sums), 'note' => $note, 'return_reason' => null])->save();
             journal("{$change->title()} şirkət rəhbərinə göndərildi", $change->project);
             $this->hand($change, $change->project->inCharge(Role::Director), "{$change->title()} qərarınızı gözləyir: {$change->what}");
 
@@ -719,7 +720,7 @@ class Changes
         });
     }
 
-    /** A paper that was put there by mistake goes away, for the customer too. What they have agreed to on paper always has one, so the right one has to be there before. */
+    /** A paper that was put there by mistake goes away, for the customer too. An answer on paper always has one: the right one has to be there before. */
     public function dropPaper(Change $change, User $user, int $id, string $reason): void
     {
         $this->step($change, function () use ($change, $user, $id, $reason) {
@@ -728,13 +729,19 @@ class Changes
             if (! $sheet = $sheets->first(fn (ChangeAnswer $one) => $one->attachments->contains($id))) {
                 return;
             }
-            $isMeant = fn (ChangeAnswer $one) => $one->answer === $holds->answer && $one->isLike($holds);
-            if ($holds?->isOnPaper() && $isMeant($sheet) && $sheets->filter($isMeant)->flatMap->attachments->count() === 1) {
+            $alike = $sheets->filter(fn (ChangeAnswer $one) => $one->answer === $sheet->answer && $one->isLike($sheet));
+            $isLast = $alike->flatMap->attachments->count() === 1;
+            if ($isLast && $holds?->isOnPaper() && $alike->contains($holds)) {
                 throw ValidationException::withMessages(['reason' => 'Sifarişçinin cavabı yalnız bu sənədlə təsdiqlənir. Əvvəlcə düzgün sənədi əlavə edin, sonra bunu silin.']);
             }
             $file = $sheet->attachments->find($id);
             $file->delete();
-            journal("{$change->title()}: cavabın sənədi silindi: {$file->original_name}. Səbəb: {$reason}", $change->project);
+            // The request says something else by now, and no paper can be put there any more. If it ever comes back to these numbers, the customer has to be asked: an answer without a paper is none.
+            $bare = $isLast ? $alike->filter->isOnPaper() : $alike->take(0);
+            foreach ($bare as $one) {
+                $one->sent_at ? $one->forceFill(array_fill_keys(['answer', 'comment', 'user_id', 'answered_at', 'name', 'dated_on'], null))->save() : $one->delete();
+            }
+            journal("{$change->title()}: cavabın sənədi silindi: {$file->original_name}. Səbəb: {$reason}".($bare->isEmpty() ? '' : '. Bu cavab artıq sayılmır'), $change->project);
         });
     }
 

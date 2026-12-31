@@ -25,11 +25,11 @@ class CustomerView
     /** What the customer has said about the numbers of today, on whatever sheet that was. */
     public readonly ?ChangeAnswer $said;
 
-    /** @param Change $change with its answers */
+    /** @param Change $change with its answers and the contract */
     public function __construct(public readonly Change $change)
     {
         // The company may go back to numbers that were answered before those of the last sheet, see Changes::countedAt().
-        $this->said = $change->answers->last(fn (ChangeAnswer $sheet) => $sheet->answer !== null && $change->counted_at?->equalTo($sheet->answered_at));
+        $this->said = $change->answers->last(fn (ChangeAnswer $sheet) => $sheet->answer !== null && $change->counted_at?->equalTo($sheet->answered_at) && $sheet->isTaxedAs($change->project->contract));
         $this->state = match (true) {
             ! $change->isOpen(), $change->status === 'asked' => $change->status,
             // It is being counted, or was counted anew. Whether the numbers have changed is told with the next sheet.

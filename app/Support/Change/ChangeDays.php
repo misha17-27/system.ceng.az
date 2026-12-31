@@ -5,11 +5,11 @@ namespace App\Support\Change;
 use App\Models\ChangeLine;
 use App\Models\ChangeTask;
 use App\Models\ScheduleTask;
+use App\Support\Schedule\PlannedWork;
 use App\Support\Schedule\Planning;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\Workdays;
 use Brick\Math\BigDecimal;
-use Brick\Math\RoundingMode;
 use Carbon\CarbonInterface;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
@@ -41,14 +41,13 @@ class ChangeDays
     /**
      * By how many working days the last day of a work moves with another volume, if it goes as fast as it was planned.
      *
-     * @param  int  $today  the first working day that is not over. What comes on top of a work whose days are over can only be done from then on
+     * @param  int  $today  the first working day that is not over. What comes on top of a work whose days are over can only be done from then on. One that has not begun is as late as it was: all of it is still to be done
      */
-    public static function propose(ScheduleTask $task, BigDecimal $volume, int $today): int
+    public static function propose(PlannedWork $work, BigDecimal $volume, int $today): int
     {
-        $length = max(1, Workdays::between($task->day('starts_on'), $task->day('ends_on')));
-        $more = max(1, $volume->multipliedBy($length)->dividedBy($task->volume('quantity'), 0, RoundingMode::Up)->toInt()) - $length;
+        $more = $work->longer($volume);
 
-        return $more > 0 ? $more + max(0, $today - 1 - Workdays::number($task->day('ends_on'))) : $more;
+        return $more > 0 && $work->hasBegun() ? $more + max(0, $today - 1 - $work->end) : $more;
     }
 
     /**
@@ -108,7 +107,7 @@ class ChangeDays
                     if ($volume->isPositive() && ! $volume->isEqualTo($now)) {
                         // What the reports have on top of the plan is done, and takes no day any more. Most requests are about just that.
                         $left = BigDecimal::max(BigDecimal::min($now, $volume), $volume->minus($this->schedule->line($line)->loose()));
-                        $this->byItself[$task->id] = [$volume->minus($now), 0, self::propose($task, $left, $this->schedule->now)];
+                        $this->byItself[$task->id] = [$volume->minus($now), 0, self::propose($this->schedule->works[$task->id], $left, $this->schedule->now)];
                     }
                 }
             }

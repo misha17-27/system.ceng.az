@@ -328,6 +328,35 @@ class ChangeMaterialTest extends TestCase
         $this->assertStringNotContainsString('başqa kodla var', $said);
         $this->assertStringContainsString('Anbardan götür, m²', $said);
         $this->assertStringContainsString('Anbarda yoxdur.', $said);
+        // More is asked for than what lies there: the rest has to be bought in any case.
+        $this->ask($rest, '250', ['excess_reason' => 'Ehtiyat']);
+        $said = $page();
+        $this->assertStringContainsString('Anbarda bu kodla yoxdur. Eyni material başqa kodla var, amma bu sifarişə çatmır: B01-002, 200 m².', $said);
+        $this->assertStringNotContainsString('Yenisini almayın', $said);
+    }
+
+    /** What lies there under the former code is needed itself. Whoever asks for no more than has to be bought gets it bought. */
+    public function test_the_buyer_buys_what_is_needed_on_top_of_what_lies_there(): void
+    {
+        $this->signed();
+        [$tiles, $paint] = [$this->line('2', '100', more: ['name' => 'Kafel']), $this->line('3', '100', more: ['name' => 'Boya'])];
+        // All of the tiles are there and nothing is done. The customer orders 20 m² more at another price.
+        $this->bring($tiles, '100');
+        $this->changeInForce($tiles, '20', '27');
+        // A tenth of the painting is done, 20 m² of the paint are left, and the other 90 m² of the work get another price.
+        $this->bring($paint, '30');
+        $this->move($paint, 'ver', '10')->assertSessionHasNoErrors();
+        $this->approve($this->reported([[$paint, '10']], [[$paint, '10']]))->assertSessionHasNoErrors();
+        $this->changeInForce($paint, null, '27');
+        foreach ([[$tiles, '20'], [$paint, '70']] as [$line, $quantity]) {
+            $rest = $this->goesOn($line);
+            $this->assertSame($quantity, qty($this->need($rest)->toBuy()));
+            $this->ask($rest, $quantity);
+        }
+        $page = $this->switchTo('buyer')->get(route('purchases', $this->project->id))->assertOk();
+        $this->assertStringNotContainsString('başqa kodla var', $said = $this->said($page));
+        $this->assertSame(2, substr_count($said, 'Anbarda yoxdur. Satın al'));
+        $this->assertSame(2, substr_count($page->getContent(), '<button class="btn wide">Satın al</button>'));
     }
 
     /** No work of the schedule changes by it, and still the reminders are counted again: the customer wants to agree to the material of a section, and the estimate has no such section any more. */

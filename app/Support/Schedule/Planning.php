@@ -445,6 +445,8 @@ class Planning
     private static function saveAll(Collection $tasks): void
     {
         rewrite('schedule_tasks', $tasks->filter(fn (ScheduleTask $task) => $task->isDirty())->map(fn (ScheduleTask $task) => ['updated_at' => now()] + $task->getAttributes())->values()->all());
+        // One of them may be saved once more, and then only what differs from the row as it is now is written.
+        $tasks->each->syncOriginal();
     }
 
     /**
@@ -581,9 +583,11 @@ class Planning
                 return $change;
             })->values()->all();
             self::saveAll($tasks);
-            // Works and edits that nobody has approved yet wait for these as well, see change().
-            $this->arrange($schedule);
             LineProgress::keep($schedule, $settled);
+            // Works and edits that nobody has approved yet wait for these as well, see change(). What is done may belong to another work of its line now, and that one has begun.
+            if ($schedule->changed()->isNotEmpty()) {
+                $this->arrange(new Schedule($project));
+            }
 
             return $this->write($project, $user, $number, $reason, $said, $formKey);
         }, warns: false);

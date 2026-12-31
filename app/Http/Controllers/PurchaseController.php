@@ -49,7 +49,10 @@ class PurchaseController extends Controller
         ]);
     }
 
-    /** What lies in the store for each of these lines: "part" and "here", and where there is nothing "alike", the same material under other codes, see ChangeLine::alike(). */
+    /**
+     * What lies in the store for each of these lines: "part" and "here", and where there is nothing "alike", the same material under other codes, see ChangeLine::alike().
+     * Whoever asks for no more than has to be bought has been told of that already: it is needed as well. "isThere" means that it is enough for the whole line.
+     */
     private function inStore(Collection $lines): Collection
     {
         $alike = ChangeLine::alike($projects = $lines->pluck('request.project_id')->unique()->all());
@@ -57,8 +60,9 @@ class PurchaseController extends Controller
         foreach ($lines as $line) {
             $line->part = $kept[$line->ref()] ?? new Kept(new ItemStock);
             $line->here = $line->part->forRequest($line->building());
-            $others = $line->here->isPositive() ? [] : array_intersect_key($kept, array_flip($alike[$line->ref()] ?? []));
+            $others = $line->here->isPositive() || blank($line->excess_reason) ? [] : array_intersect_key($kept, array_flip($alike[$line->ref()] ?? []));
             $line->alike = array_filter(array_map(fn (Kept $other) => $other->forRequest($line->building()), $others), fn (BigDecimal $quantity) => $quantity->isPositive());
+            $line->isThere = $line->alike && BigDecimal::sum(...array_values($line->alike))->isGreaterThanOrEqualTo($line->quantity);
         }
         if ($refs = array_keys(array_replace([], ...$lines->pluck('alike')))) {
             [$extras, $known] = collect($refs)->partition(fn (int|string $ref) => str_starts_with((string) $ref, 'e'));
