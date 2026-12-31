@@ -7,8 +7,10 @@ use App\Models\ExtraMaterial;
 use App\Models\Invoice;
 use App\Models\MaterialRequest;
 use App\Models\Notice;
+use App\Models\Project;
 use App\Models\ReceiptLine;
 use App\Models\StockMovement;
+use App\Support\Control\Duties;
 use App\Support\Notices;
 use App\Support\Role;
 use Illuminate\Database\Events\QueryExecuted;
@@ -286,7 +288,7 @@ class NoticesTest extends TestCase
         // There is a second building now, so it matters which of them general material is for.
         $this->bring($cement = $this->line('8', '50', 'UM', ['kind' => 'material', 'name' => 'Sement']), '1', '10');
         // One of every kind for one person, who gets a new role again and again.
-        $subjects = ['request' => "request:{$request}", 'order_check' => "order:{$order}", 'report' => "report:{$report}", 'returned' => "report:{$report}", 'due' => "invoice:{$invoice}", 'late' => "invoice:{$invoice}", 'extra' => "extras:{$this->project->id}", 'task' => "task:{$task}",
+        $subjects = ['request' => "request:{$request}", 'order_check' => "order:{$order}", 'report' => "report:{$report}", 'returned' => "report:{$report}", 'report_due' => "reports:{$this->people['estimator']->id}", 'due' => "invoice:{$invoice}", 'late' => "invoice:{$invoice}", 'extra' => "extras:{$this->project->id}", 'task' => "task:{$task}",
             'tender' => "tender:{$tender->id}", 'offer' => "offer:{$offer}", 'offer_back' => "offer:{$offer}", 'offer_ok' => "offer:{$offer}", 'contract' => "contract:{$tender->id}", 'difference' => "difference:{$this->project->id}/s{$line->id}", 'preparation' => "preparations:{$this->project->id}/{$this->people['estimator']->id}",
             'work_start' => $works, 'work_late' => $works, 'work_material' => $materials, 'purchase' => $materials, 'delivery' => "order:{$order}", 'surplus' => "order:{$order}",
             'approval_ask' => "decision:{$this->project->id}/{$approval}", 'approval_due' => "approval:{$approval}", 'approval_check' => "approval:{$draft}", 'approval_back' => "approval:{$draft}", 'approval_answer' => "approval:{$approval}", 'approval_rule' => "approval_rules:{$this->project->id}", 'misfit' => "receipt:{$receipt}", 'handout' => "handouts:{$this->project->id}",
@@ -297,15 +299,17 @@ class NoticesTest extends TestCase
         Notice::query()->delete();
         $person = $this->people['estimator'];
         foreach ($subjects as $type => $subject) {
-            Notices::tell($type, $subject, str_starts_with($type, 'change') ? $tender : $this->project, [$person], "Söz: {$type}.", $type === 'surplus' ? ['lines' => [$line->id => '10']] : []);
+            Notices::tell($type, $subject, str_starts_with($type, 'change') ? $tender : $this->project, [$person], "Söz: {$type}.", match ($type) {
+                'surplus' => ['lines' => [$line->id => '10']], 'report_due' => ['day' => ['2026-12-22'], 'isOnly' => true], default => []
+            });
         }
-        $this->assertSame(38, Notice::where('notifiable_id', $person->id)->count());
+        $this->assertSame(39, Notice::where('notifiable_id', $person->id)->count());
         [$offers, $early, $plan] = [['tender', 'offer', 'offer_back', 'offer_ok', 'contract', 'difference'], ['request', 'report', 'returned', 'extra', 'task', 'preparation'], ['work_start', 'work_late', 'work_material', 'purchase', 'change_work']];
         // The questions themselves go to the customer alone.
         [$staff, $answers, $changes] = [array_values(array_diff(array_keys($subjects), ['approval_ask', 'change_ask'])), ['approval_due', 'approval_answer', 'misfit', 'handout', 'transfer_answer', 'change_stock'], ['change', 'change_due', 'change_result']];
         foreach ([
             [Role::Director, $staff], [Role::Manager, $staff],
-            [Role::Estimator, ['reserve', ...$early, ...$offers, ...$plan, ...$answers, ...$changes]], [Role::Foreman, [...$early, ...$plan, ...$answers, ...$changes]],
+            [Role::Estimator, ['reserve', ...$early, ...$offers, ...$plan, ...$answers, ...$changes]], [Role::Foreman, ['report_due', ...$early, ...$plan, ...$answers, ...$changes]],
             [Role::Buyer, ['request', 'order_check', 'due', 'late', 'extra', 'task', 'preparation', 'delivery', 'surplus', 'approval_check', 'approval_back', ...$plan, ...$answers]], [Role::Storekeeper, ['request', 'order_check', 'extra', 'task', 'preparation', 'delivery', 'surplus', 'reserve', ...$plan, ...$answers]], [Role::Finance, ['order_check', 'due', 'late', 'extra', 'task', 'contract', 'preparation', 'delivery', 'surplus', 'misfit', 'handout', 'transfer_answer', 'change_stock', ...$plan, ...$changes]],
             [Role::Customer, ['approval_ask', 'change_ask']],
         ] as [$role, $types]) {
@@ -313,13 +317,177 @@ class NoticesTest extends TestCase
             Notice::where('notifiable_id', $person->id)->update(['read_at' => null]);
             $this->assertSame(count($types), Notices::unread($person), $role->value);
             // The reminders are left as they are today.
-            $page = $this->switchTo($person)->withSession(array_fill_keys(['reminded_on', 'tenders_on', 'warned_on'], today()->format('Y-m-d')))->get(route('notices'))->assertOk();
+            $page = $this->switchTo($person)->withSession(array_fill_keys(['reminded_on', 'tenders_on', 'warned_on', 'reports_on'], today()->format('Y-m-d')))->get(route('notices'))->assertOk();
             foreach (Notice::where('notifiable_id', $person->id)->get() as $notice) {
                 $listed = in_array($notice->type, $types, true);
                 $listed ? $page->assertSee("Söz: {$notice->type}.") : $page->assertDontSee("Söz: {$notice->type}.");
                 $this->followingRedirects()->get(route('notices.open', $notice->id))->assertStatus($listed ? 200 : 404);
             }
         }
+    }
+
+    /** @return array<string, array{string, bool}> what is said about a report that is missing, and whether it is still new, by person */
+    private function missing(): array
+    {
+        $names = array_flip(array_map(fn ($user) => $user->id, $this->people));
+
+        return Notice::where('type', 'report_due')->orderBy('notifiable_id')->get()->mapWithKeys(fn (Notice $notice) => [$names[$notice->notifiable_id] => [$notice->data['text'], $notice->read_at === null]])->all();
+    }
+
+    private static function owes(string $day, string $until = 'Bu gün günün', bool $isChosen = true): string
+    {
+        return "{$day} üçün gündəlik hesabat yazılmayıb. ".($isChosen ? '' : 'Layihəni açıb “Hesabat yaz” düyməsini basın və bu tarixi seçin. ')."{$until} sonuna qədər yazsanız, vaxtında sayılacaq.";
+    }
+
+    /** The director reads on the page of control who has not written. Whoever has to write hears of it while the report still comes in time. */
+    public function test_a_foreman_without_a_report_is_told_with_the_first_page_of_the_next_day(): void
+    {
+        Duties::sync();
+        // This day is not over yet.
+        $this->assertSame('', $this->bell('foreman'));
+        $this->travelTo('2026-12-24 08:00');
+        foreach (array_diff(array_keys($this->people), ['foreman']) as $who) {
+            $this->switchTo($who)->get(route('home'));
+            $this->assertArrayNotHasKey('reports_on', Notices::daily($this->people[$who]), $who);
+        }
+        $this->assertSame([], $this->missing());
+
+        $this->assertSame('1', $this->bell('foreman'));
+        $this->assertSame(['foreman' => [self::owes('23.12.2026'), true]], $this->missing());
+        $this->assertStringContainsString('Gündəlik hesabat yazılmayıb '.self::owes('23.12.2026').' L-001 Məktəb, 24.12.2026 08:00 Yeni', $this->said($this->get(route('notices'))->assertOk()));
+        // The form is open on the day that is missing, and otherwise on this one.
+        $form = route('reports.create', [$this->project->id, 'gun' => '2026-12-23']);
+        $this->get(route('notices.open', Notice::sole()->id))->assertRedirect($form);
+        $day = fn (string $url) => preg_match('/name="work_date"[^>]* value="([^"]*)"/', $this->get($url)->assertOk()->getContent(), $found) ? $found[1] : null;
+        $this->assertSame(['2026-12-23', '2026-12-24', '2026-12-24', '2026-12-24'], array_map($day, [$form, route('reports.create', $this->project->id), "{$form}1", route('reports.create', [$this->project->id, 'gun' => '2026-12-22'])]));
+        $this->assertSame(['foreman' => [self::owes('23.12.2026'), false]], $this->missing());
+
+        // The report of this day is not the one that is missing, and a draft has not been handed in.
+        $line = $this->line('1', '100');
+        $this->reported([[$line, '5']]);
+        $this->fill($draft = $this->report(more: ['work_date' => '2026-12-23']), [[$line, '5']]);
+        $this->assertSame('', $this->bell('foreman'), 'What has been read is not new again on the same day.');
+        $this->assertCount(1, $this->missing());
+        $this->post(route('reports.send', $draft->id))->assertSessionHasNoErrors();
+        $this->assertSame([], $this->missing());
+        // Sent back, it has come all the same.
+        $this->switchTo('manager')->post(route('reports.back', $draft->id), ['reason' => 'Foto yoxdur'])->assertSessionHasNoErrors();
+        $this->bell('foreman');
+        $this->assertSame([], $this->missing());
+    }
+
+    /** Nobody wants to find a notification for every day of a week that they have missed. */
+    public function test_the_next_report_that_is_missing_takes_the_place_of_the_former_one(): void
+    {
+        Duties::sync();
+        $this->travelTo('2026-12-24 08:00');
+        $this->bell('foreman');
+        $this->post(route('notices.read'));
+        // On Friday Thursday is missing, on Saturday nothing, and on Sunday it is Saturday.
+        $this->travelTo('2026-12-25 08:00');
+        $this->assertSame('1', $this->bell('foreman'));
+        $this->assertSame(['foreman' => [self::owes('24.12.2026'), true]], $this->missing());
+        $this->reported([[$line = $this->line('1', '100'), '5']]);
+        $this->assertSame(['foreman' => [self::owes('24.12.2026'), true]], $this->missing());
+        $this->travelTo('2026-12-26 08:00');
+        $this->assertSame('', $this->bell('foreman'));
+        $this->assertSame([], $this->missing());
+        $this->travelTo('2026-12-27 08:00');
+        $this->assertSame('1', $this->bell('foreman'));
+        $this->assertSame(['foreman' => [self::owes('26.12.2026', '28.12.2026 tarixinin'), true]], $this->missing());
+        $this->post(route('notices.read'));
+        // On Monday it is still Saturday, and the last chance.
+        $this->travelTo('2026-12-28 08:00');
+        $this->assertSame('', $this->bell('foreman'));
+        $this->assertSame(['foreman' => [self::owes('26.12.2026'), false]], $this->missing());
+        $this->reported([[$line, '5']], daysAgo: 2);
+        $this->assertSame([], $this->missing());
+        // By then it is too late for Saturday, and Monday is what can still be written.
+        $this->travelTo('2026-12-29 08:00');
+        $this->bell('foreman');
+        $this->assertSame(['foreman' => [self::owes('28.12.2026'), true]], $this->missing());
+    }
+
+    /** One report a day is enough, whatever the project. */
+    public function test_a_foreman_of_several_projects_chooses_where_to_write(): void
+    {
+        $second = $this->makeProject('Körpü');
+        $second->members()->attach($this->people['foreman']);
+        Duties::sync();
+        $this->travelTo('2026-12-24 08:00');
+        $this->assertSame('1', $this->bell('foreman'));
+        $this->assertSame(['foreman' => [self::owes('23.12.2026', isChosen: false), true]], $this->missing());
+        $this->get(route('notices.open', Notice::sole()->id))->assertRedirect(route('home'));
+        // The project where it stood is closed, and there is still another one.
+        $this->closeProject()->assertSessionHas('success');
+        $this->assertSame(['foreman' => [self::owes('23.12.2026'), false]], $this->missing());
+        $this->switchTo('foreman')->get(route('notices.open', Notice::sole()->id))->assertRedirect(route('reports.create', [$second->id, 'gun' => '2026-12-23']));
+        $this->project = $second;
+        $this->reported([[$this->line('1', '100', project: $second), '5']], daysAgo: 1);
+        $this->assertSame([], $this->missing());
+    }
+
+    /** Whoever cannot write it any more, or has begun today, is not asked. */
+    public function test_nobody_is_asked_for_a_report_that_is_not_theirs_any_more(): void
+    {
+        $change = function (array $typed): void {
+            $foreman = $this->people['foreman'];
+            $this->switchTo('admin')->put(route('users.update', $foreman->id), ['full_name' => 'Foreman', 'username' => 'foreman', 'roles' => ['foreman'], 'is_active' => '1', 'had' => (string) $this->project->id, 'projects' => [$this->project->id], ...$typed])->assertSessionHasNoErrors();
+        };
+        Duties::sync();
+        $begin = function (): void {
+            $this->travelTo(today()->addWeekdays(1)->setTime(8, 0));
+            $this->switchTo($this->people['foreman'] = $this->people['foreman']->fresh())->get(route('home'))->assertOk();
+            $this->assertCount(1, $this->missing());
+        };
+        foreach ([
+            'another role' => [['roles' => ['storekeeper']], []], 'out of the team' => [['projects' => []], ['had' => '']], 'switched off' => [['is_active' => '0'], []],
+        ] as $what => [$out, $back]) {
+            $begin();
+            $change($out);
+            $this->assertSame([], $this->missing(), $what);
+            // It was a slip of the finger: the day before is still owed, and the score counts it.
+            $change($back);
+            $this->switchTo($this->people['foreman'] = $this->people['foreman']->fresh())->get(route('home'))->assertOk();
+            $this->assertCount(1, $this->missing(), $what);
+        }
+        // Somebody who begins today has nothing to write about yesterday.
+        $this->project->members()->attach($this->people['new'] = $this->person('new', [Role::Foreman]));
+        Duties::sync();
+        $this->switchTo('new')->get(route('home'))->assertOk();
+        $this->assertSame(['foreman'], array_keys($this->missing()));
+        foreach (['handed' => fn () => $this->saveProject(['status' => 'handed', 'handed_on' => today()->format('Y-m-d')]), 'closed' => fn () => $this->closeProject()] as $status => $stop) {
+            $begin();
+            $stop()->assertSessionHasNoErrors();
+            $this->assertSame([], $this->missing(), $status);
+            $status === 'closed' ? $this->reopenProject() : $this->saveProject(['status' => 'active', 'handed_on' => '']);
+            Duties::sync();
+        }
+    }
+
+    /** Closing a project looks again at everybody who has been told, together. */
+    public function test_many_foremen_without_a_report_are_looked_at_in_one_go(): void
+    {
+        $begin = function (int $count): int {
+            [$first, $second] = [$this->makeProject('Bağça'), $this->makeProject('Körpü')];
+            $foremen = array_map(fn (int $i) => $this->person("usta{$count}{$i}", [Role::Foreman]), range(1, $count));
+            array_map(fn (Project $project) => $project->members()->attach(array_column($foremen, 'id')), [$first, $second]);
+            Duties::sync();
+            $this->travelTo(today()->addWeekdays(1)->setTime(8, 0));
+            foreach ($foremen as $person) {
+                $this->switchTo($person)->get(route('home'))->assertOk();
+            }
+            $this->project = $first;
+            $this->switchTo('director');
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->post(route('projects.close', $first->id))->assertSessionHas('success');
+            $this->assertSame($count, Notice::where('type', 'report_due')->where('project_id', $second->id)->where('data', 'not like', '%Layihəni açıb%')->count());
+
+            return count(DB::getQueryLog());
+        };
+        $few = $begin(1);
+        $this->assertSame($few, $begin(4));
     }
 
     /** @return array<string, string> what the buyer has not read about orders that are too much, by order */

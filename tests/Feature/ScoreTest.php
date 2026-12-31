@@ -432,7 +432,7 @@ class ScoreTest extends TestCase
         $foreman = $this->people['foreman'];
         $count = function (string $who, string $url): int {
             // What a new day brings up to date is asked about only once, with the first page.
-            $this->switchTo($this->people[$who]->fresh())->withSession(array_fill_keys(['reminded_on', 'tenders_on', 'warned_on'], '2026-12-18'));
+            $this->switchTo($this->people[$who]->fresh())->withSession(array_fill_keys(['reminded_on', 'tenders_on', 'warned_on', 'reports_on'], '2026-12-18'));
             DB::enableQueryLog();
             DB::flushQueryLog();
             $this->get($url)->assertOk();

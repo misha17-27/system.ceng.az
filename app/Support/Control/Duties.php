@@ -4,9 +4,11 @@ namespace App\Support\Control;
 
 use App\Models\DailyReport;
 use App\Models\User;
+use App\Support\Notices;
 use App\Support\Role;
 use App\Support\Schedule\Workdays;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Support\Facades\DB;
 
 /** From whom and for which days a daily report is expected: every working day from a foreman who has a project in progress. */
@@ -18,16 +20,23 @@ class Duties
         return Workdays::day(Workdays::number(today()->subDay()))->format('Y-m-d');
     }
 
+    /** @return Builder<User> who writes reports today */
+    private static function people(): Builder
+    {
+        return User::where('is_active', true)->whereHas('roles', fn (Builder $query) => $query->where('role', Role::Foreman->value))
+            ->whereHas('memberProjects', fn (Builder $query) => $query->where('status', 'active'));
+    }
+
     /** Called after every change of roles, teams, accounts and project statuses. What was expected on the days before stays as it was. */
     public static function sync(): void
     {
-        $now = User::where('is_active', true)->whereHas('roles', fn (Builder $query) => $query->where('role', Role::Foreman->value))
-            ->whereHas('memberProjects', fn (Builder $query) => $query->where('status', 'active'))->pluck('id');
+        $now = self::people()->pluck('id');
         $known = DB::table('report_duties')->whereNull('ends_on')->pluck('user_id', 'id');
         $over = $known->diff($now)->keys();
         DB::table('report_duties')->whereIn('id', $over)->where('starts_on', '>=', today()->format('Y-m-d'))->delete();
         DB::table('report_duties')->whereIn('id', $over)->update(['ends_on' => today()->subDay()->format('Y-m-d')]);
         DB::table('report_duties')->insert($now->diff($known)->map(fn (int $id) => ['user_id' => $id, 'starts_on' => today()->format('Y-m-d')])->values()->all());
+        Notices::reports();
     }
 
     /**
@@ -47,6 +56,19 @@ class Duties
         }
 
         return $days;
+    }
+
+    /**
+     * Who of these had to write about that day, has not and still writes reports.
+     *
+     * @param  list<int>  $people
+     * @return Collection<int, User> with their projects in progress
+     */
+    public static function missing(string $day, array $people): Collection
+    {
+        $owing = array_diff(array_intersect($people, array_keys(self::days($day, $day))), array_keys(self::handedIn($day, $day)));
+
+        return self::people()->with(['memberProjects' => fn ($query) => $query->where('status', 'active')->orderBy('projects.id')])->findMany($owing);
     }
 
     /** A report comes in time until this day is over: the next one on which work is done. */

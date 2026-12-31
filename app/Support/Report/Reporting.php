@@ -133,6 +133,7 @@ class Reporting
             $report->save();
             journal("{$report->title()} göndərildi", $report->project);
             Notices::settle("report:{$report->id}", 'returned');
+            Notices::reports($report->user_id);
             // Nobody approves a report of their own, so another manager is looked for.
             Notices::tell('report', "report:{$report->id}", $report->project, $report->project->inCharge(Role::Manager, exceptUser: $report->user_id), "{$report->title()}, {$report->user->full_name}");
         });

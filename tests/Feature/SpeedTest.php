@@ -257,7 +257,7 @@ class SpeedTest extends TestCase
     private function pages(array $opened = []): array
     {
         // What a new day brings up to date is asked about only once, with the first page.
-        $isNoNewDay = array_fill_keys(['reminded_on', 'tenders_on', 'warned_on'], today()->format('Y-m-d'));
+        $isNoNewDay = array_fill_keys(['reminded_on', 'tenders_on', 'warned_on', 'reports_on'], today()->format('Y-m-d'));
         $counts = [];
         foreach (Route::getRoutes()->getRoutes() as $route) {
             [$name, $address] = [$route->getName(), $route->uri()];

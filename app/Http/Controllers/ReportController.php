@@ -12,6 +12,7 @@ use App\Models\Site;
 use App\Models\StockMovement;
 use App\Rules\Amount;
 use App\Support\Change\Unagreed;
+use App\Support\Control\Duties;
 use App\Support\Notices;
 use App\Support\Report\Progress;
 use App\Support\Report\Reporting;
@@ -111,10 +112,12 @@ class ReportController extends Controller
         $sites = $project->sites;
         $buildings = $sites->where('code', '!=', Site::GENERAL);
         $last = DailyReport::where('project_id', $id)->where('user_id', $request->user()->id)->orderByDesc('id')->value('site_id');
+        // Whoever has been told that a day is missing comes to write about that day, see Notices::reports().
+        $isMissing = $this->word($request, 'gun') === $day = Duties::lastWorkday();
 
         return view('reports.form', [
             'project' => $project, 'sites' => $sites,
-            'report' => new DailyReport(['site_id' => $last ?? ($buildings->count() === 1 ? $buildings->first()->id : null), 'work_date' => today()]),
+            'report' => new DailyReport(['site_id' => $last ?? ($buildings->count() === 1 ? $buildings->first()->id : null), 'work_date' => $isMissing ? $day : today()]),
         ]);
     }
 

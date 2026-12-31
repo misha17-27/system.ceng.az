@@ -15,6 +15,7 @@ use App\Models\StockReserve;
 use App\Models\Tender;
 use App\Models\User;
 use App\Support\Approval\ApprovalRules;
+use App\Support\Control\Duties;
 use App\Support\Control\Tasks;
 use App\Support\Money\Debts;
 use App\Support\Money\Money;
@@ -262,7 +263,40 @@ class Notices
             'reminded_on' => $user->editsMoney() ? fn () => Money::exclusively(fn () => self::payments()) : null,
             'tenders_on' => $user->seesTenders() ? fn () => DB::transaction(fn () => self::tenders()) : null,
             'warned_on' => $user->seesSchedule() || $user->isOutsider() ? fn () => self::ofToday($user) : null,
+            'reports_on' => $user->hasRole(Role::Foreman) ? fn () => DB::transaction(fn () => self::missingReports([$user->id])) : null,
         ]);
+    }
+
+    /**
+     * Called after everything that can put an end to it: a report has come, or somebody has no such duty any more. Whoever has not been told yet will be with the first page of a day.
+     *
+     * @param  ?int  $author  whose report has come, null for everybody
+     */
+    public static function reports(?int $author = null): void
+    {
+        $told = Notice::where('type', 'report_due')->when($author, fn (Builder $query) => $query->where('notifiable_id', $author))->pluck('notifiable_id')->all();
+        if ($told) {
+            self::missingReports($told);
+        }
+    }
+
+    /**
+     * Foremen who have not written about the last working day. One report a day is enough, whatever the project, so a person has one notification: the next day that is missing takes its place.
+     *
+     * @param  list<int>  $people
+     */
+    private static function missingReports(array $people): void
+    {
+        [$day, $wanted] = [Duties::lastWorkday(), []];
+        $said = fn (string $day) => date('d.m.Y', strtotime($day));
+        // On a Sunday the next working day is still to come.
+        $until = ($last = Duties::until($day)) === today()->format('Y-m-d') ? 'Bu gün günün' : "{$said($last)} tarixinin";
+        foreach (Duties::missing($day, $people) as $user) {
+            $isOnly = $user->memberProjects->count() === 1;
+            $text = "{$said($day)} üçün gündəlik hesabat yazılmayıb. ".($isOnly ? '' : 'Layihəni açıb “Hesabat yaz” düyməsini basın və bu tarixi seçin. ')."{$until} sonuna qədər yazsanız, vaxtında sayılacaq.";
+            $wanted["{$user->id} report_due reports:{$user->id}"] = self::row('report_due', "reports:{$user->id}", $user->memberProjects->first()->id, $user, $text, ['day' => [$day], 'isOnly' => $isOnly]);
+        }
+        self::remind(Notice::where('type', 'report_due')->whereIntegerInRaw('notifiable_id', $people), $wanted);
     }
 
     /**
@@ -437,7 +471,7 @@ class Notices
     }
 
     /**
-     * Brings the reminders among these up to date. What is settled goes away. What was read is new again when another of its days has come, and otherwise only its words change.
+     * Brings the reminders among these up to date. What is settled goes away. What was read is new again when another of its days has come, and otherwise only its words and its project change.
      *
      * @param  Builder<Notice>  $known
      * @param  array<string, array>  $wanted  by person, type and subject; "day" in the data says which of its days have come
@@ -450,7 +484,8 @@ class Notices
         }
         [$new, $same] = collect($wanted)->partition(fn (array $row, string $key) => ! $known->has($key) || array_diff((array) json_decode($row['data'])->day, (array) $known[$key]->data['day']));
         // Whoever has read of it knows that already.
-        $same->each(fn (array $row, string $key) => $known[$key]->forceFill(['data' => json_decode($row['data'], true)])->save());
+        rewrite('notifications', $same->filter(fn (array $row, string $key) => $row['project_id'] !== $known[$key]->project_id || json_decode($row['data'], true) !== $known[$key]->data)
+            ->map(fn (array $row, string $key) => ['project_id' => $row['project_id'], 'data' => $row['data'], 'updated_at' => now()] + $known[$key]->getAttributes())->values()->all());
         self::renew($new->values()->all());
     }
 }
