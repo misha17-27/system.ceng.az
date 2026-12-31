@@ -169,6 +169,7 @@ class ExpenseController extends Controller
      */
     private function toPayment(Project $project, int $performer, array $data, bool $hadFile): RedirectResponse
     {
+        Money::mustBeNoExpense($data['form_key']);
         $name = Performer::findOrFail($performer)->name;
         $text = isset($data['account_id'])
             ? "{$name} bu layihədə razılaşma ilə işləyir, ona görə bu pul xərc kimi yazılmır. Məbləği, tarixi və hesabı yoxlayın, sonra “Ödənişi yaz” düyməsini basın."

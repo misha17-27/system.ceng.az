@@ -129,10 +129,34 @@ class LabourExpensesTest extends TestCase
         }
         $answer->assertSessionHas('warning');
         $this->assertSame([1, '240.00'], [MoneyOperation::where('kind', 'performer_payment')->count(), $this->owed($deal)[2]]);
-        // Somebody else was meant after all.
-        $this->writes([...$sent, 'whom' => 'none', 'payee' => 'Fəhlə'])->assertSessionHasNoErrors();
-        $this->writes([...$sent, 'whom' => 'none', 'payee' => 'Fəhlə'])->assertSessionHas('warning');
-        $this->assertSame([1, 'Fəhlə'], [Expense::count(), Expense::sole()->payee]);
+        // Somebody else was meant after all. The money has left the cash box once, so it is taken back first.
+        $payment = MoneyOperation::where('kind', 'performer_payment')->sole();
+        $this->writes($other = [...$sent, 'whom' => 'none', 'payee' => 'Fəhlə'])->assertSessionHasErrors(['project' => "Bu pul artıq ödəniş kimi yazılıb: Ödəniş № {$payment->id}, Elşən. Səhvdirsə, əvvəlcə onu geri alın."]);
+        $this->assertSame([0, '9800.00'], [Expense::count(), $this->balance($this->cash)]);
+        $this->reverse($payment)->assertSessionHasNoErrors();
+        $this->writes($other)->assertSessionHasNoErrors();
+        $this->writes($other)->assertSessionHas('warning');
+        $this->assertSame([1, 'Fəhlə', '9800.00'], [Expense::count(), Expense::sole()->payee, $this->balance($this->cash)]);
+    }
+
+    /** The other way round: the money stands there as an expense, and then he sees that it was for a master. */
+    public function test_what_is_an_expense_already_does_not_become_a_payment_as_well(): void
+    {
+        $deal = $this->deal('Elşən', 'fixed', '440');
+        $this->accrue($deal, who: 'director');
+        // He has the form of the payment open in another window.
+        $sent = ['amount' => '300', 'account_id' => $this->cash->id, 'form_key' => $this->key()];
+        $to = $this->writes([...$sent, 'whom' => $deal->performer_id])->headers->get('Location');
+        $form = self::fields($this->get($to));
+        $this->writes([...$sent, 'whom' => 'none', 'payee' => 'Elşən'])->assertSessionHas('success', 'Xərc yazıldı.');
+        $said = ['project' => 'Bu pul artıq xərc kimi yazılıb: '.($expense = Expense::sole())->title().'. Səhvdirsə, əvvəlcə onu ləğv edin.'];
+        $this->writes([...$sent, 'whom' => $deal->performer_id])->assertRedirect($this->page())->assertSessionHasErrors($said);
+        $this->post($to, $form)->assertSessionHasErrors($said);
+        $this->assertSame(['9700.00', '440.00'], [$this->balance($this->cash), $this->owed($deal)[2]]);
+        $this->reverse(MoneyOperation::sole())->assertSessionHasNoErrors();
+        $this->post(route('expenses.cancel', $expense->id), ['reason' => 'Ustanın puludur'])->assertSessionHasNoErrors();
+        $this->post($to, $form)->assertSessionHasNoErrors();
+        $this->assertSame(['9700.00', '140.00'], [$this->balance($this->cash), $this->owed($deal)[2]]);
     }
 
     public function test_a_job_done_once_stays_an_expense(): void

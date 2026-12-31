@@ -214,7 +214,7 @@ class Billing
                 Notices::extras($same->first()->project, $same->pluck('extraMaterial'));
             }
             Notices::payments($invoice->supplier_id);
-            Mounting::tell($lines->pluck('project_id')->unique()->all());
+            Mounting::tell($lines);
 
             return true;
         });
@@ -300,7 +300,7 @@ class Billing
             if ($invoice->refresh()->status !== 'posted') {
                 throw ValidationException::withMessages(['project' => 'Bu invoys artıq ləğv edilib.']);
             }
-            $lines = $invoice->lines()->with('project')->get();
+            $lines = $invoice->lines()->with(['project', 'labour'])->get();
             $this->mustBeOpen($lines);
             $linked = Mounting::linked($invoice);
             $invoice->status = 'cancelled';
@@ -309,7 +309,7 @@ class Billing
             $lines->pluck('project_id')->unique()->each(fn (int $id) => Notices::extrasChecked($id));
             Notices::payments($invoice->supplier_id);
             Notices::montageOff($invoice, $linked);
-            Mounting::tell($lines->pluck('project_id')->unique()->all());
+            Mounting::tell($lines);
             journal("{$invoice->title()} ləğv edildi: {$reason}", $this->onlyProject($lines));
         });
     }

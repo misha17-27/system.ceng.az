@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Estimate;
 use App\Models\EstimateLine;
+use App\Models\MoneyOperation;
 use App\Models\Project;
 use App\Support\Control\Panel;
 use App\Support\Money\Debts;
@@ -217,6 +218,27 @@ class PanelTest extends TestCase
         $this->roof->forceFill(['quantity' => '105'])->save();
         $this->assertStringEndsWith('razılaşdırılmamış iş: qiymət yoxdur', $cell($this->project));
         $this->assertSame('yoxdur', $cell($empty));
+    }
+
+    /** In five years a project has thousands of payments. A page shows fifty of them and reads no others. */
+    public function test_a_page_of_payments_reads_only_what_it_shows(): void
+    {
+        [$bank, $deal] = [$this->account(), $this->deal('Vaqif', 'day', '35')];
+        foreach (range(1, 60) as $at) {
+            $payment = $this->payPerformer($deal, $bank, (string) $at, ['happened_on' => $at > 30 ? '2026-12-23' : '2026-12-22'], isConfirmed: true);
+        }
+        $this->reverse($payment)->assertSessionHasNoErrors();
+        $this->switchTo('director')->get(route('home'));
+        $read = 0;
+        MoneyOperation::retrieved(function () use (&$read): void {
+            $read++;
+        });
+        [$paid, $rows] = $this->page('odenilib');
+        $this->assertSame([azn('1770'), 50, 50], [str_replace(' ', "\u{00A0}", $paid), $read, count($rows)]);
+        // The last day first, and on one day the last one written.
+        $names = array_map(fn (string $row) => substr($row, strpos($row, 'Vaqif')), $rows);
+        $this->assertSame(['Vaqif 59,00', 'Vaqif 31,00', 'Vaqif 30,00', 'Vaqif 10,00'], [$names[0], $names[28], $names[29], $names[49]]);
+        $this->get(route('panel.show', [$this->project->id, 'odenilib', 'sehife' => 2]))->assertOk()->assertSee('22.12.2026, Avans')->assertSee('<b>9,00</b>', false)->assertSee('<b>1,00</b>', false)->assertDontSee('<b>10,00</b>', false);
     }
 
     public function test_an_empty_project_and_closed_projects(): void

@@ -232,6 +232,7 @@ class Money
             if ($known = MoneyOperation::firstWhere('form_key', $data['form_key'])) {
                 return $known;
             }
+            self::mustBeNoExpense($data['form_key']);
             [$sums, $amount] = [(new Wages([$project->refresh()->id]))->debt($performer->id, $project->id), BigDecimal::of($data['amount'])];
             $this->mustBeMeant($performer, $project, $sums, $amount, $isConfirmed);
             $operation = $this->write($user, [...$data, 'kind' => 'performer_payment', 'project_id' => $project->id, 'performer_id' => $performer->id, 'purpose' => PayList::purpose($sums, $amount)], [['project_id' => $project->id, 'amount' => $data['amount']]]);
@@ -241,6 +242,14 @@ class Money
 
             return $operation;
         });
+    }
+
+    /** The payment of a master opens out of the form of an expense, with its key: the same money is not written as both. */
+    public static function mustBeNoExpense(string $key): void
+    {
+        if ($expense = Expense::where('form_key', $key)->whereNull('cancelled_at')->first()) {
+            throw ValidationException::withMessages(['project' => "Bu pul artıq xərc kimi yazılıb: {$expense->title()}. Səhvdirsə, əvvəlcə onu ləğv edin."]);
+        }
     }
 
     /** More than the debt is an advance, and somebody has to say that this is meant. @param object $sums one of Wages::$debts */
@@ -291,6 +300,7 @@ class Money
             PaymentAllocation::insert($payments->map(fn (MoneyOperation $payment) => ['operation_id' => $payment->id, 'project_id' => $project->id, 'amount' => $payment->amount])->all());
             Attachment::keep($file, $payments[0]->setRelation('project', $project), $user);
             journal("Siyahı ilə ödəniş yazıldı, {$payments->count()} nəfər: ".Text::some($payments->map(fn (MoneyOperation $payment) => "{$chosen[$payment->performer_id]->performer->name} (№ {$payment->id})")->all(), 20), $project);
+            Notices::wagesPaid($project->id);
 
             return $payments;
         });
@@ -371,6 +381,10 @@ class Money
         return self::exclusively(function () use ($project, $user, $data, $accountId, $file) {
             if ($known = Expense::firstWhere('form_key', $data['form_key'])) {
                 return $known;
+            }
+            // The other way round, see mustBeNoExpense().
+            if ($payment = MoneyOperation::with('performer')->where('form_key', $data['form_key'])->whereDoesntHave('reversal')->first()) {
+                throw ValidationException::withMessages(['project' => "Bu pul artıq ödəniş kimi yazılıb: {$payment->title()}, {$payment->performer?->name}. Səhvdirsə, əvvəlcə onu geri alın."]);
             }
             if ($project->refresh()->isClosed()) {
                 throw ValidationException::withMessages(['project' => Project::CLOSED]);
@@ -470,6 +484,9 @@ class Money
             }
             if ($operation->supplier_id) {
                 Notices::payments($operation->supplier_id);
+            }
+            if ($operation->performer_id) {
+                Notices::wagesPaid($operation->project_id);
             }
             journal("{$operation->title()} geri alındı: {$reason}", $operation->project ?? $this->onlyProject($operation->allocations->toArray()));
 

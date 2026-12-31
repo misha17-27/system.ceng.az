@@ -8,6 +8,7 @@ use App\Support\Money\Cash;
 use App\Support\Money\Debts;
 use App\Support\Money\Money;
 use App\Support\Money\PayList;
+use App\Support\Notices;
 use Brick\Math\BigDecimal;
 use Closure;
 use Illuminate\Http\RedirectResponse;
@@ -26,6 +27,7 @@ class PayListController extends Controller
     public function show(Request $request, int $id)
     {
         $list = new PayList($this->project($request, $id));
+        Notices::seen($request->user(), "wages:{$id}");
 
         return view('payments.list', ['project' => $list->project, 'list' => $list, 'accounts' => Cash::choices(), 'advances' => $list->project->isClosed() ? [] : $list->advances(self::sums($request->old('rows')))]);
     }
@@ -83,9 +85,11 @@ class PayListController extends Controller
             }
         }
         $sums = self::sums($rows);
+        // A browser gives no file away twice.
+        $again = $request->hasFile('photo') ? ' Siyahının fotosunu yenidən seçin.' : '';
 
-        return redirect()->route('payments.list', $list->project->id)->withInput([...$request->except(['_token', 'action', 'photo']), 'rows' => $rows])->with('warning', $sums === []
+        return redirect()->route('payments.list', $list->project->id)->withInput([...$request->except(['_token', 'action', 'photo']), 'rows' => $rows])->with('warning', ($sums === []
             ? ($request->input('action') === 'fill' ? 'Heç kimə borc yoxdur. Avans verirsinizsə, məbləği özünüz yazın.' : self::NOBODY)
-            : count($sums).' nəfər üçün cəmi '.azn(Debts::sum($sums)).' AZN yazılıb. Ödəniş hələ yazılmayıb: aşağıda tarixi və hesabı yoxlayın, sonra “Ödənişləri yaz” düyməsini basın.');
+            : count($sums).' nəfər üçün cəmi '.azn(Debts::sum($sums)).' AZN yazılıb. Ödəniş hələ yazılmayıb: aşağıda tarixi və hesabı yoxlayın, sonra “Ödənişləri yaz” düyməsini basın.').$again);
     }
 }

@@ -12,6 +12,7 @@ use App\Models\PurchaseOrder;
 use App\Models\User;
 use App\Support\Change\ChangeCheck;
 use App\Support\Change\Changes;
+use App\Support\Labour\Mounting;
 use App\Support\Supply\Supply;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\ChecksChanges;
@@ -95,6 +96,30 @@ class ChangeMaterialTest extends TestCase
         $change = $this->changeInForce($line, isOut: true);
         $this->assertSame(['-60', '-60', '-60'], $this->toBuy($line, $part, $extra));
         $this->assertSame(['60'], array_map(fn (object $one) => qty($one->quantity), (new ChangeCheck($change->fresh()))->surplus()));
+    }
+
+    /** 100 m² for 3 000, their installation of 500 among them. The change makes a line of it, and Vaqif lays it for 5 a metre: that may be the same work, and he is paid for it only if it is not. */
+    public function test_the_installation_of_what_was_bought_outside_is_that_of_its_line(): void
+    {
+        $this->signed();
+        $extra = $this->extra('Membran', '100');
+        $row = $this->invoice([[$extra, '100', '30']])->lines()->sole();
+        $this->divide($row, '500', '100')->assertSessionHasNoErrors();
+        $split = route('invoices.split', [$row->invoice_id, $row->id]);
+        $this->get($split)->assertSee('Smetada yoxdur.')->assertSee('tutuşdurulmayacaq');
+        $change = $this->changeAsked();
+        $asked = $this->changeNew($change, 'Membran', '100', '40', ['extra_material_id' => $extra->id, 'purchase_price' => '20', 'labor_price' => '6']);
+        $this->changeApproved($change);
+        $line = EstimateLine::findOrFail($asked->refresh()->estimate_line_id);
+        $deal = $this->deal('Vaqif', 'volume', '5', $line);
+        $this->accepted($line, '100', [$deal->id => '100']);
+        $this->assertSame([["{$deal->id}.{$row->id}"], '500.00', [$deal->id]], [array_keys($this->wages()->asked), (string) $this->wages()->of($this->project->id)->twice, Mounting::unanswered()->pluck('id')->all()]);
+        $this->sameWork($deal, $row, 'same')->assertSessionHasNoErrors();
+        $this->assertSame(['500.00', '0.00', '0.00', '0.00'], $this->owed($deal));
+        // The page of the price names the line, and saved without a change it writes nothing.
+        $this->switchTo('finance')->get($split)->assertSee($line->code())->assertDontSee('tutuşdurulmayacaq');
+        $this->divide($row, '500', '100', ['movqe' => $line->ref()])->assertSessionHasNoErrors();
+        $this->assertSame(1, $row->labours()->count());
     }
 
     /** The storekeeper and the foreman go on writing it under the code that it was bought under. */

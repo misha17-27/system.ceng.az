@@ -64,7 +64,7 @@ class DealController extends Controller
     public function index(Request $request, int $id)
     {
         $project = $this->project($request, $id);
-        Notices::seen($request->user(), "workers:{$id}", "salaries:{$id}");
+        Notices::seen($request->user(), "workers:{$id}", "workers:{$id}/", "salaries:{$id}");
         $wages = new Wages([$id]);
         $mine = array_column($wages->debts, null, 'performer');
         $names = Performer::whereIntegerInRaw('id', array_keys($mine))->pluck('name', 'id')->map(Text::fold(...))->sort();
