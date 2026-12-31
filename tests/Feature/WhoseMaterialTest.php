@@ -213,6 +213,33 @@ class WhoseMaterialTest extends TestCase
         $this->assertSame(['70', '50', '0', '20'], $this->kept());
     }
 
+    /** The storekeeper writes that Bina 02 has used up all that was ordered for Bina 01, so the buyer is free to decide anew, and takes his decision back. But the waybill was wrong: the bags are for Bina 01, and so is the order. */
+    public function test_an_order_is_for_its_request_again_when_the_receipt_was_wrong(): void
+    {
+        $order = $this->buy([[$line = $this->toBuy('B01', '30'), '30', '10']]);
+        $wrong = $this->pour($this->startReceipt($order), '30', ['B02' => '30']);
+        $this->switchTo('buyer')->post(route('purchases.decide', $line->id), ['undo' => '1'])->assertSessionHasNoErrors();
+        $this->assertNull($line->refresh()->stock_quantity);
+        $this->cancelReceipt($wrong)->assertSessionHasNoErrors();
+        $this->comes($order->refresh(), '30');
+        $this->assertSame(['30', '30', '0', '0'], $this->kept());
+        $this->assertSame(['done', 'done'], [$line->refresh()->status, $line->request->status]);
+    }
+
+    /** The same, and it was the system that asked for a new decision: other bags have passed from Bina 02 into the general store. */
+    public function test_a_transfer_before_the_receipt_is_corrected_leaves_the_order_to_its_request(): void
+    {
+        $this->bring($own = $this->line('5', '100', 'B02', ['kind' => 'material', 'name' => 'Sement', 'unit' => 'kisə']), '10');
+        $order = $this->buy([[$line = $this->toBuy('B01', '30'), '30', '10']]);
+        $wrong = $this->pour($this->startReceipt($order), '30', ['B02' => '30']);
+        $this->give($own, $this->cement, '10');
+        $this->assertNull($line->refresh()->stock_quantity);
+        $this->cancelReceipt($wrong)->assertSessionHasNoErrors();
+        $this->comes($order->refresh(), '30');
+        $this->assertSame(['40', '30', '0', '10'], $this->kept());
+        $this->assertSame(['done', 'done'], [$line->refresh()->status, $line->request->status]);
+    }
+
     /** Ten bags are free, and 60 of the 100 for Bina 01 have come. Ten of those are bad, and the storekeeper gives ten away that nobody has asked for. When the rest has come, the request has all that it wanted and no more. */
     public function test_bad_goods_of_a_receipt_are_taken_from_what_is_free(): void
     {
@@ -561,6 +588,24 @@ class WhoseMaterialTest extends TestCase
         $this->approve($this->reported([[$foundation->line()->sole(), '60']]))->assertSessionHasNoErrors();
         $this->travelTo('2027-02-25 09:00');
         $this->assertSame([null, ['90', '0', '0', '90']], [$this->given($foundation), $this->given($road)]);
+    }
+
+    /** The foundation has got its concrete, and its report waits for the manager. Meanwhile he takes this work out of the schedule. The columns still need all of theirs, before he has read the report and after it. */
+    public function test_a_waiting_report_about_a_work_that_has_left_the_schedule_counts_its_concrete(): void
+    {
+        $concrete = $this->line('8', '1000', 'UM', ['kind' => 'material', 'name' => 'Beton', 'unit' => 'm³']);
+        $foundation = $this->needing('B01', '100', '2027-02-22', '21', $concrete, length: 12);
+        $columns = $this->needing('B01', '100', '2027-03-01', '22', $concrete, length: 19);
+        $this->pour($this->startReceipt($this->ordered($concrete, '10', more: $this->forSite('B01'))), '10', ['B01' => '10']);
+        $this->fill($report = $this->report('foreman', 'B01'), [[$foundation->line()->sole(), '10']]);
+        $this->post(route('reports.send', $report->id))->assertSessionHasNoErrors();
+        $this->assertSame('100', $this->given($columns)[0]);
+        $this->leave($foundation)->assertSessionHasNoErrors();
+        $this->approveSchedule('Lazım deyil')->assertSessionHasNoErrors();
+        $this->assertNotNull($foundation->refresh()->removed_in);
+        $this->assertSame('100', $this->given($columns)[0], 'the report waits for the manager');
+        $this->approve($report, 'director')->assertSessionHasNoErrors();
+        $this->assertSame('100', $this->given($columns)[0]);
     }
 
     /** Concrete is bought for the road, and the lorry has poured it at Bina 01. Nobody has to buy it once more. */
