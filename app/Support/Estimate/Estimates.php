@@ -350,7 +350,7 @@ class Estimates
                 $changed[] = [$line->id, $line, (object) $values];
             }
         }
-        $position = count($changes->rows);
+        $position = 1 + (int) array_key_last($changes->rows);
         foreach ($changes->left() as $id => $seq) {
             $line = $changes->lines[$id];
             $kept[] = [...$line->only(array_keys(EstimateChanges::FIELDS)), 'seq' => $seq, 'position' => ++$position, 'removed_in' => null, 'removed_after' => null, 'estimate_id' => $estimate->id, 'site_id' => $line->site_id, 'id' => $id];

@@ -13,6 +13,7 @@ use App\Support\Change\Changes;
 use App\Support\Change\ChangeSums;
 use App\Support\Change\Source;
 use App\Support\Change\Unagreed;
+use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\BuildsProject;
 use Tests\ChecksChanges;
@@ -461,9 +462,18 @@ class ChangeSourcesTest extends TestCase
         $this->assertStringContainsString('Dəyişiklik № 1 Hesablanır', $this->page(route('gaps.show', [$this->project->id, "s{$line->id}"]), 'manager'));
         $this->get($this->form("line:{$line->id}"))->assertRedirect(route('changes.show', $change->id));
         // Somebody has had the form open since before that.
-        $this->post(route('changes.create', $this->project->id), $this->changeForm(['source' => "line:{$line->id}"]))->assertRedirect(route('changes.show', $change->id));
-        $this->assertStringContainsString('başqa əməkdaş artıq açıb', session('warning'));
-        $this->assertSame(1, Change::count());
+        $late = fn (array $more = []) => $this->post(route('changes.create', $this->project->id), $this->changeForm(['source' => "line:{$line->id}", 'what' => 'Sütun 5 m² artıqdır', ...$more]))->assertRedirect(route('changes.show', $change->id));
+        // What they wrote stands in the answer, and what can be done with it: not everybody may write into the request of another one.
+        $late()->assertSessionHas('warning', 'Bu barədə sorğunu başqa əməkdaş artıq açıb. Yazdığınız saxlanılmadı: “Sütun 5 m² artıqdır”. Lazımdırsa, onu burada əlavə edin.');
+        $late(['files' => [$this->picture()]])->assertSessionHas('warning', 'Bu barədə sorğunu başqa əməkdaş artıq açıb. Yazdığınız saxlanılmadı: “Sütun 5 m² artıqdır”. Lazımdırsa, onu və seçdiyiniz faylları burada əlavə edin.');
+        $this->people['second'] = $this->person('second', [Role::Foreman]);
+        $this->people['second']->memberProjects()->attach($this->project);
+        $this->switchTo('second');
+        $late()->assertSessionHas('warning', "Bu barədə sorğunu başqa əməkdaş artıq açıb. Yazdığınız saxlanılmadı: “Sütun 5 m² artıqdır”. Lazımdırsa, bunu {$this->people['foreman']->full_name} adlı əməkdaşa deyin.");
+        $this->switchTo('foreman');
+        $late()->assertSessionHas('warning', 'Bu barədə sorğunu siz artıq açmısınız. Yazdığınız saxlanılmadı: “Sütun 5 m² artıqdır”. Lazımdırsa, onu burada əlavə edin.');
+        $this->switchTo('manager');
+        $this->assertSame([1, 0], [Change::count(), $change->attachments()->count()]);
         // Taken back, it stands in nobody's way.
         $this->post(route('changes.withdraw', $change->id), ['reason' => 'Lazım deyil'])->assertSessionHas('success');
         $this->assertSame(2, substr_count($this->page(route('reports.show', $report->id)), self::BUTTON));

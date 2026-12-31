@@ -164,7 +164,10 @@ class Change extends Model
     /** It was opened because the schedule ends later than the contract, and nothing is written in it yet: what it is about are the days, and these are for the manager to write. */
     public function wantsDays(): bool
     {
-        return $this->source === 'schedule' && $this->isCounting() && $this->days === 0 && $this->amount === null && $this->lines->isEmpty();
+        // A list of requests has not read their rows.
+        $hasLines = fn () => $this->relationLoaded('lines') ? $this->lines->isNotEmpty() : $this->lines()->exists();
+
+        return $this->source === 'schedule' && $this->isCounting() && $this->days === 0 && $this->amount === null && ! $hasLines();
     }
 
     /** Whose turn it is. Null if it is the customer's, or nobody's any more. A team without an estimator has one step less, and where nobody manages the project the director does. */

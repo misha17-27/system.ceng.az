@@ -272,9 +272,54 @@ class ChangeFileTest extends TestCase
         $this->line('3', '100', more: ['name' => 'Kafel']);
         $this->signed(['amount' => '6600']);
         $this->reported([[$begun, '25']]);
-        $change = $this->asked([$this->row('1', 'Dam örtüyü', '0'), $this->row('2', 'Boya', '0'), $this->row('3', 'Kafel', '100')]);
+        $rows = [$this->row('1', 'Dam örtüyü', '0'), $this->row('2', 'Boya', '0'), $this->row('3', 'Kafel', '100')];
+        $change = $this->asked($rows);
         $this->assertSame(['remove Dam örtüyü -100 at 22', 'volume Boya -75 at 22'], $this->rows($change));
         $this->assertSame([], $this->problemsOf($change));
+        // Once that is in force the file has nothing more to ask for: the roof is gone, and the rest of the paint is done.
+        $this->changeApproved($change);
+        $this->assertSame(['B01-002' => '25 at 22', 'B01-003' => '100 at 22'], $this->present());
+        $page = $this->compared($rows);
+        $this->assertStringContainsString('Bu fayl smetada heç nəyi dəyişmir', $page);
+        $this->assertStringContainsString('Miqdarı 0 olan 1 sətir götürülmür: smetada belə mövqe yoxdur.', $page);
+        $this->assertStringNotContainsString('Dəyişiklik sorğusu aç', $page);
+    }
+
+    /** Files are full of rows that nobody has filled in. What the estimate does not have and the file wants nothing of is no new line, neither in a request nor in a version. */
+    public function test_a_row_of_zero_about_what_the_estimate_does_not_have_is_left_out(): void
+    {
+        $roof = $this->line('1', '100');
+        $paint = $this->line('2', '0', more: ['name' => 'Boya']);
+        // The first of them would need a sale price, and the second a building.
+        $rows = fn (string $much, string $labor) => [$this->row('3', 'Kafel', '0', ['sale_price' => null]), $this->row('1', 'Dam örtüyü', $much, ['labor_price' => $labor]), $this->row('1', 'Hasar', '0', ['site' => 'B02']), $this->row('2', 'Boya', '0', ['spec' => 'Ağ'])];
+        $said = 'Miqdarı 0 olan 2 sətir götürülmür: smetada belə mövqe yoxdur.';
+        // Before the contract the volume may still come.
+        $page = $this->compared($rows('100', '5'));
+        $this->assertStringContainsString('Yeni 2', $page);
+        $this->assertStringNotContainsString($said, $page);
+        $this->signed(['amount' => '2200']);
+
+        $page = $this->compared($rows('120', '6'));
+        $this->assertStringContainsString('2 mövqe', $page);
+        $this->assertStringContainsString($said, $page);
+        $this->assertStringContainsString('Dəyişən 2 Yeni nömrə 0 Yeni 0 Çıxarılan 0 Dəyişmir 0', $page);
+        // Of the paint the estimate has 0 m² already: the file does not take it out.
+        foreach (['Yeni binalar', 'Smetadan çıxır', 'yazılmayıb'] as $wrong) {
+            $this->assertStringNotContainsString($wrong, $page);
+        }
+        $change = $this->asked($rows('120', '6'));
+        $this->assertSame(['volume Dam örtüyü 20 at 22'], $this->rows($change));
+        $this->changeApproved($change);
+
+        $this->assertStringContainsString('Versiya 3 kimi saxla', $this->compared($rows('120', '6')));
+        $this->press('save')->assertSessionHasNoErrors()->assertSessionHas('success', 'Versiya 3 saxlanıldı. Dəyişən: 2, nömrəsi dəyişən: 0, yeni: 0, çıxarılan: 0.');
+        $this->assertSame([['B01-001' => '120 at 22', 'B01-002' => '0 at 22'], '6.0000', 'Ağ', 0], [$this->present(), $roof->refresh()->labor_price, $paint->refresh()->spec, $this->project->sites()->where('code', 'B02')->count()]);
+
+        // Without it the line of 0 m² goes, and that is a change like any other.
+        $change = $this->asked([$this->row('1', 'Dam örtüyü', '120', ['labor_price' => '6'])]);
+        $this->assertSame([['remove Boya 0 at 22'], []], [$this->rows($change), $this->problemsOf($change)]);
+        $this->changeApproved($change);
+        $this->assertSame([['B01-001' => '120 at 22'], '2640.00'], [$this->present(), (string) $this->project->refresh()->contract->sum()]);
     }
 
     /** What was taken out before the contract has never been agreed on, and what went with a change has. */

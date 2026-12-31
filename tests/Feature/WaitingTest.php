@@ -542,6 +542,9 @@ class WaitingTest extends TestCase
         $this->changesBy('manager')->setDays($change, $this->people['manager'], 0, null, [], fn () => null);
         $this->changeRow($change->refresh(), $this->roof, '40');
         $this->assertSame([['estimator'], ['estimator']], [$this->asked('Dəyişiklik № 1'), $this->next($change)]);
+        // A list of requests may ask it too, although it has not read their rows.
+        $this->changeAsked(['what' => 'Yenə gecikir'], 'manager')->forceFill(['source' => 'schedule'])->save();
+        $this->assertSame([Role::Estimator, Role::Manager], Change::with('project')->orderBy('number')->get()->map(fn (Change $change) => $change->turn())->all());
     }
 
     public function test_a_request_that_is_over_or_of_others_waits_for_nobody(): void
