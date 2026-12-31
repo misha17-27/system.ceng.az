@@ -5,10 +5,12 @@ namespace Tests\Feature;
 use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
-use App\Models\Project;
+use App\Models\Site;
 use App\Models\StockMovement;
-use App\Support\Control\Panel;
 use App\Support\Money\Debts;
+use App\Support\Money\ProjectMoney;
+use App\Support\Money\Sums;
+use App\Support\Summary\Costs;
 use App\Support\Supply\Handed;
 use App\Support\Supply\Supply;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -64,20 +66,32 @@ class BuildingCostsTest extends TestCase
         return array_map($this->said(...), array_combine($rows[1], $rows[2]));
     }
 
-    /** @return list<string> what stands on the page behind the real cost: "Bina 1 4 800,00" */
-    private function costs(?Project $project = null): array
+    /** The page of all costs with one kind opened. */
+    private function opened(string $kind = 'material', array $more = []): string
     {
-        $page = $this->switchTo('director')->get(route('panel.show', [($project ?? $this->project)->id, 'maya']))->assertOk()->getContent();
+        return route('summary.costs', ['layihe' => $this->project->id, 'dovr' => 'butun', 'nov' => $kind, ...$more]);
+    }
+
+    /** @return list<string> what stands on the page of this material: "Bina 1 4 800,00" */
+    private function costs(string $kind = 'material'): array
+    {
+        $page = $this->switchTo('director')->get($this->opened($kind))->assertOk()->getContent();
         preg_match_all('/<div>(.*?)<\/div>/s', explode('</dl>', explode('Binalar üzrə işlədilən material, AZN</h2>', $page)[1] ?? '')[0], $rows);
 
         return array_map($this->said(...), $rows[1]);
     }
 
-    /** Every building together is the figure "used material" of the same page. */
-    private function assertCostsAddUp(): void
+    /** Every building together is what the used material of the project has cost, and each of them opens its own part of it. */
+    private function assertCostsAddUp(string $kind = 'material'): void
     {
-        $panel = new Panel($this->project->fresh());
-        $this->assertSame((string) $panel->money()->used(), (string) Debts::sum($panel->buildings()->pluck('value')->filter()));
+        $project = $this->project->fresh(['sites', 'estimates']);
+        $costs = fn (?Site $site = null) => new Costs([$project->id], new Sums([$project->id]), site: $site);
+        $buildings = $costs()->buildings($project, $kind);
+        $all = [(string) (new ProjectMoney($project))->used(), (string) $costs()->kinds()[$kind]->amount, (string) Debts::sum(array_filter(array_column($buildings, 'amount')))];
+        $this->assertSame([$all[0], $all[0], $all[0]], $all);
+        foreach (array_filter($buildings, fn (object $one) => $one->code !== null) as $one) {
+            $this->assertSame([(string) ($one->amount ?? '0.00'), $one->isPart], [(string) ($here = $costs($project->sites->firstWhere('code', $one->code))->kinds()[$kind])->amount, $here->isPart]);
+        }
     }
 
     /** What the buildings have cost together is what the used material has cost, to the last qəpik. */
@@ -191,9 +205,8 @@ class BuildingCostsTest extends TestCase
                     $this->assertStringNotContainsString($sum, $page, $who);
                 }
             }
-            // The page behind the real cost belongs to the director alone, whoever else sees prices.
-            $page = $this->get(route('panel.show', [$this->project->id, 'maya']));
-            $person->isDirector() ? $page->assertOk()->assertSee('Binalar üzrə işlədilən material') : $page->assertForbidden();
+            $page = $this->get($this->opened());
+            $person->seesCosts() ? $page->assertOk()->assertSee('Binalar üzrə işlədilən material') : $page->assertForbidden();
         }
     }
 
@@ -253,8 +266,8 @@ class BuildingCostsTest extends TestCase
         $this->spent($pipe, ['B02' => '30'], daysAgo: 1);
         $this->assertSame(['0 m 0 m 10 m 33,34 AZN', '0 m 0 m 10 m 33,33 AZN', '0 m 0 m 10 m 33,33 AZN', '0 m 0 m 0 m 0,00 AZN'], array_values($this->buildings($rope)));
         $this->assertAddsUp($rope);
-        $this->assertSame(['Bina 1 33,34', 'Bina 2 133,33', 'Bina 3 83,33'], $this->costs());
-        $this->assertCostsAddUp();
+        $this->assertSame(['Bina 1 33,34', 'Bina 2 133,33', 'Bina 3 83,33'], $this->costs('kenar'));
+        $this->assertCostsAddUp('kenar');
     }
 
     /** Bought for one building and given to another: it costs the one that has used it up. */
@@ -283,24 +296,36 @@ class BuildingCostsTest extends TestCase
         $sand = $this->line('2', '100', 'UM', ['name' => 'Qum', 'unit' => 'ton', 'kind' => 'material'], $house);
         $this->bring($sand, '10', '15');
         $this->spent($sand, ['V01' => '4']);
-        $page = $this->switchTo('director')->get(route('panel.show', [$house->id, 'maya']))->assertOk()->assertSee('60,00')->assertDontSee('Binalar üzrə');
-        $this->assertStringContainsString('İşlədilən material, AZN 60,00', $this->said($page));
+        $page = $this->switchTo('director')->get($this->opened())->assertOk()->assertDontSee('Binalar üzrə');
+        $this->assertStringContainsString('Cəmi, AZN 60,00', $this->said($page));
         $this->assertStringNotContainsString('İstifadənin dəyəri', $this->page($sand));
     }
 
-    /** Whoever leafs through a long list of expenses has seen the buildings already. The sums at the top stay. */
+    /** Only all of it is told by building: neither a month nor what somebody has looked for. */
+    public function test_a_part_of_the_costs_has_no_list_of_buildings(): void
+    {
+        $this->bring($concrete = $this->general('1', 'Beton', 'm³'), '10', '80');
+        $this->spent($concrete, ['B01' => '2', 'B02' => '1']);
+        $this->assertSame(['Bina 1 160,00', 'Bina 2 80,00'], $this->costs());
+        foreach ([['dovr' => 'bu'], ['bina' => 'B01'], ['q' => 'Beton'], ['movqe' => $concrete->ref()], ['nov' => null], ['yazan' => $this->people['foreman']->id]] as $more) {
+            $this->get($this->opened(more: $more))->assertOk()->assertSee('Material')->assertDontSee('Binalar üzrə');
+        }
+    }
+
+    /** Whoever leafs through a long list of materials has seen the buildings already. The sum at the top stays. */
     public function test_the_buildings_stand_on_the_first_page_alone(): void
     {
         $this->bring($concrete = $this->general('1', 'Beton', 'm³'), '10', '80');
         $this->spent($concrete, ['B01' => '2', 'B02' => '1']);
-        $expense = $this->spend('5');
-        foreach (range(1, 50) as $number) {
-            $expense->replicate()->forceFill(['form_key' => $this->key()])->save();
+        $used = StockMovement::where('kind', 'use')->first();
+        foreach (range(101, 150) as $number) {
+            $used->replicate()->forceFill(['report_material_id' => null, 'for_site_id' => null, 'estimate_line_id' => $this->line((string) $number, '10', 'B03', ['kind' => 'material'])->id])->save();
         }
-        $this->assertSame(['Bina 1 160,00', 'Bina 2 80,00'], $this->costs());
-        $page = $this->said($this->get(route('panel.show', [$this->project->id, 'maya', 'sehife' => 2]))->assertOk());
-        $this->assertStringContainsString('İşlədilən material, AZN 240,00', $page);
-        $this->assertStringContainsString('Usta Əli', $page);
+        // Not one of those fifty has a price, so they stand before the concrete.
+        $this->assertSame(['Bina 1 160,00', 'Bina 2 80,00', 'Bina 3 məlum deyil'], $this->costs());
+        $page = $this->said($this->get($this->opened(more: ['sehife' => 2]))->assertOk());
+        $this->assertStringContainsString('Cəmi, AZN 240,00', $page);
+        $this->assertStringContainsString('Beton', $page);
         $this->assertStringNotContainsString('Binalar üzrə', $page);
     }
 
@@ -313,7 +338,7 @@ class BuildingCostsTest extends TestCase
         });
         $read = function () use (&$asked): array {
             $counts = [];
-            foreach ([route('panel.show', [$this->project->id, 'maya']), route('stock.item', [$this->project->id, EstimateLine::where('seq', '1')->sole()->ref()]), route('stock', $this->project->id)] as $page) {
+            foreach ([$this->opened(), route('stock.item', [$this->project->id, EstimateLine::where('seq', '1')->sole()->ref()]), route('stock', $this->project->id)] as $page) {
                 $this->switchTo('director')->get($page)->assertOk();
                 $asked = [];
                 $this->get($page)->assertOk();

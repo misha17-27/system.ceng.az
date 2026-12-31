@@ -13,6 +13,8 @@
 @include('summary.filter')
 @if ($rows?->isEmpty())<p class="empty">{{ $key === 'plan-fakt' && ! $choice->project ? 'Layihə seçin.' : 'Seçdiyiniz dövrdə heç nə yoxdur. Başqa dövr və ya layihə seçin.' }}</p>@elseif ($rows)
 <div class="actions" style="margin-bottom:16px"><a class="btn" href="{{ route('summary.excel', [$key, ...$choice->with()]) }}">Excel-də götür</a><a class="btn quiet" href="{{ route('summary.print', [$key, ...$choice->with()]) }}">Çap et</a></div>
+{{-- Whoever leafs through a long list has seen the buildings already. --}}
+@includeWhen($key === 'xercler' && $rows->onFirstPage() && ($buildings = $report->buildings()) !== [], 'summary.buildings', ['buildings' => $buildings ?? []])
 @include('summary.table')
 @include('partials.pages', ['list' => $rows, 'back' => 'Əvvəlki səhifə', 'next' => 'Növbəti səhifə'])
 @foreach ($table->remarks as $text)<p class="hint">{{ $text }}</p>@endforeach @endif

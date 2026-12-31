@@ -670,7 +670,7 @@ class DealsTest extends TestCase
         // His last day was agreed on beforehand, and the project is closed before it.
         $this->deal('Vaqif', 'day', '35', more: ['starts_on' => '2026-12-01', 'ends_on' => '2027-02-28']);
         $asked = 'Davam edən razılaşmalara son gün kimi bu gün yazılacaq. Layihə yenidən açılsa, bu günü hər razılaşmada özünüz silməli olacaqsınız.';
-        $this->switchTo('director')->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertSee($asked);
+        $this->switchTo('director')->get(route('projects.finish', $this->project->id))->assertSee($asked);
         $this->closeProject()->assertSessionHasNoErrors();
         $this->assertSame(['2026-12-20', '2026-12-20', '2026-12-05', '2026-12-20'], Deal::orderBy('id')->get()->map(fn (Deal $deal) => $deal->ends_on->format('Y-m-d'))->all());
         $this->assertSame(['işə başlamayıb', true, false], [$later->refresh()->days(), $later->hasEnded(), $this->wages()->of($this->project->id)->isPart]);
@@ -683,7 +683,7 @@ class DealsTest extends TestCase
         }
         $this->reopenProject()->assertSessionHasNoErrors()->assertSessionHas('success', 'Layihə yenidən açıldı. Layihə bağlananda bütün razılaşmalar bitib: kim hələ işləyirsə, onun razılaşmasını açın, “Düzəliş et” düyməsini basın və son günü silin.');
         $this->assertSame(0, Deal::whereNull('ends_on')->count());
-        $this->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertDontSee($asked);
+        $this->get(route('projects.finish', $this->project->id))->assertDontSee($asked);
         // Just that is done, for somebody at work and for somebody who was to begin later.
         foreach ([$now, $later] as $deal) {
             $this->switchTo('director')->get(route('deals.show', $deal->id))->assertSee('Düzəliş et');

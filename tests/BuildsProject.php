@@ -168,6 +168,14 @@ trait BuildsProject
         return $this->put(route('projects.update', $this->project->id), $this->projectForm($typed, $who));
     }
 
+    /** What the page "Təhvil və bağlanış" says that is not finished or not paid yet, row by row as it is read. @return array<string, ?string> and where each of them leads */
+    protected function unfinished(User|string $who = 'director', ?Project $project = null): array
+    {
+        preg_match_all('/<(a|div) class="row"(?: +href="([^"]*)")?[^>]*>(.*?)<\/\1>/s', $this->switchTo($who)->get(route('projects.finish', $project->id ?? $this->project->id))->assertOk()->getContent(), $rows);
+
+        return array_combine(array_map($this->said(...), $rows[3]), array_map(fn (string $url) => $url === '' ? null : html_entity_decode($url), $rows[2]));
+    }
+
     protected function closeProject(User|string $who = 'director'): TestResponse
     {
         // The page says what is left, and the button sends along what the person has read there.

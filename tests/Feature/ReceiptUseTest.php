@@ -515,7 +515,7 @@ class ReceiptUseTest extends TestCase
         $money = new ProjectMoney($this->project);
         $this->assertNumbers(['7350', '50'], [$money->used(), $money->stockValue()]);
         $this->assertNumbers(['410'], [$this->need($this->concrete)->toBuy()]);
-        $this->switchTo('director')->get(route('panel.show', [$this->project->id, 'maya']))->assertOk()->assertSee(azn('7350'));
+        $this->switchTo('director')->get(route('summary.costs', ['layihe' => $this->project->id, 'dovr' => 'butun']))->assertOk()->assertSee(azn('7350'));
         $item = $this->said($this->get(route('stock.item', [$this->project->id, $this->concrete->ref()]))->assertOk());
         $this->assertStringContainsString('Alınıb 7 200,00 AZN İstifadə olunub 7 200,00 AZN', $item);
         $this->assertStringContainsString('Bina 01 0 m³ 0 m³ 60 m³ 4 800,00 AZN Bina 02 0 m³ 0 m³ 30 m³ 2 400,00 AZN Ümumi (bütün layihə üçün) 0 m³ 0 m³ 0 m³ 0,00 AZN', $item);

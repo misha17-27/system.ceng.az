@@ -10,6 +10,7 @@ use App\Support\Money\Debts;
 use App\Support\Money\ProjectMoney;
 use App\Support\Money\Sums;
 use App\Support\Supply\Items;
+use Brick\Math\BigDecimal;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 
@@ -82,10 +83,18 @@ class CostsReport implements Report
         return $this->choice->project && $this->choice->word('movqe') === self::REMOVED;
     }
 
-    /** Everything of all time is the actual cost, as it stands on the panel. */
-    private function isWhole(): bool
+    /** Everything of all time is the actual cost, as it stands on the panel. @param bool $ofKind if one kind was opened, all of that */
+    private function isWhole(bool $ofKind = false): bool
     {
-        return ! $this->isPart() && $this->choice->from === null && $this->choice->until === null && ! array_filter(['bina', 'q', 'usta', 'yazan'], $this->choice->has(...));
+        return ($ofKind ? ! $this->choice->has('movqesiz') : ! $this->isPart()) && $this->choice->from === null && $this->choice->until === null && ! array_filter(['bina', 'q', 'usta', 'yazan'], $this->choice->has(...));
+    }
+
+    /** What the opened material has cost in every building, if nothing else was chosen: all of it together is the sum on top. One building has all of it. @return list<object> see Costs::buildings() */
+    public function buildings(): array
+    {
+        [$choice, $isAll] = [$this->choice, $this->item === null && ! $this->isRemoved() && $this->isWhole(ofKind: true)];
+
+        return $isAll && $choice->project !== null && in_array($this->kind(), ['material', 'kenar'], true) && $choice->project->onlySite() === null ? $this->costs->buildings($choice->project, $this->kind()) : [];
     }
 
     /** That may lack more than prices: a month that nobody has confirmed, work that nobody was paid for yet. */
@@ -97,9 +106,12 @@ class CostsReport implements Report
     /** What may stand here two times, among the installation in invoices and among what masters have earned, until somebody has answered. Of the whole cost, and only for whoever may know what they earn. @return list<string> */
     private function twice(): array
     {
-        $sum = $this->seesWages && $this->isWhole() ? Debts::sum(array_map(fn (int $id) => $this->sums->wages()->of($id)->twice, $this->choice->projectIds())) : null;
+        $ids = $this->seesWages && $this->isWhole() ? $this->choice->projectIds() : [];
+        $found = array_filter(array_map(fn (int $id) => $this->sums->wages()->of($id)->twice, array_combine($ids, $ids)), fn (BigDecimal $sum) => $sum->isPositive());
+        // Only the manager and the director are asked whether it is the same work, and in a closed project nobody is.
+        $isAsked = $this->choice->user->approvesReports() && $this->choice->projects->only(array_keys($found))->contains(fn (Project $project) => ! $project->isClosed());
 
-        return $sum?->isPositive() ? ['Təkrar ola bilər: '.azn($sum).' AZN. Təchizatçının invoysundakı montaj ilə ustanın gördüyü iş eyni ola bilər. Layihənin “Ustalar və texnika” səhifəsində “Eyni işdir?” sualına cavab verin.'] : [];
+        return $found ? ['Təkrar ola bilər: '.azn(Debts::sum($found)).' AZN. Təchizatçının invoysundakı montaj ilə ustanın gördüyü iş eyni ola bilər.'.($isAsked ? ' Layihənin “Ustalar və texnika” səhifəsində “Eyni işdir?” sualına cavab verin.' : '')] : [];
     }
 
     /** One line with all that belongs to it, or whatever has these words. @return ?array{lines: list<int>, extras: list<int>} null for everything */
@@ -139,7 +151,8 @@ class CostsReport implements Report
         $shown = $this->kind() === '' ? $this->costs->kinds() : array_intersect_key($this->costs->kinds(), [$this->kind() => 1]);
         $elsewhere = $this->costs->elsewhere($this->kind());
         $remarks = [...array_intersect_key($shown, array_flip(self::POSITIONS)) ? ['Material bu günkü orta alış qiyməti ilə hesablanır. Yeni invoys gələndə keçmiş ayların məbləği dəyişə bilər.'] : [], ...$elsewhere->isZero() ? [] : ['Binası bilinməyən xərclər bura daxil deyil: '.azn($elsewhere).' AZN.'], ...$this->twice()];
-        $isPart = in_array(true, array_column($shown, 'isPart'), true) || $this->isWhole() && $this->lacks();
+        // The whole cost lacks something exactly where it does on the panel: a package that nobody has divided is still counted, all of it as goods.
+        $isPart = $this->isWhole() ? $this->lacks() : in_array(true, array_column($shown, 'isPart'), true);
         $partial = $isPart ? ['Cəmi, AZN'] : [];
         $total = Table::row(['name' => 'Cəmi', 'amount' => $sum = Debts::sum(array_column($shown, 'amount'))], hints: ['amount' => $isPart ? 'natamam' : ''], isSum: true);
         if ($this->kind() === '' && ! $isWhole) {

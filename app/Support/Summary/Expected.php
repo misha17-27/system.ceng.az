@@ -48,7 +48,7 @@ class Expected
         $found = (object) [
             'isSigned' => ($signed = $this->sums->settled($project->id)->now) !== null, 'contract' => $signed ?? $row->sale, 'cost' => $money->cost() ?? Debts::sum([]), 'hand' => $money->stockValue() ?? Debts::sum([]),
             'purchase' => $row->purchase, 'work' => $row->work, 'owing' => $row->owing->minus($loose)->toScale(2), 'loose' => $loose, 'out' => $this->out($project->id),
-            'unknown' => count($unpriced = $this->unpriced[$project->id] ?? []), 'unknownSale' => Debts::sum($unpriced), 'isPart' => $unpriced !== [] || $money->isPart() || $money->stockUnknown() > 0,
+            'unknown' => count($unpriced = $this->unpriced[$project->id] ?? []), 'unknownSale' => Debts::sum($unpriced), 'isPart' => $unpriced !== [] || $money->usedUnknown() + $money->stockUnknown() > 0,
         ];
         $found->result = array_reduce(['cost', 'hand', 'purchase', 'work', 'owing', 'out'], fn (BigDecimal $rest, string $part) => $rest->minus($found->{$part}), $found->contract);
 

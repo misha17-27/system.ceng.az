@@ -8,6 +8,7 @@ use App\Models\Deal;
 use App\Models\LogEntry;
 use App\Models\Performer;
 use App\Models\ReportLabour;
+use App\Support\Control\Panel;
 use App\Support\Labour\Accruing;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
@@ -74,7 +75,7 @@ class MachineTimeTest extends TestCase
     /** What the project has cost, as the panel says it. */
     private function cost(): string
     {
-        return $this->said(explode('</a>', explode('"'.route('panel.show', [$this->project->id, 'maya']).'">', $this->switchTo('director')->get(route('panel'))->assertOk()->getContent(), 2)[1], 2)[0]);
+        return $this->said(explode('</a>', explode('"'.e((new Panel($this->project))->url('maya')).'">', $this->switchTo('director')->get(route('panel'))->assertOk()->getContent(), 2)[1], 2)[0]);
     }
 
     /** Six hours at 50 are 300. 100 are paid, so 200 are owed. The hours are written once, in the report. */

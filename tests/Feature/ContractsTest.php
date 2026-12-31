@@ -380,7 +380,7 @@ class ContractsTest extends TestCase
         $this->sign($this->project, ['amount' => '200000'])->assertSessionHasNoErrors();
         $said = fn (string $who) => $this->said($this->switchTo($who)->get(route('contracts.show', $this->project->id))->assertOk());
         $left = 'Hələ görülməmiş işlərin pulu da bu qalığa daxil ola bilər.';
-        $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN Sifarişçidən gəlib 0,00 AZN Müqavilə üzrə qalıq 200 000,00 AZN', $said('finance'));
+        $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN Sifarişçidən gəlib 0,00 AZN Müqavilə üzrə qalan məbləğ 200 000,00 AZN', $said('finance'));
 
         $bank = $this->account();
         $this->income($bank, '20000');
@@ -390,24 +390,23 @@ class ContractsTest extends TestCase
         $other = $this->makeProject('Bağça');
         $other->members()->attach($this->people['finance']);
         $this->income($bank, '900', ['project_id' => $other->id]);
-        foreach (['director', 'finance'] as $who) {
-            $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN Sifarişçidən gəlib 35 000,00 AZN Müqavilə üzrə qalıq 165 000,00 AZN', $said($who), $who);
+        foreach (['director', 'finance', 'manager'] as $who) {
+            $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN Sifarişçidən gəlib 35 000,00 AZN Müqavilə üzrə qalan məbləğ 165 000,00 AZN', $said($who), $who);
             $this->assertStringContainsString($left, $said($who), $who);
         }
 
-        // What has come is told only to those who see the cash. A manager without the right to prices sees the contract as before.
-        foreach (['manager', 'estimator'] as $who) {
-            $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN', $said($who), $who);
+        // What has come is told to those who settle with the customers, and the manager of the project does. Whoever only writes the estimates sees the contract alone, with the prices of the company too.
+        foreach ([false, true] as $costs) {
+            $this->people['estimator']->forceFill(['can_view_costs' => $costs])->save();
+            $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN', $said('estimator'));
             foreach (['Sifarişçidən gəlib', '35 000,00', '165 000,00', $left] as $secret) {
-                $this->assertStringNotContainsString($secret, $said($who), $who);
+                $this->assertStringNotContainsString($secret, $said('estimator'));
             }
         }
-        $this->people['manager']->forceFill(['can_view_costs' => true])->save();
-        $this->assertStringContainsString('165 000,00', $said('manager'));
 
         // More than was agreed is no debt with a minus.
         $this->income($bank, '165000.01');
-        $this->assertStringContainsString('Sifarişçidən gəlib 200 000,01 AZN Müqavilədən artıq gəlib 0,01 AZN', $page = $said('director'));
+        $this->assertStringContainsString('Sifarişçidən gəlib 200 000,01 AZN Artıq ödəniş 0,01 AZN', $page = $said('director'));
         $this->assertStringNotContainsString($left, $page);
     }
 
@@ -499,14 +498,14 @@ class ContractsTest extends TestCase
         $page = fn (string $who, string $url) => $this->said($this->switchTo($who)->get($url)->assertOk());
         $contract = route('contracts.show', $this->project->id);
         $before = $page('director', $contract);
-        $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN Sifarişçidən gəlib 35 000,00 AZN Müqavilə üzrə qalıq 165 000,00 AZN Müddət 23.12.2026 – 30.06.2027 Smetaların cəmi, indi 200 000,00 AZN', $before);
+        $this->assertStringContainsString('Məbləğ, ƏDV-siz 200 000,00 AZN Sifarişçidən gəlib 35 000,00 AZN Müqavilə üzrə qalan məbləğ 165 000,00 AZN Müddət 23.12.2026 – 30.06.2027 Smetaların cəmi, indi 200 000,00 AZN', $before);
         $this->assertStringNotContainsString('İlkin', $before);
 
         $this->changed('700', 1);
         $this->changed('300', 2);
         // The first numbers stand beside the present ones.
         $after = $page('director', $contract);
-        $this->assertStringContainsString('İndiki məbləğ, ƏDV-siz 201 000,00 AZN İlkin məbləğ 200 000,00 AZN Sifarişçidən gəlib 35 000,00 AZN Müqavilə üzrə qalıq 166 000,00 AZN Müddət 23.12.2026 – 03.07.2027 İlkin son gün 30.06.2027', $after);
+        $this->assertStringContainsString('İndiki məbləğ, ƏDV-siz 201 000,00 AZN İlkin məbləğ 200 000,00 AZN Sifarişçidən gəlib 35 000,00 AZN Müqavilə üzrə qalan məbləğ 166 000,00 AZN Müddət 23.12.2026 – 03.07.2027 İlkin son gün 30.06.2027', $after);
         $this->assertStringContainsString('Plan maya dəyəri (müqavilə günü) 136 000,00 AZN Plan maya dəyəri, indi 136 000,00 AZN', $after);
         $this->assertStringNotContainsString('maya', $page('manager', $contract));
 

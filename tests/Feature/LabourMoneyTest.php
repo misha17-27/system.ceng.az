@@ -47,13 +47,20 @@ class LabourMoneyTest extends TestCase
     private function figure(string $what, ?Project $project = null): array
     {
         $project ??= $this->project;
-        $link = '"'.route('panel.show', [$project->id, $what]).'">';
+        $panel = new Panel($project);
+        $link = '"'.e($panel->url($what)).'">';
         $figure = $this->said(explode('</a>', explode($link, $this->switchTo('director')->get(route('panel'))->assertOk()->getContent(), 2)[1], 2)[0]);
-        $page = $this->get(route('panel.show', [$project->id, $what]))->assertOk()->getContent();
+        if ($what === 'maya') {
+            // What the cost is made of stands in "Bütün xərclər", and on paper all of it. The total says the same, together with the word that something is missing.
+            preg_match_all('/data-l="Məbləğ, AZN"[^>]*>(.*?)<\/td>/s', $this->get(route('summary.print', ['xercler', 'layihe' => $project->id, 'dovr' => 'butun']))->assertOk()->getContent(), $rows);
+            $this->assertSame($figure, $this->said(array_pop($rows[1]) ?? '0,00'));
+
+            return [$figure, ...array_map(fn (string $cell) => $this->said(preg_replace('/<span class="hint">.*?<\/span>/s', '', $cell)), $rows[1])];
+        }
+        $page = $this->get($panel->url($what))->assertOk()->getContent();
         preg_match('/<dd>(.*?)<\/dd>/s', $page, $top);
         preg_match_all('/<b>(.*?)<\/b>/s', $page, $rows);
         $this->assertSame($figure, $this->said($top[1]));
-        $panel = new Panel($project);
         $this->assertSame((string) $panel->figure($what), (string) Debts::sum($panel->behind($what)->pluck('value')->filter()));
 
         return [$figure, ...array_map($this->said(...), $rows[1])];
@@ -75,8 +82,8 @@ class LabourMoneyTest extends TestCase
         $this->get(route('panel'))->assertSee('data-l="Borc"', false)->assertDontSee('Təchizatçılara borc');
         $this->assertSame(['200,00', '200,00'], $this->figure('odenilib'));
         $this->get(route('panel.show', [$this->project->id, 'odenilib']))->assertSeeInOrder([', Elşən', '28.12.2026, Qismən']);
-        $this->assertSame(['350,00', '300,00', '50,00'], $this->figure('maya'));
-        $this->get(route('panel.show', [$this->project->id, 'maya']))->assertSeeInOrder([route('deals.show', $deal->id), 'Elşən, Darvazanın quraşdırılması', $expense->title()]);
+        $this->assertSame(['350,00', '50,00', '300,00'], $this->figure('maya'));
+        $this->get(route('summary.costs', ['layihe' => $this->project->id, 'dovr' => 'butun', 'nov' => 'is']))->assertOk()->assertSeeInOrder([route('expenses.show', $expense->id), '50,00', route('deals.show', $deal->id), 'Elşən', '300,00']);
     }
 
     /** 180 m² at 8 are 1 440. Paid 400 and 600: 440 are owed, and a payment changes no cost. A payment that came back is no payment. */
@@ -121,14 +128,14 @@ class LabourMoneyTest extends TestCase
         $this->move($line, 'ver', '60')->assertSessionHasNoErrors();
         $deal = $this->deal('Elşən', 'volume', '5', $line);
         $this->approve($this->reported([[$line, '60']], [[$line, '60']]))->assertSessionHasNoErrors();
-        $this->assertStringContainsString('Alınıb, invoyslar üzrə 1 200,00 AZN Faktiki maya dəyəri 720,00 AZN natamam Qalan materialın dəyəri 480,00 AZN', $this->money());
+        $this->assertStringContainsString('Alınıb, invoyslar üzrə 1 200,00 AZN Faktiki maya dəyəri 720,00 AZN natamam Gözlənilən nəticə 500,00 AZN Qalan materialın dəyəri 480,00 AZN', $this->money());
         $this->assertSame(['720,00 natamam', '720,00'], $this->figure('maya'));
         $this->accrue($deal, '60');
         $this->give($deal, '200');
         $money = $this->money();
-        $this->assertStringContainsString('Faktiki maya dəyəri 1 020,00 AZN Qalan materialın dəyəri 480,00 AZN', $money);
+        // 2 200 less the cost, less what lies there and less 40 at 5 that are still to be done. It was the same before the pay was counted: his work was expected already.
+        $this->assertStringContainsString('Faktiki maya dəyəri 1 020,00 AZN Gözlənilən nəticə 500,00 AZN Qalan materialın dəyəri 480,00 AZN', $money);
         $this->assertStringContainsString('Təchizatçılar 0,00 1 200,00 Ustalar və texnika 200,00 100,00 Əlavə xərclər 0,00 0,00 Cəmi 200,00 1 300,00', $money);
-        $this->assertStringContainsString('işlədilən material 720,00 AZN, ustalar və texnika 300,00 AZN, əlavə xərclər 0,00 AZN', $money);
         $this->assertSame([['1 020,00', '720,00', '300,00'], ['1 300,00', '1 200,00', '100,00']], [$this->figure('maya'), $this->figure('borc')]);
     }
 
@@ -142,7 +149,6 @@ class LabourMoneyTest extends TestCase
         $this->approve($this->reported([[$line, '10']], [[$line, '10', 'customer']]))->assertSessionHasNoErrors();
         $this->accrue($deal, '10');
         $this->assertStringContainsString('Faktiki maya dəyəri 40,00 AZN', $this->money());
-        $this->assertStringContainsString('işlədilən material 0,00 AZN, ustalar və texnika 40,00 AZN', $this->money());
         $this->assertSame(['40,00', '40,00'], $this->figure('maya'));
     }
 
@@ -156,9 +162,9 @@ class LabourMoneyTest extends TestCase
         $deal = $this->deal('Elşən', 'volume', '3', $line);
         $this->accepted($line, '100', [$deal->id => '100']);
         $this->assertStringContainsString('Faktiki maya dəyəri 600,00 AZN Təkrar ola bilər: 300,00 AZN', $this->money());
-        $this->assertStringContainsString('ustalar və texnika 300,00 AZN, invoyslardakı montaj 300,00 AZN', $this->money());
         $this->assertSame(['600,00', '300,00', '300,00'], $this->figure('maya'));
-        $this->get(route('panel.show', [$this->project->id, 'maya']))->assertSee('Təkrar ola bilər: 300,00')->assertSeeInOrder([route('deals.show', $deal->id), route('invoices.show', $invoice->id), 'A-7', 'montaj: B01-014 Dam örtüyü, 100 m²']);
+        $this->get(route('summary.costs', ['layihe' => $this->project->id, 'dovr' => 'butun']))->assertSee('Təkrar ola bilər: 300,00');
+        $this->assertStringContainsString('İnvoys № A-7 Montaj (invoysla) 28.12.2026 Metal MMC B01-014 Dam örtüyü 300,00', $this->said($this->get(route('summary.print', ['xercler', 'layihe' => $this->project->id, 'dovr' => 'butun']))->assertOk()));
         // The question is where the word leads.
         $this->switchTo('director')->get(route('projects.show', $this->project->id))->assertSee('href="'.route('deals', $this->project->id).'#ne-etmeli">Təkrar ola bilər', false);
         $this->sameWork($deal, $row, 'same');
@@ -186,13 +192,14 @@ class LabourMoneyTest extends TestCase
         $this->get(route('projects.show', $this->project->id))->assertDontSee($link, false);
         $this->assertStringNotContainsString($means, $this->money());
         $this->get(route('projects.show', $this->project->id))->assertSee($link, false);
-        $panel = fn () => $this->said($this->switchTo('director')->get(route('panel.show', [$this->project->id, 'maya']))->assertOk());
-        $this->assertStringContainsString('iş eyni ola bilər. “Eyni işdir?” sualına cavab verin', $panel());
+        $costs = fn (string $who = 'director') => $this->said($this->switchTo($who)->get(route('summary.costs', ['layihe' => $this->project->id, 'dovr' => 'butun']))->assertOk());
+        $this->assertStringContainsString('iş eyni ola bilər. Layihənin “Ustalar və texnika” səhifəsində “Eyni işdir?” sualına cavab verin', $costs());
+        $this->assertStringNotContainsString('cavab verin', $costs('finance'));
         $this->closeProject()->assertSessionHasNoErrors();
         $this->assertStringContainsString($means, $this->money());
         $this->get(route('projects.show', $this->project->id))->assertDontSee($link, false);
-        $this->assertStringContainsString('Təkrar ola bilər: 300,00 AZN. Təchizatçının invoysundakı montaj ilə ustanın gördüyü iş eyni ola bilər.', $panel());
-        $this->assertStringNotContainsString('cavab verin', $panel());
+        $this->assertStringContainsString('Təkrar ola bilər: 300,00 AZN. Təchizatçının invoysundakı montaj ilə ustanın gördüyü iş eyni ola bilər.', $costs());
+        $this->assertStringNotContainsString('cavab verin', $costs());
     }
 
     /** 500 earned, and 300 of it are in the invoice: 200 are his. */
@@ -203,8 +210,8 @@ class LabourMoneyTest extends TestCase
         $deal = $this->deal('Elşən', 'volume', '5', $line);
         $this->accepted($line, '100', [$deal->id => '100']);
         $this->sameWork($deal, $row, 'same');
-        $this->assertSame([['500,00', '200,00', '300,00'], ['1 100,00', '900,00', '200,00']], [$this->figure('maya'), $this->figure('borc')]);
-        $this->get(route('panel.show', [$this->project->id, 'maya']))->assertSeeInOrder(['hesablanıb: 500,00', 'invoysdadır: 300,00']);
+        $this->assertSame([['500,00', '300,00', '200,00'], ['1 100,00', '900,00', '200,00']], [$this->figure('maya'), $this->figure('borc')]);
+        $this->assertStringContainsString('200,00 invoysdadır: 300,00', $this->said($this->get(route('summary.print', ['xercler', 'layihe' => $this->project->id, 'dovr' => 'butun']))->assertOk()));
     }
 
     /** Nobody knows how much of the 900 is the installation, so what the master has earned is counted nowhere yet. */
@@ -212,10 +219,10 @@ class LabourMoneyTest extends TestCase
     {
         $line = $this->line('14', '100');
         $this->divide($row = $this->invoice([[$line, '100', '9']])->lines()->sole(), null);
-        $this->assertSame(['0,00'], $this->figure('maya'));
+        $this->assertSame(['0,00', 'məlum deyil'], $this->figure('maya'));
         $deal = $this->deal('Elşən', 'volume', '3', $line);
         $this->accepted($line, '100', [$deal->id => '100']);
-        $this->assertSame([['0,00 natamam'], ['900,00', '900,00']], [$this->figure('maya'), $this->figure('borc')]);
+        $this->assertSame([['0,00 natamam', 'məlum deyil'], ['900,00', '900,00']], [$this->figure('maya'), $this->figure('borc')]);
         $this->divide($row, '300', '100');
         $this->assertSame([['600,00', '300,00', '300,00'], ['1 200,00', '900,00', '300,00']], [$this->figure('maya'), $this->figure('borc')]);
     }
@@ -231,14 +238,14 @@ class LabourMoneyTest extends TestCase
         foreach ([[$gate, '35'], [$free, '0']] as [$deal, $price]) {
             app(Deals::class)->update($deal, $this->people['director'], ['kind' => 'day', 'starts_on' => '2026-12-28', 'responsible_id' => null, 'price' => $price], fn () => null);
         }
-        $this->assertStringContainsString('Faktiki maya dəyəri 0,00 AZN Qalan', $this->money());
+        $this->assertStringContainsString('Faktiki maya dəyəri 0,00 AZN Gözlənilən', $this->money());
         $this->travelTo('2027-01-04 10:00');
         $this->assertSame(['0,00 natamam'], $this->figure('maya'));
         $this->confirmSalaries('2026-12-01');
         $this->assertSame([['35,00', '35,00'], ['35,00', '35,00']], [$this->figure('maya'), $this->figure('borc')]);
     }
 
-    /** Whoever buys sees what suppliers and expenses cost. What masters earn he does not, and no other figure tells him: not the total, and not the cost for somebody who sees all the other prices. */
+    /** Whoever buys sees what suppliers and expenses cost. What masters earn, were paid and are owed he does not, and no total tells him. The cost of the whole project is for everybody who sees costs, without a name in it. */
     public function test_what_masters_earn_is_closed_to_the_buyer(): void
     {
         $line = $this->line('1', '100');
@@ -262,15 +269,13 @@ class LabourMoneyTest extends TestCase
             $money = $this->money($who);
             $this->assertStringContainsString('Təchizatçılar 0,00 1 200,00 Əlavə xərclər 0,00 50,00', $money);
             $this->assertStringContainsString('Bəzi məbləğlər sizə bağlıdır', $money);
-            $this->assertStringNotContainsString('Faktiki maya dəyəri', $money);
             $page = $this->get(route('projects.show', $this->project->id))->getContent();
             // 777 earned, 111 paid, 666 owed, and every total that has one of them in it.
-            foreach (['Ustalar', 'Cəmi', '777,00', '111,00', '666,00', azn('1547'), azn('1916')] as $secret) {
+            foreach (['Ustalar', 'Cəmi', 'Pul axını', '777,00', '111,00', '666,00', azn('1916'), ...$who === 'buyer' ? ['maya dəyəri', azn('1547')] : []] as $secret) {
                 $this->assertStringNotContainsString($secret, explode('</section>', explode('<section id="maliyye"', $page, 2)[1], 2)[0], "{$who}: {$secret}");
             }
         }
-        // What the goods cost he may know, and it is all that he is told.
-        $this->assertStringContainsString('İşlədilən material 720,00 AZN', $money);
+        $this->assertStringContainsString('Faktiki maya dəyəri 1 547,00 AZN', $money);
         $this->assertStringContainsString('Ustalar və texnika 111,00 666,00', $this->money('finance'));
         $this->assertStringNotContainsString('Faktiki maya dəyəri', $this->money('finance'));
         // The assistant says the same to each of them.
@@ -278,10 +283,11 @@ class LabourMoneyTest extends TestCase
         $bought = 'Maliyyə: invoyslar üzrə mal alınıb 1 200,00 AZN, biz ödəmişik ';
         foreach (['buyer', 'wise'] as $who) {
             $answer = $this->asks($who, 'project');
+            $this->assertSame($who === 'wise', str_contains($answer, 'maya dəyəri'));
             $this->assertStringContainsString("{$bought}0,00 AZN, təchizatçılara borc 1 200,00 AZN, ödənilməmiş əlavə xərclər 50,00 AZN, bəzi məbləğlər sizə bağlıdır\n", $answer);
             $this->assertStringNotContainsString('ustalar və texnika üzrə borc', $answer);
         }
-        $this->assertStringContainsString('Faktiki: işlədilən material 720,00 AZN, qalan materialın dəyəri 480,00 AZN', $answer);
+        $this->assertStringContainsString('Faktiki: maya dəyəri 1 547,00 AZN, qalan materialın dəyəri 480,00 AZN', $answer);
         foreach (['finance', 'director'] as $who) {
             $this->assertStringContainsString("{$bought}111,00 AZN, təchizatçılara borc 1 200,00 AZN, ustalar və texnika üzrə borc 666,00 AZN, ödənilməmiş əlavə xərclər 50,00 AZN\n", $answer = $this->asks($who, 'project'));
         }

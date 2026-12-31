@@ -57,7 +57,7 @@ class PanelTest extends TestCase
         }
         // 110 of 100 m² are done: 10 at 22 that nobody has agreed to pay for.
         $this->approve($this->reported([[$this->roof, '110']]))->assertSessionHasNoErrors();
-        $this->assertStringContainsString('2 200,00təsdiqlənsə +1 000,00, hesablanır: 1, razılaşdırılmamış iş: 220,00', $this->text($this->switchTo('director')->get(route('panel'))->assertOk()->assertSee(route('changes', $this->project->id))->getContent()));
+        $this->assertStringContainsString('2 200,00təsdiqlənsə +1 000,00+2 iş günühesablanır: 1razılaşdırılmamış iş: 220,00', $this->text($this->switchTo('director')->get(route('panel'))->assertOk()->assertSee(route('changes', $this->project->id))->getContent()));
         $result = fn () => $this->text($this->get(route('projects.result', $this->project->id))->assertOk()->getContent());
         $this->assertStringContainsString('Müqavilə, indiki məbləğ 2 200,00', $page = $result());
         $this->assertStringContainsString('Gözləyən dəyişikliklər: təsdiqlənsə +1 000,00 AZN. Bu məbləğ nəticəyə daxil deyil. Dəyişikliklərə bax', $page);
@@ -104,8 +104,8 @@ class PanelTest extends TestCase
     private function assertAddsUp(Project $project): void
     {
         $panel = new Panel($project);
-        foreach (Panel::FIGURES as $what => $name) {
-            $rows = $panel->behind($what);
+        foreach (Panel::PAGES as $what) {
+            [$name, $rows] = [Panel::FIGURES[$what], $panel->behind($what)];
             $sum = Debts::sum($rows->map(fn (array $row) => $row['value'] ?? null)->filter());
             match ($what) {
                 'icra' => $this->assertTrue($sum->isEqualTo($panel->progress()->done), $name),
@@ -145,12 +145,11 @@ class PanelTest extends TestCase
         [$percent, $done] = $this->page('icra');
         $this->assertSame(['90,7%', ['B01-001 Dam örtüyü 2 200,00', 'B01-002 Boya 250,00']], [$percent, $done]);
         $this->get(route('panel.show', [$this->project->id, 'icra']))->assertSee('görülüb: 110 m²')->assertSeeInOrder(['Hesabatlar:', '21.12.2026: 60', '22.12.2026: 50'])->assertSeeInOrder(['Görülən iş, AZN', "2\u{00A0}450,00", "2\u{00A0}701,01"]);
-        $this->assertSame(['2 701,01', ['Smeta S-1 2 700,00', 'Smeta S-2 1,01']], $this->page('smeta'));
-        [$cost, $rows] = $this->page('maya');
-        $this->assertSame('255,50 natamam', $cost);
-        $this->assertSame(['B01-001 Dam örtüyü 200,00', 'B01-002 Boya qiymət məlum deyil'], array_slice($rows, 0, 2));
-        $this->assertSame(['25,50', '30,00'], array_map(fn (string $row) => substr($row, -5), array_slice($rows, 2)));
-        $this->get(route('panel.show', [$this->project->id, 'maya']))->assertSee('1 materialın alış qiyməti məlum deyil');
+        // The other figures lead to the reports, and there stands the same sum.
+        $report = fn (string $what, array $more = []) => $this->said($this->switchTo('director')->get((new Panel($this->project->fresh()))->url($what).($more ? '&'.http_build_query($more) : ''))->assertOk());
+        $this->assertStringContainsString('Material 200,00 natamam', $costs = $report('maya'));
+        $this->assertStringContainsString('Cəmi, AZN 255,50 natamam', $costs);
+        $this->assertMatchesRegularExpression('/Cəmi, AZN 200,00 natamam .* B01-002 Boya 5 kq məlum deyil B01-001 Dam örtüyü 20 m² 200,00 /u', $report('maya', ['nov' => 'material']));
         [$paid, $rows] = $this->page('odenilib');
         $this->assertSame('180,00', $paid);
         $this->assertSame([' 30,00', '150,00'], array_map(fn (string $row) => substr($row, -6), $rows));
@@ -158,8 +157,7 @@ class PanelTest extends TestCase
         // Both invoices and the expense that nobody has paid yet.
         $this->assertSame('335,50', $owed);
         $this->assertSame([' 250,00', ' 60,00', ' 25,50'], array_map(fn (string $row) => strrchr($row, ' '), $rows));
-        [$income, $rows] = $this->page('daxilolma');
-        $this->assertSame(['1 000,00', 1], [$income, count($rows)]);
+        $this->assertStringContainsString('Sifarişçi MMC, müqavilə yazılmayıb 1 000,00 Daxilolma 23.12.2026, Aralıq ödəniş 1 000,00', $report('daxilolma'));
         // The invoice of the 22nd is late, the one without a date is not.
         [$late, $rows] = $this->page('gecikme');
         $this->assertSame(['1', 1], [$late, count($rows)]);
@@ -172,7 +170,7 @@ class PanelTest extends TestCase
             $page->assertSee($figure);
         }
         foreach (array_keys(Panel::FIGURES) as $what) {
-            $page->assertSee(route('panel.show', [$this->project->id, $what]));
+            $page->assertSee((new Panel($this->project->fresh()))->url($what));
         }
         $this->assertSame('40,00', $this->page('borc', $other)[0]);
         $this->assertSame(['100.00', '40.00'], [(string) $second->total, (string) (new Panel($other))->money()->owed]);
@@ -183,11 +181,17 @@ class PanelTest extends TestCase
         $this->bring($this->roof, '10', '5');
         $this->move($this->roof, 'ver', '4')->assertSessionHasNoErrors();
         $this->useOnSite($this->roof, '4');
-        $this->assertSame('20,00', $this->page('maya')[0]);
-        $this->get(route('panel.show', [$this->project->id, 'maya']))->assertDontSee('məlum deyil');
+        $cell = fn () => $this->text(explode('</a>', explode('"'.e((new Panel($this->project->fresh()))->url('maya')).'">', $this->switchTo('director')->get(route('panel'))->assertOk()->getContent(), 2)[1], 2)[0]);
+        $report = fn (string $kind = '') => $this->said($this->get(route('summary.costs', ['layihe' => $this->project->id, 'dovr' => 'butun', 'nov' => $kind]))->assertOk());
+        $this->assertSame('20,00', $cell());
+        foreach (['', 'material'] as $kind) {
+            $this->assertStringNotContainsString('natamam', $report($kind));
+        }
         $this->bring($this->roof, '10');
-        $this->assertSame('20,00 natamam', $this->page('maya')[0]);
-        $this->get(route('panel.show', [$this->project->id, 'maya']))->assertSee('1 materialın bəzi qəbullarının qiyməti məlum deyil.')->assertSee('(bəzi qəbulların qiyməti məlum deyil)')->assertDontSee('cəmə daxil edilməyib');
+        $this->assertSame('20,00 natamam', $cell());
+        $this->assertStringContainsString('Cəmi, AZN 20,00 natamam', $all = $report());
+        $this->assertStringContainsString('Material 20,00 natamam', $all);
+        $this->assertStringContainsString('B01-001 Dam örtüyü 4 m² 20,00 natamam', $report('material'));
         $this->get(route('panel.show', [$this->project->id, 'odenilib']))->assertDontSee('məlum deyil');
     }
 
@@ -227,22 +231,22 @@ class PanelTest extends TestCase
         $this->assertSame(['0', []], $this->page('gecikme'));
     }
 
-    /** Nobody has agreed to it yet, so no figure counts it in: neither the sum of the estimates nor the percent. It stands beside them, and leads to the list of the changes. */
+    /** Nobody has agreed to it yet, so no figure counts it in: neither the sum of the contract nor the percent. It stands below that sum, and leads to the list of the changes. */
     public function test_what_waits_to_be_agreed_to_and_what_was_done_without_it(): void
     {
         $empty = $this->makeProject('Bağça');
         $cell = function (Project $project): string {
-            $row = collect(explode('<tr>', $this->switchTo('director')->get(route('panel'))->assertOk()->assertSee('<th class="n">Dəyişikliklər</th>', false)->getContent()))->first(fn (string $row) => str_contains($row, "\">{$project->name}</a>"));
-            preg_match('~data-l="Dəyişikliklər"><a href="'.preg_quote(route('changes', $project->id), '~').'">(.*?)</a>~s', $row, $found);
+            $row = collect(explode('<tr>', $this->switchTo('director')->get(route('panel'))->assertOk()->getContent()))->first(fn (string $row) => str_contains($row, "\">{$project->name}</a>"));
+            preg_match('~<a href="'.preg_quote(route('changes', $project->id), '~').'">(.*?)</a>~s', explode('</td>', explode('data-l="Müqavilə"', $row, 2)[1], 2)[0], $found);
 
-            return $this->said($found[1]);
+            return $this->said($found[1] ?? '');
         };
         $this->approve($this->reported([[$this->roof, '80']], daysAgo: 2))->assertSessionHasNoErrors();
         $this->approve($this->reported([[$this->roof, '25']], daysAgo: 1))->assertSessionHasNoErrors();
         // Without a contract nobody has agreed to anything, and the estimate itself is put right.
-        $this->assertSame(['yoxdur', 'yoxdur'], [$cell($this->project), $cell($empty)]);
+        $this->assertSame(['', ''], [$cell($this->project), $cell($empty)]);
         $this->signed(['amount' => '2700']);
-        $figures = fn () => array_map(fn (string $what) => (string) (new Panel($this->project->fresh()))->figure($what), ['icra', 'smeta']);
+        $figures = fn () => array_map(fn (string $what) => (string) (new Panel($this->project->fresh()))->figure($what), ['icra', 'muqavile']);
         $before = $figures();
         // 5 × 22
         $this->assertSame('razılaşdırılmamış iş: 110,00', $cell($this->project));
@@ -251,12 +255,12 @@ class PanelTest extends TestCase
         $change = $this->changeForwarded($this->changeDays($this->changeRow($this->changeAsked(), $this->paint, '50'), 3));
         $this->changeAsked();
         $this->changeAsked();
-        $this->assertSame('+500,00 +3 iş günü hesablanır: 2 razılaşdırılmamış iş: 110,00', $cell($this->project));
+        $this->assertSame('təsdiqlənsə +500,00 +3 iş günü hesablanır: 2 razılaşdırılmamış iş: 110,00', $cell($this->project));
         $this->assertSame($before, $figures());
         // Sent to the customer, it still waits.
         $this->mayAgree('customer');
         $this->changeSent($change);
-        $this->assertStringStartsWith('+500,00 +3 iş günü', $cell($this->project));
+        $this->assertStringStartsWith('təsdiqlənsə +500,00 +3 iş günü', $cell($this->project));
         $this->pressApprove($this->changeAnswered($change->answers()->sole()))->assertSessionHas('success');
         $this->assertSame('hesablanır: 2 razılaşdırılmamış iş: 110,00', $cell($this->project));
         $this->assertNotSame($before, $figures());
@@ -271,7 +275,7 @@ class PanelTest extends TestCase
         $this->assertStringEndsWith('razılaşdırılmamış iş: 110,00 natamam', $cell($this->project));
         $this->roof->forceFill(['quantity' => '105'])->save();
         $this->assertStringEndsWith('razılaşdırılmamış iş: qiymət yoxdur', $cell($this->project));
-        $this->assertSame('yoxdur', $cell($empty));
+        $this->assertSame('', $cell($empty));
     }
 
     /** In five years a project has thousands of payments. A page shows fifty of them and reads no others. */
@@ -300,7 +304,7 @@ class PanelTest extends TestCase
         $empty = Project::create(['name' => 'Boş layihə', 'customer_id' => $this->project->customer_id, 'status' => 'closed']);
         $this->switchTo('director')->get(route('panel'))->assertSee('Məktəb')->assertDontSee('Boş layihə')->assertSee('Bağlanmış layihələr: 1');
         $this->get(route('panel', ['hal' => 'bagli']))->assertSee('Boş layihə')->assertDontSee('Məktəb')->assertSee('hesablanmır');
-        foreach (array_keys(Panel::FIGURES) as $what) {
+        foreach (Panel::PAGES as $what) {
             $this->assertSame([], $this->page($what, $empty)[1], $what);
         }
         $this->project->update(['status' => 'closed']);

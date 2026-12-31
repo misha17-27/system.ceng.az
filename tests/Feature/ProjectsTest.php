@@ -132,37 +132,37 @@ class ProjectsTest extends TestCase
         $this->assertSame([1, 'active'], [Project::count(), $this->project->refresh()->status]);
     }
 
-    public function test_the_question_before_closing_names_what_is_still_open_and_refuses_nothing(): void
+    public function test_the_page_of_closing_names_what_is_still_open_and_refuses_nothing(): void
     {
         [$line, $other] = [$this->line('1', '100'), $this->line('2', '100', more: ['name' => 'Suvaq'])];
-        $open = ['Gəlib, amma invoysu yoxdur: 1 material', 'Təsdiq gözləyir: 1 hesabat', 'Təchizatçıdan hələ tam gəlməyib: 1 sifariş', 'Anbarda və sahədə qalıb: 2 material'];
+        $open = ['Təsdiq gözləyən gündəlik hesabatlar 1', 'Təchizatçıdan hələ tam gəlməyən sifarişlər 1', 'Gəlib, amma invoysu olmayan materiallar 1', 'Anbarda və sahədə qalan materiallar 2', 'Açıq material sifarişləri 1'];
         $this->bring($line, '40', '10');
         $this->bring($other, '5', '3');
         $this->invoice([[$other, '5', '3']]);
         $this->ordered($line, '20');
         $this->reported([[$line, '10']]);
-        $page = route('projects.show', $this->project->id);
-        $question = "{$page}?bagla=1";
+        [$page, $finish] = [route('projects.show', $this->project->id), route('projects.finish', $this->project->id)];
 
-        // To find it out takes a while, so the page asks for it only when somebody wants to close the project.
-        $this->switchTo('manager')->get($page)->assertSee("{$question}#bagla", false)->assertDontSee('açıq qalıb')->assertDontSee('Bəli, layihəni bağla');
-        $this->get($question)->assertSeeInOrder(['Bağlanmış layihəyə yalnız baxmaq olar', 'Layihədə hələ açıq qalıb:', ...$open, 'Ödənilməmiş borc var', 'Bəli, layihəni bağla'])->assertDontSee('15,00 AZN');
-        $this->switchTo('director')->get($question)->assertSeeInOrder([...$open, 'Ödənilməmiş borc: 15,00 AZN', 'Bəli, layihəni bağla']);
+        // To find it out takes a while, so it has a page of its own.
+        $this->switchTo('manager')->get($page)->assertSee('href="'.$finish.'"', false)->assertDontSee('invoysu olmayan')->assertDontSee('ayihəni bağla');
+        $this->assertSame([...$open, 'Təchizatçılara borc var'], array_keys($this->unfinished('manager')));
+        $this->assertStringNotContainsString('15,00', $this->said($this->get($finish)));
+        $this->assertSame([...$open, 'Təchizatçılara borc 15,00 AZN'], array_keys($this->unfinished()));
+        $this->get($finish)->assertSeeInOrder(['Bitməyib', 'Ödənilməyib', 'Bağlanmış layihəyə yalnız baxmaq olar', 'Bəli, layihəni bağla']);
 
         $this->closeProject('manager')->assertRedirect($page)->assertSessionHas('success', 'Layihə bağlandı.');
         $this->closeProject('manager')->assertRedirect($page)->assertSessionHas('warning', Project::CLOSED);
         $this->assertSame('closed', $this->project->refresh()->status);
-        $this->assertSame(['Layihə bağlandı. Əvvəl: İcrada'], LogEntry::where('text', 'like', 'Layihə bağlandı%')->pluck('text')->all());
-        $this->get($question)->assertOk()->assertDontSee('Bəli, layihəni bağla');
+        $this->assertSame(['Layihə bağlandı. Əvvəl: İcrada. Açıq qalıb: təsdiq gözləyən gündəlik hesabatlar: 1, təchizatçıdan hələ tam gəlməyən sifarişlər: 1, gəlib, amma invoysu olmayan materiallar: 1, anbarda və sahədə qalan materiallar: 2, açıq material sifarişləri: 1, təchizatçılara borc'], LogEntry::where('text', 'like', 'Layihə bağlandı%')->pluck('text')->all());
+        $this->get($finish)->assertOk()->assertDontSee('Bəli, layihəni bağla');
     }
 
     /** Before a building is handed over its defects are given out as tasks, and in a closed project nobody can finish them any more. */
-    public function test_the_question_before_closing_begins_with_the_tasks_that_nobody_has_finished(): void
+    public function test_the_page_of_closing_begins_with_the_tasks_that_nobody_has_finished(): void
     {
-        $page = route('projects.show', [$this->project->id, 'bagla' => 1]);
-        $says = fn () => $this->said($this->switchTo('manager')->get($page)->assertOk()->assertSee('Bəli, layihəni bağla'));
+        $rows = fn () => array_keys($this->unfinished('manager'));
         $this->reported([[$this->line('1', '100'), '10']]);
-        $this->assertStringContainsString('Layihədə hələ açıq qalıb: Təsdiq gözləyir: 1 hesabat', $says());
+        $this->assertSame([$report = 'Təsdiq gözləyən gündəlik hesabatlar 1'], $rows());
 
         // One is new, two are being worked on, one of them is late, and a fourth belongs to another project.
         [$new, $late, $crack] = [$this->task(), $this->task('storekeeper', ['due_on' => today()->format('Y-m-d')]), $this->task(more: ['title' => 'Fasaddakı çatı düzəlt'])];
@@ -174,55 +174,57 @@ class ProjectsTest extends TestCase
             $this->switchTo($who)->post(route('tasks.move', $task->id), ['action' => 'start'])->assertSessionHasNoErrors();
         }
         $this->travelTo(now()->addDays(3));
-        $this->assertStringContainsString('Layihədə hələ açıq qalıb: Bitməyib: 3 tapşırıq Təsdiq gözləyir: 1 hesabat', $says());
+        $this->assertSame(['Açıq tapşırıqlar 3', $report], $rows());
 
         // Finished and cancelled ones are not waited for.
         $this->switchTo('foreman')->post(route('tasks.move', $crack->id), ['action' => 'done'])->assertSessionHasNoErrors();
         $this->switchTo('manager')->post(route('tasks.cancel', $new->id), ['reason' => 'Lazım deyil', 'version' => $this->versionOf(route('tasks.show', $new->id))])->assertSessionHasNoErrors();
-        $this->assertStringContainsString('Bitməyib: 1 tapşırıq', $says());
+        $this->assertSame(['Açıq tapşırıqlar 1', $report], $rows());
         $this->switchTo('storekeeper')->post(route('tasks.move', $late->id), ['action' => 'done'])->assertSessionHasNoErrors();
-        $this->assertStringNotContainsString('Bitməyib', $says());
+        $this->assertSame([$report], $rows());
     }
 
     /** Somebody still waits for what lies in the store for a request, and nothing can be handed out in a closed project. What was only put aside for a building waits for nobody. */
-    public function test_the_question_before_closing_names_what_requests_have_not_got_yet(): void
+    public function test_the_page_of_closing_names_what_requests_have_not_got_yet(): void
     {
         [$cement, $plaster] = [$this->line('7', '500', 'UM', ['name' => 'Sement', 'unit' => 'kisə', 'kind' => 'material', 'labor_price' => null]), $this->line('2', '100', more: ['name' => 'Suvaq'])];
         $two = $this->line('1', '100', 'B02')->site_id;
         $this->bring($cement, '100');
         $this->bring($plaster, '40');
-        $page = route('projects.show', [$this->project->id, 'bagla' => 1]);
-        $says = fn () => $this->said($this->switchTo('manager')->get($page)->assertOk()->assertSee('Bəli, layihəni bağla'));
+        $rows = fn () => array_keys($this->unfinished('manager'));
+        $here = 'Anbarda və sahədə qalan materiallar 2';
         $reserve = route('stock.reserve', [$this->project->id, $cement->ref()]);
         $this->post($reserve, ['kept' => ['company' => [$two => '30']], 'version' => $this->versionOf($reserve), 'form_key' => $this->key()])->assertSessionHas('success', 'Rezerv saxlanıldı.');
-        $this->assertStringNotContainsString('Sifarişlər üçün ayrılıb', $says());
+        $this->assertSame(['Gəlib, amma invoysu olmayan materiallar 2', $here], $rows());
 
         // Two requests for one material are one material, like in the line below it.
         foreach ([[$cement, '10', $two], [$cement, '20', null], [$plaster, '5', null]] as [$item, $quantity, $site]) {
             $this->decide($this->ask($item, $quantity, ['for_site_id' => $site ?? 'none']), $quantity)->assertSessionHasNoErrors();
         }
-        $this->assertStringContainsString('Sifarişlər üçün ayrılıb, hələ sahəyə verilməyib: 2 material Anbarda və sahədə qalıb: 2 material', $says());
+        $this->assertSame(['Sifarişlər üçün ayrılıb, sahəyə verilməyən materiallar 2', $here], array_slice($rows(), 1, 2));
         $this->move($plaster, 'ver', '5')->assertSessionHasNoErrors();
-        $this->assertStringContainsString('hələ sahəyə verilməyib: 1 material Anbarda və sahədə qalıb: 2 material', $says());
+        $this->assertSame(['Sifarişlər üçün ayrılıb, sahəyə verilməyən materiallar 1', $here], array_slice($rows(), 1, 2));
     }
 
-    public function test_the_question_before_closing_is_short_when_nothing_is_open(): void
+    public function test_the_page_of_closing_is_short_when_nothing_is_open(): void
     {
         $line = $this->line('1', '100');
         $this->bring($line, '5', '3');
         $this->invoice([[$line, '5', '3']]);
         $this->paid($this->account(), '15');
         $this->useOnSite($line, '5');
-        $this->switchTo('director')->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertSee('Bəli, layihəni bağla')->assertDontSee('açıq qalıb')->assertDontSee('Ödənilməmiş borc');
+        $this->assertSame([], $this->unfinished());
+        $this->get(route('projects.finish', $this->project->id))->assertSee('Açıq iş qalmayıb.')->assertSee('Bəli, layihəni bağla')->assertDontSee('Bitməyib')->assertDontSee('Ödənilməyib');
     }
 
     public function test_a_closed_project_is_only_read(): void
     {
         [$page, $form] = [route('projects.show', $this->project->id), $this->projectForm(['name' => 'Yeni ad'])];
         $site = route('sites.edit', [$this->project->id, $this->project->sites()->create(['code' => 'B01', 'name' => 'Bina 1'])->id]);
-        $buttons = ['Düzəliş et', 'Smeta yüklə', 'Bina əlavə et', 'Adını dəyiş', 'Layihəni bağla'];
+        $buttons = ['Düzəliş et', 'Smeta yüklə', 'Bina əlavə et', 'Adını dəyiş'];
         $this->switchTo('director')->get($page)->assertSeeInOrder($buttons);
         $this->closeProject()->assertSessionHas('success');
+        $this->get(route('projects.finish', $this->project->id))->assertOk()->assertSee('Layihəni yenidən aç')->assertDontSee('Layihəni bağla')->assertDontSee('Təhvil verildi');
         $shown = $this->get($page)->assertOk();
         foreach ($buttons as $button) {
             $shown->assertDontSee($button);
@@ -320,19 +322,20 @@ class ProjectsTest extends TestCase
 
     public function test_a_closed_project_is_opened_again_with_a_reason(): void
     {
-        $page = route('projects.show', $this->project->id);
+        [$page, $finish] = [route('projects.show', $this->project->id), route('projects.finish', $this->project->id)];
         // Where the day of the handover is known, the work is over all the same.
         foreach ([['2026-12-20', 'handed', 'Təhvil verilib, 20.12.2026'], [null, 'active', 'İcrada']] as [$day, $status, $stage]) {
             $this->project->refresh()->update(['status' => $day ? 'handed' : 'preparing', 'handed_on' => $day]);
             $this->closeProject()->assertSessionHas('success');
-            $this->get($page)->assertSee('Layihəni yenidən aç');
+            $this->get($finish)->assertSee('Layihəni yenidən aç');
             $this->reopenProject('')->assertSessionHasErrorsIn('ac', ['reason' => 'Səbəbi yazın.']);
             $this->assertTrue($this->project->refresh()->isClosed());
 
             $this->reopenProject(who: 'manager')->assertRedirect($page)->assertSessionHas('success', 'Layihə yenidən açıldı.');
             $this->assertSame([$status, $day], [$this->project->refresh()->status, $this->project->handed_on?->format('Y-m-d')]);
             $this->assertSame("Layihə yenidən açıldı. Status: {$stage}. Səbəb: Zəmanət işi var", $said = LogEntry::latest('id')->value('text'));
-            $this->get($page)->assertDontSee('Layihəni yenidən aç')->assertSee('Düzəliş et');
+            $this->get($finish)->assertDontSee('Layihəni yenidən aç');
+            $this->get($page)->assertSee('Düzəliş et');
             $this->reopenProject()->assertRedirect($page)->assertSessionHas('warning', 'Bu layihə onsuz da açıqdır.');
             $this->assertSame(1, LogEntry::where('text', $said)->count());
         }
@@ -383,20 +386,22 @@ class ProjectsTest extends TestCase
             $this->project->update(['status' => $status]);
             foreach (['admin', 'estimator', 'foreman', 'buyer', 'storekeeper', 'finance', 'customer'] as $who) {
                 $press($who)->assertForbidden();
-                $this->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertDontSee('Layihəni bağla')->assertDontSee('layihəni bağla')->assertDontSee('Layihəni yenidən aç');
+                $this->get(route('projects.show', $this->project->id))->assertDontSee('Təhvil və bağlanış');
+                $this->get(route('projects.finish', $this->project->id))->assertForbidden();
             }
             $press($stranger)->assertNotFound();
+            $this->get(route('projects.finish', $this->project->id))->assertNotFound();
             $this->assertSame($status, $this->project->refresh()->status);
         }
     }
 
     /** The money that a supplier gives back and a forgotten paper are written in a closed project too, so the question before the closing says so. */
-    public function test_the_question_before_the_closing_names_all_that_can_still_be_written_afterwards(): void
+    public function test_the_page_of_closing_names_all_that_can_still_be_written_afterwards(): void
     {
         $bank = $this->account();
         $this->paid($bank, '500', more: ['advance_project_id' => $this->project->id]);
         $expense = $this->spend('50');
-        $page = $this->said($this->switchTo('director')->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertOk());
+        $page = $this->said($this->switchTo('director')->get(route('projects.finish', $this->project->id))->assertOk());
         $this->assertSame(1, preg_match('/Bağlanmış layihəyə yalnız baxmaq olar.*?yenidən açmaq mümkündür/u', $page, $question));
         $this->assertStringContainsString('qaytardığı pul', $question[0]);
         $this->assertStringContainsString('fayl', $question[0]);

@@ -348,13 +348,13 @@ class UnagreedTest extends TestCase
     {
         $line = $this->line('1', '100', more: ['sale_price' => '25']);
         $this->done($line, '105');
-        $question = fn () => $this->said($this->switchTo('director')->get(route('projects.show', $this->project->id).'?bagla=1')->assertOk());
+        $rows = fn () => implode(' | ', array_keys($this->unfinished()));
         // Without a contract there is nothing that anybody could have agreed to.
-        $this->assertStringNotContainsString('Razılaşdırılmamış iş və material', $question());
+        $this->assertStringNotContainsString('Razılaşdırılmamış iş və material', $rows());
         $this->signed();
-        $this->assertStringContainsString('Razılaşdırılmamış iş və material: 1 mövqe', $question());
+        $this->assertStringContainsString('Razılaşdırılmamış iş və material 1', $rows());
         $this->changeInForce($line, '5');
-        $this->assertStringNotContainsString('Razılaşdırılmamış iş və material', $question());
+        $this->assertStringNotContainsString('Razılaşdırılmamış iş və material', $rows());
     }
 
     public function test_a_percent_that_has_become_less_says_why(): void

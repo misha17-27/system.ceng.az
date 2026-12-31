@@ -257,9 +257,10 @@ class TransferPriceTest extends TestCase
         $this->transfer($a, $b, '50');
         $after = [$count(fn () => Supply::amounts($this->project->id)), $count(fn () => Supply::stock($this->project->id)), $count(fn () => Supply::stock($this->project->id, [$b->ref()]))];
         $this->assertSame([$before[0], $before[1] + 1, $before[2] + 1], $after);
-        // Goods with a price of their own ask what an invoice says about them only where there is installation in one.
+        // Goods whose invoice nobody has laid beside a receipt are gone through receipt by receipt: two questions more, however many they are.
         $row = $this->invoice([[$a, '10', '10']])->lines()->sole();
         $this->bring($a, '5', '10');
+        $after = [$after[0], $after[1] + 2, $after[2] + 2];
         $this->assertSame($after, [$count(fn () => Supply::amounts($this->project->id)), $count(fn () => Supply::stock($this->project->id)), $count(fn () => Supply::stock($this->project->id, [$b->ref()]))]);
         $this->divide($row, '20')->assertSessionHasNoErrors();
         $this->assertSame($after[1], $count(fn () => Supply::stock($this->project->id)));

@@ -22,6 +22,9 @@ class Coverage
     /** @var array<int, array{BigDecimal, string}> quantity and day by receipt line */
     private array $arrivals = [];
 
+    /** @var array<int, ?string> what the receipt says that one unit costs, by receipt line */
+    private array $agreed = [];
+
     /** @var array<int, array{quantity: BigDecimal, price: BigDecimal, day: string, receipt: int, rest: BigDecimal}> by invoice line, the oldest invoice first; the price is that of the goods alone, "rest" has no goods yet */
     private array $bills = [];
 
@@ -57,7 +60,7 @@ class Coverage
         };
         $few = $refs !== null || self::isFew($supplierId, $projectIds);
         $moves = Supply::only(self::moves($projectIds, $supplierId, $few), 'stock_movements', $refs)->whereIn('kind', ['receipt', 'supplier_return'])->orderBy('stock_movements.id')
-            ->get(['receipts.supplier_id', 'stock_movements.project_id', 'stock_movements.estimate_line_id', 'stock_movements.extra_material_id', 'receipt_line_id', 'kind', 'stock_movements.quantity', 'happened_on']);
+            ->get(['receipts.supplier_id', 'stock_movements.project_id', 'stock_movements.estimate_line_id', 'stock_movements.extra_material_id', 'receipt_line_id', 'kind', 'stock_movements.quantity', 'happened_on', 'receipt_lines.price']);
         foreach ($moves as $row) {
             $of($row)->moved($row);
         }
@@ -118,24 +121,25 @@ class Coverage
     }
 
     /**
-     * What accepted goods have cost; the average if there are several prices. The invoice counts before the order.
+     * What one unit of accepted goods has cost, as a page shows it; the average if there are several prices. The invoice counts before the order.
      *
      * @param  ?array<string>  $refs  only of these positions, null for all
-     * @return array<int, BigDecimal> by receipt line, without those that have no price
+     * @return array<int, object{price: BigDecimal, isInvoiced: bool}> by receipt line, without those that have no price
      */
     public static function prices(int $projectId, ?array $refs = null): array
     {
         $prices = [];
         foreach (self::priced([$projectId], $refs) as $rows) {
-            $quantity = $sum = [];
+            $quantity = $sum = $isInvoiced = [];
             foreach ($rows as $row) {
                 if ($row->price !== null && $row->whole->isPositive()) {
                     $quantity[$row->receipt] = $row->whole->plus($quantity[$row->receipt] ?? 0);
                     $sum[$row->receipt] = $row->whole->multipliedBy($row->price)->plus($sum[$row->receipt] ?? 0);
+                    $isInvoiced[$row->receipt] = $row->isInvoiced || ($isInvoiced[$row->receipt] ?? false);
                 }
             }
             foreach ($sum as $receipt => $all) {
-                $prices[$receipt] = $all->dividedBy($quantity[$receipt], 10, RoundingMode::HalfUp);
+                $prices[$receipt] = (object) ['price' => $all->dividedBy($quantity[$receipt], 4, RoundingMode::HalfUp), 'isInvoiced' => $isInvoiced[$receipt]];
             }
         }
 
@@ -187,31 +191,30 @@ class Coverage
     /**
      * Accepted goods piece by piece with what they have cost: the price of the invoice without the installation in it, and what no invoice is about yet keeps the price of its receipt.
      *
-     * @return array<string, list<object{receipt: int, to_place: string, whole: BigDecimal, quantity: BigDecimal, price: ?BigDecimal}>> by "supplier.project.position"; "quantity" is without what went back
+     * @return array<string, list<object{receipt: int, to_place: string, whole: BigDecimal, quantity: BigDecimal, price: ?BigDecimal, isInvoiced: bool}>> by "supplier.project.position"; "quantity" is without what went back
      */
     private static function priced(array $projectIds, ?array $refs): array
     {
-        $loaded = self::load($projectIds, refs: $refs);
-        $receipts = array_merge([], ...array_map(fn (self $one) => array_keys($one->open), array_values($loaded)));
-        $agreed = DB::table('receipt_lines')->whereIntegerInRaw('id', $receipts)->whereNotNull('price')->pluck('price', 'id')->map(decimal(...))->all();
-
-        return array_map(fn (self $coverage) => $coverage->pieces($agreed), $loaded);
+        return array_map(fn (self $coverage) => $coverage->pieces(), self::load($projectIds, refs: $refs));
     }
 
-    /** @param array<int, BigDecimal> $agreed the prices of the receipts */
-    private function pieces(array $agreed): array
+    private function pieces(): array
     {
         $rows = $quantity = $sum = [];
-        $piece = fn (int $receipt, BigDecimal $whole, BigDecimal $left, ?BigDecimal $price) => (object) ['receipt' => $receipt, 'to_place' => 'stock', 'whole' => $whole, 'quantity' => $left, 'price' => $price];
+        $piece = fn (int $receipt, BigDecimal $whole, BigDecimal $left, ?BigDecimal $price, bool $isInvoiced) => (object) ['receipt' => $receipt, 'to_place' => 'stock', 'whole' => $whole, 'quantity' => $left, 'price' => $price, 'isInvoiced' => $isInvoiced];
         foreach ($this->parts as $part) {
             $price = $this->bills[$part->bill]['price'];
             $quantity[$part->receipt] = $part->quantity->plus($quantity[$part->receipt] ?? 0);
             $sum[$part->receipt] = $part->quantity->multipliedBy($price)->plus($sum[$part->receipt] ?? 0);
-            $rows[] = $piece($part->receipt, $part->quantity, $part->quantity->minus($part->back), $price);
+            $rows[] = $piece($part->receipt, $part->quantity, $part->quantity->minus($part->back), $price, true);
         }
         foreach ($this->open as $receipt => $left) {
             // Goods that came without a price cost what the invoices say about the rest of them.
-            $rows[] = $piece($receipt, $left, $left, $agreed[$receipt] ?? (isset($sum[$receipt]) ? $sum[$receipt]->dividedBy($quantity[$receipt], 10, RoundingMode::HalfUp) : null));
+            $rows[] = $piece($receipt, $left, $left, match (true) {
+                $this->agreed[$receipt] !== null => decimal($this->agreed[$receipt]),
+                isset($sum[$receipt]) => $sum[$receipt]->dividedBy($quantity[$receipt], 10, RoundingMode::HalfUp),
+                default => null,
+            }, false);
         }
 
         return $rows;
@@ -318,7 +321,7 @@ class Coverage
     {
         [$receipt, $quantity, $day] = [(int) $row->receipt_line_id, decimal($row->quantity), substr($row->happened_on, 0, 10)];
         if ($row->kind === 'receipt') {
-            $this->arrivals[$receipt] = [$quantity, $day];
+            [$this->arrivals[$receipt], $this->agreed[$receipt]] = [[$quantity, $day], $row->price ?? null];
         } else {
             $this->returns[] = [$receipt, $quantity, $day];
         }

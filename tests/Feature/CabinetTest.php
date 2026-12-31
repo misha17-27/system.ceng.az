@@ -31,6 +31,12 @@ class CabinetTest extends TestCase
     /** Nothing of this may reach the customer: prices, the supplier, names of people, remarks. */
     private const SECRETS = ['29,31', '17,35', '6,47', '13,57', '2931', '1735', 'Metal MMC', 'Foreman', 'Manager', 'Usta Əli', 'Usta xəstədir', 'Sabah davam', 'Dam sızır', 'Açar anbardadır', 'Gizli foto', 'Hesabat', 'Tapşırıq', 'anbar', 'İnvoys', 'mənfəət', 'maya', 'Smeta'];
 
+    /** The page without the one name that is meant for the customer: whom of the company to call. */
+    private function inside(string $page): string
+    {
+        return str_replace('Əlaqələndirici şəxs: <strong>Manager</strong>', '', $page);
+    }
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -163,7 +169,7 @@ class CabinetTest extends TestCase
                 $page->assertSee($text);
             }
             foreach (self::SECRETS as $secret) {
-                $this->assertStringNotContainsStringIgnoringCase($secret, $page->getContent(), $url);
+                $this->assertStringNotContainsStringIgnoringCase($secret, $this->inside($page->getContent()), $url);
             }
         }
     }
@@ -294,24 +300,30 @@ class CabinetTest extends TestCase
         $this->assertSame([[false, 'Foto və sənədlərə bax'], [false, 'Foto və sənədlərə bax']], array_map($button, ['manager', 'director']));
     }
 
-    public function test_the_manager_sees_which_photos_belong_to_a_report_that_was_corrected(): void
+    /** The customer reads what counts now. Of a report that was corrected neither the text nor the photos stay open, and whoever approves the new one is told so. */
+    public function test_a_correction_closes_the_photos_of_the_old_report(): void
     {
         $this->choose([$this->photo, $this->second], [$this->photo]);
         $this->switchTo('foreman')->post(route('reports.correct', $this->report->id), ['reason' => '20 olub'])->assertSessionHasNoErrors();
         $correction = DailyReport::where('corrects_id', $this->report->id)->sole();
         $this->post(route('reports.photos', $correction->id), ['photos' => [$this->jpeg('Yeni.jpg', 11)]])->assertSessionHasNoErrors();
         $this->post(route('reports.send', $correction->id))->assertSessionHasNoErrors();
-        $marked = function (): array {
-            preg_match_all('/<li>.*?<\/li>/s', $this->switchTo('manager')->get(route('cabinet.files', $this->project->id))->assertOk()->getContent(), $photos);
+        $listed = function (): array {
+            preg_match_all('/name="ticked\[\]" value="(\d+)"/', $this->switchTo('manager')->get(route('cabinet.files', $this->project->id))->assertOk()->getContent(), $photos);
 
-            return array_map(fn (string $photo) => str_contains($photo, 'Bu hesabat düzəldilib'), $photos[0]);
+            return array_map(intval(...), $photos[1]);
         };
         // Until the correction is approved, the old report counts.
-        $this->assertSame([false, false], $marked());
-        $this->approve($correction)->assertSessionHasNoErrors();
-        $this->assertSame([true, true, false], $marked());
-        // Nothing closes by itself, and the customer reads nothing of it.
-        $this->switchTo('customer')->get(route('cabinet.show', $this->project->id))->assertOk()->assertSee(route('files.show', $this->photo->id))->assertDontSee('düzəldilib');
+        $this->assertSame([$this->photo->id, $this->second->id], $listed());
+        $this->switchTo('customer')->get(route('cabinet.show', $this->project->id))->assertOk()->assertSee(route('files.show', $this->photo->id));
+        $this->get(route('files.show', $this->photo->id))->assertOk();
+        $this->approve($correction)->assertSessionHas('warning', 'Köhnə hesabatın 1 fotosu sifarişçi üçün bağlandı. Lazımdırsa, onları yeni hesabata əlavə edin.');
+        $new = $correction->attachments()->sole();
+        $this->assertSame([$new->id], $listed());
+        $this->switchTo('customer')->get(route('cabinet.show', $this->project->id))->assertOk()->assertDontSee(route('files.show', $this->photo->id))->assertDontSee(route('files.show', $new->id))->assertDontSee('düzəldilib');
+        $this->get(route('files.show', $this->photo->id))->assertNotFound();
+        // Whoever works here goes on reading the old report with its photos.
+        $this->switchTo('manager')->get(route('files.show', $this->photo->id))->assertOk();
     }
 
     public function test_the_cabinet_of_a_closed_project_stays_as_it_was(): void
@@ -436,7 +448,7 @@ class CabinetTest extends TestCase
         // The one sentence about the estimate that is meant for them: why the percent is another one than the day before.
         $seen = preg_replace('/Smeta dəyişib: dəyişiklik № \d+, [\d.]{10}/u', '', $seen);
         foreach ([...self::SECRETS, 'Gizli', '23,82', '952,80', '542,80', '7,77', 'Artıq', 'razilasma', 'imzali.pdf', route('files.show', $hidden->id).'"', 'zəng edin'] as $secret) {
-            $this->assertStringNotContainsStringIgnoringCase($secret, $seen);
+            $this->assertStringNotContainsStringIgnoringCase($secret, $this->inside($seen));
         }
     }
 }

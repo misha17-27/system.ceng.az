@@ -684,7 +684,7 @@ class TransfersTest extends TestCase
         $this->bring($this->here, '100');
         [$waits, $done] = [$this->give($this->here, $this->there, '10', who: 'storekeeper'), $this->give($this->here, $this->there, '20')];
         $home = "/layihe/{$this->project->id}";
-        $this->assertStringContainsString('Təsdiq gözləyir: 1 material köçürməsi', $this->said($this->switchTo('director')->get("{$home}?bagla=1")));
+        $this->assertArrayHasKey('Təsdiq gözləyən köçürmələr 1', $this->unfinished());
         $this->closeProject()->assertSessionHasNoErrors();
         foreach (['manager', 'storekeeper'] as $who) {
             $this->switchTo($who)->get("{$home}/kocurmeler")->assertOk()->assertSee('Dam örtüyü, 10 m²');

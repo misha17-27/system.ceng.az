@@ -2,13 +2,18 @@
 
 namespace App\Support\Summary;
 
+use App\Models\EstimateLine;
 use App\Models\ExpenseCategory;
+use App\Models\ExtraMaterial;
+use App\Models\Project;
 use App\Models\Site;
 use App\Support\Exact;
 use App\Support\Money\Billing;
 use App\Support\Money\Coverage;
 use App\Support\Money\Debts;
 use App\Support\Money\Sums;
+use App\Support\Supply\Handed;
+use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
@@ -141,6 +146,32 @@ class Costs
         }
 
         return $this->positions;
+    }
+
+    /**
+     * What the used material has cost in every building of a project: general material where it was used up, any other in the building of its own position. All together it is the sum of this kind, of all time.
+     *
+     * @param  Project  $project  one of these, with its buildings
+     * @param  string  $kind  "material" or "kenar"
+     * @return list<object{code: ?string, name: string, amount: ?BigDecimal, isPart: bool}> null: not one price is known, and that is not zero
+     */
+    public function buildings(Project $project, string $kind): array
+    {
+        [$stock, $sums, $unknown] = [$this->sums->materials($project->id), [], []];
+        $refs = array_column(array_filter($this->positions(), fn (object $row) => $row->kind === $kind), 'ref');
+        $items = Items::many($project, array_values(array_filter($refs, fn (string $ref) => ! $stock[$ref]->used('company')->isZero())));
+        $general = $items->filter(fn (EstimateLine|ExtraMaterial $item) => $item->site->isGeneral())->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => $stock[$item->ref()]])->all();
+        $handed = Handed::usedIn($project->id, $general);
+        foreach ($items as $item) {
+            [$ref, $here] = [$item->ref(), $stock[$item->ref()]];
+            foreach (isset($handed[$ref]) ? $handed[$ref]->costs() : [$item->site_id => $here->usedValue()] as $site => $cost) {
+                $sums[$site] = $cost === null ? $sums[$site] ?? null : $cost->plus($sums[$site] ?? 0);
+                $unknown[$site] = ($unknown[$site] ?? false) || $cost === null || $cost->isPositive() && $here->hasUnpriced();
+            }
+        }
+        $here = array_filter([...$project->sites->all(), null], fn (?Site $site) => array_key_exists($site->id ?? 0, $sums));
+
+        return array_values(array_map(fn (?Site $site) => (object) ['code' => $site?->code, 'name' => $site->name ?? 'Binası bilinmir', 'amount' => $sums[$site->id ?? 0], 'isPart' => $unknown[$site->id ?? 0]], $here));
     }
 
     /** @return list<object> the positions of one kind, or of all: those without a price first, because somebody has to write it, then the largest sums */
@@ -330,7 +361,7 @@ class Costs
             // As Machine::title() says it.
             ."case when machines.id is null then deals.title when machines.number is null then machines.kind else machines.kind || ', ' || machines.number end as what, {$sum} as coins, case when deals.machine_id is null then 'is' else 'texnika' end as kind");
         if ($this->items === null && $this->site === null && ! $this->isLoose) {
-            return $select($from()->when($counted !== [], fn (Builder $query) => $query->whereRaw("{$amount} <> 0")), 'deals.estimate_line_id', 'null', Exact::coins($amount));
+            return $select($from()->whereRaw("{$amount} <> 0"), 'deals.estimate_line_id', 'null', Exact::coins($amount));
         }
         // Part by part: some may be shared out among lines and buildings. The rest is where its line is, and if that is general work, where the report was written or what the terms say.
         $shares = $select($from()->join('accrual_shares', 'accrual_shares.accrual_id', '=', 'accruals.id')->whereNull('accrual_shares.replaced_at')->leftJoin('estimate_lines', 'estimate_lines.id', '=', 'accrual_shares.estimate_line_id'),

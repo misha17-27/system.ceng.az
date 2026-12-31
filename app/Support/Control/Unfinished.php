@@ -62,6 +62,8 @@ class Unfinished
         $unbilled = array_filter(Coverage::load([$id]), fn (Coverage $goods) => array_filter($goods->open, fn (BigDecimal $rest) => $rest->isPositive()) !== []);
 
         return [
+            // Before a building is handed over its defects are given out as tasks, so these come first.
+            'tasks' => $row('Açıq tapşırıqlar', $of(Task::open()), route('tasks', ['layihe' => $id])),
             'reports' => $row('Təsdiq gözləyən gündəlik hesabatlar', $of(DailyReport::where('status', 'sent')), route('reports', $id)),
             'drafts' => $row('Göndərilməmiş qaralamalar', [...$of(DailyReport::whereIn('status', DailyReport::OPEN))->map(fn (int $one) => "r{$one}"), ...$of(MaterialRequest::where('status', 'draft'))->map(fn (int $one) => "m{$one}"), ...$of(Receipt::whereNull('posted_at'))->map(fn (int $one) => "q{$one}"),
                 ...$of(PurchaseOrder::where('status', 'draft'))->map(fn (int $one) => "s{$one}"), ...Invoice::where('status', 'draft')->whereHas('lines', fn (Builder $lines) => $lines->where('project_id', $id))->orderBy('id')->pluck('id')->map(fn (int $one) => "i{$one}")]),
@@ -74,7 +76,6 @@ class Unfinished
             'transfers' => $row('Təsdiq gözləyən köçürmələr', $of(Transfer::where('status', 'waiting')), route('transfers', $id)),
             'requests' => $row('Açıq material sifarişləri', $of(MaterialRequest::whereIn('status', MaterialRequest::OPEN)), route('requests', $id)),
             ...$this->undone(), ...$this->unpaidDays(), 'machines' => $this->machines(),
-            'tasks' => $row('Açıq tapşırıqlar', $of(Task::open()), route('tasks', ['layihe' => $id])),
             'preparations' => $row('Açıq hazırlıq işləri', $of(Preparation::open()), route('preparations', $id)),
             // Without a contract there is nothing that anybody could have agreed to.
             'unagreed' => $row('Razılaşdırılmamış iş və material', $this->project->contract ? (new Unagreed($this->project))->rows->map(fn (object $one) => $one->source ?? $one->title) : [], route('changes', $id)),

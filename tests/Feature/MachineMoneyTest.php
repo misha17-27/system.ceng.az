@@ -237,9 +237,9 @@ class MachineMoneyTest extends TestCase
     {
         $deal = $this->earned();
         $ours = $this->came('Kran', null, ['number' => 'KK-1', 'came_at' => '17:30']);
-        $said = $this->seen(route('projects.show', [$this->project->id, 'bagla' => 1]), 'director');
-        $this->assertStringContainsString('Texnika hələ ərazidədir: '.self::LABEL.'; Kran, KK-1. Gedibsə, əvvəlcə “Getdi” düyməsini basın.', $said);
-        $this->assertStringContainsString('ustalar və texnika üzrə', $said);
+        $said = $this->seen(route('projects.finish', $this->project->id), 'director');
+        $this->assertStringContainsString('Texnika hələ ərazidədir '.self::LABEL.'; Kran, KK-1. Gedibsə, əvvəlcə “Getdi” düyməsini basın. 2', $said);
+        $this->assertStringContainsString('Ustalara və texnikaya borc 300,00 AZN', $said);
         $this->closeProject()->assertSessionHasNoErrors();
         $this->assertSame(['21.12.2026 18:00', '21.12.2026 18:00'], [$deal->refresh()->gone(), $ours->refresh()->gone()]);
         // Nobody writes anything there any more, but everything can still be read.
@@ -267,11 +267,11 @@ class MachineMoneyTest extends TestCase
         $deal = $this->earned();
         // Somebody has written that it comes in a quarter of an hour.
         $crane = $this->came('Kran', null, ['number' => 'KK-1', 'came_at' => '18:16']);
-        $ask = fn (): string => $this->seen(route('projects.show', [$this->project->id, 'bagla' => 1]), 'director');
+        $ask = fn (): string => $this->seen(route('projects.finish', $this->project->id), 'director');
         [$machines, $people] = ['Ərazidə qalan texnikaya “Getdi” kimi bu gün və indiki saat yazılacaq. Layihə yenidən açılsa və texnika hələ ərazidədirsə, bu günü və saatı onun səhifəsində özünüz silməli olacaqsınız.', 'Davam edən razılaşmalara son gün kimi bu gün yazılacaq.'];
         // No master works here, so nothing is said about anybody's terms.
         $this->assertSame([true, false], array_map(fn (string $text) => str_contains($ask(), $text), [$machines, $people]));
-        $this->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertSee('<a href="'.route('deals', $this->project->id).'#texnika">Texnika hələ ərazidədir', false);
+        $this->assertContains(route('deals', $this->project->id).'#texnika', $this->unfinished());
         $this->closeProject()->assertSessionHasNoErrors();
         $this->assertSame(['18.12.2026 18:00', '21.12.2026 18:01', '21.12.2026 18:16'], array_map(fn (Deal $one) => $one->refresh()->gone(), [$gone, $deal, $crane]));
         $said = fn (string $names): string => "Layihə bağlananda bu texnikaya “Getdi” yazılıb: {$names}. Hələ ərazidədirsə, “Gedən texnika” siyahısında onu açın, “Düzəliş et” düyməsini basın, getdiyi günü və saatı silin.";
@@ -302,14 +302,14 @@ class MachineMoneyTest extends TestCase
         [$deal, $ours] = [$this->came(more: ['came_on' => '2026-12-14']), $this->came('Kran', null, ['number' => 'KK-1'])];
         [$url, $missing] = [route('deals.show', $deal->id), 'Qiymət hələ yazılmayıb. Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazır.'];
         $asked = function (string $who): array {
-            preg_match('/<a href="([^"]+)">(Qiymət yazılmayıb.*?)<\/a>/', $this->switchTo($who)->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertOk()->getContent(), $found);
+            $found = array_filter($this->unfinished($who), fn (string $row) => str_starts_with($row, 'Qiymət yazılmayıb'), ARRAY_FILTER_USE_KEY);
 
-            return array_slice($found, 1);
+            return [array_values($found)[0], array_keys($found)[0]];
         };
         // He says how it is paid, but not what it costs.
-        $label = 'Qiymət yazılmayıb: Elçin Quliyev, '.self::LABEL;
-        $this->assertSame(["{$url}#qiymet", "{$label}. Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazır."], $asked('manager'));
-        $this->assertSame([route('deals', $this->project->id).'#ne-etmeli', $label], $asked('director'));
+        $label = 'Qiymət yazılmayıb Elçin Quliyev, '.self::LABEL;
+        $this->assertSame(["{$url}#qiymet", "{$label}. Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazır. 1"], $asked('manager'));
+        $this->assertSame([route('deals', $this->project->id).'#ne-etmeli', "{$label} 1"], $asked('director'));
         foreach (['manager', 'foreman', 'estimator'] as $who) {
             $this->switchTo($who)->get($url)->assertOk()->assertSee('<p class="note warning" id="qiymet">', false);
             $this->assertStringContainsString($missing, $this->seen($url, $who));

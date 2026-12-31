@@ -704,11 +704,13 @@ class MontageTest extends TestCase
         // On the pages of the stock: 295,82 ÷ 7 is what a piece has cost without its installation.
         [$goods, $wages] = [['42,26', '42.26', '295,82', '55,13'], ['5,83', '40,81', '133,77']];
         $may = ['director' => [...$bill, ...$goods, ...$wages], 'finance' => [...$bill, ...$wages, '55,13'], 'buyer' => [...$bill, '55,13'], 'pricer' => $goods];
+        // Whoever sees what everything costs reads in the reports what the installation has cost, too: of the tiles, together with them, and of the doors. No price of an invoice and nothing of the master.
+        $reports = ['pricer' => ['133,77', '429,59', '21,17', '51,87']];
         [$id, $ref] = [$this->project->id, $this->line->ref()];
         $pages = [
             route('invoices'), route('invoices.show', $invoice->id), route('invoices.split', [$invoice->id, $tiles->id]), route('suppliers.show', $this->supplier->id), route('payments'), route('deals', $id), route('deals.show', $deal->id), route('performers.show', $deal->performer_id),
             route('stock', $id), route('stock.item', [$id, $ref]), route('stock.item', [$id, $door->ref()]), route('receipts.show', $receipt->id), route('orders.show', $order->id), route('reports', $id), route('projects.show', $id), route('home'), route('panel'),
-            ...array_map(fn (string $figure) => route('panel.show', [$id, $figure]), ['maya', 'odenilib', 'borc']), route('tasks'), route('notices'), route('journal'), route('estimates.show', $this->line->estimate_id), ...array_map(fn (string $words) => route('search', ['q' => $words]), ['INV', 'qalıq B01-014', 'montaj', 'borc Metal']), route('cabinet.show', $id),
+            ...array_map(fn (string $figure) => route('panel.show', [$id, $figure]), ['odenilib', 'borc']), ...array_map(fn (string $report) => route($report, ['layihe' => $id, 'dovr' => 'butun']), ['summary.plan', 'summary.costs', 'summary.statement', 'summary.customers']), route('projects.result', $id), route('tasks'), route('notices'), route('journal'), route('estimates.show', $this->line->estimate_id), ...array_map(fn (string $words) => route('search', ['q' => $words]), ['INV', 'qalıq B01-014', 'montaj', 'borc Metal']), route('cabinet.show', $id),
         ];
         foreach (['director', 'admin', 'manager', 'estimator', 'foreman', 'buyer', 'storekeeper', 'pricer', 'finance', 'customer'] as $role) {
             $this->switchTo($role);
@@ -716,7 +718,7 @@ class MontageTest extends TestCase
             foreach ($pages as $url) {
                 $page = str_replace("\u{00A0}", ' ', self::withoutMarks((string) $this->get($url)->getContent()));
                 $all .= $page;
-                foreach (array_diff([...$bill, ...$goods, ...$wages], $mine) as $secret) {
+                foreach (array_diff([...$bill, ...$goods, ...$wages], $mine, str_contains($url, '/yekun-hesabatlar/') ? $reports[$role] ?? [] : []) as $secret) {
                     $this->assertStringNotContainsString($secret, $page, "{$url} for {$role}");
                 }
             }
@@ -810,7 +812,7 @@ class MontageTest extends TestCase
 
             return $asked;
         };
-        $all = fn () => [$count('director', route('deals.show', $deal->id)), $count('manager', route('tasks')), $count('director', route('panel.show', [$this->project->id, 'maya']))];
+        $all = fn () => [$count('director', route('deals.show', $deal->id)), $count('manager', route('tasks')), $count('director', route('summary.costs', ['layihe' => $this->project->id, 'dovr' => 'butun']))];
         $this->billed(false);
         $few = $all();
         foreach (range(1, 3) as $more) {
