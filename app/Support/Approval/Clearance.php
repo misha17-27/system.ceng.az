@@ -26,6 +26,9 @@ class Clearance
     /** "free" stands for what nobody has to ask the customer about, "cancelled" for what the customer has answered to and that answer was taken back. */
     public const STATES = ['none' => 'Sorğu göndərilməyib', 'cancelled' => 'Sorğu ləğv edilib', 'draft' => 'Sorğu hazırlanır', 'sent' => 'Cavab gözlənilir', 'refused' => 'Rədd edilib', 'changes' => 'Düzəliş tələb olunur', 'approved' => 'Təsdiqlənib', 'used' => 'Təsdiqlənən miqdar çatmır, yeni versiya lazımdır'];
 
+    /** In a closed project nobody prepares a question or waits for an answer any more. */
+    private const OVER = ['draft' => 'Sorğu göndərilməyib', 'sent' => 'Cavab verilməyib', 'changes' => 'Düzəliş istənilib', 'used' => 'Təsdiqlənən miqdar çatmayıb'];
+
     /** The classes of their marks on a page. */
     public const TONES = ['none' => 'preparing', 'cancelled' => 'preparing', 'draft' => 'preparing', 'sent' => 'preparing', 'refused' => 'loss', 'changes' => 'loss', 'approved' => 'active', 'used' => 'loss'];
 
@@ -212,9 +215,12 @@ class Clearance
     }
 
     /** "Təsdiqlənib: Kafel, Marazzi X-200", "Cavab gözlənilir, son tarix 12.01.2027" */
-    public function text(EstimateLine|ExtraMaterial $item): string
+    public function text(EstimateLine|ExtraMaterial $item, bool $isOver = false): string
     {
         $state = $this->state($item);
+        if ($isOver && isset(self::OVER[$state])) {
+            return self::OVER[$state];
+        }
 
         return self::STATES[$state].match ($state) {
             'approved' => ": {$this->inForce($item)->name()}",
