@@ -84,7 +84,7 @@ class MachineMoneyTest extends TestCase
         $this->rewriteMachine($deal, ['operator' => 'Samir'])->assertSessionHasNoErrors();
         $this->assertCount(3, $this->notified());
         $row = self::LABEL.' 21.12.2026 tarixindən';
-        $this->assertSame("Nə etmək lazımdır Qiymət yazılmayıb: 1 Haqqı saatla hesablanmırsa, bunu texnikanın səhifəsində dəyişin. Qiyməti maliyyəçi və ya şirkət rəhbəri yazır. Elçin Quliyev, {$row}", $this->toDo('manager'));
+        $this->assertSame("Nə etmək lazımdır Qiymət yazılmayıb: 1 Haqqı saatla hesablanmırsa, bunu texnikanın səhifəsində dəyişin. Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazır. Elçin Quliyev, {$row}", $this->toDo('manager'));
         foreach (['finance', 'director'] as $who) {
             $this->assertSame("Nə etmək lazımdır Qiymət yazılmayıb: 1 Razılaşdığınız qiyməti yazın. O vaxta qədər məbləğ məlum deyil. Elçin Quliyev, {$row}", $this->toDo($who));
             $this->get(route('deals', $this->project->id))->assertSee(route('deals.show', $deal->id).'#qiymet');
