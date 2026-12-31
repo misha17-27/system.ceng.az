@@ -110,7 +110,7 @@ class Panel
 
     /**
      * What the figure is made of. The values add up to it; of the percent, to the work done in money.
-     * There may be thousands of rows, and a page shows a few of them: what takes long to write is written when it is shown.
+     * There may be thousands of rows, and a page shows a few of them: what takes long to write is written when it is shown. Payments have only their value until then, see shown().
      *
      * @return Collection<int, array{title: string, hint: string|callable(): string, url: ?string, value?: ?BigDecimal, links?: callable(): array<string, string>}>
      */
@@ -254,21 +254,44 @@ class Panel
             ]);
     }
 
+    /** @return Collection<int, array{part: int, value: BigDecimal}> the last one first. What a supplier has given back is no payment of ours and takes off what was paid */
     private function payments(): Collection
     {
-        return PaymentAllocation::with(['operation.supplier', 'operation.performer', 'invoice', 'expense.category'])->where('project_id', $this->project->id)->whereHas('operation', fn ($query) => $query->whereDoesntHave('reversal'))
-            ->get()->toBase()->sortByDesc(fn (PaymentAllocation $part) => [$part->operation->happened_on->format('Y-m-d'), $part->id])->values()->map(fn (PaymentAllocation $part) => [
+        return DB::table('payment_allocations')->join('money_operations', 'money_operations.id', '=', 'payment_allocations.operation_id')->where('payment_allocations.project_id', $this->project->id)
+            ->whereNotExists(fn ($query) => $query->from('money_operations as back')->whereColumn('back.reverses_id', 'money_operations.id'))
+            ->orderByDesc('money_operations.happened_on')->orderByDesc('payment_allocations.id')->get(['payment_allocations.id', 'payment_allocations.amount', 'money_operations.kind'])->map(function (object $row): array {
+                $amount = decimal($row->amount)->toScale(2);
+
+                return ['part' => (int) $row->id, 'value' => in_array($row->kind, MoneyOperation::PAYMENTS, true) ? $amount : $amount->negated()];
+            });
+    }
+
+    /**
+     * The rows of behind() that stand on a page, with everything that is said of them.
+     *
+     * @param  Collection<int, array>  $rows
+     */
+    public function shown(string $what, Collection $rows): Collection
+    {
+        if ($what !== 'odenilib') {
+            return $rows;
+        }
+        $parts = PaymentAllocation::with(['operation.supplier', 'operation.performer', 'invoice', 'expense.category'])->findMany($rows->pluck('part'))->keyBy('id');
+
+        return $rows->map(function (array $row) use ($parts): array {
+            $part = $parts[$row['part']];
+
+            return [
                 'title' => self::hint($part->operation->title(), $part->operation->supplier?->name ?? $part->operation->performer?->name ?? $part->expense?->payee),
                 'hint' => self::hint($part->operation->happened_on->format('d.m.Y'), match (true) {
                     $part->invoice !== null => $part->invoice->title(),
                     $part->expense !== null => "{$part->expense->title()}, {$part->expense->category->name}",
                     default => $part->operation->performer === null ? 'Avans' : $part->operation->purposeName(),
                 }),
-                // What a supplier has given back is no payment of ours and takes off what was paid.
-                ...$part->operation->isPayment()
-                    ? ['url' => route('payments.show', $part->operation_id), 'value' => BigDecimal::of($part->amount)]
-                    : ['url' => route('cash', ['hesab' => $part->operation->to_account_id]).'#emeliyyatlar', 'value' => BigDecimal::of($part->amount)->negated()],
-            ]);
+                'url' => $part->operation->isPayment() ? route('payments.show', $part->operation_id) : route('cash', ['hesab' => $part->operation->to_account_id]).'#emeliyyatlar',
+                'value' => $row['value'],
+            ];
+        });
     }
 
     /** @return Collection<int, array{invoice: Invoice, left: BigDecimal}> the oldest first */
