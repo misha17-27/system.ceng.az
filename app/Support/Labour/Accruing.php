@@ -209,8 +209,10 @@ class Accruing
             $accrual->forceFill(['status' => 'confirmed', 'decided_by' => $user->id, 'decided_at' => now()]);
         }
         $accrual->save();
-        // What was refused before is written anew.
-        Notices::settle(Accrual::where('deal_id', $deal->id)->where('stage_id', $accrual->stage_id)->where('status', 'refused')->pluck('id')->map(fn (int $id) => "accrual:{$id}")->all(), 'accrual_back');
+        // What was refused before is written anew. The time of a machine is written day by day, and another day says nothing about this one.
+        $refused = Accrual::where('deal_id', $deal->id)->where('stage_id', $accrual->stage_id)->where('status', 'refused')
+            ->when($deal->machine_id !== null && $accrual->quantity !== null, fn ($same) => $same->where('from_on', '>=', $day->format('Y-m-d'))->where('from_on', '<', day_after($day->format('Y-m-d'))));
+        Notices::settle($refused->pluck('id')->map(fn (int $id) => "accrual:{$id}")->all(), 'accrual_back');
         $deal->loadMissing(Deal::NAMED);
         journal("{$accrual->title()} yazıldı: {$deal->said()}".match (true) {
             $accrual->stage_id !== null => ", mərhələ “{$accrual->stage->name}”",
