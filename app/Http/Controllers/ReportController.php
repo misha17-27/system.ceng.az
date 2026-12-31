@@ -4,7 +4,6 @@ namespace App\Http\Controllers;
 
 use App\Http\Controllers\Concerns\TakesPhotos;
 use App\Models\DailyReport;
-use App\Models\Deal;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\ReportMaterial;
@@ -100,21 +99,10 @@ class ReportController extends Controller
             // An approved report is history: it does not compare itself with what came later.
             'before' => $report->status === 'approved' ? null : Progress::volumes($report->project_id, $lines, except: $report->corrects_id),
             'onSite' => $report->status === 'approved' ? null : Reporting::onSite($report, $report->materials->map->ref()->all()),
-            'direct' => DirectUse::in($report), 'doers' => $doers, 'attendance' => $this->attendance($report),
+            'doers' => $doers,
             'waits' => $asks ? array_filter((new Wages([$report->project_id]))->jobs, fn (object $job) => $job->left->isPositive()) : [],
+            'direct' => DirectUse::in($report),
         ]);
-    }
-
-    /** What the attendance says about the day, beside the number of the report. Where nobody works on terms there is no attendance, and nothing is said about it. */
-    private function attendance(DailyReport $report): ?string
-    {
-        $present = Reporting::present($report->project_id, $report->work_date);
-
-        return match (true) {
-            $present !== null => "Davamiyyətdə: {$present} nəfər",
-            Deal::where('project_id', $report->project_id)->inForce($report->work_date->format('Y-m-d'))->exists() => 'Davamiyyət hələ yazılmayıb',
-            default => null,
-        };
     }
 
     public function create(Request $request, int $id)
@@ -123,16 +111,10 @@ class ReportController extends Controller
         $sites = $project->sites;
         $buildings = $sites->where('code', '!=', Site::GENERAL);
         $last = DailyReport::where('project_id', $id)->where('user_id', $request->user()->id)->orderByDesc('id')->value('site_id');
-        // Whoever was marked in the morning is counted already. Several reports of a day share them.
-        $present = Reporting::present($id, today());
-        $counted = $present === null ? 0 : Reporting::counted($id, today());
 
         return view('reports.form', [
             'project' => $project, 'sites' => $sites,
-            'report' => new DailyReport(['site_id' => $last ?? ($buildings->count() === 1 ? $buildings->first()->id : null), 'work_date' => today(), 'workers' => $present > $counted ? $present - $counted : null]),
-            'present' => $present === null ? null : "Davamiyyətdə bu gün {$present} nəfər var".match (true) {
-                $counted === 0 => '.', $counted >= $present => ', hamısı başqa hesabatlarda yazılıb.', default => ", {$counted} nəfər başqa hesabatlarda yazılıb.",
-            },
+            'report' => new DailyReport(['site_id' => $last ?? ($buildings->count() === 1 ? $buildings->first()->id : null), 'work_date' => today()]),
         ]);
     }
 
@@ -175,7 +157,7 @@ class ReportController extends Controller
     {
         $report = $this->editable($request, $id);
 
-        return view('reports.form', ['project' => $report->project, 'report' => $report, 'sites' => collect(), 'present' => $this->attendance($report)]);
+        return view('reports.form', ['project' => $report->project, 'report' => $report, 'sites' => collect()]);
     }
 
     public function update(Request $request, int $id)

@@ -10,7 +10,7 @@
 @if ($report->corrects)<p class="note">Bu, <a href="{{ route('reports.show', $report->corrects_id) }}">{{ $report->corrects->title() }}</a> hesabatının düzəlişidir. Səbəb: {{ $report->correction_reason }}@if ($report->status !== 'approved')<br>Təsdiqlənəndə köhnə hesabatı əvəz edəcək.@endif</p>@endif
 @foreach ($report->corrections->where('status', '!=', 'draft') as $new)<p class="note {{ $new->status === 'approved' ? 'warning' : '' }}">{{ $new->status === 'approved' ? 'Bu hesabat düzəldilib və artıq hesaba alınmır.' : 'Bu hesabata düzəliş yazılıb.' }} <a href="{{ route('reports.show', $new->id) }}">Düzəlişə bax</a></p>@endforeach
 
-<dl class="sums small"><div><dt>Hava</dt><dd>{{ $report::WEATHER[$report->weather] }}</dd></div><div><dt>İşçi sayı</dt><dd>{{ $report->workers }}@if ($attendance) <span class="hint">@if (Route::has('attendance'))<a href="{{ route('attendance', [$project->id, 'gun' => $report->work_date->format('Y-m-d')]) }}">{{ $attendance }}</a>@else{{ $attendance }}@endif</span>@endif</dd></div>
+<dl class="sums small"><div><dt>Hava</dt><dd>{{ $report::WEATHER[$report->weather] }}</dd></div><div><dt>İşçi sayı</dt><dd>{{ $report->workers }}</dd></div>
 @if ($report->lost_hours)<div><dt>İtirilən saat</dt><dd>{{ qty($report->lost_hours) }}</dd></div>@endif</dl>
 @if ($report->idle_reason)<p><strong>İş dayanıb:</strong> {{ $report->idle_reason }}</p>@endif
 @if ($report->plan_tomorrow)<p class="lines"><strong>Sabah üçün plan:</strong> {{ $report->plan_tomorrow }}</p>@endif

@@ -21,7 +21,6 @@ use App\Support\Supply\Warehouse;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -76,21 +75,6 @@ class Reporting
             ->when($deal->ends_on, fn (Builder $query) => $query->where('work_date', '<', day_after($deal->ends_on->format('Y-m-d'))))->max('work_date');
 
         return $day === null ? null : Carbon::parse($day);
-    }
-
-    /** How many people the attendance has on this day; null as long as nobody has marked anyone. A crew has as many as have come. */
-    public static function present(int $projectId, Carbon $day): ?int
-    {
-        $marks = DB::table('attendances')->where('project_id', $projectId)->where('work_date', '>=', $day->format('Y-m-d'))->where('work_date', '<', day_after($day->format('Y-m-d')))->get(['share', 'people']);
-
-        return $marks->isEmpty() ? null : (int) $marks->sum(fn (object $mark) => decimal($mark->share)->isPositive() ? $mark->people ?? 1 : 0);
-    }
-
-    /** How many of them other reports of the day have counted already. A correction counts nobody until it takes the place of the old report. */
-    public static function counted(int $projectId, Carbon $day): int
-    {
-        return (int) DailyReport::current()->where('project_id', $projectId)->where('work_date', '>=', $day->format('Y-m-d'))->where('work_date', '<', day_after($day->format('Y-m-d')))
-            ->where(fn (Builder $query) => $query->whereNull('corrects_id')->orWhere('status', 'approved'))->sum('workers');
     }
 
     /** A report can be changed until it is sent, and again after it has been returned. */

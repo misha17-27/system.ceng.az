@@ -407,7 +407,6 @@ class LabourReportsTest extends TestCase
         $this->assertSame('320.00', $this->owed($deal)[0]);
     }
 
-    /** Five of a crew, a master for half a day and three more: nine. Another report has five of them, so four are left for this one. */
     /** Four people on each of four works are asked about, written down and paid with the same questions to the database as two on each of two. */
     public function test_more_people_and_works_do_not_ask_the_database_more_often(): void
     {
@@ -458,31 +457,5 @@ class LabourReportsTest extends TestCase
             $this->assertSame([$size * $size, $size * $size], [Accrual::where('project_id', $this->project->id)->where('status', 'confirmed')->count(), Accrual::where('project_id', $this->project->id)->where('status', 'cancelled')->count()]);
         }
         $this->assertSame(array_map(fn (array $asked) => $asked[1], $counts), array_map(fn (array $asked) => $asked[2], $counts));
-    }
-
-    public function test_how_many_people_were_there(): void
-    {
-        $box = fn () => $this->formOn($this->switchTo('foreman')->get(route('reports.create', $this->project->id)), route('reports.create', $this->project->id))['workers'];
-        $report = $this->report('manager', more: ['workers' => '5']);
-        // Nobody is there who could have been marked: the report is as it was.
-        $this->assertSame(['', false], [$box(), str_contains($this->seen($report), 'Davamiyyət')]);
-        $crew = $this->deal('Rəşadın dəstəsi', 'day', '30', more: ['starts_on' => '2026-12-01', 'performer_kind' => 'crew']);
-        $this->assertStringContainsString('İşçi sayı 5 Davamiyyət hələ yazılmayıb', $this->seen($report));
-        $people = array_map(fn (string $name) => $this->deal($name, 'day', '35', more: ['starts_on' => '2026-12-01']), ['Elşən', 'Rauf', 'Tural', 'Vaqif', 'Nicat']);
-        $this->mark($crew, '2026-12-20', people: 5);
-        foreach ($people as $at => $one) {
-            $this->mark($one, '2026-12-20', share: ['0.5', '1', '1', '1', '0'][$at]);
-        }
-        $this->mark($people[4], '2026-12-19');
-        $this->assertStringContainsString('İşçi sayı 5 Davamiyyətdə: 9 nəfər', $this->seen($report));
-        $page = $this->switchTo('foreman')->get(route('reports.create', $this->project->id))->assertSee('Davamiyyətdə bu gün 9 nəfər var, 5 nəfər başqa hesabatlarda yazılıb.');
-        $this->assertSame('4', $this->formOn($page, route('reports.create', $this->project->id))['workers']);
-        // A correction that nobody has approved yet does not count the same people twice.
-        $this->post(route('reports.send', $report->id));
-        $this->report('foreman', 'B02', ['workers' => '4']);
-        $this->switchTo('foreman')->get(route('reports.create', $this->project->id))->assertSee('Davamiyyətdə bu gün 9 nəfər var, hamısı başqa hesabatlarda yazılıb.');
-        $this->assertSame('', $box());
-        $this->travelTo('2026-12-21 18:00');
-        $this->assertSame('', $box());
     }
 }
