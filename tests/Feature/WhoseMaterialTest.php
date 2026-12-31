@@ -226,6 +226,19 @@ class WhoseMaterialTest extends TestCase
         $this->assertSame(['done', 'done'], [$line->refresh()->status, $line->request->status]);
     }
 
+    /** 60 of the 100 for Bina 01 lie in the store. The second lorry brings 60 instead of 40, and Bina 01 uses all of them up at once. So it needs only 40 of those that lie there, and others may have the rest. */
+    public function test_what_a_building_uses_up_at_once_frees_what_it_no_longer_needs(): void
+    {
+        $order = $this->buy([[$line = $this->toBuy('B01', '100'), '100', '10']]);
+        $this->comes($order, '60');
+        $this->assertSame(['60', '60', '0', '0'], $this->kept());
+        $second = $this->pour($this->startReceipt($order->refresh()), '60', ['B01' => '60']);
+        $this->assertSame(['60', '40', '0', '20'], $this->kept());
+        $this->assertSame('done', $line->refresh()->status);
+        $this->cancelReceipt($second)->assertSessionHasNoErrors();
+        $this->assertSame(['60', '40', '0', '20'], $this->kept(), 'what is free stays free');
+    }
+
     /** The same, and it was the system that asked for a new decision: other bags have passed from Bina 02 into the general store. */
     public function test_a_transfer_before_the_receipt_is_corrected_leaves_the_order_to_its_request(): void
     {
