@@ -1,19 +1,20 @@
 @extends('layout')
 @section('title', "Müqavilə dəyişikliyi № {$change->number}")
 @section('content')
-@php([$staff, [$colour, $state], $isAsked] = [! auth()->user()->isOutsider(), $view::STATES[$view->state], $people !== null])
+{{-- $isOld: another sheet has taken its place. Not if the company has gone back to what was agreed to on this one. --}}
+@php([$staff, [$colour, $state], $isAsked, $isOld] = [! auth()->user()->isOutsider(), $view::STATES[$view->state], $people !== null, ! $isLast && ! ($view->state === 'yes' && $view->said->is($sheet))])
 @if ($staff)<p class="note">Sifarişçi bu səhifəni belə görür.@can('see-changes') <a href="{{ route('changes.show', $change->id) }}">Əməkdaşların səhifəsi</a>@endcan</p>@endif
 {{-- Somebody was quicker, and the form has gone with what was typed into it. --}}
 @if (! $answers && filled(old('comment')))<p class="note">Yazdığınız şərh göndərilmədi: “{{ old('comment') }}”</p>@endif
 <p class="crumb"><a href="{{ route('cabinet.show', $project->id) }}#deyisiklikler">{{ $project->name }}, müqavilə dəyişiklikləri</a></p>
-<div class="head"><div><h1>Müqavilə dəyişikliyi № {{ $change->number }}</h1><p class="hint">{{ $sheet->sent_at->format('d.m.Y') }}. Göndərib: {{ $sheet->sender->full_name }}@if ($sheet->sender->phone), {{ $sheet->sender->phone }}@endif</p></div><span class="tag {{ $isLast ? $colour : 'plain' }}">{{ match (true) { ! $isLast => 'Köhnə vərəq', $answers => 'Cavabınız gözlənilir', default => $state } }}</span></div>
+<div class="head"><div><h1>Müqavilə dəyişikliyi № {{ $change->number }}</h1><p class="hint">{{ $sheet->sent_at->format('d.m.Y') }}. Göndərib: {{ $sheet->sender->full_name }}@if ($sheet->sender->phone), {{ $sheet->sender->phone }}@endif</p></div><span class="tag {{ $isOld ? 'plain' : $colour }}">{{ match (true) { $isOld => 'Köhnə vərəq', $answers => 'Cavabınız gözlənilir', default => $state } }}</span></div>
 @if ($isCurrent && $change->status === 'approved')<p class="note success">Bu dəyişiklik {{ $change->decided_at->format('d.m.Y') }} tarixindən qüvvədədir.</p>
-@elseif (! $isLast)<p class="note">Bu, köhnə vərəqdir: sonra yenisi göndərilib. <a href="{{ route('cabinet.change', [$project->id, $others->first()->id]) }}">Yeni vərəqə baxın</a></p>
+@elseif ($isOld)<p class="note">Bu, köhnə vərəqdir: sonra yenisi göndərilib. <a href="{{ route('cabinet.change', [$project->id, $others->first()->id]) }}">Yeni vərəqə baxın</a></p>
 @else<p class="note {{ $isAsked && $sheet->answer_by->isBefore(today()) ? 'warning' : '' }}">@switch($view->state)
 @case('asked'){{ $answers ? 'Cavabınız' : 'Cavab' }} {{ $sheet->answer_by->format('d.m.Y') }} tarixinə qədər {{ $sheet->answer_by->isBefore(today()) ? 'lazım idi.' : 'lazımdır.' }}@if ($answers) Vərəqi oxuyun və <a href="#cavab">cavab verin</a>.@elseif ($isAsked) {{ $people->isEmpty() ? 'Sizin tərəfdən cavab verən şəxs hələ seçilməyib: bunu şirkətə bildirin.' : 'Cavabı verir: '.$people->pluck('full_name')->implode(', ').'.' }}@endif @break
-@case('counting'){{ match ($sheet->answer) { 'yes' => 'Yenidən hesablanır. Rəqəmlər eyni qalarsa, razılığınız qüvvədə qalır. Dəyişərsə, sizə yeni vərəq göndəriləcək.', 'no' => 'Yenidən hesablanır. Hazır olanda sizə yeni vərəq göndəriləcək.', default => 'Yenidən hesablanır, ona görə indi cavab lazım deyil. Hazır olanda sizə yeni vərəq göndəriləcək.' } }}@break
-@case('yes'){{ $isCurrent ? 'Razılıq verilib. İndi qərarı şirkət verir, nəticə burada görünəcək.' : "Bu vərəqdəki rəqəmlər sonra dəyişib. Razılıq kağız üzərində verilib: {$view->difference()}." }}@break
-@case('no')Razılıq verilməyib. Şirkət dəyişikliyi yenidən hesablayacaq və ya ondan imtina edəcək.@break
+@case('counting'){{ match ($sheet->answer) { 'yes' => 'Yenidən hesablanır. Rəqəmlər eyni qalarsa, razılığınız qüvvədə qalır. Dəyişərsə, sizə yeni vərəq göndəriləcək.', 'no' => 'Yenidən hesablanır. Yeni razılıq lazım olsa, sizə yeni vərəq göndəriləcək.', default => 'Yenidən hesablanır, ona görə indi cavab lazım deyil. Yeni razılıq lazım olsa, sizə yeni vərəq göndəriləcək.' } }}@break
+@case('yes'){{ $isCurrent ? 'Razılıq verilib. İndi qərarı şirkət verir, nəticə burada görünəcək.' : 'Bu vərəqdəki rəqəmlər sonra dəyişib. Razılıq '.($view->said->sent_at ? "{$view->said->answered_at->format('d.m.Y')} tarixində" : 'kağız üzərində')." verilib: {$view->difference()}. İndi qərarı şirkət verir." }}@break
+@case('no'){{ $view->said->isLike($sheet) ? 'Razılıq verilməyib.' : "Bu vərəqdəki rəqəmlər sonra dəyişib. Razılıq verilməyib: {$view->difference()}." }} Şirkət dəyişikliyi yenidən hesablayacaq və ya ondan imtina edəcək.@break
 @case('approved')Bu vərəqdəki rəqəmlər qüvvəyə minməyib. Dəyişiklik {{ $change->decided_at->format('d.m.Y') }} tarixindən başqa rəqəmlərlə qüvvədədir: {{ $view->difference() }}.@break
 @case('refused')Şirkət bu dəyişiklikdən imtina edib. Müqavilə dəyişmir.@break
 @case('withdrawn')Şirkət bu dəyişikliyi geri götürüb. Müqavilə dəyişmir, cavab lazım deyil.@break

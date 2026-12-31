@@ -152,10 +152,10 @@ class Unagreed
         return $this->rows->reduce(fn (BigDecimal $sum, object $row) => $sum->plus($row->sale ?? 0), BigDecimal::zero()->toScale(2));
     }
 
-    /** So many lines of the estimate have no sale price: they are not in that sum. */
+    /** So many works have no sale price: they are not in that sum. Of what an open request alone says to be done nobody knows it. Material has none, it stands in no estimate. */
     public function unpriced(): int
     {
-        return $this->rows->filter(fn (object $row) => isset($row->line) && $row->sale === null)->count();
+        return $this->rows->filter(fn (object $row) => ! isset($row->extra) && $row->sale === null)->count();
     }
 
     /** @return ?string "2 mövqe, 125,00 AZN", as far as this person may read it, where the page has counted the progress anyway. Null if nothing is done beyond the estimate */

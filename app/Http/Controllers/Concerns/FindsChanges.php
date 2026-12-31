@@ -40,18 +40,25 @@ trait FindsChanges
         return $change;
     }
 
-    /** With "Dəyişmir" chosen, the number that the form itself has put into the box is only left over there. Another one was typed, and then one of the two is a mistake. */
+    /** With "Dəyişmir" or the sum of the rows chosen, the number that the form itself has put into the box is only left over there. Another one was typed, and then one of the two is a mistake. */
     private function dropLeftOver(Request $request, string $box, BigDecimal|int|null $shown): void
     {
-        if ($shown !== null && $request->input('way') === 'same' && Amount::parse($request->input($box))?->isEqualTo($shown)) {
+        if ($shown !== null && in_array($request->input('way'), ['same', 'rows'], true) && Amount::parse($request->input($box))?->isEqualTo($shown)) {
             $request->merge([$box => null]);
         }
     }
 
-    /** A new line that was typed while a colleague was quicker. Of one that is there already only a number is lost. */
+    /** What was typed while a colleague was quicker: a new line, or another sum with its reason. Of a line that is there already only a number is lost. */
     private function typedLine(Request $request): string
     {
-        return filled($request->isMethod('get') ? $request->old('name') : $request->input('name')) ? $this->unsaved($request) : '';
+        $typed = $request->isMethod('get') ? $request->old() : $request->all();
+        $sum = blank($typed['amount'] ?? null) ? '' : (['more' => '+', 'less' => '-'][$typed['way'] ?? ''] ?? '')."{$typed['amount']} AZN";
+
+        return match (true) {
+            filled($typed['name'] ?? null) => $this->unsaved($request),
+            $sum !== '' => " Yazdığınız məbləğ saxlanılmadı: {$sum}".(blank($typed['amount_reason'] ?? null) ? '' : ", “{$typed['amount_reason']}”").'.',
+            default => '',
+        };
     }
 
     private function back(Change $change): RedirectResponse

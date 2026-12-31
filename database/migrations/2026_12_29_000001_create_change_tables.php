@@ -95,6 +95,8 @@ return new class extends Migration
                 $table->string('what', 1000);
                 $table->json('lines');
                 $table->decimal('amount', 16, 2);
+                // Whether VAT is in the sum, as the contract said it on that day.
+                $table->string('vat', 20);
                 $table->string('amount_reason', 300)->nullable();
                 $table->integer('days');
                 $table->string('days_reason', 300)->nullable();

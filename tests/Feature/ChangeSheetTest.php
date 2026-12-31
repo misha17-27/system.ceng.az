@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Change;
 use App\Models\ChangeAnswer;
+use App\Models\Contract;
 use App\Models\User;
 use App\Support\Change\Changes;
 use App\Support\Change\ChangeSums;
@@ -166,6 +167,27 @@ class ChangeSheetTest extends TestCase
         $this->changeForwarded($gift->refresh());
         $this->assertFalse((new ChangeSums($gift->fresh()))->needsConsent());
         $this->pressApprove($gift)->assertSessionHas('success');
+    }
+
+    /** 1 000 with VAT in it and 1 000 without are not the same money. What was agreed to stays on the sheet as it was read, and the customer is asked anew. */
+    public function test_the_same_number_with_another_vat_is_another_sum(): void
+    {
+        [$line, $other] = [$this->line('1', '8000', more: ['sale_price' => '25']), $this->line('2', '10')];
+        $contract = $this->signed(['vat' => 'ƏDV ilə']);
+        $change = $this->changeAgreed($this->changeRow($this->changeAsked(), $line, '40'));
+        // Of this one only the days change, and they have nothing to do with VAT.
+        $days = $this->changeAgreed($this->changeDays($this->changeAsked(), 3));
+        $sheet = $change->answers()->sole();
+        $isAgreed = fn (Change $change) => (new ChangeSums($change->fresh()))->isAgreed();
+        $this->assertSame([true, true], [$isAgreed($change), $isAgreed($days)]);
+        Contract::whereKey($this->project->contract()->value('id'))->update(['vat' => 'ƏDV-siz']);
+        $this->assertSame([false, true], [$isAgreed($change), $isAgreed($days)]);
+        $this->assertStringContainsString('Məbləğ ƏDV ilə 200 000,00 AZN 201 000,00 AZN +1 000,00 AZN', $this->openSheet($sheet));
+        $this->assertSame(['project' => Changes::MOVED], $this->refusal(fn () => app(Changes::class)->approve($change, $this->people['director'], fn () => null)));
+        $new = $this->changeSent($change->refresh());
+        $this->assertSame(['ƏDV-siz', '1000.00'], [$new->vat, $new->amount]);
+        $this->changeAnswered($new);
+        $this->pressApprove($change)->assertSessionHasNoErrors()->assertSessionHas('success');
     }
 
     // ---- which sheet is in force

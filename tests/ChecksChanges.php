@@ -205,6 +205,12 @@ trait ChecksChanges
         return $this->changeApproved($change);
     }
 
+    /** The line that goes on with this one at another price since a request is in force. */
+    protected function goesOn(EstimateLine $line): EstimateLine
+    {
+        return EstimateLine::with(['site', 'estimate'])->findOrFail(ChangeLine::where('from_line_id', $line->id)->whereNotNull('estimate_line_id')->latest('id')->value('estimate_line_id'));
+    }
+
     /**
      * A corrected file of an estimate that says something else than what was signed: from the comparison to the request. Goes with MakesWorkbook.
      *

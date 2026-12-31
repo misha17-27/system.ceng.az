@@ -8,6 +8,7 @@ use App\Models\EstimateLine;
 use App\Models\Notice;
 use App\Models\ScheduleTask;
 use App\Models\ScheduleVersion;
+use App\Models\User;
 use App\Support\Change\ChangeCheck;
 use App\Support\Change\ChangeDays;
 use App\Support\Change\Changes;
@@ -456,9 +457,10 @@ class ChangeDaysTest extends TestCase
         $this->assertStringContainsString('Qapı (B01-003): 27.02.2027 tarixində başlamalıdır', $soon());
         $this->changeInForce($tiles, '40');
         $told = Notice::where('type', 'change_work')->get();
-        // The foreman is told of the request itself and not once more of the work, and the buyer has nothing to do with these two.
-        $this->assertSame([[$keeper->id], 'Dəyişiklik № 1 təsdiqlənib, iş qrafiki dəyişib: “Kafel” 22.02.2027 – 01.03.2027; “Qapı” 02.03.2027 – 03.03.2027'], [$told->pluck('notifiable_id')->all(), $told[0]->data['text']]);
-        $this->assertSame(1, Notice::where('type', 'change_result')->where('notifiable_id', $this->people['foreman']->id)->count());
+        // The foreman reads his new days in the notice about the request itself and gets no second one, and the buyer has nothing to do with these two.
+        $this->assertSame([[$keeper->id], 'Dəyişiklik № 1 təsdiqlənib, iş qrafiki dəyişib: “Kafel” 22.02.2027 – 01.03.2027'], [$told->pluck('notifiable_id')->all(), $told[0]->data['text']]);
+        $result = fn (string $who) => Notice::where('type', 'change_result')->where('notifiable_id', $this->people[$who]->id)->sole()->data['text'];
+        $this->assertSame(['Dəyişiklik № 1: Təsdiqlənib. Qrafikdə sizin işləriniz: “Qapı” 02.03.2027 – 03.03.2027', 'Dəyişiklik № 1: Təsdiqlənib'], [$result('foreman'), $result('manager')]);
         // It does not begin within a week any more, and nobody is reminded of the former day.
         $this->assertSame('', $soon());
         $this->assertWarningsAreTrue();
@@ -838,6 +840,88 @@ class ChangeDaysTest extends TestCase
         $this->changeRow($change, $line, '5');
         $this->assertSame(['Növbə sizdədir: hesabı yoxlayın, sonra “Hesab hazırdır” düyməsini basın.', ['Hesab hazırdır']], $turn('estimator'));
         $this->assertSame([], $turn('manager')[1]);
+    }
+
+    /** The plan in force ends on 24.03, the manager has shortened it to 17.03 and asks for the days that are still missing: the contract ends on 13.03. The form speaks of the schedule that is about to be approved, as the request does. */
+    public function test_a_schedule_that_gets_shorter_needs_only_the_days_that_are_missing(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22', 'ends_on' => '2027-03-13']);
+        [$tiles, $paint] = [$this->line('1', '100', more: ['name' => 'Kafel']), $this->line('2', '60', more: ['name' => 'Boya'])];
+        $task = $this->inForce($tiles, '100', '2027-03-01', '2027-03-24');
+        $url = route('schedule.edit', $task->id);
+        $this->switchTo('manager')->put($url, [...$this->scheduleForm($tiles, '100', '2027-03-01', '2027-03-17'), 'version' => $this->versionOf($url)])->assertSessionHasNoErrors();
+        $change = $this->changeAsked(who: 'manager');
+        $change->forceFill(['source' => 'schedule'])->save();
+        $this->assertSame(['longer', '3', ''], $this->boxes($change));
+        $this->get(route('changes.days', $change->id))->assertSee('17.03.2027 tarixində bitəcək')->assertDontSee('24.03.2027 tarixində bitəcək');
+        // A work that the request itself moves ends as the request says, whatever waits: 125 m² at the speed of the plan in force.
+        $this->changeRow($change, $tiles, '25');
+        $this->assertSame(['Kafel' => '125 01.03–30.03'], $this->foreseen($change));
+        $this->assertSame(['longer', '14', ''], $this->boxes($change));
+    }
+
+    /** A line was taken out before the contract was signed, and its work still stands in the schedule. A request brings the line back, and its work with it. */
+    public function test_the_work_of_a_line_that_comes_back_counts_again(): void
+    {
+        [$tiles, $paint] = [$this->line('1', '100', more: ['name' => 'Kafel']), $this->line('2', '60', more: ['name' => 'Boya'])];
+        $this->inForce($tiles, '100', '2027-03-08', '2027-03-18');
+        $this->inForce($paint, '60', '2027-03-01', '2027-03-04');
+        $tiles->forceFill(['removed_in' => $tiles->estimate_id])->save();
+        $this->signed(['starts_on' => '2027-02-22', 'ends_on' => '2027-03-15', 'amount' => '1320']);
+        $change = $this->changeRow($this->changeAsked(), $paint, '1');
+        $this->assertSame(0, (new ChangeCheck($change->fresh()))->days()->contractDays());
+        $new = 'Yeni mövqelər hələ qrafikdə yoxdur';
+        $this->changeRow($change, $tiles->refresh(), '100', '22');
+        $this->assertSame(3, (new ChangeCheck($change->fresh()))->days()->contractDays());
+        $this->switchTo('manager')->get(route('changes.days', $change->id))->assertSee('18.03.2027 tarixində bitəcək')->assertDontSee($new);
+        // Of a line that is quite new there is no work yet.
+        $this->changeNew($change, 'Qapı', '4', '80', ['unit' => 'ədəd']);
+        $this->get(route('changes.days', $change->id))->assertSee("{$new} və onların vaxtı burada hesablanmayıb: 1.");
+    }
+
+    /** The director has the page open, and meanwhile the manager writes other days for the same work. They would go with the approval, so the director looks at the page once more. */
+    public function test_an_edit_that_would_go_is_seen_by_the_director_first(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        $task = $this->inForce($tiles = $this->line('1', '100', more: ['name' => 'Kafel']), '100', '2027-03-01', '2027-03-11');
+        $change = $this->changeAgreed($this->changeRow($this->changeAsked(), $tiles, '40'));
+        $seen = fn () => (new ChangeCheck($change->fresh()))->mark();
+        $edit = function (string $to) use ($task, $tiles) {
+            $url = route('schedule.edit', $task->id);
+            $this->switchTo('manager')->put($url, [...$this->scheduleForm($tiles, '100', '2027-03-08', $to), 'version' => $this->versionOf($url)])->assertSessionHasNoErrors();
+        };
+        $approve = fn (string $mark) => $this->switchTo('director')->from(route('changes.show', $change->id))->post(route('changes.approve', $change->id), ['version' => $mark]);
+        $mark = $seen();
+        $edit('2027-03-18');
+        $approve($mark)->assertSessionHasErrors();
+        $this->assertSame(['deciding', '100 08.03–18.03'], [$change->refresh()->status, $this->wanted($task)]);
+        $this->get(route('changes.show', $change->id))->assertSee('Bu işlərin təsdiq gözləyən başqa düzəlişləri var: “Kafel”.');
+        // Other days of the same edit are another thing to look at.
+        $mark = $seen();
+        $edit('2027-03-20');
+        $approve($mark)->assertSessionHasErrors();
+        $approve($seen())->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame(['approved', null, '140 01.03–16.03'], [$change->refresh()->status, $this->wanted($task), $this->plan($task)]);
+    }
+
+    /** Two requests one after the other, and somebody who has not looked in between: each of them is told of by itself. */
+    public function test_a_second_request_does_not_take_the_place_of_what_nobody_has_read_yet(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        [$keeper, $buyer] = [$this->people['storekeeper'], $this->people['buyer']];
+        [$tiles, $doors] = [$this->line('1', '100', more: ['name' => 'Kafel']), $this->line('3', '10', more: ['name' => 'Qapı'])];
+        $this->inForce($tiles, '100', '2027-02-22', '2027-02-26', ['responsible_id' => $keeper->id]);
+        $this->inForce($doors, '10', '2027-03-08', '2027-03-10', ['responsible_id' => $buyer->id]);
+        [$first, $second] = [$this->changeInForce($tiles, '40'), $this->changeInForce($doors, '10')];
+        $told = fn (User $who) => Notice::where('type', 'change_work')->where('notifiable_id', $who->id)->whereNull('read_at')->pluck('subject')->all();
+        $this->assertSame([["schedule:{$this->project->id}/{$first->id}"], ["schedule:{$this->project->id}/{$second->id}"]], [$told($keeper), $told($buyer)]);
+        $this->changeInForce($tiles, '20');
+        $this->assertCount(2, $told($keeper));
+        // One look at the schedule is enough for all of them.
+        $notice = Notice::where('type', 'change_work')->where('notifiable_id', $keeper->id)->first();
+        $this->assertSame(route('schedule', $this->project->id), $notice->url());
+        $this->switchTo($keeper)->get($notice->url())->assertOk();
+        $this->assertSame([[], 1], [$told($keeper), count($told($buyer))]);
     }
 
     /** A new work or new days that nobody has approved yet: they wait for the tiles as well, and move with them as if the manager had made the tiles longer. */

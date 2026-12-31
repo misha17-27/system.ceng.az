@@ -4,6 +4,7 @@ namespace App\Models;
 
 use App\Support\Change\ChangeSums;
 use App\Support\Text;
+use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\MorphMany;
@@ -18,9 +19,9 @@ class ChangeAnswer extends Model
     public const ANSWERS = ['yes' => 'Razıyam', 'no' => 'Razı deyiləm'];
 
     /** Of a sheet in a list. Its rows are left out: there may be thousands of them. */
-    public const SHORT = ['id', 'change_id', 'what', 'amount', 'days', 'answer_by', 'sent_at', 'seen_by', 'seen_at', 'answer', 'user_id', 'answered_at', 'in_force', 'name', 'dated_on'];
+    public const SHORT = ['id', 'change_id', 'what', 'amount', 'vat', 'days', 'answer_by', 'sent_at', 'seen_by', 'seen_at', 'answer', 'user_id', 'answered_at', 'in_force', 'name', 'dated_on'];
 
-    protected $fillable = ['what', 'lines', 'amount', 'amount_reason', 'days', 'days_reason', 'files', 'answer_by', 'form_key'];
+    protected $fillable = ['what', 'lines', 'amount', 'vat', 'amount_reason', 'days', 'days_reason', 'files', 'answer_by', 'form_key'];
 
     protected function casts(): array
     {
@@ -77,10 +78,10 @@ class ChangeAnswer extends Model
         return $this->isWaiting() && $this->answer_by->isBefore(today());
     }
 
-    /** What a signature under this sheet is about: its rows, its sum and its days, with the reasons that somebody has written for them. Where there are no rows, only the words say what it is for. */
+    /** What a signature under this sheet is about: its rows, its sum with or without VAT and its days, with the reasons that somebody has written for them. Where there are no rows, only the words say what it is for. */
     public function mark(): string
     {
-        return seen([$this->days, $this->amount, ChangeSums::agreed($this->lines), $this->lines ? null : Text::plain($this->what), Text::plain($this->amount_reason), Text::plain($this->days_reason)]);
+        return seen([$this->days, $this->amount, BigDecimal::of($this->amount)->isZero() ? null : $this->vat, ChangeSums::agreed($this->lines), $this->lines ? null : Text::plain($this->what), Text::plain($this->amount_reason), Text::plain($this->days_reason)]);
     }
 
     public function isLike(self $other): bool

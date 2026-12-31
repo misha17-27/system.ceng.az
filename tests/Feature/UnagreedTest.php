@@ -144,8 +144,28 @@ class UnagreedTest extends TestCase
         $block = $this->block();
         $this->assertStringContainsString('smetadan çıxarılıb görülüb 30 m²', $block);
         $this->assertStringContainsString('məlum deyil', $block);
-        $this->assertStringContainsString('1 mövqenin satış qiyməti məlum deyil', $block);
+        $this->assertStringContainsString('Satış qiyməti məlum olmayan işlər bu cəmə daxil deyil: 1.', $block);
         $this->assertStringContainsString('300,83', $block);
+    }
+
+    /** 12 m of a fence for which nobody has a price yet: that is not nothing. */
+    public function test_work_that_stands_only_in_a_request_has_no_price_and_is_not_worth_nothing(): void
+    {
+        $line = $this->line('1', '100', more: ['sale_price' => '25']);
+        $this->signed();
+        $this->changeAsked(['what' => 'Həyətin arxa hasarı uzanıb', 'done_quantity' => '12', 'done_unit' => 'm', 'files' => [$this->picture()]]);
+        foreach (['director', 'finance'] as $who) {
+            $block = $this->block($who);
+            $this->assertStringContainsString('Görülən işin satış qiyməti məlum deyil.', $block, $who);
+            $this->assertStringNotContainsString('0,00 AZN', $block, $who);
+        }
+        $this->done($line, '104');
+        $this->assertStringContainsString('Görülən işin cəmi, satış qiyməti ilə: 100,00 AZN . Satış qiyməti məlum olmayan işlər bu cəmə daxil deyil: 1.', $this->block('finance'));
+        $this->assertStringNotContainsString('satış qiyməti', $this->block('foreman'));
+        // Material alone is no work: it stands in no estimate and has no sale price that anybody waits for.
+        $this->assertSame(1, (new Unagreed($this->project))->unpriced());
+        $this->extra('Ankraj', '40', '3.5');
+        $this->assertSame(1, (new Unagreed($this->project))->unpriced());
     }
 
     // ---- who sees what
@@ -244,8 +264,8 @@ class UnagreedTest extends TestCase
             $this->assertStringContainsString($text, $block);
         }
         $this->assertStringNotContainsString('Hələ görülməyib', $block);
-        // Until somebody counts it nobody knows what it is worth, and that is not a price that is missing.
-        $this->assertSame(0, (new Unagreed($this->project))->unpriced());
+        // Until somebody counts it nobody knows what it is worth.
+        $this->assertSame(1, (new Unagreed($this->project))->unpriced());
 
         // The same work stands in the list once: by its line, if the request is about that.
         $this->done($line, '105');

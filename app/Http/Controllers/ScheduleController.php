@@ -39,7 +39,7 @@ class ScheduleController extends Controller
         $project = $this->project($request, $id);
         $view = $this->word($request, 'gorunus');
         $view = isset(self::VIEWS[$view]) ? $view : 'siyahi';
-        Notices::seen($request->user(), $view === 'materiallar' ? "materials:{$id}" : "schedule:{$id}");
+        Notices::seen($request->user(), ...$view === 'materiallar' ? ["materials:{$id}"] : ["schedule:{$id}", "schedule:{$id}/"]);
         $schedule = new Schedule($project);
         $edits = $request->user()->editsSchedule() && ! $project->isClosed();
         // The buildings that the plan is about, and the one that is asked for.

@@ -18,7 +18,7 @@ class PanelController extends Controller
     {
         $closed = $this->word($request, 'hal') === 'bagli';
         $projects = $request->user()->visibleProjects();
-        $page = $projects->clone()->with('contract')->where('status', $closed ? '=' : '!=', 'closed')->orderByDesc('id')->simplePaginate(self::PROJECTS, pageName: 'sehife')->withQueryString();
+        $page = $projects->clone()->with(['contract', 'sites', 'estimates'])->where('status', $closed ? '=' : '!=', 'closed')->orderByDesc('id')->simplePaginate(self::PROJECTS, pageName: 'sehife')->withQueryString();
         [$overdue, $sources] = [new Overdue($ids = $page->pluck('id')->all()), Supply::sourcesOf($ids)];
 
         return view('panel.index', [

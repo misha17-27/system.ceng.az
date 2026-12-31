@@ -205,6 +205,17 @@ class ChangeApprovalTest extends TestCase
         $this->assertSame($gone->id, EstimateLine::where('seq', '7')->sole()->id);
     }
 
+    /** Before the contract the number 5 belonged to two lines, one after the other, and both of them are gone. One request brings them back. */
+    public function test_two_lines_that_had_one_number_come_back_together(): void
+    {
+        $this->line('1', '10', more: ['name' => 'Qapı']);
+        $gone = array_map(fn (string $name, int $since) => $this->line('5', '10', more: ['name' => $name, 'removed_in' => $since, 'removed_after' => 0]), ['Kafel', 'Mərmər'], [2, 3]);
+        $this->signed(['amount' => '220']);
+        $change = $this->changeRow($this->changeRow($this->changeAsked(), $gone[0], '10', '22'), $gone[1], '20', '30');
+        $this->changeApproved($change);
+        $this->assertSame(['1' => 'Qapı', '5' => 'Kafel', '6' => 'Mərmər'], EstimateLine::whereNull('removed_in')->orderBy('seq')->pluck('name', 'seq')->all());
+    }
+
     public function test_two_estimates_in_one_request(): void
     {
         $first = $this->line('1', '100');
@@ -653,7 +664,24 @@ class ChangeApprovalTest extends TestCase
         $this->changeNew($done, 'Lent', '5', '0');
         $this->changeApproved($done);
         $this->assertSame(['estimator', 'foreman', 'manager'], $this->told('change_result', $done));
-        $this->assertSame('Dəyişiklik № 2: Təsdiqlənib. Artıq görülən iş (5 m²) gündəlik hesabata yazılmalıdır', Notice::where('type', 'change_result')->where('subject', $done->subject())->first()->data['text']);
+        $this->assertSame('Dəyişiklik № 2: Təsdiqlənib. Artıq görülən iş (5 m²) gündəlik hesabatda hələ yoxdursa, yazılmalıdır', Notice::where('type', 'change_result')->where('subject', $done->subject())->first()->data['text']);
+    }
+
+    /** Each of them reads the words that were for them, and not those for whoever has the turn after them. */
+    public function test_nobody_reads_that_the_turn_of_another_is_theirs(): void
+    {
+        $line = $this->line('1', '100');
+        $this->signed();
+        $change = $this->changeForwarded($this->changeRow($this->changeAsked(), $line, '40'));
+        $told = function (string $who): array {
+            $notice = Notice::where('type', 'change')->where('notifiable_id', $this->people[$who]->id)->sole();
+
+            return [$notice->read_at === null, $notice->data['text']];
+        };
+        $this->assertSame([[true, 'D'], [false, 'M'], [false, 'E']], array_map($told, ['director', 'manager', 'estimator']));
+        // It comes back to the estimator, and only then the notice is a new one.
+        $this->changeEnded('back', $change, 'Bir də baxın', 'director')->assertSessionHasNoErrors();
+        $this->assertSame([[false, 'D'], [false, 'M'], [true, 'E']], array_map($told, ['director', 'manager', 'estimator']));
     }
 
     /** On the site nobody writes "m²". What stands in the report already must not be written there a second time only because it is called otherwise. */
@@ -662,7 +690,7 @@ class ChangeApprovalTest extends TestCase
         $line = $this->line('1', '100');
         $this->signed(['amount' => '2200']);
         $asked = fn (string $unit) => $this->changeAsked(['done_quantity' => '18', 'done_unit' => $unit, 'files' => [$this->picture()]]);
-        $told = fn (Change $change) => str_contains(Notice::where('type', 'change_result')->where('subject', $change->subject())->first()->data['text'], 'gündəlik hesabata yazılmalıdır');
+        $told = fn (Change $change) => str_contains(Notice::where('type', 'change_result')->where('subject', $change->subject())->first()->data['text'], 'gündəlik hesabatda hələ yoxdursa, yazılmalıdır');
         $first = $this->changeRow($asked('kv.m'), $line, '18');
         $this->approve($this->reported([[$line, '118']]))->assertSessionHasNoErrors();
         $this->assertFalse($told($this->changeApproved($first)));

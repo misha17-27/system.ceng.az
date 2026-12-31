@@ -148,12 +148,13 @@ class Enactment
         [$change, $project] = [$this->change, $this->project];
         Notices::settle($change->subject(), 'change');
         $people = collect([...Changes::everybody($project, [$change->user]), ...$amount->isZero() ? [] : $project->inCharge(Role::Finance)]);
-        $left = $this->unreported();
-        $done = $left->isPositive() ? '. Artıq görülən iş ('.qty($left)." {$change->done_unit}) gündəlik hesabata yazılmalıdır" : '';
-        Notices::tell('change_result', $change->subject(), $project, $people, "{$change->title()}: ".Change::STATUSES['approved'].$done);
-        if ($version) {
-            $this->tellWorkers($version, $people->pluck('id')->push($this->user->id)->all());
-        }
+        [$left, $works] = [$this->unreported(), $this->moved($version)];
+        $done = $left->isPositive() ? '. Artıq görülən iş ('.qty($left)." {$change->done_unit}) gündəlik hesabatda hələ yoxdursa, yazılmalıdır" : '';
+        $mine = fn (User $person) => isset($works[$person->id]) ? '. Qrafikdə sizin işləriniz: '.implode('; ', $works[$person->id]) : '';
+        Notices::tellEach('change_result', $change->subject(), $project, $people, fn (User $person) => "{$change->title()}: ".Change::STATUSES['approved'].$done.$mine($person));
+        // Whoever only answers for a work does not see the request. Its page is the schedule, and every request that moves it is told of by itself.
+        $workers = $works ? Tasks::people($project, 'seesSchedule')->whereIn('id', array_keys($works))->whereNotIn('id', $people->pluck('id')->push($this->user->id)->all()) : [];
+        Notices::tellEach('change_work', "schedule:{$project->id}/{$change->id}", $project, $workers, fn (User $person) => "{$change->title()} təsdiqlənib, iş qrafiki dəyişib: ".implode('; ', $works[$person->id]));
         $this->tellSuppliers($surplus, $positions);
     }
 
@@ -172,13 +173,15 @@ class Enactment
         return $rows->reduce(fn (BigDecimal $left, ChangeLine $row) => $left->minus(BigDecimal::max(BigDecimal::of($done[$row->estimate_line_id] ?? 0)->minus($row->was_quantity), 0)), BigDecimal::of($change->done_quantity));
     }
 
-    /** @param array<int> $told */
-    private function tellWorkers(ScheduleVersion $version, array $told): void
+    /** @return array<int, list<string>> by the person who answers for them the works that the schedule has otherwise from now on */
+    private function moved(?ScheduleVersion $version): array
     {
-        $tasks = $this->check->days()->schedule->tasks->only(array_column($version->changes, 'id'));
-        $workers = Tasks::people($this->project, 'seesSchedule')->whereIn('id', $tasks->map(fn (ScheduleTask $task) => $task->responsible_id)->unique()->all())->whereNotIn('id', $told);
-        $said = array_map(fn (array $one) => "“{$one['title']}” ".($one['now'] ? ScheduleTask::days(Carbon::parse($one['now'][1]), Carbon::parse($one['now'][2])) : 'qrafikdən çıxarılıb'), $version->changes);
-        Notices::tell('change_work', "schedule:{$this->project->id}", $this->project, $workers, "{$this->change->title()} təsdiqlənib, iş qrafiki dəyişib: ".implode('; ', $said));
+        $moved = [];
+        foreach ($version->changes ?? [] as $one) {
+            $moved[$this->check->days()->schedule->tasks->get($one['id'])->responsible_id ?? 0][] = "“{$one['title']}” ".($one['now'] ? ScheduleTask::days(Carbon::parse($one['now'][1]), Carbon::parse($one['now'][2])) : 'qrafikdən çıxarılıb');
+        }
+
+        return $moved;
     }
 
     /** The buyer has to know how much is needed now, and the storekeeper what lies there for nobody. An order that brings too much has a notice of its own, see Surplus. */
@@ -207,7 +210,8 @@ class Enactment
         }
         $left = $surplus ? '. Artıq qalır: '.implode(', ', array_map(fn (object $one) => "{$one->item->name} ".qty($one->quantity)." {$one->item->unit}", $surplus)) : '';
         $people = [...$project->inCharge(Role::Buyer), ...$surplus ? $project->inCharge(Role::Storekeeper) : []];
-        $subject = "stock:{$project->id}".(count($said) === 1 ? '/'.reset($said)[0] : '');
-        Notices::tell('change_stock', $subject, $project, $people, "{$this->change->title()}: ".implode(', ', array_column($said, 1)).$left);
+        // Every request is told of by itself: somebody may not have read about the one before yet.
+        $subject = "stock:{$project->id}/".(count($said) === 1 ? reset($said)[0] : '')."/{$this->change->id}";
+        Notices::tellOf('change_stock', [$subject => "{$this->change->title()}: ".implode(', ', array_column($said, 1)).$left], $project, $people);
     }
 }

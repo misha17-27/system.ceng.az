@@ -202,6 +202,14 @@ class ChangeSourcesTest extends TestCase
         foreach (['foreman' => 1, 'finance' => 0] as $who => $links) {
             $this->assertSame($links, substr_count($this->switchTo($who)->get(route('changes', $this->project->id))->getContent(), $link), $who);
         }
+        // Whoever writes no reports reads what is wrong, and is not told to put it right.
+        foreach (['finance' => [route('changes', $this->project->id)], 'estimator' => [route('changes', $this->project->id), $url]] as $who => $addresses) {
+            foreach ($addresses as $address) {
+                $page = $this->page($address, $who);
+                $this->assertMatchesRegularExpression("/Hesabat düzəldilməlidir ?: artıq hissə {$code} mövqeyinə yazılmalıdır\\./u", $page, $who);
+                $this->assertStringNotContainsString('Hesabatı düzəldin', $page, $who);
+            }
+        }
         $this->switchTo('foreman')->get($this->form("line:{$line->id}"))->assertRedirect(route('changes', $this->project->id))->assertSessionHas('warning', Source::GONE);
 
         // As soon as the other line is full as well, the customer has to be asked.
@@ -242,7 +250,7 @@ class ChangeSourcesTest extends TestCase
         $this->reported([[$other, '3']]);
         $change = $this->changeRow($this->changeAsked(['done_quantity' => '8', 'done_unit' => 'm2', 'files' => [$this->picture()]]), $other, '20');
         $this->changeApproved($change);
-        $this->assertSame('Dəyişiklik № 2: Təsdiqlənib. Artıq görülən iş (5 m2) gündəlik hesabata yazılmalıdır', $told($change));
+        $this->assertSame('Dəyişiklik № 2: Təsdiqlənib. Artıq görülən iş (5 m2) gündəlik hesabatda hələ yoxdursa, yazılmalıdır', $told($change));
 
         // Two doors are not square metres.
         $change = $this->changeAsked(['done_quantity' => '2', 'done_unit' => 'ədəd', 'files' => [$this->picture()]]);

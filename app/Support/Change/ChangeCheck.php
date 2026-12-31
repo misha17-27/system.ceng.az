@@ -45,13 +45,16 @@ class ChangeCheck
     /** @var ?list<object{row: ChangeLine, lines: list<int>, field: string, text: string}> see wrong() */
     private ?array $wrong = null;
 
-    /** @var ?list<object{text: string, url: string, what: string}> see touched() */
+    /** @var ?list<object{text: string, url: string, right: string, what: string}> see problems() */
+    private ?array $problems = null;
+
+    /** @var ?list<object{text: string, url: string, right: string, what: string}> see touched() */
     private ?array $touched = null;
 
     /** @var ?list<object{items: list<EstimateLine|ExtraMaterial>, need: Need, more: BigDecimal, row: ?ChangeLine}> see heaps() */
     private ?array $heaps = null;
 
-    /** @var ?list<object{item: EstimateLine|ExtraMaterial, quantity: BigDecimal, money: ?BigDecimal}> see surplus() */
+    /** @var ?list<object{item: EstimateLine|ExtraMaterial, quantity: BigDecimal, own: BigDecimal, money: ?BigDecimal}> see surplus() */
     private ?array $surplus = null;
 
     public function __construct(public readonly Change $change)
@@ -205,6 +208,9 @@ class ChangeCheck
      */
     public function problems(): array
     {
+        if ($this->problems !== null) {
+            return $this->problems;
+        }
         $say = fn (string $text, string $url, string $right = 'countsChanges') => (object) ['text' => $text, 'url' => $url, 'right' => $right, 'what' => match (true) {
             $right === 'editsSchedule' => 'days',
             str_ends_with($url, '#artiq') => 'surplus',
@@ -213,7 +219,7 @@ class ChangeCheck
         }];
         [$page, $days] = [route('changes.show', $this->change->id), route('changes.days', $this->change->id)];
         if ($this->sums->isEmpty()) {
-            return [$say('Nə dəyişir? Mövqe əlavə edin və ya müddəti yazın.', route('changes.line', $this->change->id))];
+            return $this->problems = [$say('Nə dəyişir? Mövqe əlavə edin və ya müddəti yazın.', route('changes.line', $this->change->id))];
         }
         $found = [];
         foreach ($this->wrong() as $wrong) {
@@ -240,7 +246,7 @@ class ChangeCheck
             $found[] = $say('Müqavilənin son günü ilk günündən əvvəl ola bilməz.', $days, 'editsSchedule');
         }
 
-        return $found;
+        return $this->problems = $found;
     }
 
     /**
@@ -345,10 +351,10 @@ class ChangeCheck
     }
 
     /**
-     * Material that is used, here or on its way, and that nobody needs once the request is in force. If the drawings need more than the estimate, nothing is called left over.
+     * Material that is used, here or on its way, and that nobody needs once the request is in force. What somebody has decided to provide beyond the estimate is counted anew then, see Need::$beyond.
      * Of a request that is in force already it is what is still too much today.
      *
-     * @return list<object{item: EstimateLine|ExtraMaterial, quantity: BigDecimal, money: ?BigDecimal}> "money" by the purchase price of the estimate, only for those with User::seesCosts(). Null: the price is not known
+     * @return list<object{item: EstimateLine|ExtraMaterial, quantity: BigDecimal, own: BigDecimal, money: ?BigDecimal}> "own": how much of it the company itself can have bought at most, the rest is the customer's. "money": what that is worth by the purchase price of the estimate, only for those with User::seesCosts(). Null: the price is not known
      */
     public function surplus(): array
     {
@@ -359,18 +365,35 @@ class ChangeCheck
         foreach ($this->heaps() as $heap) {
             // What was too much before is not made by a request that needs more of it. What was bought outside the estimate was never needed for anything else.
             [$item, $need] = [$heap->items[0], $heap->need];
-            if ($need->beyond !== null || ! $heap->row && ! $heap->more->isNegative()) {
+            if (! $heap->row && ! $heap->more->isNegative()) {
                 continue;
             }
-            $needed = ($need->plan ?? BigDecimal::zero())->plus($isInForce ? 0 : $heap->more);
+            $needed = $isInForce ? $need->total() ?? BigDecimal::zero() : ($need->plan ?? BigDecimal::zero())->plus($heap->more);
             $left = $need->provided()->plus($need->elsewhere())->minus(BigDecimal::max($needed, 0));
             if ($left->isPositive()) {
-                $price = $item instanceof EstimateLine ? $item->purchase_price : $heap->row?->purchase_price;
-                $this->surplus[] = (object) ['item' => $item, 'quantity' => $left, 'money' => $price === null ? null : $left->multipliedBy($price)->toScale(2, RoundingMode::HalfUp)];
+                $this->surplus[] = (object) ['item' => $item, 'quantity' => $left, 'need' => $need, 'price' => $item instanceof EstimateLine ? $item->purchase_price : $heap->row?->purchase_price];
             }
         }
 
-        return $this->surplus;
+        return $this->surplus = $this->valued($this->surplus);
+    }
+
+    /**
+     * The company has paid nothing for what the customer has brought.
+     *
+     * @param  list<object{item: EstimateLine|ExtraMaterial, quantity: BigDecimal, need: Need, price: ?string}>  $left
+     */
+    private function valued(array $left): array
+    {
+        $codes = fn (object $one) => [$one->item->ref(), ...array_map(strval(...), array_keys($one->need->others))];
+        $stock = $left ? Supply::amounts($this->change->project_id, array_values(array_unique(array_merge(...array_map($codes, $left))))) : [];
+
+        return array_map(function (object $one) use ($codes, $stock) {
+            $customers = array_reduce($codes($one), fn (BigDecimal $sum, string $ref) => isset($stock[$ref]) ? $sum->plus($stock[$ref]->used('customer'))->plus($stock[$ref]->onHand('customer')) : $sum, BigDecimal::zero());
+            $own = BigDecimal::min($one->quantity, BigDecimal::max($one->need->provided()->plus($one->need->elsewhere())->minus($customers), 0));
+
+            return (object) ['item' => $one->item, 'quantity' => $one->quantity, 'own' => $own, 'money' => $one->price === null ? null : $own->multipliedBy($one->price)->toScale(2, RoundingMode::HalfUp)];
+        }, $left);
     }
 
     /** What the page shows to whoever decides. When something of it has changed, they have to look again before they press. */
@@ -379,8 +402,9 @@ class ChangeCheck
         [$change, $contract] = [$this->change, $this->change->project->contract];
 
         return seen([
-            $change->only(['status', 'what', 'asked_by', 'site_id', 'done_quantity', 'done_unit', 'amount_reason', 'days', 'days_reason', 'surplus', 'note']), $this->sums->amount(), $this->sums->sheet(), $change->answers->map(fn (ChangeAnswer $sheet) => [$sheet->id, $sheet->answer])->all(), $contract->sum(), $contract->endsOn()->format('Y-m-d'),
+            $change->only(['status', 'what', 'asked_by', 'site_id', 'done_quantity', 'done_unit', 'amount_reason', 'days', 'days_reason', 'surplus', 'note']), $this->sums->amount(), $this->sums->sheet(), $change->answers->map(fn (ChangeAnswer $sheet) => [$sheet->id, $sheet->answer])->all(), $contract->sum(), $contract->vat, $contract->endsOn()->format('Y-m-d'),
             $this->sums->costs(), array_map(fn (object $one) => [$one->item->ref(), $one->quantity], $this->surplus()), $this->days()->foreseen(), array_column($this->touched(), 'text'), array_column($this->problems(), 'text'),
+            $this->days()->dropped()->map(fn (ScheduleTask $task) => [$task->id, $task->is_leaving, (string) $task->wantedVolume(), $task->wantedDay('starts_on'), $task->wantedDay('ends_on')])->values()->all(),
         ]);
     }
 }

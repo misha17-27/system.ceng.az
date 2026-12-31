@@ -157,7 +157,7 @@ class SpeedTest extends TestCase
         foreach (range(1, 2 * $number) as $row) {
             $this->changeNew($change, "Qapı {$row}", '2', '150');
         }
-        $sheet = $change->answers()->forceCreate(['what' => $change->what, 'lines' => [], 'amount' => '0', 'days' => 3, 'sent_by' => $this->people['director']->id, 'sent_at' => now(), 'answer_by' => $day(7), 'form_key' => $this->key()]);
+        $sheet = $change->answers()->forceCreate(['what' => $change->what, 'lines' => [], 'amount' => '0', 'vat' => 'ƏDV-siz', 'days' => 3, 'sent_by' => $this->people['director']->id, 'sent_at' => now(), 'answer_by' => $day(7), 'form_key' => $this->key()]);
         $waits = $this->askedOfTheCustomer($signed, $number);
 
         $estimate = $this->loadedEstimate("Y-{$number}");

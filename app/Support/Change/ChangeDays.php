@@ -2,6 +2,7 @@
 
 namespace App\Support\Change;
 
+use App\Models\ChangeLine;
 use App\Models\ChangeTask;
 use App\Models\ScheduleTask;
 use App\Support\Schedule\Planning;
@@ -76,6 +77,12 @@ class ChangeDays
     private function gone(): array
     {
         return $this->sums->rows->where('what', 'remove')->pluck('estimate_line_id', 'estimate_line_id')->all();
+    }
+
+    /** Whether the line of this work has left the estimate and does not come back with the request: then its days say nothing any more. */
+    private function isOver(ScheduleTask $task): bool
+    {
+        return $task->line->isRemoved() && ! $this->sums->rows->contains(fn (ChangeLine $row) => $row->isNew() && $row->estimate_line_id === $task->estimate_line_id);
     }
 
     /**
@@ -251,7 +258,7 @@ class ChangeDays
     public function endsOn(): ?Carbon
     {
         $new = $this->foreseen();
-        $last = $this->tasks->reject(fn (ScheduleTask $task) => $task->line->isRemoved())->map(fn (ScheduleTask $task, int $id) => array_key_exists($id, $new) ? $new[$id][2] ?? null : $task->day('ends_on'))->filter()->max();
+        $last = $this->tasks->reject($this->isOver(...))->map(fn (ScheduleTask $task, int $id) => array_key_exists($id, $new) ? $new[$id][2] ?? null : $task->day('ends_on'))->filter()->max();
 
         return $last ? Carbon::parse($last) : null;
     }
@@ -261,9 +268,10 @@ class ChangeDays
     {
         $last = $this->endsOn();
         if ($this->sums->change->source === 'schedule') {
-            // Somebody was about to approve a schedule that ends too late, and has asked for these days first.
-            $wanted = $this->schedule->tasks->reject(fn (ScheduleTask $task) => $task->is_leaving || $task->line->isRemoved())->map(fn (ScheduleTask $task) => $task->wantedDay('ends_on'))->max();
-            $last = $wanted ? Carbon::parse(max($wanted, $last?->format('Y-m-d') ?? '')) : $last;
+            // Somebody was about to approve a schedule that ends too late, and has asked for these days first. A work that the request itself moves will end as the request says.
+            $new = $this->foreseen();
+            $wanted = $this->schedule->tasks->reject(fn (ScheduleTask $task) => $task->is_leaving || $this->isOver($task))->map(fn (ScheduleTask $task, int $id) => array_key_exists($id, $new) ? $new[$id][2] ?? null : $task->wantedDay('ends_on'))->filter()->max();
+            $last = $wanted ? Carbon::parse($wanted) : $last;
         }
         $contract = $this->sums->change->project->contract;
 

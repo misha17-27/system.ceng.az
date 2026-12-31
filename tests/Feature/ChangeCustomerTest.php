@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Attachment;
 use App\Models\Change;
 use App\Models\ChangeAnswer;
 use App\Models\LogEntry;
@@ -13,6 +14,7 @@ use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
 use Tests\ChecksChanges;
@@ -491,7 +493,7 @@ class ChangeCustomerTest extends TestCase
         $page = $this->said($this->followingRedirects()->pressAnswer($first, 'no', 'Vaxt azdır'));
         $this->assertStringContainsString('Bu sorğu yenidən hesablanır. Yeni vərəq göndərildikdə cavab verə bilərsiniz.', $page);
         $this->assertStringContainsString('Yazdığınız şərh göndərilmədi: “Vaxt azdır”', $page);
-        $this->assertStringContainsString('Yenidən hesablanır, ona görə indi cavab lazım deyil. Hazır olanda sizə yeni vərəq göndəriləcək.', $page);
+        $this->assertStringContainsString('Yenidən hesablanır, ona görə indi cavab lazım deyil. Yeni razılıq lazım olsa, sizə yeni vərəq göndəriləcək.', $page);
         $this->assertStringNotContainsString('bahalaşıb', $page);
         $this->assertNull($first->refresh()->answer);
         // As long as it is counted, the sheet promises no new sum of the contract.
@@ -557,7 +559,40 @@ class ChangeCustomerTest extends TestCase
         $this->assertStringContainsString('Bu dəyişiklik 24.12.2026 tarixindən qüvvədədir.', $this->said($this->openSheet($sheet)));
     }
 
-    /** They read everything and have no buttons. A made-up form gives them no answer either. */
+    /** Yes to 40, no to 60, and the company goes back to 40: it can only come into force now, and nobody waits for a sheet that is not going to come. */
+    public function test_a_consent_holds_again_when_the_company_goes_back_to_it(): void
+    {
+        $this->mayAgree('customer');
+        $change = $this->changeForwarded($this->fortyMore(days: 0));
+        $line = $change->lines()->sole()->estimateLine;
+        $again = function (string $quantity) use (&$change, $line): void {
+            $this->travel(5)->minutes();
+            $this->changeEnded('back', $change->fresh(), 'Bir də baxın')->assertSessionHasNoErrors();
+            $change = $this->changeForwarded($this->changeRow($change->refresh(), $line, $quantity));
+        };
+        $list = fn () => $this->said($this->switchTo('customer')->get(route('cabinet.show', $this->project->id))->assertOk());
+        $this->pressAnswer($first = $this->changeSent($change), 'yes')->assertSessionHas('success');
+        $again('60');
+        $this->pressAnswer($last = $this->changeSent($change), 'no', 'Bu qədər lazım deyil')->assertSessionHas('success');
+        $again('40');
+        $this->travel(5)->minutes();
+        // On the sheet that they had refused, and on the one that they had agreed to.
+        $said = 'Bu vərəqdəki rəqəmlər sonra dəyişib. Razılıq 23.12.2026 tarixində verilib: +1 000,00 AZN. İndi qərarı şirkət verir.';
+        $this->assertStringContainsString($said, $page = $this->said($this->openSheet($last)));
+        $this->assertStringNotContainsString('yeni vərəq göndəriləcək', $page);
+        $this->assertStringContainsString('Razılıq verilib. İndi qərarı şirkət verir, nəticə burada görünəcək.', $page = $this->said($this->openSheet($first)));
+        $this->assertStringNotContainsString('Köhnə vərəq', $page);
+        $this->assertMatchesRegularExpression('/\+1 000,00 AZN Customer, 23\.12\.2026 10:00 Razılıq verilib/u', $list());
+        // Somebody of them writes that they do not want these either: that is their last word about them.
+        $this->pressPaper($change, ['answer' => 'no', 'comment' => 'Fikrimizi dəyişdik'])->assertSessionHas('success');
+        $this->assertStringContainsString('Bu vərəqdəki rəqəmlər sonra dəyişib. Razılıq verilməyib: +1 000,00 AZN.', $this->said($this->openSheet($last)));
+        $this->assertMatchesRegularExpression('/\+1 000,00 AZN [^№]*Razılıq verilməyib/u', $list());
+        $this->pressPaper($change)->assertSessionHas('success');
+        $this->assertStringContainsString('Razılıq kağız üzərində verilib: +1 000,00 AZN.', $this->said($this->openSheet($last)));
+        $this->pressApprove($change)->assertSessionHas('success');
+        $this->assertStringContainsString('başqa rəqəmlərlə qüvvədədir: +1 000,00 AZN', $this->said($this->openSheet($last)));
+    }
+
     /** A project that is handed over keeps its sheets, and nobody answers, sends or hides anything there any more. */
     public function test_in_a_closed_project_the_sheets_are_only_read(): void
     {
@@ -587,6 +622,7 @@ class ChangeCustomerTest extends TestCase
         $this->assertTrue($file->refresh()->visible_to_customer);
     }
 
+    /** They read everything and have no buttons. A made-up form gives them no answer either. */
     public function test_only_who_has_the_right_can_answer(): void
     {
         $leyla = $this->person('leyla', [Role::Customer]);
@@ -835,7 +871,7 @@ class ChangeCustomerTest extends TestCase
         $this->assertSame([null, 'yes', 'Aygün Quliyeva, direktor', '21.12.2026', '1000.00', 3], [$paper->sent_at, $paper->answer, $paper->name, $paper->dated_on->format('d.m.Y'), $paper->amount, $paper->days]);
         $this->assertSame(1, $paper->attachments()->count());
         $page = $this->said($this->get(route('changes.show', $change->id)));
-        $this->assertStringContainsString('23.12.2026 10:00, kağızdan yazılıb +1 000,00 AZN, +3 iş günü Razıdır: Aygün Quliyeva, direktor, 21.12.2026, kağız üzərində. Sistemə yazıb: Manager. imzali.pdf Vərəqə bax Razıdır', $page);
+        $this->assertStringContainsString('23.12.2026 10:00, kağızdan yazılıb +1 000,00 AZN, +3 iş günü Razıdır: Aygün Quliyeva, direktor, 21.12.2026, kağız üzərində. Sistemə yazıb: Manager. imzali.pdf Sil: imzali.pdf Fayl sistemdən silinəcək, sifarişçi də onu görməyəcək. Səbəb Bəli, sil Vərəqə bax Razıdır', $page);
         // Pressed once more, or with another page of the same paper.
         $this->pressPaper($change, ['dated_on' => '2026-12-21'])->assertSessionHas('warning', 'Bu cavab artıq yazılıb, təkrar yazılmadı.');
         $this->pressPaper($change, ['dated_on' => '2026-12-21'], [$this->picture('ikinci sehife.jpg')])->assertSessionHas('success');
@@ -849,6 +885,57 @@ class ChangeCustomerTest extends TestCase
     }
 
     /** A refusal on paper of what was never sent: then it goes to the cabinet for the first time, not once more. */
+    /** The manager has taken the wrong scan, an invoice of the supplier. It goes with a reason as soon as the right one is there, and nobody opens it any more. */
+    public function test_a_wrong_paper_is_taken_away_with_a_reason(): void
+    {
+        $change = $this->changeForwarded($this->fortyMore());
+        $this->mayAgree('customer');
+        $this->changeSent($change);
+        $this->pressPaper($change, files: [$this->upload('faktura.pdf', self::PDF.'1')])->assertSessionHas('success');
+        $wrong = $change->answers()->sole()->attachments()->sole();
+        $this->switchTo('customer')->get(route('files.show', $wrong->id))->assertOk();
+        [$url, $bag] = [route('changes.paper.drop', [$change->id, $wrong->id]), "sil{$wrong->id}"];
+        foreach (['estimator', 'foreman', 'finance', 'buyer', 'customer'] as $who) {
+            $this->switchTo($who)->post($url, ['reason' => 'Lazım deyil'])->assertForbidden();
+        }
+        $this->switchTo('manager')->get(route('changes.show', $change->id))->assertSee('action="'.$url.'"', false)->assertSee('Sil: faktura.pdf');
+        $this->post($url, ['reason' => ' '])->assertSessionHasErrorsIn($bag, 'reason');
+        // The consent stands on this paper alone.
+        $this->post($url, ['reason' => 'Səhv fayl'])->assertSessionHasErrorsIn($bag, ['reason' => 'Sifarişçinin cavabı yalnız bu sənədlə təsdiqlənir. Əvvəlcə düzgün sənədi əlavə edin, sonra bunu silin.']);
+        $this->pressPaper($change)->assertSessionHas('success');
+        $this->post($url, ['reason' => 'Təchizatçının fakturasıdır'])->assertSessionHasNoErrors()->assertRedirect(route('changes.show', $change->id).'#cavablar')->assertSessionHas('success', 'Fayl silindi.');
+        $this->assertSame(['imzali.pdf'], $change->answers()->sole()->attachments()->pluck('original_name')->all());
+        Storage::disk('local')->assertMissing($wrong->path);
+        foreach (['customer', 'manager'] as $who) {
+            $this->switchTo($who)->get(route('files.show', $wrong->id))->assertNotFound();
+        }
+        $this->assertStringContainsString('Dəyişiklik № 1: cavabın sənədi silindi: faktura.pdf. Səbəb: Təchizatçının fakturasıdır', LogEntry::latest('id')->value('text'));
+        // Pressed once more, and the address of a file that is no paper of an answer.
+        $this->post($url, ['reason' => 'Təchizatçının fakturasıdır'])->assertSessionHasNoErrors();
+        $photo = Attachment::keep($this->picture('zal.jpg'), $change, $this->people['manager']);
+        $this->post(route('changes.paper.drop', [$change->id, $change->attachments()->sole()->id]), ['reason' => 'Bu da'])->assertSessionHasNoErrors();
+        $this->assertSame(1, $change->attachments()->count());
+        // The right one stays, now and after the approval.
+        $right = $change->answers()->sole()->attachments()->sole();
+        $this->pressApprove($change)->assertSessionHas('success');
+        $this->switchTo('manager')->post(route('changes.paper.drop', [$change->id, $right->id]), ['reason' => 'Bu da'])->assertSessionHasErrorsIn("sil{$right->id}", 'reason');
+        $this->assertSame(1, $change->answers()->sole()->attachments()->count());
+    }
+
+    /** The manager writes down what the customer has said in a letter, and the director has given the request back meanwhile: the form has gone, and what was typed is said once more. */
+    public function test_a_paper_that_comes_too_late_is_not_lost_in_silence(): void
+    {
+        $change = $this->changeForwarded($this->fortyMore());
+        $this->mayAgree('customer');
+        $this->changeSent($change);
+        $page = $this->switchTo('manager')->get(route('changes.show', $change->id))->assertOk()->getContent();
+        $this->changeEnded('back', $change->fresh(), 'Qiyməti bir də yoxlayın', 'director')->assertSessionHasNoErrors();
+        $this->followingRedirects();
+        $said = $this->said($this->pressPaper($change, ['answer' => 'no', 'name' => 'Rauf Əliyev, direktor', 'comment' => 'Qiymət bahadır'], page: $page));
+        $this->assertStringContainsString('Yazdığınız cavab saxlanılmadı: razı deyil, Rauf Əliyev, direktor, 23.12.2026, “Qiymət bahadır”. Lazımdırsa, hesab bitəndən sonra onu sənədi ilə birlikdə yenidən yazın.', $said);
+        $this->assertNull($change->answers()->sole()->answer);
+    }
+
     public function test_after_a_refusal_on_paper_the_sheet_can_still_be_sent(): void
     {
         $change = $this->changeForwarded($this->fortyMore());

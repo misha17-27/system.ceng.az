@@ -1,4 +1,4 @@
-{{-- What this person can do now. The orange one is $turn->button(), the others stand beside it. --}}
+{{-- What this person can do now. The orange one is $turn->button(), the others stand beside it. As long as something stands in the way, it is above, see changes.turn. --}}
 @php($button = $turn->button())
 @if ($button === 'forward')<form class="narrow left" style="margin-top:28px" method="post" action="{{ route('changes.forward', $change->id) }}">@csrf<input type="hidden" name="version" value="{{ $check->mark() }}">
 @include('partials.input', ['name' => 'note', 'label' => 'Rəy', 'optional' => true, 'textRows' => 3, 'value' => $change->note, 'extra' => ['maxlength' => 1000], 'hint' => 'Şirkət rəhbəri üçün. Sifarişçi və iş icraçısı bunu görmür.'])
@@ -20,11 +20,13 @@
 @if ($button !== 'line' && $turn->may('line') && $rows->isEmpty())<a class="btn quiet" href="{{ route('changes.line', $change->id) }}">Mövqe əlavə et</a>@endif
 @if ($button !== 'days' && $turn->may('days') && $works->isEmpty())<a class="btn quiet" href="{{ route('changes.days', $change->id) }}">Müddət və işlər</a>@endif
 @includeWhen($turn->may('amount') && $sums->isEmpty(), 'changes.amount', ['opens' => 'Yalnız məbləğ dəyişir'])
-@if ($button !== 'ready' && $turn->may('ready'))<form method="post" action="{{ route('changes.ready', $change->id) }}">@csrf<button class="btn quiet">Hesab hazırdır</button></form>@endif
+@if ($button !== 'ready' && $turn->may('ready') && ! $turn->missing('ready'))<form method="post" action="{{ route('changes.ready', $change->id) }}">@csrf<button class="btn quiet">Hesab hazırdır</button></form>@endif
 {{-- Whoever has pressed the wrong button in the cabinet gets the same sheet once more. --}}
 @if ($button !== 'send' && $turn->may('send') && $sums->isRefused())<a class="btn quiet" href="{{ route('changes.send', $change->id) }}">{{ $change->lastSheet() ? 'Sifarişçiyə yenidən göndər' : 'Sifarişçiyə göndər' }}</a>@endif
 @if ($turn->may('print'))<a class="btn quiet" href="{{ route('changes.print', $change->id) }}">Çap üçün</a>@endif
-@if ($turn->may('paper') && ! $project->isClosed())@include('changes.paper')@endif
+@if ($turn->may('paper') && ! $project->isClosed())@include('changes.paper')
+{{-- The request has moved on while this was typed, and the form has gone. --}}
+@elseif (old('dated_on') !== null)<p class="note" style="flex-basis:100%">Yazdığınız cavab saxlanılmadı: {{ collect([['yes' => 'razıdır', 'no' => 'razı deyil'][old('answer')] ?? null, old('name'), ($day = strtotime((string) old('dated_on'))) ? date('d.m.Y', $day) : null, filled(old('comment')) ? '“'.old('comment').'”' : null])->filter()->implode(', ') }}. Lazımdırsa, hesab bitəndən sonra onu sənədi ilə birlikdə yenidən yazın.</p>@endif
 @includeWhen($button !== 'back' && $turn->may('back'), 'partials.danger', $again)
 @if ($turn->may('refuse'))@include('partials.danger', ['mark' => $stands, 'bag' => 'redd', 'action' => route('changes.refuse', $change->id), 'text' => 'Rədd et', 'question' => 'Müqavilədə heç nə dəyişməyəcək, sorğu tarixçədə qalacaq. Səbəbi iş icraçısı da oxuyacaq: qiymət yazmayın.', 'yes' => 'Bəli, rədd et'])@endif
 {{-- Two buttons that end it would only puzzle whoever may refuse it. --}}

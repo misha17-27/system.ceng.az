@@ -510,12 +510,10 @@ class Changes
         });
     }
 
-    /** The numbers stand from now on. If the last word of the customer was about just these, nothing was counted anew for them since then, see CustomerView. */
+    /** The numbers stand from now on, or since the customer has spoken about just these: then nothing was counted anew for them, see CustomerView. */
     private static function countedAt(ChangeSums $sums): Carbon
     {
-        $said = $sums->change->lastAnswer();
-
-        return $said && $sums->isSame($said) ? $said->answered_at : now();
+        return $sums->answer()?->answered_at ?? now();
     }
 
     /** How the request stands and what the customer has said: whoever gives it back or ends it has to have seen that. */
@@ -590,7 +588,7 @@ class Changes
     {
         $change = $sums->change;
 
-        return ['what' => $change->what, 'lines' => $sums->sheet(), 'amount' => (string) $sums->amount(), 'amount_reason' => $change->amount_reason, 'days' => $change->days, 'days_reason' => $change->days_reason];
+        return ['what' => $change->what, 'lines' => $sums->sheet(), 'amount' => (string) $sums->amount(), 'vat' => $change->project->contract->vat, 'amount_reason' => $change->amount_reason, 'days' => $change->days, 'days_reason' => $change->days_reason];
     }
 
     /** The sheet as it would be sent now, to be looked at before that or to be signed on paper. Nothing is written. */
@@ -710,7 +708,7 @@ class Changes
             // What was sent is what was signed, and what is in force was agreed to as it stood in the sheet by which it came into force.
             // Whoever goes back in the browser to put a slip of the pen right sends another answer with the same form.
             $sheet = $change->status === 'asked' ? $change->lastSheet()
-                : $change->answers()->make([...$isInForce ? $sums->answer()->only(['what', 'lines', 'amount', 'amount_reason', 'days', 'days_reason']) : self::sheet($sums), 'form_key' => $known ? (string) Str::uuid() : $said['form_key']]);
+                : $change->answers()->make([...$isInForce ? $sums->answer()->only(['what', 'lines', 'amount', 'vat', 'amount_reason', 'days', 'days_reason']) : self::sheet($sums), 'form_key' => $known ? (string) Str::uuid() : $said['form_key']]);
             if ($unchanged && ! $isInForce) {
                 $unchanged($sheet);
             }
@@ -721,6 +719,25 @@ class Changes
         });
     }
 
+    /** A paper that was put there by mistake goes away, for the customer too. What they have agreed to on paper always has one, so the right one has to be there before. */
+    public function dropPaper(Change $change, User $user, int $id, string $reason): void
+    {
+        $this->step($change, function () use ($change, $user, $id, $reason) {
+            self::mustBe($change, $user->editsProjects());
+            [$sheets, $holds] = [$change->answers->load('attachments'), (new ChangeSums($change))->answer()];
+            if (! $sheet = $sheets->first(fn (ChangeAnswer $one) => $one->attachments->contains($id))) {
+                return;
+            }
+            $isMeant = fn (ChangeAnswer $one) => $one->answer === $holds->answer && $one->isLike($holds);
+            if ($holds?->isOnPaper() && $isMeant($sheet) && $sheets->filter($isMeant)->flatMap->attachments->count() === 1) {
+                throw ValidationException::withMessages(['reason' => 'Sifarişçinin cavabı yalnız bu sənədlə təsdiqlənir. Əvvəlcə düzgün sənədi əlavə edin, sonra bunu silin.']);
+            }
+            $file = $sheet->attachments->find($id);
+            $file->delete();
+            journal("{$change->title()}: cavabın sənədi silindi: {$file->original_name}. Səbəb: {$reason}", $change->project);
+        });
+    }
+
     /** The answer is in the system now. It changes nothing by itself: the director decides, and has it before his eyes. */
     private function write(Change $change, ChangeAnswer $sheet, User $user, array $said): void
     {
@@ -728,9 +745,12 @@ class Changes
         $sheet->load('user');
         $text = "{$change->title()}: ".($sheet->answer === 'yes' ? 'sifarişçi razıdır' : 'sifarişçi razı deyil');
         journal("{$text} ({$sheet->answeredText()})".($sheet->comment ? ". {$sheet->comment}" : ''), $change->project);
-        if ($change->status === 'asked') {
-            $change->forceFill(['status' => 'deciding'])->save();
+        if ($isAsked = $change->status === 'asked') {
             Project::mustWarn();
+        }
+        // It is about the numbers as they stand now, see countedAt().
+        if ($change->isOpen() && $change->counted_at !== null) {
+            $change->forceFill(['status' => $isAsked ? 'deciding' : $change->status, 'counted_at' => $sheet->answered_at])->save();
         }
         // As long as it is counted, the paper lies there for the director to come.
         if ($change->status === 'deciding') {
@@ -807,7 +827,8 @@ class Changes
     private function hand(Change $change, iterable $people, string $text): void
     {
         Notices::settle($change->subject(), 'change');
-        Notices::tell('change', $change->subject(), $change->project, $people, $text);
+        // The words are for these people. The others keep what they were told when it was their turn.
+        Notices::tellOf('change', [$change->subject() => $text], $change->project, $people);
     }
 
     /** @return list<User> whoever counts it, and the manager, who answers for the project. No director stands in for an estimator: such a team has one step less */

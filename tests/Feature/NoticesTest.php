@@ -277,7 +277,7 @@ class NoticesTest extends TestCase
         $offer = $this->offer($tender)->id;
         $this->contract($tender);
         $change = $this->changeAsked(who: 'manager', project: $tender);
-        $sheet = $change->answers()->forceCreate(['what' => $change->what, 'lines' => [], 'amount' => '0', 'days' => 3, 'sent_by' => $this->people['director']->id, 'sent_at' => now(), 'answer_by' => today()->addDays(7), 'form_key' => $this->key()])->id;
+        $sheet = $change->answers()->forceCreate(['what' => $change->what, 'lines' => [], 'amount' => '0', 'vat' => 'ƏDV-siz', 'days' => 3, 'sent_by' => $this->people['director']->id, 'sent_at' => now(), 'answer_by' => today()->addDays(7), 'form_key' => $this->key()])->id;
         $change->forceFill(['status' => 'asked'])->save();
         $this->volume($this->drawing(), $line, '120');
         [$order, $works, $materials] = [$this->ordered($line, '10', more: ['excess_reason' => 'Ehtiyat'])->id, "schedule:{$this->project->id}", "materials:{$this->project->id}"];
@@ -292,7 +292,7 @@ class NoticesTest extends TestCase
             'approval_ask' => "decision:{$this->project->id}/{$approval}", 'approval_due' => "approval:{$approval}", 'approval_check' => "approval:{$draft}", 'approval_back' => "approval:{$draft}", 'approval_answer' => "approval:{$approval}", 'approval_rule' => "approval_rules:{$this->project->id}", 'misfit' => "receipt:{$receipt}", 'handout' => "handouts:{$this->project->id}",
             'transfer_ask' => "transfer:{$transfer}", 'transfer_answer' => "transfer:{$transfer}",
             'reserve' => "reserve:{$this->project->id}/{$cement->id}",
-            'change' => "change:{$change->id}", 'change_ask' => "agreement:{$tender->id}/{$sheet}", 'change_due' => "change:{$change->id}", 'change_result' => "change:{$change->id}", 'change_work' => $works, 'change_stock' => "stock:{$this->project->id}/{$line->ref()}"];
+            'change' => "change:{$change->id}", 'change_ask' => "agreement:{$tender->id}/{$sheet}", 'change_due' => "change:{$change->id}", 'change_result' => "change:{$change->id}", 'change_work' => "{$works}/{$change->id}", 'change_stock' => "stock:{$this->project->id}/{$line->ref()}/{$change->id}"];
         $this->assertSame(array_keys(Notice::TYPES), array_keys($subjects));
         Notice::query()->delete();
         $person = $this->people['estimator'];

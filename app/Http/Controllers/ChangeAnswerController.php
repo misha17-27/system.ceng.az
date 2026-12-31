@@ -79,6 +79,17 @@ class ChangeAnswerController extends Controller
         });
     }
 
+    /** A wrong paper. The customer opens it as well. */
+    public function detach(Request $request, int $id, int $line)
+    {
+        $change = $this->openChange($request, $id);
+        $reason = $this->reason($request, $bag = "sil{$line}");
+        $this->inBag($bag, fn () => $this->changes->dropPaper($change, $request->user(), $line, $reason));
+
+        // The second press of the button finds nothing, and that is no mistake.
+        return $this->toPart(route('changes.show', $id), 'cavablar')->with('success', 'Fayl silindi.');
+    }
+
     /** The sheet as the customer will read it, and what has to be said before it goes. */
     public function create(Request $request, int $id)
     {
