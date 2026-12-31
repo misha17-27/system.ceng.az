@@ -11,3 +11,9 @@
 @if ($need->elsewhere()->isPositive())<div><dt>Başqa kodla sifariş olunub və ya alınıb</dt><dd>{{ qty($need->elsewhere()) }} {{ $unit }}</dd></div>@endif
 @if ($buy)<div><dt>{{ $buy->isNegative() ? 'Artıqdır' : 'Alınmalıdır' }}</dt><dd>{{ qty($buy->abs()) }} {{ $unit }}</dd></div>@endif
 </dl>
+{{-- From whom it comes is for those who deal with suppliers, when it comes is for everybody. --}}
+@if ($need->orders)<p class="hint">Yolda olan nə vaxt gələcək:
+@foreach (array_slice($need->orders, 0, 3) as $order)@php($told = ($order->expected_on ? date('d.m.Y', strtotime($order->expected_on)) : 'Günü yazılmayıb').': '.qty($order->left)." {$unit}")<br>
+@can('see-purchases')<a href="{{ route('orders.show', $order->order_id) }}">{{ $told }}, {{ $order->supplier }}</a>@else{{ $told }}@endcan
+@if ($order->expected_on && $order->expected_on < today()->format('Y-m-d'))<span class="loss">, gecikir</span>@endif @endforeach
+@if (count($need->orders) > 3)<br>və daha {{ count($need->orders) - 3 }} sifariş @endif</p>@endif

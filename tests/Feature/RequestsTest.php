@@ -99,6 +99,56 @@ class RequestsTest extends TestCase
         $this->switchTo('foreman')->get(route('requests.create', [$this->project->id, 'movqe' => $item->ref()]))->assertSeeInOrder(['Artıqdır', '30 m²'])->assertDontSee('Alınmalıdır');
     }
 
+    /** Whoever needs more of a material has to know when the rest comes. From whom it comes is said to those who deal with suppliers. */
+    public function test_what_is_on_its_way_says_when_it_comes_and_from_whom(): void
+    {
+        $this->travelTo('2027-02-24 10:00');
+        [$item, $other] = [$this->line('14', '500'), $this->line('15', '500')];
+        $order = $this->buy([[$this->decided($item, '200'), '200', '12']], ['expected_on' => '2027-03-05']);
+        $this->buy([[$this->decided($other, '70'), '70', '12']], ['expected_on' => '2027-03-04']);
+        $form = route('requests.create', [$this->project->id, 'movqe' => $item->ref()]);
+        [$receipt, $draft] = array_map(fn (string $who) => route('receipts.line', [$this->startReceipt(null, who: $who)->id, 'movqe' => $item->ref()]), ['storekeeper', 'estimator']);
+        $page = route('stock.item', [$this->project->id, $item->ref()]);
+        foreach ([['manager', $form], ['buyer', $form], ['storekeeper', $receipt], ['finance', $page], ['director', $page]] as [$who, $url]) {
+            $answer = $this->switchTo($who)->get($url)->assertOk()->assertSee(route('orders.show', $order->id))->assertDontSee('04.03.2027')->assertDontSee('gecikir');
+            $this->assertStringContainsString('05.03.2027: 200 m², Metal MMC', $this->said($answer), "{$who}, {$url}");
+        }
+        foreach ([['foreman', $form], ['foreman', $page], ['estimator', $draft], ['estimator', $page]] as [$who, $url]) {
+            $answer = $this->switchTo($who)->get($url)->assertOk()->assertDontSee('Metal MMC')->assertDontSee(route('orders.show', $order->id));
+            $this->assertStringContainsString('05.03.2027: 200 m²', $this->said($answer), "{$who}, {$url}");
+        }
+        // The drawings need more, and somebody has decided that the company provides it. Then the need is counted together with all that this material is there for, and the day stays.
+        $this->volume($this->drawing(), $item, '600');
+        $this->decideGap($this->gap($item), 'included', ['cost' => '1200'], 'director')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Cizgi üzrə əlavə 100 m²', $told = $this->said($this->switchTo('manager')->get($form)));
+        $this->assertStringContainsString('05.03.2027: 200 m², Metal MMC', $told);
+        // What has come is not on its way any more, and then nothing is said about it.
+        $this->receive($order, '150');
+        $this->assertStringContainsString('05.03.2027: 50 m², Metal MMC', $this->said($this->switchTo('manager')->get($form)));
+        $this->receive($order, '50');
+        $this->switchTo('manager')->get($form)->assertOk()->assertDontSee('05.03.2027');
+    }
+
+    public function test_orders_on_their_way_stand_by_the_day_and_the_late_ones_are_named(): void
+    {
+        $this->travelTo('2027-02-24 10:00');
+        $item = $this->line('14', '1000');
+        $other = Supplier::create(['name' => 'Örtük MMC']);
+        $form = route('requests.create', [$this->project->id, 'movqe' => $item->ref()]);
+        $order = fn (string $quantity, ?string $day, array $more = []) => $this->buy([[$this->decided($item, $quantity, ['excess_reason' => 'Bir də lazımdır']), $quantity, '12']], ['expected_on' => $day, ...$more]);
+        $order('30', null);
+        $this->assertStringContainsString('Günü yazılmayıb: 30 m², Metal MMC', $this->said($this->switchTo('manager')->get($form)));
+        $order('20', '2027-03-12', ['supplier_id' => $other->id]);
+        $order('10', '2027-02-23');
+        $page = $this->said($this->switchTo('manager')->get($form)->assertSeeInOrder(['23.02.2027: 10 m², Metal MMC</a><span class="loss">, gecikir</span>', '12.03.2027: 20 m², Örtük MMC', 'Günü yazılmayıb: 30 m²'], false)->assertDontSee('və daha'));
+        $this->assertSame(1, substr_count($page, 'gecikir'));
+        // One lorry brings all that an order has of it, whoever has asked for it. The day that is today is not over yet.
+        $this->buy(array_map(fn (string $quantity) => [$this->decided($item, $quantity, ['excess_reason' => 'Bir də lazımdır']), $quantity, '12'], ['40', '5']), ['expected_on' => '2027-02-24']);
+        $order('50', '2027-05-01');
+        $page = $this->said($this->switchTo('manager')->get($form)->assertSeeInOrder(['23.02.2027: 10 m²', 'gecikir', '24.02.2027: 45 m², Metal MMC', '12.03.2027: 20 m², Örtük MMC', 'və daha 2 sifariş'])->assertDontSee('01.05.2027')->assertDontSee('Günü yazılmayıb'));
+        $this->assertSame([1, true], [substr_count($page, 'gecikir'), str_contains($page, 'Yoldadır 155 m²')]);
+    }
+
     public function test_request_over_the_need_wants_a_reason(): void
     {
         $item = $this->line('14', '100');
