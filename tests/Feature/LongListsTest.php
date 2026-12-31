@@ -299,7 +299,7 @@ class LongListsTest extends TestCase
 
             return [count($names[1]), $names[1][0], end($names[1]), str_contains($this->said($page), '-1 240 000,00 AZN'), str_contains($page, 'Növbəti səhifə')];
         };
-        $this->assertSame([[50, 'İş 1', 'İş 50', true, true], [50, 'Yeni 2001', 'Yeni 2050', true, true], [50, 'İş 1951', 'İş 2000', true, false], [50, 'İş 1', 'İş 50', false, true]], [$shows('estimator', 1), $shows('manager', 21), $shows('finance', 60), $shows('foreman', 1)]);
+        $this->assertSame([[50, 'İş 1', 'İş 50', true, true], [50, 'İş 1001', 'İş 1050', true, true], [50, 'Yeni 2951', 'Yeni 3000', true, false], [50, 'İş 1', 'İş 50', false, true]], [$shows('estimator', 1), $shows('manager', 21), $shows('finance', 60), $shows('foreman', 1)]);
         // 1 000 × 40 × 17 more and 1 000 × 100 × 17 less. What the new ones cost is not known.
         $this->assertStringContainsString('Plan maya dəyəri Natamam: 1000 mövqenin alış və ya işçilik qiyməti məlum deyil 3 400 000,00 AZN 2 380 000,00 AZN -1 020 000,00 AZN', $this->said($this->switchTo('director')->get(route('changes.show', $change->id))));
 
@@ -309,7 +309,7 @@ class LongListsTest extends TestCase
         $this->pressApprove($change)->assertSessionHasNoErrors()->assertSessionHas('success');
         $this->assertSame([2000, 1000, '3160000.00', 2], [$estimate->lines()->count(), $estimate->removedLines()->count(), (string) $this->project->refresh()->contract->sum(), $estimate->refresh()->version]);
         $this->assertSame([azn('3160000'), azn('2380000'), 1000], [azn(($total = Totals::of($this->project))->sale), azn($total->cost), $total->incomplete]);
-        $this->assertSame([50, 'İş 1951', 'İş 2000', true, false], $shows('director', 60));
+        $this->assertSame([50, 'Yeni 2951', 'Yeni 3000', true, false], $shows('director', 60));
         $this->assertStringContainsString('2000 mövqe', $this->said($this->get(route('estimates.version', [$estimate->id, 1]))->assertOk()->assertSee(azn('4400000'))));
     }
 }
