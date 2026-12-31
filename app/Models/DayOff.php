@@ -42,6 +42,18 @@ class DayOff extends Model
         $query->where('starts_on', '<', day_after($to))->where('ends_on', '>=', $from);
     }
 
+    /** "Bayram: Novruz", "Məzuniyyət: Samir". */
+    public function said(): string
+    {
+        return implode(': ', array_filter([self::KINDS[$this->kind], $this->performer?->name ?? $this->person?->full_name ?? $this->name]));
+    }
+
+    /** "20.03.2027 – 24.03.2027", or the one day. */
+    public function period(): string
+    {
+        return $this->starts_on->format('d.m.Y').($this->ends_on->equalTo($this->starts_on) ? '' : ' – '.$this->ends_on->format('d.m.Y'));
+    }
+
     public function isForAll(): bool
     {
         return $this->performer_id === null && $this->person_id === null;

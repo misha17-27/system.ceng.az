@@ -462,8 +462,8 @@ class ScoreTest extends TestCase
         DB::enableQueryLog();
         DB::flushQueryLog();
         Score::of(User::pluck('id')->all(), '2026-12-01', '2026-12-31');
-        // The people themselves, and then who had to report, the reports, their corrections, the tasks and the preparations.
-        $this->assertCount(1 + 5, DB::getQueryLog());
+        // The people themselves, and then the days off, who had to report, the reports, their corrections, the tasks and the preparations.
+        $this->assertCount(1 + 6, DB::getQueryLog());
         DB::disableQueryLog();
     }
 
@@ -580,7 +580,7 @@ class ScoreTest extends TestCase
         $this->travelTo('2026-12-26 10:00');
         $this->switchTo('foreman')->get(route('tasks.score'))->assertSee('Məlumat azdır: bal üçün ən azı 5 hesabat və ya iş lazımdır, indi 3 var.')->assertSee('0 / 3');
         $this->assertSame(['məlumat azdır', '0 / 3', '0', '0', '0'], $this->row('manager', 'Foreman'));
-        $this->get(route('control'))->assertSee('Hesabat hər iş günü gözlənilir: bazar ertəsindən şənbəyə qədər. Onu növbəti iş gününün sonuna qədər göndərmək olar, ona görə son iş gününün göndərilməmiş hesabatı hələ sayılmır.');
+        $this->get(route('control'))->assertSee('Hesabat hər iş günü gözlənilir: bazar ertəsindən şənbəyə qədər, bayram, məzuniyyət və xəstəlik günlərindən başqa. Onu növbəti iş gününün sonuna qədər göndərmək olar, ona görə son iş gününün göndərilməmiş hesabatı hələ sayılmır.');
     }
 
     /** Each list has pages of its own, and leafing in one keeps the page of the other and the days that were chosen. */

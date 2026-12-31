@@ -46,7 +46,7 @@ class LabourRightsTest extends TestCase
             [route('performers'), self::SEES], [route('performers.show', $who), self::SEES], [route('deals', $id), self::SEES], [route('deals.show', $deal), self::SEES], [route('performers.edit', $who), self::MARKS],
             [route('deals.create', $id), self::LEADS], [route('deals.create', [$id, 'nov' => 'gunluk']), self::LEADS], [route('deals.create', [$id, 'kimi' => $deal]), self::LEADS], [route('deals.line', $id), self::LEADS], [route('deals.edit', $deal), self::LEADS],
             // Who came, days off, salaries
-            [route('attendance', $id), self::SEES], [route('attendance', [$id, 'gun' => '2026-12-30']), self::SEES],
+            [route('attendance', $id), self::SEES], [route('attendance', [$id, 'gun' => '2026-12-30']), self::SEES], [route('days-off'), self::LEADS],
         ];
         foreach (self::ROLES as $role) {
             $this->switchTo($role);
@@ -71,7 +71,7 @@ class LabourRightsTest extends TestCase
             ['put', route('performers.edit', $who), self::MARKS], ['post', route('deals.leave', $deal), self::MARKS], ['post', route('deals.create', $id), self::LEADS], ['put', route('deals.edit', $deal), self::LEADS], ['post', route('deals.price', $deal), self::PRICES],
             ['delete', route('deals.drop', [$id, 999]), self::LEADS], ['delete', route('performers.drop', 999), self::MARKS],
             // Who came, days off, salaries
-            ['post', route('attendance', [$id, 'gun' => '2026-12-30']), self::MARKS],
+            ['post', route('attendance', [$id, 'gun' => '2026-12-30']), self::MARKS], ['post', route('days-off'), self::LEADS], ['delete', route('days-off.drop', 999), self::LEADS],
         ];
         foreach (self::ROLES as $role) {
             $this->switchTo($role);
@@ -112,7 +112,7 @@ class LabourRightsTest extends TestCase
             route('payments'), route('payments', ['q' => 'Elşən']), route('payments.show', $payment->id), route('expenses'), route('suppliers'), ...array_map(fn (string $words) => route('search', ['q' => $words]), ['Elşən', 'Q-777', '431,17', 'borc Elşən', 'Beton']), route('notices'), route('tasks'), route('control'), route('journal'),
             route('cabinet.show', $id),
             // Who came, days off, salaries
-            route('attendance', $id), route('attendance', [$id, 'gun' => '2026-12-30']),
+            route('attendance', $id), route('attendance', [$id, 'gun' => '2026-12-30']), route('days-off'),
         ];
         $money = [route('cash'), route('cash', ['hesab' => $bank->id]), route('cash.report'), route('cash.report', ['nov' => 'ay'])];
         foreach (self::ROLES as $role) {
