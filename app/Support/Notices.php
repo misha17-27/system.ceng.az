@@ -514,7 +514,11 @@ class Notices
                 $waiting[$deal->performer_id] = true;
             }
         }
-        $waiting === [] ? self::settle($notice->subject) : self::reword('wages', $notice->subject, self::unpaid($notice->data['month'], count($waiting)), ['month' => $notice->data['month']]);
+        if ($waiting === []) {
+            self::settle($notice->subject);
+        } elseif (($text = self::unpaid($notice->data['month'], count($waiting))) !== $notice->data['text']) {
+            self::reword('wages', $notice->subject, $text, ['month' => $notice->data['month']]);
+        }
     }
 
     /**
