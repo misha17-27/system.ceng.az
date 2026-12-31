@@ -14,6 +14,7 @@ use App\Support\Approval\Clearance;
 use App\Support\Change\Source;
 use App\Support\Estimate\Estimates;
 use App\Support\Notices;
+use App\Support\Supply\ExtraRecord;
 use App\Support\Supply\Handed;
 use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
@@ -68,7 +69,7 @@ class StockController extends Controller
             'worth' => $known->isEmpty() && $values->isNotEmpty() ? null : $known->reduce(fn (BigDecimal $sum, BigDecimal $value) => $sum->plus($value), BigDecimal::zero()),
             'unknown' => $values->count() - $known->count(),
             'partly' => $known->filter(fn (BigDecimal $value, int $key) => $value->isPositive() && $stock[$items[$key]->ref()]->hasUnpriced())->count(),
-            'waiting' => ExtraMaterial::waiting()->with(['site', 'user', 'parent.site'])->where('project_id', $id)->orderBy('id')->get(),
+            'waiting' => $waiting = ExtraMaterial::waiting()->with(['site', 'user', 'parent.site'])->where('project_id', $id)->orderBy('id')->get(), 'records' => ExtraRecord::of($waiting, $request->user(), $stock),
             'receipts' => Receipt::visibleTo($request->user())->with('supplier')->withMaterials()->where('project_id', $id)->orderByRaw('posted_at is null desc')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()->fragment('qebullar'),
         ]);
     }
@@ -84,6 +85,7 @@ class StockController extends Controller
 
         return view('stock.item', [
             'project' => $project, 'item' => $found, 'clearance' => $clearance = Clearance::in($project, [$found]), 'use' => $clearance->left($project), 'stock' => $stock, 'need' => Supply::needs($project, [$found])[$found->ref()], 'atFirst' => Estimates::atFirst($found),
+            'records' => $found instanceof ExtraMaterial ? ExtraRecord::of(collect([$found]), $request->user(), [$found->ref() => $stock]) : [],
             'way' => $found instanceof ExtraMaterial ? Source::on($project, $request->user(), fn () => Source::material($project, $found)) : null,
             'kept' => $kept, 'isShared' => $project->shares($found), 'handed' => $project->shares($found) ? Handed::of($id, [$found->ref() => $stock])[$found->ref()] : null,
             'claims' => $kept->claims(), 'asked' => MaterialRequestLine::with('request')->findMany(array_keys($kept->claims()))->keyBy('id'),

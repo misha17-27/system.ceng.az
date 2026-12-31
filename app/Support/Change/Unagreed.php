@@ -14,7 +14,6 @@ use App\Models\User;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Drawing\Gap;
 use App\Support\Report\Progress;
-use App\Support\Supply\ItemStock;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Arr;
@@ -96,7 +95,7 @@ class Unagreed
                 },
                 'gap' => $gap, 'extra' => $extra, 'title' => "{$extra->code()} {$extra->name}", 'hint' => $extra->hint(),
                 'about' => 'alınıb '.qty($bought[$ref])." {$extra->unit}".($used->isPositive() ? ', işlədilib '.qty($used)." {$extra->unit}" : ''),
-                'quantity' => $bought[$ref], 'unit' => $extra->unit, 'sale' => null, 'cost' => self::paid($stock[$ref], $bought[$ref]), 'isPartial' => $stock[$ref]->hasUnpriced(), 'change' => $change,
+                'quantity' => $bought[$ref], 'unit' => $extra->unit, 'sale' => null, 'cost' => $stock[$ref]->paid($bought[$ref]), 'isPartial' => $stock[$ref]->hasUnpriced(), 'change' => $change,
             ];
         }
 
@@ -121,14 +120,6 @@ class Unagreed
             'none' => $gap->line !== null,
             default => $gap->kind === 'quantity' && ! $gap->more()->isPositive() || in_array($gap->last()?->decision, ['included', Difference::CUSTOMER], true),
         };
-    }
-
-    /** As it stands on the documents. Of what has come from another building, or was given to one, only the average is known. */
-    private static function paid(ItemStock $stock, BigDecimal $quantity): ?BigDecimal
-    {
-        [$priced, , $unpriced] = $stock->own();
-
-        return $priced->plus($unpriced)->isEqualTo($quantity) ? $stock->boughtValue() : $stock->worth($quantity);
     }
 
     /**

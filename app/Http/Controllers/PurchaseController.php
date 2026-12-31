@@ -10,6 +10,7 @@ use App\Rules\Amount;
 use App\Support\Approval\Clearance;
 use App\Support\Notices;
 use App\Support\Schedule\Warnings;
+use App\Support\Supply\ExtraRecord;
 use App\Support\Supply\ItemStock;
 use App\Support\Supply\Kept;
 use App\Support\Supply\Purchasing;
@@ -41,7 +42,7 @@ class PurchaseController extends Controller
                 $line->part = $kept[$line->ref()] ?? new Kept(new ItemStock);
                 $line->here = $line->part->forRequest($line->building());
             }),
-            'undecided' => $undecided->count(),
+            'undecided' => $undecided->count(), 'records' => ExtraRecord::of($waiting->pluck('extraMaterial')->filter()->unique('id'), $request->user()),
             'toBuy' => $toBuy->groupBy('request.project_id'),
             'orders' => PurchaseOrder::with(['project', 'supplier', 'lines'])->whereIn('project_id', $request->user()->visibleProjects()->select('projects.id'))
                 ->when(! $decides, fn (Builder $query) => $query->whereNotNull('ordered_at'))->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()->fragment('sifarisler'),
