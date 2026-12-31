@@ -124,8 +124,8 @@ class Answers
         $questions = $user->checksDrawings() ? DrawingCheck::of($found)?->open()->count() : null;
         $waiting = $user->approvesReports() ? DailyReport::where('project_id', $found->id)->where('status', 'sent')->count() : 0;
         $late = $user->seesTasks() ? Task::where('project_id', $found->id)->late()->count() : 0;
-        $money = $user->seesCash() ? new ProjectMoney($found) : null;
-        $unpaid = $money ? $this->unpaid($money->debts)->filter(fn (array $row) => $row['invoice']->due_on?->isBefore(today()))->count() : 0;
+        $money = $user->seesCash() || $user->seesCosts() ? new ProjectMoney($found, $sums = new Sums([$found->id])) : null;
+        $unpaid = $user->seesCash() ? $this->unpaid($money->debts)->filter(fn (array $row) => $row['invoice']->due_on?->isBefore(today()))->count() : 0;
         $awaited = $user->seesPurchases() && $open ? $this->awaited(collect([$found->id]))->filter(self::isLate(...))->count() : 0;
         $schedule = $user->seesSchedule() && $open ? new Schedule($found) : null;
         $machines = $user->seesWorkers() && $open ? Machines::here($found->id) : collect();
@@ -139,9 +139,9 @@ class Answers
             $user->seesCosts() ? self::row('Plan', ['maya dəyəri '.self::money($total->cost), 'mənfəət '.self::money($total->profit), $total->incomplete ? "natamam: {$total->incomplete} mövqenin alış və ya işçilik qiyməti məlum deyil, onlar cəmə daxil deyil" : null]) : null,
             $user->seesContracts() && $found->contract ? self::row($found->contract->title(), [self::day($found->contract->dated_on), self::money($found->contract->sum()), 'son gün '.self::day($found->contract->endsOn())]) : null,
             ...$user->seesChanges() && $found->contract ? $this->undecided(Changes::waiting([$found->id])[$found->id] ?? null, $progress) : [],
-            ...$money ? $this->spent($found, $money) : [],
-            $user->seesSettlements() ? self::row('Sifarişçi ilə hesablaşma', $this->settled($found)) : null,
-            $user->seesCosts() ? 'Gözlənilən nəticə: '.$this->expected($found) : null,
+            $user->seesCash() ? $this->paid($money) : null,
+            $user->seesSettlements() ? $this->settled($found) : null,
+            ...$user->seesCosts() ? $this->costs($money, (new Expected([$found->id], $sums))->of($found, $money)) : [],
             $schedule?->endsOn() ? self::row('İş qrafiki', self::pace($schedule)) : null,
             $late ? "Vaxtı keçmiş tapşırıqlar: {$late}" : null,
             $unpaid ? "Ödəniş vaxtı keçmiş invoyslar: {$unpaid}" : null,
@@ -234,36 +234,35 @@ class Answers
         ]);
     }
 
-    /** @return list<?string> the same sums as in the report "Sifarişçilərlə hesablaşma" */
-    private function settled(Project $project): array
+    /** The same sums as in the report "Sifarişçilərlə hesablaşma". */
+    private function settled(Project $project): string
     {
         $sums = (new Settled([$project->id]))->of($project->id);
+        $rest = $sums->now === null ? null : ($sums->extra->isPositive() ? 'artıq ödəniş '.self::money($sums->extra) : 'müqavilə üzrə qalan məbləğ '.self::money($sums->rest));
 
-        return ['gəlib '.self::money($sums->came), $sums->now === null ? null : ($sums->extra->isPositive() ? 'artıq ödəniş '.self::money($sums->extra) : 'müqavilə üzrə qalan məbləğ '.self::money($sums->rest))];
+        return 'Sifarişçidən gəlib: '.implode(', ', array_filter([self::money($sums->came), $rest]));
     }
 
-    /** As the page of the result says it: what will be left of the contract. */
-    private function expected(Project $project): string
+    /** What the company has bought, paid and owes. Whoever may not know what masters earn hears of no sum that has it in it, as on the page of the project. */
+    private function paid(ProjectMoney $money): string
     {
-        $found = (new Expected([$project->id], new Sums([$project->id])))->of($project);
-
-        return $found === null ? self::UNKNOWN : self::money($found->result).($found->isPart ? ' (natamam)' : '');
-    }
-
-    /** @return list<?string> */
-    private function spent(Project $project, ProjectMoney $money): array
-    {
-        // Whoever may not know what masters earn hears of no sum that has it in it, as on the page of the project.
         [$isClosed, $parts] = [$money->isClosedTo($this->user), $money->partsFor($this->user)];
         $some = fn (string $words, string $part, string $what) => ($parts[$part]->{$what} ?? null)?->isPositive() ? "{$words} ".self::money($parts[$part]->{$what}) : null;
+
+        return self::row('Maliyyə', [
+            'invoyslar üzrə mal alınıb '.self::money($money->invoiced), 'biz ödəmişik '.self::money(Debts::sum(array_column($parts, 'paid'))), self::OWED['suppliers'][0].' '.self::money($money->owed), $some(self::OWED['performers'][0], 'performers', 'debt'),
+            $some('ödənilməmiş əlavə xərclər', 'expenses', 'debt'), $some(self::OWED['suppliers'][1], 'suppliers', 'advance'), $some(self::OWED['performers'][1], 'performers', 'advance'), $isClosed ? 'bəzi məbləğlər sizə bağlıdır' : null,
+        ]);
+    }
+
+    /** What it has cost so far, and as the page of the result says it: what will be left of the contract. @return list<string> */
+    private function costs(ProjectMoney $money, ?object $found): array
+    {
         $sum = fn (?BigDecimal $sum, int|bool $isPartial) => $sum === null ? self::UNKNOWN : self::money($sum).($isPartial ? ' (natamam)' : '');
 
         return [
-            self::row('Maliyyə', [
-                'invoyslar üzrə mal alınıb '.self::money($money->invoiced), 'biz ödəmişik '.self::money(Debts::sum(array_column($parts, 'paid'))), self::OWED['suppliers'][0].' '.self::money($money->owed), $some(self::OWED['performers'][0], 'performers', 'debt'),
-                $some('ödənilməmiş əlavə xərclər', 'expenses', 'debt'), $some(self::OWED['suppliers'][1], 'suppliers', 'advance'), $some(self::OWED['performers'][1], 'performers', 'advance'), $isClosed ? 'bəzi məbləğlər sizə bağlıdır' : null,
-            ]),
-            $this->user->seesCosts() ? self::row('Faktiki', ['maya dəyəri '.$sum($money->cost(), $money->isPart()), 'qalan materialın dəyəri '.$sum($money->stockValue(), $money->stockUnknown())]) : null,
+            self::row('Faktiki', ['maya dəyəri '.$sum($money->cost(), $money->isPart()), 'qalan materialın dəyəri '.$sum($money->stockValue(), $money->stockUnknown())]),
+            'Gözlənilən nəticə: '.$sum($found?->result, $found->isPart ?? false),
         ];
     }
 

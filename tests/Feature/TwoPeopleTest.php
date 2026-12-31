@@ -460,6 +460,39 @@ class TwoPeopleTest extends TestCase
         $this->assertNumbers(['0', '0'], [$this->debt()->advance, $this->debt()->paid]);
     }
 
+    /** Nobody gives back more than the customer has paid, however many do it at the same moment. */
+    public function test_money_given_back_to_the_customer_by_two_at_once_is_never_too_much(): void
+    {
+        $bank = $this->account(balance: '1000');
+        $this->income($bank, '63');
+        // Every round takes more than a half of what is left: 32 of 63, 16 of 31 and so on.
+        [1 => $first, 2 => $second] = $this->together('finance', 'repay', array_map(fn (int $round) => 2 ** (self::ROUNDS - $round).":{$bank->id}", range(1, self::ROUNDS)));
+        foreach ($first as $round => $answer) {
+            $this->assertNotSame($answer, $second[$round]);
+        }
+        $this->assertSame([self::ROUNDS, '1000.00'], [MoneyOperation::where('kind', 'customer_refund')->count(), $this->balance($bank)]);
+    }
+
+    /** A debt is paid in a closed project, too. But whoever closes one has seen a list of what is unpaid: if it is another one by then, he looks again. */
+    public function test_a_project_closed_while_its_debt_is_paid(): void
+    {
+        $bank = $this->account(balance: '1000');
+        [$projects, $debts, $here] = [[], [], $this->project];
+        foreach (range(1, self::ROUNDS) as $round) {
+            $this->project = $this->makeProject("Obyekt {$round}");
+            $this->project->members()->attach(array_column($this->people, 'id'));
+            $debts[] = "50:{$bank->id}:{$this->spend('50')->id}";
+            $projects[] = $this->project->id;
+        }
+        $this->project = $here;
+        [1 => $paid, 2 => $closed] = $this->together(['finance', 'director'], ['settle', 'shut'], $debts, $projects);
+        $this->assertSame(array_fill(0, self::ROUNDS, 'passed'), $paid);
+        foreach ($projects as $round => $id) {
+            $this->assertSame($closed[$round] === 'passed' ? 'closed' : 'active', Project::find($id)->status);
+        }
+        $this->assertSame([self::ROUNDS, '700.00'], [MoneyOperation::count(), $this->balance($bank)]);
+    }
+
     public function test_one_expense_paid_by_two_at_once_is_paid_once(): void
     {
         $bank = $this->account(balance: '1000');

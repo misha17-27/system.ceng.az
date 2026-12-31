@@ -161,6 +161,22 @@ class CostsTest extends TestCase
     }
 
     /** Whoever types the words into both reports finds the same lines with all that belongs to them, and also what no estimate has any more. */
+    /** One day alone, and one master alone: what he has cost is what his own account says he has earned. */
+    public function test_one_day_and_one_master(): void
+    {
+        [$his, $other] = [$this->deal('Elşən', 'fixed', '500', null, ['title' => 'Qarovul']), $this->deal('Rauf', 'fixed', '500', null, ['title' => 'Təmizlik'])];
+        foreach ([[$his, '100', '2026-12-10'], [$his, '50', '2026-12-11'], [$other, '7', '2026-12-11'], [$his, '30', '2026-12-12']] as [$deal, $sum, $day]) {
+            $this->accrual($deal, $sum, $day);
+        }
+        DB::table('accruals')->update(['decided_at' => now()]);
+        $this->assertSame([['is' => '57.00'], ['is' => '187.00'], []], [$this->kinds('2026-12-11', '2026-12-11'), $this->kinds(), $this->kinds('2026-12-13', '2026-12-13')]);
+        $page = fn (string $report, array $of) => $this->said($this->switchTo('director')->get(route("summary.{$report}", ['layihe' => $this->project->id, ...$of]))->assertOk());
+        $this->assertStringContainsString('Cəmi, AZN 57,00', $page('costs', ['bas' => '2026-12-11', 'son' => '2026-12-11']));
+        $this->assertStringContainsString('Cəmi, AZN 50,00', $page('costs', ['bas' => '2026-12-11', 'son' => '2026-12-11', 'usta' => $his->performer_id]));
+        $this->assertStringContainsString('Cəmi, AZN 180,00', $page('costs', ['dovr' => 'butun', 'usta' => $his->performer_id]));
+        $this->assertStringContainsString('Borc, AZN 180,00', $page('statement', ['dovr' => 'butun', 'kim' => "u{$his->performer_id}"]));
+    }
+
     public function test_words_find_a_line_with_all_that_belongs_to_it(): void
     {
         [$wall, $gone] = [$this->line('14', '100', more: ['name' => 'Divar', 'kind' => 'both']), $this->line('2', '10', more: ['name' => 'Köhnə qapı'])];

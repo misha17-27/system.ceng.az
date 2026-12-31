@@ -74,7 +74,7 @@ class AssistantTest extends TestCase
         $answer = $this->asks('director', 'project');
         foreach ([
             "L-001 Məktəb: İcrada, icra faizi 7,4%\nSifarişçi: Sifarişçi MMC\nMüddət: 01.12.2026 – 31.08.2027\nSmetalar: 1 smeta, 2 mövqe, satış dəyəri 37 400,00 AZN\nPlan: maya dəyəri 28 900,00 AZN, mənfəət 8 500,00 AZN\n",
-            "Maliyyə: invoyslar üzrə mal alınıb 480,00 AZN, biz ödəmişik 100,00 AZN, təchizatçılara borc 380,00 AZN, ödənilməmiş əlavə xərclər 250,00 AZN\nSifarişçidən gəlib: 5 000,00 AZN\nFaktiki: maya dəyəri 290,00 AZN, qalan materialın dəyəri 440,00 AZN\n",
+            "Maliyyə: invoyslar üzrə mal alınıb 480,00 AZN, biz ödəmişik 100,00 AZN, təchizatçılara borc 380,00 AZN, ödənilməmiş əlavə xərclər 250,00 AZN\nSifarişçidən gəlib: 5 000,00 AZN\nFaktiki: maya dəyəri 290,00 AZN, qalan materialın dəyəri 440,00 AZN\nGözlənilən nəticə: ",
             "Vaxtı keçmiş tapşırıqlar: 1\nHazırlıq işləri: 2 açıq, 1 vaxtı keçib\nTəsdiq gözləyən gündəlik hesabatlar: 1\nBinalar və sahələr: B01 Bina B01;", 'Foreman (İş icraçısı)', route('projects.show', $this->project->id),
         ] as $part) {
             $this->assertStringContainsString($part, $answer);
@@ -363,7 +363,9 @@ class AssistantTest extends TestCase
                 foreach (match ($name) { 'search' => [['text' => 'elşən'], ['text' => 'borc elşən'], ['text' => 'suvaq']], 'estimate' => [[], ['text' => 'suvaq']], 'stock' => [['project' => 'L-001']], default => [[]] } as $words) {
                     $said = str_replace("\u{00A0}", ' ', $this->told($who, $name, $words)['content'][0]['text']);
                     $all .= $said;
-                    foreach ($knows ? [] : [...$secrets, ...$name === 'cash' ? ['Elşən'] : [$paid]] as $secret) {
+                    // What the whole project has cost stands on its page for everybody who sees costs. Here nothing else has cost anything.
+                    $hidden = $who === 'pricer' && $name === 'project' ? array_diff($secrets, ['1 506,60']) : $secrets;
+                    foreach ($knows ? [] : [...$hidden, ...$name === 'cash' ? ['Elşən'] : [$paid]] as $secret) {
                         $this->assertStringNotContainsString($secret, $said, "{$who} {$name}");
                     }
                 }

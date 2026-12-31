@@ -248,6 +248,42 @@ class LongListsTest extends TestCase
         $this->assertCount(203, array_unique([...$first, ...$codes(['siyahi' => 2])]));
     }
 
+    /** A page shows fifty lines, the sums above it are of all three thousand, and it asks the database as often as for sixty. */
+    public function test_plan_and_fact_of_three_thousand_lines(): void
+    {
+        $row = collect($this->line->getAttributes())->except('id')->all();
+        $add = function (int $from, int $until) use ($row): void {
+            foreach (array_chunk(range($from, $until), 500) as $numbers) {
+                DB::table('estimate_lines')->insert(array_map(fn (int $number) => [...$row, 'seq' => (string) $number, 'position' => $number, 'name' => "Sətir {$number}", 'quantity' => '10'], $numbers));
+            }
+        };
+        $add(2, 60);
+        $this->spend('30', ['category_id' => \App\Models\ExpenseCategory::whereNull('covers')->value('id')]);
+        DB::table('expenses')->update(['estimate_line_id' => EstimateLine::where('seq', '60')->value('id')]);
+        $asked = 0;
+        DB::listen(function () use (&$asked): void {
+            $asked++;
+        });
+        $this->switchTo('director');
+        $page = function (int $number = 1) use (&$asked): array {
+            $asked = 0;
+            $html = $this->get(route('summary.plan', ['layihe' => $this->project->id, 'sehife' => $number]))->assertOk()->getContent();
+            preg_match_all('/<span class="code">(B01-\d+)<\/span>/', $html, $codes);
+
+            return [$codes[1], $asked, $html];
+        };
+        $page();
+        [$codes, $before] = $page();
+        $this->assertCount(50, $codes);
+        $add(61, 3000);
+        [$codes, $now, $html] = $page();
+        $this->assertSame(['B01-001', 'B01-050', $before], [$codes[0], end($codes), $now]);
+        // The one line that has cost something stands on another page, and the sum is here.
+        $this->assertStringContainsString('Faktiki maya dəyəri 30,00', $this->said($html));
+        $this->assertSame(['B01-2951', 'B01-3000'], [$page(60)[0][0], $page(60)[0][49]]);
+        $this->get(route('summary.print', ['plan-fakt', 'layihe' => $this->project->id]))->assertOk()->assertSee('Çap üçün çox uzundur');
+    }
+
     public function test_the_search_finds_old_requests(): void
     {
         $asked = $this->ask($this->line, '1');

@@ -6,7 +6,7 @@
  *        php at-once.php <folder for signals> <own number> <project> <user> staff <whose card>:<tick> ...
  *        ... person <login of a new staff member>, list <name of a new ready list>
  *        php at-once.php <folder for signals> <own number> <project> <user> approve <report> ...
- *        ... pay <amount>:<account>[:<form key>], refund <amount>:<account>, settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
+ *        ... pay <amount>:<account>[:<form key>], refund <amount>:<account>, repay <amount>:<account> (to the customer), settle <amount>:<account>:<expense>, post <invoice>, reverse <operation>, return <quantity>:<receipt line>
  *        ... offer <tender>, agree <offer>, decide <tender>:<outcome>, sign <tender>[:<form key>], renew <draft of an estimate>, key <form key>, card <staff member>:<tick>
  *        ... plan <quantity>:<line>, enforce <project>, attach <receipt> (the file is photo.jpg in the folder for signals)
  *        ... come <receipt> (posts it), pour <quantity>:<receipt line> (used up at once), turn <receipt> (cancels it)
@@ -215,6 +215,11 @@ $prepare = [
         $supplier = Supplier::firstOrFail();
 
         return fn () => app(Money::class)->takeBack($supplier, $project, $user, ['to_account_id' => (int) $account, 'amount' => $amount, 'happened_on' => date('Y-m-d'), 'document' => null, 'form_key' => (string) Str::uuid()]);
+    },
+    'repay' => function (string $what) use ($project, $user): Closure {
+        [$amount, $account] = explode(':', $what);
+
+        return fn () => app(Money::class)->giveBack($project, $user, ['from_account_id' => (int) $account, 'amount' => $amount, 'happened_on' => date('Y-m-d'), 'reason' => 'Müqavilə azalıb', 'form_key' => (string) Str::uuid()]);
     },
     'settle' => function (string $what) use ($user): Closure {
         [$amount, $account, $id] = explode(':', $what);
