@@ -12,8 +12,8 @@
 <div><dt>{{ $owner ? 'Haqqı' : 'Vaxtı' }}</dt><dd>{{ $owner ? $deal->kindName() : "{$deal->kindName()} yazılır" }}@if ($edits && ! $isTimed && $owner) <a href="{{ route('deals.edit', $deal->id) }}">Dəyiş</a>@endif</dd></div>
 <div><dt>Bina</dt><dd>{{ $deal->site ? "{$deal->site->code} {$deal->site->name}" : $deal::EVERYWHERE }}</dd></div>
 <div><dt>Gəlib</dt><dd>{{ $deal->came() }}</dd></div>
-@if ($deal->isNever())<div><dt>Silinib</dt><dd>Gəlişi səhvən yazılmışdı. Bu səhifə yalnız köhnə sənədlər üçün qalır.</dd></div>@else<div><dt>Gedib</dt><dd>{{ $deal->gone() ?? 'hələ getməyib' }}</dd></div>@endif
-<div><dt>İşləyib</dt><dd>{{ $rest ? implode(', ', $rest) : 'hələ yazılmayıb' }}</dd></div>
+@if ($deal->isNever())<div><dt>Silinib</dt><dd>Gəlişi səhvən yazılmışdı. Bu səhifə yalnız köhnə sənədlər üçün qalır.</dd></div>@else<div><dt>Gedib</dt><dd>{{ $deal->gone() ?? 'hələ getməyib' }}</dd></div>
+<div><dt>İşləyib</dt><dd>{{ $rest ? implode(', ', $rest) : 'hələ yazılmayıb' }}</dd></div>@endif
 @if ($deal->operator)<div><dt>Operator</dt><dd>{{ $deal->operator }}</dd></div>@endif
 <div><dt>Bizdən cavab verir</dt><dd>{{ $deal->responsible?->full_name ?? 'yazılmayıb' }}</dd></div>
 @if ($owner && $deal->included() !== '')<div><dt>Qiymətə daxildir</dt><dd>{{ $deal->included() }}</dd></div>@endif</dl>

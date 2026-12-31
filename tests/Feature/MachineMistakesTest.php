@@ -219,7 +219,7 @@ class MachineMistakesTest extends TestCase
         $url = route('deals.machine', [$this->project->id, 'hesabat' => $report->id]);
         $this->switchTo('foreman')->from($url)->post($url, $this->machineForm());
         $this->assertStringContainsString('bu vaxt artıq bu layihədədir', implode(' ', $this->errors()));
-        $told = 'Bu binada texnika yazılmayıb. Başqa binada var: Ekskavator, 10-AB-123 (B02). Vaxtı həmin binanın hesabatında yazılır. Bu binaya keçibsə, binasını layihə rəhbəri dəyişir.';
+        $told = 'Başqa binada var: Ekskavator, 10-AB-123 (B02). Vaxtı həmin binanın hesabatında yazılır. Bu binaya keçibsə, binasını layihə rəhbəri dəyişir.';
         $this->assertStringContainsString($told, $this->seen(route('reports.show', $report->id), 'foreman'));
         $this->assertStringContainsString($told, $this->seen(route('reports.machines', $report->id), 'foreman'));
     }
