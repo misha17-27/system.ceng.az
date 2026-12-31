@@ -97,7 +97,7 @@ class PerformersTest extends TestCase
     public function test_the_list_is_searched_without_prices(): void
     {
         $this->switchTo('finance')->get(route('performers'))->assertOk()->assertSee('Hələ heç kim yoxdur. Razılaşmanı layihə rəhbəri yazır.')->assertDontSee('düyməsini basın');
-        $this->switchTo('manager')->get(route('performers'))->assertSee('Hələ heç kim yoxdur. Layihədə “Razılaşma yaz” düyməsini basın.');
+        $this->switchTo('manager')->get(route('performers'))->assertSee('Hələ heç kim yoxdur. Layihədə “Razılaşma yaz” və ya “Texnika gəldi” düyməsini basın.');
         $this->switchTo('finance');
         $this->deal('Elşən Məmmədov', 'day', '35.55', more: ['phone' => '050 123 45 67']);
         $crew = $this->performer('Rəşadın dəstəsi', 'crew', ['speciality' => 'suvaqçı']);

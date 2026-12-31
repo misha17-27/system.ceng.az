@@ -84,7 +84,7 @@ class MachineMoneyTest extends TestCase
         $this->rewriteMachine($deal, ['operator' => 'Samir'])->assertSessionHasNoErrors();
         $this->assertCount(3, $this->notified());
         $row = self::LABEL.' 21.12.2026 tarixindən';
-        $this->assertSame("Nə etmək lazımdır Qiymət yazılmayıb: 1 Haqqı saatla hesablanmırsa, bunu texnikanın səhifəsində dəyişin. Qiyməti maliyyəçi və ya şirkət rəhbəri yazır. Elçin Quliyev, {$row}", $this->toDo('manager'));
+        $this->assertSame("Nə etmək lazımdır Qiymət yazılmayıb: 1 Haqqı saatla hesablanmırsa, bunu texnikanın səhifəsində dəyişin. Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazır. Elçin Quliyev, {$row}", $this->toDo('manager'));
         foreach (['finance', 'director'] as $who) {
             $this->assertSame("Nə etmək lazımdır Qiymət yazılmayıb: 1 Razılaşdığınız qiyməti yazın. O vaxta qədər məbləğ məlum deyil. Elçin Quliyev, {$row}", $this->toDo($who));
             $this->get(route('deals', $this->project->id))->assertSee(route('deals.show', $deal->id).'#qiymet');
@@ -238,7 +238,7 @@ class MachineMoneyTest extends TestCase
         $deal = $this->earned();
         $ours = $this->came('Kran', null, ['number' => 'KK-1', 'came_at' => '17:30']);
         $said = $this->seen(route('projects.show', [$this->project->id, 'bagla' => 1]), 'director');
-        $this->assertStringContainsString('Texnika hələ ərazidədir: '.self::LABEL.'; Kran, KK-1. Layihə bağlananda getmiş sayılacaq', $said);
+        $this->assertStringContainsString('Texnika hələ ərazidədir: '.self::LABEL.'; Kran, KK-1. Gedibsə, əvvəlcə “Getdi” düyməsini basın.', $said);
         $this->assertStringContainsString('ustalar və texnika üzrə', $said);
         $this->closeProject()->assertSessionHasNoErrors();
         $this->assertSame(['21.12.2026 18:00', '21.12.2026 18:00'], [$deal->refresh()->gone(), $ours->refresh()->gone()]);
@@ -258,6 +258,80 @@ class MachineMoneyTest extends TestCase
     }
 
     /** One field for everything: what it is, any part of its number, or whoever rents it out. Beside it stands where it is. */
+    /** Whoever closes a project reads that "Getdi" is written with this very minute, and whoever opens it again which machines that was and how it is taken back. */
+    public function test_closing_and_opening_say_what_becomes_of_the_machines(): void
+    {
+        $gone = $this->came('Buldozer', 'Elçin Quliyev', ['number' => 'BB-7', 'came_on' => '2026-12-14']);
+        $this->left($gone, '2026-12-18')->assertSessionHasNoErrors();
+        $this->travel(1)->minutes();
+        $deal = $this->earned();
+        // Somebody has written that it comes in a quarter of an hour.
+        $crane = $this->came('Kran', null, ['number' => 'KK-1', 'came_at' => '18:16']);
+        $ask = fn (): string => $this->seen(route('projects.show', [$this->project->id, 'bagla' => 1]), 'director');
+        [$machines, $people] = ['Ərazidə qalan texnikaya “Getdi” kimi bu gün və indiki saat yazılacaq. Layihə yenidən açılsa və texnika hələ ərazidədirsə, bu günü və saatı onun səhifəsində özünüz silməli olacaqsınız.', 'Davam edən razılaşmalara son gün kimi bu gün yazılacaq.'];
+        // No master works here, so nothing is said about anybody's terms.
+        $this->assertSame([true, false], array_map(fn (string $text) => str_contains($ask(), $text), [$machines, $people]));
+        $this->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertSee('<a href="'.route('deals', $this->project->id).'#texnika">Texnika hələ ərazidədir', false);
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->assertSame(['18.12.2026 18:00', '21.12.2026 18:01', '21.12.2026 18:16'], array_map(fn (Deal $one) => $one->refresh()->gone(), [$gone, $deal, $crane]));
+        $said = fn (string $names): string => "Layihə bağlananda bu texnikaya “Getdi” yazılıb: {$names}. Hələ ərazidədirsə, “Gedən texnika” siyahısında onu açın, “Düzəliş et” düyməsini basın, getdiyi günü və saatı silin.";
+        $this->travel(3)->days();
+        $this->reopenProject()->assertSessionHas('success', 'Layihə yenidən açıldı. '.$said(self::LABEL.'; Kran, KK-1'));
+        // Just that is done, and it goes on working.
+        $this->get(route('deals', $this->project->id))->assertSeeInOrder(['İndi ərazidə texnika yoxdur.', 'Gedən texnika', self::LABEL]);
+        $this->rewriteMachine($deal, ['gone_on' => '', 'gone_at' => ''])->assertSessionHasNoErrors();
+        $this->assertNull($deal->refresh()->gone());
+        $this->worked([$deal->id => '2']);
+        $this->assertSame(['400.00', '0.00', '400.00', '0.00'], $this->owed($deal));
+        // With a master at work both are said, and nothing about what had left before.
+        $this->deal('Rauf', 'day', '35');
+        $this->assertSame([true, true], array_map(fn (string $text) => str_contains($ask(), $text), [$machines, $people]));
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->reopenProject()->assertSessionHas('success', 'Layihə yenidən açıldı. Layihə bağlananda bütün razılaşmalar bitib: kim hələ işləyirsə, onun razılaşmasını açın, “Düzəliş et” düyməsini basın və son günü silin. '.$said(self::LABEL));
+        // Everybody has gone by now.
+        $this->assertSame([false, false], array_map(fn (string $text) => str_contains($ask(), $text), [$machines, $people]));
+        $this->travel(1)->minutes();
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->reopenProject()->assertSessionHas('success', fn (string $text) => ! str_contains($text, 'texnikaya'));
+        $this->reopenProject()->assertSessionHas('warning', 'Bu layihə onsuz da açıqdır.');
+    }
+
+    /** Whoever may not see prices reads on the page of the machine that there is none yet and who writes it, and the question before the project is closed leads him there. */
+    public function test_the_page_of_a_machine_says_that_nobody_has_written_its_price(): void
+    {
+        [$deal, $ours] = [$this->came(more: ['came_on' => '2026-12-14']), $this->came('Kran', null, ['number' => 'KK-1'])];
+        [$url, $missing] = [route('deals.show', $deal->id), 'Qiymət hələ yazılmayıb. Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazır.'];
+        $asked = function (string $who): array {
+            preg_match('/<a href="([^"]+)">(Qiymət yazılmayıb.*?)<\/a>/', $this->switchTo($who)->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertOk()->getContent(), $found);
+
+            return array_slice($found, 1);
+        };
+        // He says how it is paid, but not what it costs.
+        $label = 'Qiymət yazılmayıb: Elçin Quliyev, '.self::LABEL;
+        $this->assertSame(["{$url}#qiymet", "{$label}. Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazır."], $asked('manager'));
+        $this->assertSame([route('deals', $this->project->id).'#ne-etmeli', $label], $asked('director'));
+        foreach (['manager', 'foreman', 'estimator'] as $who) {
+            $this->switchTo($who)->get($url)->assertOk()->assertSee('<p class="note warning" id="qiymet">', false);
+            $this->assertStringContainsString($missing, $this->seen($url, $who));
+        }
+        // Whoever writes it has the box for it instead, and ours costs nothing.
+        foreach (['finance', 'director'] as $who) {
+            $this->assertStringNotContainsString($missing, $page = $this->seen($url, $who));
+            $this->assertStringContainsString('Qiyməti yaz', $page);
+        }
+        $this->assertStringNotContainsString('Qiymət', $this->seen(route('deals.show', $ours->id), 'manager'));
+        // Hours are written all the same.
+        $this->worked([$deal->id => '2']);
+        $this->assertStringContainsString($missing, $this->seen($url, 'manager'));
+        $this->price($deal, '50', '2026-12-14')->assertSessionHasNoErrors();
+        $page = $this->seen($url, 'manager');
+        $this->assertSame([false, false], [str_contains($page, 'yazılmayıb. Qiyməti'), str_contains($page, '50,00')]);
+        // In a closed project nobody can write one any more, so nobody is told who does.
+        $other = $this->came('Buldozer', more: ['number' => 'BB-7']);
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->assertStringNotContainsString('Qiyməti maliyyə', $this->seen(route('deals.show', $other->id), 'manager'));
+    }
+
     public function test_the_search_says_where_a_machine_is(): void
     {
         $bridge = $this->makeProject('Körpü');

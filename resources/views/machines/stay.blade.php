@@ -7,6 +7,7 @@
 <p class="crumb"><a href="{{ route('deals', $project->id) }}">Ustalar və texnika</a></p>
 <div class="head"><div><h1>{{ $machine->title() }}</h1><p class="hint"><a href="{{ route('machines.show', $machine->id) }}">Texnikanın kartı</a>. <a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p></div>
 @if ($deal->ends_on === null)<span class="tag active">Ərazidədir</span>@else<span class="tag">Gedib</span>@endif</div>
+@includeWhen($open && $owner && ! $sees, 'deals.unpriced')
 <dl class="facts"><div><dt>Kimindir?</dt><dd>@if ($owner)<a href="{{ route('performers.show', $owner->id) }}">{{ $owner->name }}</a>@else Bizimdir @endif</dd></div>
 <div><dt>{{ $owner ? 'Haqqı' : 'Vaxtı' }}</dt><dd>{{ $owner ? $deal->kindName() : "{$deal->kindName()} yazılır" }}@if ($edits && ! $isTimed && $owner) <a href="{{ route('deals.edit', $deal->id) }}">Dəyiş</a>@endif</dd></div>
 <div><dt>Bina</dt><dd>{{ $deal->site ? "{$deal->site->code} {$deal->site->name}" : $deal::EVERYWHERE }}</dd></div>

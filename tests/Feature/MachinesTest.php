@@ -83,11 +83,13 @@ class MachinesTest extends TestCase
         $this->switchTo('finance')->get($url)->assertOk()->assertSee(['Bir saatın qiyməti, AZN', 'Qiymət hələ yazılmayıb', 'layihə rəhbəri onu dəyişməlidir']);
         // Without costs the manager sees no price, but he says how it is paid.
         $this->switchTo('manager')->get($url)->assertOk()->assertDontSee('Qiyməti yaz')->assertSee('Düzəliş et');
+        $this->get(route('deals.edit', $deal->id))->assertOk()->assertSee('Bizim texnikada yalnız vaxt yazılır.')->assertDontSee('köhnə qiymət silinir');
         $this->rewriteMachine($deal, ['way' => 'trip'])->assertSessionHasNoErrors()->assertRedirect($url);
         $this->assertSame(['trip', 'reys'], [$deal->refresh()->kind, $deal->unit]);
         $this->price($deal, '40', who: 'finance')->assertSessionHasNoErrors();
         $this->get($url)->assertSee(['1 reys üçün', '40,00 AZN']);
-        // Another way of paying has another price, and nobody has written that one yet.
+        // Another way of paying has another price, and nobody has written that one yet. The form says so beforehand.
+        $this->switchTo('manager')->get(route('deals.edit', $deal->id))->assertOk()->assertSee('Başqa cür seçsəniz, köhnə qiymət silinir: yenisini maliyyə əməkdaşı və ya şirkət rəhbəri yazacaq. Bizim texnikada yalnız vaxt yazılır.');
         $this->rewriteMachine($deal, ['way' => 'shift'])->assertSessionHasNoErrors();
         $this->assertSame([0, 1], [$deal->rates()->count(), $deal->history()->count()]);
         // The same way keeps it.

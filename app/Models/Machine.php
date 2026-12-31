@@ -67,12 +67,6 @@ class Machine extends Model
         return $ids === [] ? collect() : Deal::with('performer')->whereIn('id', Deal::selectRaw('max(id)')->whereIntegerInRaw('machine_id', $ids)->groupBy('machine_id'))->get()->keyBy('machine_id')->toBase();
     }
 
-    /** Whose it is, in a list. @param ?Deal $last see lastStays() */
-    public function whose(?Deal $last): string
-    {
-        return $this->is_own ? 'Bizimdir' : $last?->performer?->name ?? $this->owner ?? 'İcarə';
-    }
-
     /**
      * Where each of these machines stands now, in words. A project that the person does not see is not named.
      *

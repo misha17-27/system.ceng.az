@@ -7,7 +7,7 @@
 <div class="head"><div><h1>{{ $performer->name }}</h1><p class="hint"><a href="{{ route('performers.show', $performer->id) }}">{{ $performer->trade() }}</a>. <a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p></div>
 @if ($deal->hasEnded() || ! $open)<span class="tag">Bitib</span>@elseif ($deal->starts_on->isFuture())<span class="tag preparing">Hələ başlamayıb</span>@elseif ($deal->ends_on?->isToday())<span class="tag preparing">Bu gün son iş günüdür</span>@else<span class="tag active">İşləyir</span>@endif</div>
 @if ($deal->isUnknown())<p class="note warning">Şərtlər yazılmayıb: haqqının necə hesablandığı bilinmir. Ərazidə olduğu günlər qeyd olunur.@unless ($edits) Şərtləri layihə rəhbəri yazır.@endunless</p>
-@elseif ($open && ! $sees && (App\Support\Money\Wages::lacksPrice($row) || $row->unpriced))<p class="note warning" id="qiymet">{{ $row->rates ? 'Bəzi hesablamaların məbləği məlum deyil.' : 'Qiymət hələ yazılmayıb.' }} {{ App\Support\Labour\Undone::OTHERS['wage_price'] }}</p>@endif
+@elseif ($open && ! $sees)@include('deals.unpriced')@endif
 <dl class="facts"><div><dt>Haqqı</dt><dd>{{ $deal->kindName() }}@if ($deal->month_rule), {{ App\Support\Text::lower($deal::MONTH_RULES[$deal->month_rule]) }}@endif</dd></div>
 @if ($deal->line)<div><dt>Smetada</dt><dd><span class="code">{{ $deal->line->code() }}</span> {{ $deal->line->name }}@if ($deal->line->isRemoved()) <span class="partial">smetadan çıxarılıb</span>@endif</dd></div>@endif
 @if ($deal->title)<div><dt>Nə iş görür?</dt><dd>{{ $deal->title }}</dd></div>@endif

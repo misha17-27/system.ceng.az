@@ -162,7 +162,7 @@ class Projects
      */
     private static function undone(Project $project, User $user, string $kind, Collection $some): array
     {
-        $mine = $some->filter(fn (Undone $one) => $one->isFor($user));
+        $mine = $some->filter(fn (Undone $one) => $one->isDoneBy($user));
         $others = $mine->count() < $some->count() && isset(Undone::OTHERS[$kind]) ? '. '.Undone::OTHERS[$kind] : '';
 
         return [Undone::KINDS[$kind].': '.Text::some($some->pluck('name')->all(), 5).$others, $mine->isEmpty() ? $some[0]->url($user) : route('deals', $project->id).'#ne-etmeli'];
@@ -190,7 +190,7 @@ class Projects
     }
 
     /**
-     * The machines that nobody has written off yet. They leave with the closing, see Deals::closeAll(), and whatever they have worked since the last report is lost.
+     * The machines that nobody has written off yet. Otherwise they leave with the closing, see Deals::closeAll(), whenever they have really left.
      *
      * @return list<array{string, string}>
      */
@@ -198,7 +198,7 @@ class Projects
     {
         $here = Machines::here($project->id)->map(fn (Deal $deal) => $deal->machine->title())->all();
 
-        return $here === [] ? [] : [['Texnika hələ ərazidədir: '.Text::some($here, 5).'. Layihə bağlananda getmiş sayılacaq', route('deals', $project->id).'#texnika']];
+        return $here === [] ? [] : [['Texnika hələ ərazidədir: '.Text::some($here, 5).'. Gedibsə, əvvəlcə “Getdi” düyməsini basın.', route('deals', $project->id).'#texnika']];
     }
 
     /** @return list<string> whom the money is owed to, and how much for whoever may know it */

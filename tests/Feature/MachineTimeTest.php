@@ -184,7 +184,7 @@ class MachineTimeTest extends TestCase
         $deal = $this->digger();
         $report = $this->report();
         $this->left($deal, '2026-12-15')->assertSessionHasNoErrors();
-        $this->switchTo('foreman')->get(route('reports.machines', $report->id))->assertOk()->assertSee('Bu gün bu binada texnika yoxdur')->assertDontSee('10-AB-123');
+        $this->switchTo('foreman')->get(route('reports.machines', $report->id))->assertOk()->assertSee('Həmin gün bu binada texnika yazılmayıb')->assertDontSee(['10-AB-123', 'boş saxlayın']);
         $this->machineTime($report, [$deal->id => '6'])->assertSessionHasErrors(['project' => 'Siz yazarkən texnikanın siyahısı dəyişib. Aşağıda yoxlayın və yenidən yazın.']);
         // By hand it is the same.
         $url = route('accruals.create', $deal->id);

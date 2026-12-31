@@ -8,10 +8,10 @@
 @else
 @if ($known->isNotEmpty() || ! $known->onFirstPage() || $query !== '')<section><h2>Siyahıda varsa, üzərinə basın</h2>
 @if ($known->hasPages() || $query !== '')<form class="filter one" method="get" role="search">@foreach ($kept as $key => $word)<input type="hidden" name="{{ $key }}" value="{{ $word }}">@endforeach<input name="q" value="{{ $query }}" placeholder="Növü, nömrəsi və ya sahibi" aria-label="Texnika axtar"><button class="btn quiet">Axtar</button>@if ($query !== '')<a class="btn quiet" href="{{ $here() }}">Təmizlə</a>@endif</form>@endif
-@forelse ($known as $one)<a class="row" href="{{ $here(['texnika' => $one->id]) }}"><strong>{{ $one->title() }}</strong><span class="hint">{{ $one->whose($last->get($one->id)) }}</span></a>
+@forelse ($known as $one)<a class="row" href="{{ $here(['texnika' => $one->id]) }}"><strong>{{ $one->title() }}</strong><span class="hint">{{ $whose[$one->id] }}</span></a>
 @empty<p class="empty">Tapılmadı. Başqa söz yazın və ya aşağıda yeni texnikanı yazın.</p>@endforelse
 @include('partials.pages', ['list' => $known, 'back' => 'Əvvəlki səhifə', 'next' => 'Növbəti səhifə'])</section>
-<h2>Siyahıda yoxdursa, yazın</h2>@endif
+<h2 style="margin-top:26px">Siyahıda yoxdursa, yazın</h2>@endif
 @endif
 <form method="post" action="{{ $here($machine ? ['texnika' => $machine->id] : []) }}">@csrf @include('partials.once')
 @unless ($machine)@include('partials.input', ['name' => 'kind', 'label' => 'Nə gəlib?', 'extra' => ['maxlength' => 150, 'placeholder' => 'Məsələn: Ekskavator']])

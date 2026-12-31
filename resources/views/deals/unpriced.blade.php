@@ -1,0 +1,2 @@
+{{-- For whoever has no box for the price: that nobody has written it yet, and who does. The question before a project is closed leads here, see App\Support\Labour\Undone. --}}
+@if (App\Support\Money\Wages::lacksPrice($row) || $row->unpriced)<p class="note warning" id="qiymet">{{ $row->rates ? 'Bəzi hesablamaların məbləği məlum deyil.' : 'Qiymət hələ yazılmayıb.' }} {{ App\Support\Labour\Undone::OTHERS['wage_price'] }}</p>@endif
