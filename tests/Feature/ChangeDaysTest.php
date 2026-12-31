@@ -228,7 +228,7 @@ class ChangeDaysTest extends TestCase
         $this->assertSame(['editsSchedule', route('changes.days', $change->id)], [$problem->right, $problem->url]);
         // The estimator has done his part, and the manager cannot go on yet.
         $this->changeCounted($change);
-        $this->switchTo('manager')->post(route('changes.forward', $change->id))->assertSessionHasErrors('project');
+        $this->pressForward($change)->assertSessionHasErrors('project');
 
         $this->changeDays($change, 0, [$first->id => ['200', '2027-03-01', '2027-03-04'], $second->id => ['0', '2027-03-08', '2027-03-11']]);
         $this->assertSame([['Birinci mərtəbə' => '200 01.03–04.03', 'İkinci mərtəbə' => null], []], [$this->foreseen($change), $this->problemsOf($change)]);
@@ -831,8 +831,34 @@ class ChangeDaysTest extends TestCase
         $this->assertSame([$mine, $both, $theirs, $theirs, $theirs], array_map($turn, ['manager', 'director', 'estimator', 'foreman', 'finance']));
         $this->assertSame(['longer', '2', ''], $this->boxes($change));
         $this->typeDays($change, ['days_reason' => 'Qrafik uzanır'])->assertSessionHasNoErrors();
-        // Now there is something to count: do these days cost anything?
+        // Now they stand there, and there is nothing to count: the manager goes on with it.
+        $checks = "Layihə rəhbəri yoxlayır: {$this->people['manager']->full_name}.";
+        $this->assertSame([['Növbə sizdədir: hesabı yoxlayın və şirkət rəhbərinə göndərin.', ['Rəhbərə göndər']], [$checks, []], [$checks, []]], array_map($turn, ['manager', 'estimator', 'foreman']));
+        // Do these days cost anything? Then it is counted like every other.
+        $this->changeRow($change, $line, '5');
         $this->assertSame(['Növbə sizdədir: hesabı yoxlayın, sonra “Hesab hazırdır” düyməsini basın.', ['Hesab hazırdır']], $turn('estimator'));
         $this->assertSame([], $turn('manager')[1]);
+    }
+
+    /** A new work or new days that nobody has approved yet: they wait for the tiles as well, and move with them as if the manager had made the tiles longer. */
+    public function test_works_and_edits_that_wait_for_approval_do_not_begin_before_what_they_wait_for(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        [$tiles, $paint, $door] = [$this->line('1', '100', more: ['name' => 'Kafel']), $this->line('2', '60', more: ['name' => 'Boya']), $this->line('3', '4', more: ['name' => 'Qapı'])];
+        [$first, $second] = [$this->inForce($tiles, '100', '2027-03-01', '2027-03-11'), $this->inForce($door, '4', '2027-03-29', '2027-03-31')];
+        $new = $this->planned($paint, '60', '2027-03-12', '2027-03-15');
+        $this->after($new, $first)->assertSessionHasNoErrors();
+        $this->after($second, $first)->assertSessionHasNoErrors();
+        // The doors can come earlier: right after the tiles.
+        $url = route('schedule.edit', $second->id);
+        $this->switchTo('manager')->put($url, [...$this->scheduleForm($door, '4', '2027-03-12', '2027-03-15'), 'version' => $this->versionOf($url)])->assertSessionHasNoErrors();
+        $wanted = fn (ScheduleTask $task) => "{$task->refresh()->wanted('starts_on')->format('d.m')}–{$task->wanted('ends_on')->format('d.m')}";
+        $this->assertSame(['12.03–15.03', '12.03–15.03'], [$wanted($new), $wanted($second)]);
+        $this->changeInForce($tiles, '40');
+        $this->assertSame(['01.03–16.03', '17.03–19.03', '17.03–19.03'], [$wanted($first), $wanted($new), $wanted($second)]);
+        // They still wait: what is in force is what was approved.
+        $this->assertSame([false, '2027-03-29'], [$new->refresh()->isInForce(), $second->refresh()->starts_on->format('Y-m-d')]);
+        $this->approveSchedule('Boya əlavə olundu')->assertSessionHasNoErrors();
+        $this->assertSame([0, 0], [$this->going($new)->delay(), $this->going($second)->delay()]);
     }
 }

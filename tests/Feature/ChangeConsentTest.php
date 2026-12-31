@@ -47,7 +47,7 @@ class ChangeConsentTest extends TestCase
 
     private function back(Change $change, string $reason = 'Bir də baxın'): Change
     {
-        $this->switchTo('manager')->post(route('changes.back', $change->id), ['reason' => $reason])->assertSessionHasNoErrors();
+        $this->changeEnded('back', $change, $reason)->assertSessionHasNoErrors();
 
         return $change->refresh();
     }
@@ -169,8 +169,8 @@ class ChangeConsentTest extends TestCase
         $this->assertSame($counting, $this->refusal(fn () => $this->changeAnswered($first)));
         // Not even when a new one is there: it is that one which has to be read.
         $second = $this->changeSent($this->changeForwarded($change));
-        $this->assertSame($counting, $this->refusal(fn () => $this->changeAnswered($first)));
-        $this->switchTo('manager')->post(route('changes.withdraw', $change->id), ['reason' => 'Lazım deyil'])->assertSessionHas('success');
+        $this->assertSame(['project' => 'Bu, köhnə vərəqdir: sonra yenisi göndərilib. Yeni vərəqi oxuyun və ona cavab verin.'], $this->refusal(fn () => $this->changeAnswered($first)));
+        $this->changeEnded('withdraw', $change)->assertSessionHas('success');
         $this->assertSame(['project' => 'Bu sorğu bağlanıb, cavab lazım deyil.'], $this->refusal(fn () => $this->changeAnswered($second)));
         $this->assertSame([null, null], $change->answers()->pluck('answer')->all());
     }

@@ -8,7 +8,7 @@
 <h1><span class="code">{{ $line->code() }}</span> {{ $line->name }}</h1><p class="hint">{{ $line->hint() }}</p>
 <dl class="sums small"><div><dt>Müqavilədə</dt><dd>{{ $signed ? qty($signed[0])." {$unit}" : 'yoxdur' }}</dd></div><div><dt>İndi smetada</dt><dd>{{ $isGone ? 'yoxdur' : qty($line->plan())." {$unit}" }}</dd></div>
 <div><dt>Görülüb</dt><dd>{{ qty($done) }} {{ $unit }}</dd></div><div><dt>Satış qiyməti</dt><dd>{{ $line->sale_price === null ? 'məlum deyil' : price($line->sale_price).' AZN' }}</dd></div></dl>
-@foreach ($parts as $part)<p class="hint">Eyni iş başqa qiymətlə: <a href="{{ route('changes.line', [$change->id, 'movqe' => $part->id]) }}">{{ $part->code() }}</a>, {{ qty($part->plan()) }} {{ $part->unit }}{{ $part->sale_price === null ? '' : ', '.price($part->sale_price).' AZN' }}. Görülən iş ikisi üzrə birlikdə yoxlanılır.</p>@endforeach
+@foreach ($parts as $part)<p class="hint">Eyni iş başqa qiymətlə: <a href="{{ route('changes.line', [$change->id, 'movqe' => $part->id]) }}">{{ $part->code() }}</a>, {{ qty($part->plan()) }} {{ $part->unit }}{{ $part->sale_price === null ? '' : ', '.price($part->sale_price).' AZN' }}. Görülən iş hamısı üzrə birlikdə yoxlanılır.</p>@endforeach
 @if ($others->isNotEmpty())<section><h2>Bu mövqe başqa açıq sorğularda da var</h2>
 @foreach ($others as $other)<a class="row" href="{{ route('changes.show', $other->id) }}"><strong>{{ $other->title() }}</strong><span class="hint">{{ App\Support\Change\ChangeRows::words($other->lines) }}</span>@include('partials.status', ['status' => $other->status, 'names' => $other::STATUSES])</a>@endforeach
 <p class="hint">Hər sorğu yalnız öz fərqini yazır, ona görə onlar bir-birinə mane olmur.</p></section>@endif

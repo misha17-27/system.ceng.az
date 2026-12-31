@@ -102,7 +102,7 @@ class ChangeSourcesTest extends TestCase
 
         $source = "line:{$line->id}";
         $this->assertSame([
-            'what' => 'B01-001 Dam örtüyü: smetada 100 m², görülüb 105 m². Artıq görülən 5 m² müqaviləyə əlavə olunmalıdır.',
+            'what' => 'B01-001 Dam örtüyü: smetada 100 m² var, amma daha çoxu lazımdır. Müqaviləyə 5 m² əlavə olunmalıdır.',
             'source' => $source, 'done_quantity' => '5', 'done_unit' => 'm²',
         ], $this->filledIn($source));
         $form = $this->switchTo('foreman')->get($this->form($source))->getContent();
@@ -143,7 +143,7 @@ class ChangeSourcesTest extends TestCase
         $this->assertSame(['volume 8,5 25'], $this->rowsOf($change));
         // What the person has written stays what the person has written.
         $this->assertSame('5.0000', $change->done_quantity);
-        $this->switchTo('manager')->post(route('changes.withdraw', $change->id), ['reason' => 'Səhv'])->assertSessionHas('success');
+        $this->changeEnded('withdraw', $change, 'Səhv')->assertSessionHas('success');
 
         // Nothing is beyond the estimate any more: what somebody has typed is not lost, and the estimator will see that there is nothing to count.
         $line->forceFill(['quantity' => '200'])->save();
@@ -158,7 +158,7 @@ class ChangeSourcesTest extends TestCase
         $this->signed();
         $this->approve($this->reported([[$gone, '30'], [$free, '12']], daysAgo: 1));
         $gone->forceFill(['removed_in' => $gone->estimate_id])->save();
-        $this->assertSame('B01-001 Dam örtüyü smetadan çıxarılıb, amma 30 m² görülüb. Bu iş müqaviləyə qaytarılmalıdır.', $this->filledIn("line:{$gone->id}")['what']);
+        $this->assertSame('B01-001 Dam örtüyü smetadan çıxarılıb, amma bu iş lazımdır: müqaviləyə 30 m² qaytarılmalıdır.', $this->filledIn("line:{$gone->id}")['what']);
         $change = $this->openedFrom("line:{$gone->id}");
         $this->assertSame(['add 30 10'], $this->rowsOf($change));
         $this->assertSame($gone->id, $change->lines()->sole()->estimate_line_id);
@@ -481,7 +481,7 @@ class ChangeSourcesTest extends TestCase
         $this->switchTo('manager');
         $this->assertSame([1, 0], [Change::count(), $change->attachments()->count()]);
         // Taken back, it stands in nobody's way.
-        $this->post(route('changes.withdraw', $change->id), ['reason' => 'Lazım deyil'])->assertSessionHas('success');
+        $this->changeEnded('withdraw', $change)->assertSessionHas('success');
         $this->assertSame(2, substr_count($this->page(route('reports.show', $report->id)), self::BUTTON));
     }
 

@@ -164,7 +164,9 @@ class Enactment
         if ($change->done_quantity === null) {
             return BigDecimal::zero();
         }
-        $rows = $this->rows->filter(fn (ChangeLine $row) => Text::plain($row->unit) === Text::plain($change->done_unit))->unique('estimate_line_id');
+        $rows = $this->rows->filter(fn (ChangeLine $row) => Text::plain($row->unit) === Text::plain($change->done_unit));
+        // On the site square metres have many names. If all of the request is in one unit, it is that one which was meant.
+        $rows = ($rows->isEmpty() && $this->rows->unique(fn (ChangeLine $row) => Text::plain($row->unit))->count() === 1 ? $this->rows : $rows)->unique('estimate_line_id');
         $done = ChangeCheck::done($this->project, $rows->pluck('estimate_line_id')->all());
 
         return $rows->reduce(fn (BigDecimal $left, ChangeLine $row) => $left->minus(BigDecimal::max(BigDecimal::of($done[$row->estimate_line_id] ?? 0)->minus($row->was_quantity), 0)), BigDecimal::of($change->done_quantity));

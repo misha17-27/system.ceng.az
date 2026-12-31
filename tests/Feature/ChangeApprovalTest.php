@@ -610,7 +610,7 @@ class ChangeApprovalTest extends TestCase
         $this->assertStringNotContainsString('razılaşdırılıb', $this->pageOf($change, 'foreman'));
         $url = route('changes.refuse', $change->id);
         $this->switchTo('director')->post($url)->assertSessionHasErrorsIn('redd', ['reason' => 'Səbəbi yazın.']);
-        $this->post($url, ['reason' => 'Sərfəli deyil'])->assertSessionHas('success', 'Dəyişiklik rədd edildi.');
+        $this->changeEnded('refuse', $change, 'Sərfəli deyil', 'director')->assertSessionHas('success', 'Dəyişiklik rədd edildi.');
         $this->post($url, ['reason' => 'Sərfəli deyil'])->assertSessionHas('warning', 'Bu dəyişiklik artıq rədd edilib.');
         $this->assertSame(['refused', 'director', 'Sərfəli deyil', null], [$change->refresh()->status, $change->decider->username, $change->decide_reason, $change->amount]);
         $this->assertSame([azn('2200'), ['1: 100 at 22']], [$this->now()[0], $this->estimate()]);
@@ -654,6 +654,24 @@ class ChangeApprovalTest extends TestCase
         $this->changeApproved($done);
         $this->assertSame(['estimator', 'foreman', 'manager'], $this->told('change_result', $done));
         $this->assertSame('Dəyişiklik № 2: Təsdiqlənib. Artıq görülən iş (5 m²) gündəlik hesabata yazılmalıdır', Notice::where('type', 'change_result')->where('subject', $done->subject())->first()->data['text']);
+    }
+
+    /** On the site nobody writes "m²". What stands in the report already must not be written there a second time only because it is called otherwise. */
+    public function test_work_that_stands_in_the_report_is_not_asked_for_again(): void
+    {
+        $line = $this->line('1', '100');
+        $this->signed(['amount' => '2200']);
+        $asked = fn (string $unit) => $this->changeAsked(['done_quantity' => '18', 'done_unit' => $unit, 'files' => [$this->picture()]]);
+        $told = fn (Change $change) => str_contains(Notice::where('type', 'change_result')->where('subject', $change->subject())->first()->data['text'], 'gündəlik hesabata yazılmalıdır');
+        $first = $this->changeRow($asked('kv.m'), $line, '18');
+        $this->approve($this->reported([[$line, '118']]))->assertSessionHasNoErrors();
+        $this->assertFalse($told($this->changeApproved($first)));
+        // Nothing of the next 18 is in a report.
+        $this->assertTrue($told($this->changeApproved($this->changeRow($asked('kvadrat'), $line, '18'))));
+        // Several units in one request, and none of them is his: then he has to look himself.
+        $mixed = $this->changeRow($asked('kv m'), $line, '18');
+        $this->changeNew($mixed, 'Su borusu', '18', '5', ['unit' => 'm']);
+        $this->assertTrue($told($this->changeApproved($mixed)));
     }
 
     // ---- who sees what

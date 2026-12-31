@@ -252,7 +252,7 @@ class UnagreedTest extends TestCase
         $this->changeRow($done, $line, '5');
         $this->assertSame(['B01-001 Dam örtüyü 5 m² 110.00'], $this->rows());
         $this->assertStringContainsString('Dəyişiklik № 2 Hesablanır', $this->block());
-        $this->switchTo('manager')->post(route('changes.withdraw', $done->id), ['reason' => 'Sökülür'])->assertSessionHas('success');
+        $this->changeEnded('withdraw', $done, 'Sökülür')->assertSessionHas('success');
         $this->assertStringContainsString('Sorğu aç', $this->block());
     }
 
@@ -268,11 +268,16 @@ class UnagreedTest extends TestCase
         $this->assertSame(['5', '2', $change->id], [qty($row->quantity), qty($row->asked), $row->change->id]);
         $block = $this->block();
         $this->assertStringContainsString('Sorğuda +2 m² yazılıb, artıq iş isə 5 m². Sorğunu düzəldin.', $block);
+        // Neither of these can put it right.
+        foreach (['foreman', 'finance'] as $who) {
+            $this->assertStringContainsString('artıq iş isə 5 m².', $theirs = $this->block($who));
+            $this->assertStringNotContainsString('Sorğunu düzəldin', $theirs, $who);
+        }
         $this->assertStringNotContainsString('Sorğu aç', $block);
         $this->changeRow($change, $line, '5');
         $this->assertStringNotContainsString('Sorğunu düzəldin', $this->block());
         // One that makes the line smaller is not about this work.
-        $this->switchTo('manager')->post(route('changes.withdraw', $change->id), ['reason' => 'Lazım deyil'])->assertSessionHas('success');
+        $this->changeEnded('withdraw', $change)->assertSessionHas('success');
         $this->changeRow($this->changeAsked(), $other = $this->line('2', '50'), '-20');
         $this->approve($this->reported([[$other, '52']]))->assertSessionHasNoErrors();
         $this->assertSame([null, null], (new Unagreed($this->project))->rows->pluck('change')->all());
@@ -318,6 +323,20 @@ class UnagreedTest extends TestCase
     }
 
     /** 60 of 100 are done, and then the customer has 40 more: on the same day it is not 60% any more but 42,9%. Whoever reads it is told why, and so is the customer. */
+    /** After that nobody can ask the customer any more. */
+    public function test_whoever_closes_the_project_reads_of_it(): void
+    {
+        $line = $this->line('1', '100', more: ['sale_price' => '25']);
+        $this->done($line, '105');
+        $question = fn () => $this->said($this->switchTo('director')->get(route('projects.show', $this->project->id).'?bagla=1')->assertOk());
+        // Without a contract there is nothing that anybody could have agreed to.
+        $this->assertStringNotContainsString('Razılaşdırılmamış iş və material', $question());
+        $this->signed();
+        $this->assertStringContainsString('Razılaşdırılmamış iş və material: 1 mövqe', $question());
+        $this->changeInForce($line, '5');
+        $this->assertStringNotContainsString('Razılaşdırılmamış iş və material', $question());
+    }
+
     public function test_a_percent_that_has_become_less_says_why(): void
     {
         $line = $this->line('1', '100', more: ['sale_price' => '25']);

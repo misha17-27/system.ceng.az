@@ -155,8 +155,16 @@ class ChangesTest extends TestCase
         $this->changeAsked(['source' => $second]);
         $this->assertSame([$source], Changes::known($this->project, [$source, 'line:999999', null])->keys()->all());
         // Once it is over, one can ask again.
-        $this->switchTo('manager')->post(route('changes.withdraw', $first->id), ['reason' => 'Lazım deyil'])->assertSessionHas('success');
+        $this->changeEnded('withdraw', $first)->assertSessionHas('success');
         $this->assertSame(3, $this->changeAsked(['source' => $source])->number);
+    }
+
+    /** Three photos would go over the phone and be lost, only because a choice is missing. */
+    public function test_the_browser_asks_who_wanted_it_before_anything_is_sent(): void
+    {
+        $this->signed();
+        $page = $this->switchTo('foreman')->get(route('changes.create', $this->project->id))->assertOk()->getContent();
+        $this->assertMatchesRegularExpression('/<select id="asked_by" name="asked_by"[^>]* required="required"/', $page);
     }
 
     // ---- whose turn it is
@@ -175,7 +183,8 @@ class ChangesTest extends TestCase
         };
         $counts = 'Smeta mühəndisi hesablayır: Estimator.';
         $first = 'Müqavilənin məbləği və ya müddəti dəyişir, ona görə əvvəlcə sifarişçi razı olmalıdır.';
-        $reads(estimator: 'Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın.', manager: "{$counts} Siz də mövqe əlavə edə bilərsiniz.", director: "{$counts} Siz də mövqe əlavə edə bilərsiniz.", foreman: $counts, finance: $counts);
+        $days = 'Yalnız müddət dəyişirsə, “Müddət və işlər” düyməsini basın.';
+        $reads(estimator: 'Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın. Yalnız müddət dəyişirsə, heç nə yazmayın: onu layihə rəhbəri yazır.', manager: "{$counts} {$days} Siz də mövqe əlavə edə bilərsiniz.", director: "{$counts} Siz də mövqe əlavə edə bilərsiniz.", foreman: $counts, finance: $counts);
         $this->changeRow($change, $line, '40');
         $reads(estimator: 'Növbə sizdədir: hesabı yoxlayın, sonra “Hesab hazırdır” düyməsini basın.', manager: $counts, director: "{$counts} Gözləmədən qərar verə bilərsiniz. {$first}", foreman: $counts);
         $this->changeCounted($change);
@@ -194,7 +203,7 @@ class ChangesTest extends TestCase
         // Where nobody else counts, the manager does.
         $this->project->members()->detach($this->people['estimator']->id);
         $change = $this->changeAsked();
-        $reads(manager: 'Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın.', foreman: 'Layihə rəhbəri hesablayır: Manager.', director: 'Layihə rəhbəri hesablayır: Manager. Siz də mövqe əlavə edə bilərsiniz.');
+        $reads(manager: "Növbə sizdədir: müqavilədə nəyin dəyişdiyini yazın. {$days}", foreman: 'Layihə rəhbəri hesablayır: Manager.', director: 'Layihə rəhbəri hesablayır: Manager. Siz də mövqe əlavə edə bilərsiniz.');
         $change->forceFill(['source' => 'schedule'])->save();
         $reads(manager: 'Növbə sizdədir: müqavilənin müddəti neçə iş günü dəyişməlidir? Yazın.', director: 'Layihə rəhbəri müddəti yazır: Manager. Siz də yaza bilərsiniz.');
     }
@@ -291,7 +300,7 @@ class ChangesTest extends TestCase
         $change->forceFill(['source' => 'schedule'])->save();
         $mains('the schedule ends too late', ['director' => 'days', 'manager' => 'days']);
         $this->changeDays($change, 3);
-        $mains('the days are written', ['estimator' => 'ready', 'director' => 'send']);
+        $mains('the days are written', ['manager' => 'forward', 'director' => 'send']);
     }
 
     public function test_the_director_is_not_told_to_count_where_there_is_no_estimator(): void
@@ -312,7 +321,7 @@ class ChangesTest extends TestCase
         $this->moveTo($change, 'deciding');
         $this->switchTo('estimator')->post($url, ['reason' => 'Bir də baxın'])->assertForbidden();
         $this->switchTo('manager')->post($url)->assertSessionHasErrorsIn('geri', 'reason');
-        $this->post($url, ['reason' => 'Qiymət 27 olmalıdır'])->assertSessionHas('success', 'Sorğu yenidən hesablanır.');
+        $this->changeEnded('back', $change, 'Qiymət 27 olmalıdır')->assertSessionHas('success', 'Sorğu yenidən hesablanır.');
         $this->assertSame(['counting', null, 'Qiymət 27 olmalıdır'], [$change->refresh()->status, $change->counted_at, $change->return_reason]);
         $this->assertSame(['estimator'], $this->told('change', $change));
         $this->post($url, ['reason' => 'Qiymət 27 olmalıdır'])->assertSessionHasNoErrors()->assertSessionHas('warning', 'Bu sorğu artıq yenidən hesablanır.');
@@ -354,7 +363,7 @@ class ChangesTest extends TestCase
         $this->switchTo('director')->get(route('home'));
         $this->assertCount(2, $said('change_due'));
         // Taken back, it needs nobody any more.
-        $this->switchTo('manager')->post(route('changes.withdraw', $change->id), ['reason' => 'Lazım deyil'])->assertSessionHas('success');
+        $this->changeEnded('withdraw', $change)->assertSessionHas('success');
         $this->assertSame(0, Notice::whereIn('type', ['change_ask', 'change_due'])->count());
     }
 
@@ -423,13 +432,13 @@ class ChangesTest extends TestCase
         $this->signed();
         $other = $this->person('prorab2', [Role::Foreman]);
         $this->project->members()->attach($other);
-        $take = fn (Change $change, User|string $who, array $typed = ['reason' => 'Sifarişçi fikrini dəyişib']) => $this->switchTo($who)->post(route('changes.withdraw', $change->id), $typed);
+        $take = fn (Change $change, User|string $who, string $reason = 'Sifarişçi fikrini dəyişib') => $this->changeEnded('withdraw', $change, $reason, $who);
 
         // The author as long as it is counted, with a reason.
         $change = $this->changeAsked();
         $take($change, $other)->assertSessionHasErrors('project');
         $take($change, 'estimator')->assertSessionHasErrors('project');
-        $take($change, 'foreman', [])->assertSessionHasErrorsIn('gerigotur', ['reason' => 'Səbəbi yazın.']);
+        $take($change, 'foreman', '')->assertSessionHasErrorsIn('gerigotur', ['reason' => 'Səbəbi yazın.']);
         $this->assertSame('counting', $change->refresh()->status);
         $take($change, 'foreman')->assertSessionHas('success', 'Sorğu geri götürüldü.');
         $this->assertSame(['withdrawn', 'foreman', 'Sifarişçi fikrini dəyişib'], [$change->refresh()->status, $change->decider->username, $change->decide_reason]);

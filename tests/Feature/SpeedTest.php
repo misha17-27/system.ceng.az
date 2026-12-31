@@ -199,7 +199,7 @@ class SpeedTest extends TestCase
         }, [1, 2]);
         $forward = function (Change $change): void {
             $this->switchTo('estimator')->post(route('changes.ready', $change->id))->assertSessionHas('success');
-            $this->switchTo('manager')->post(route('changes.forward', $change->id))->assertSessionHas('success');
+            $this->pressForward($change)->assertSessionHas('success');
         };
         $send = function (Change $change) use ($forward): ChangeAnswer {
             $forward($change);
@@ -212,7 +212,7 @@ class SpeedTest extends TestCase
         $sheet = $send($first);
         $this->switchTo('customer')->get($url = route('cabinet.change', [$project->id, $sheet->id]))->assertOk();
         $this->post($url, ['answer' => 'no', 'comment' => 'Çox bahadır'])->assertSessionHas('success');
-        $this->switchTo('director')->post(route('changes.back', $first->id), ['reason' => 'Bir də baxın'])->assertSessionHas('success');
+        $this->changeEnded('back', $first, 'Bir də baxın', 'director')->assertSessionHas('success');
         $forward($first);
         $url = route('changes.show', $first->id);
         $this->post(route('changes.paper', $first->id), ['form_key' => $this->key(), 'version' => $this->versionOf($url), 'answer' => 'yes', 'name' => 'Rauf Quliyev', 'dated_on' => today()->format('Y-m-d'), 'files' => [$this->upload('imzali.pdf', self::PDF)]])->assertSessionHas('success');

@@ -484,7 +484,7 @@ class ChangeCustomerTest extends TestCase
         $this->mayAgree('customer');
         $first = $this->changeSent($change = $this->changeForwarded($this->fortyMore()));
         $this->openSheet($first);
-        $this->switchTo('manager')->post(route('changes.back', $change->id), ['reason' => 'Alış qiyməti bahalaşıb'])->assertSessionHas('success');
+        $this->changeEnded('back', $change, 'Alış qiyməti bahalaşıb')->assertSessionHas('success');
         $this->assertSame([], $this->unread('customer'));
 
         $this->travelTo('2026-12-24 10:00');
@@ -551,7 +551,8 @@ class ChangeCustomerTest extends TestCase
         $this->assertStringContainsString($told, $this->said($this->openSheet($sheet)));
         // The same numbers: the consent holds, and it comes into force without another question.
         $this->changeForwarded($change->refresh());
-        $this->assertStringContainsString($told, $this->said($this->openSheet($sheet)));
+        $this->assertStringContainsString('Razılıq verilib. İndi qərarı şirkət verir, nəticə burada görünəcək.', $page = $this->said($this->openSheet($sheet)));
+        $this->assertStringNotContainsString('Yenidən hesablanır', $page);
         $this->pressApprove($change)->assertSessionHas('success');
         $this->assertStringContainsString('Bu dəyişiklik 24.12.2026 tarixindən qüvvədədir.', $this->said($this->openSheet($sheet)));
     }

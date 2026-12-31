@@ -15,6 +15,7 @@ use App\Support\Change\ChangeSums;
 use App\Support\Change\ChangeTable;
 use App\Support\Change\Entry;
 use App\Support\Drawing\DrawingCheck;
+use App\Support\Role;
 use App\Support\Supply\Items;
 use App\Support\Supply\Supply;
 use App\Support\Text;
@@ -45,7 +46,7 @@ class ChangeLineController extends Controller
     {
         $change = $this->undecidedChange($request, $id);
         if (! $change->isCounting()) {
-            throw new HttpResponseException($this->back($change)->with('warning', 'Bu sorğunun hesabı bitib. Rəqəmləri dəyişmək üçün onu əvvəlcə yenidən hesablamağa qaytarmaq lazımdır.'));
+            throw new HttpResponseException($this->back($change)->with('warning', 'Bu sorğunun hesabı bitib. Rəqəmləri dəyişmək üçün onu əvvəlcə yenidən hesablamağa qaytarmaq lazımdır.'.$this->typedLine($request)));
         }
 
         return $change;
@@ -390,6 +391,12 @@ class ChangeLineController extends Controller
     {
         $change = $this->openChange($request, $id);
 
-        return $this->back($change)->with(...$this->changes->ready($change, $request->user()) ? ['success', 'Hesab hazırdır. İndi növbə layihə rəhbərindədir.'] : ['warning', 'Bu artıq qeyd olunub.']);
+        if (! $this->changes->ready($change, $request->user())) {
+            return $this->back($change)->with('warning', 'Bu artıq qeyd olunub.');
+        }
+        $next = $change->turn();
+
+        // The page itself says so to whoever goes on with it.
+        return $this->back($change)->with('success', 'Hesab hazırdır.'.($request->user()->hasRole($next) ? '' : ' İndi növbə '.($next === Role::Manager ? 'layihə' : 'şirkət').' rəhbərindədir.'));
     }
 }

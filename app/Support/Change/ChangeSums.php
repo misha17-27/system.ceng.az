@@ -29,8 +29,8 @@ class ChangeSums
     /** @var ?list<array<string, mixed>> see sheet() */
     private ?array $sheet = null;
 
-    /** @var ?list<string> see agreed() */
-    private ?array $asked = null;
+    /** What the customer would be asked today, see ChangeAnswer::mark(). */
+    private ?string $asked = null;
 
     /** @var array<int, bool> by sheet, see isSame() */
     private array $same = [];
@@ -130,13 +130,18 @@ class ChangeSums
     /** The contract changes by so much: what was written by hand, and otherwise what the rows add up to. */
     public function amount(): BigDecimal
     {
-        return $this->change->amount === null ? $this->sum ??= self::rows($this->rows) : BigDecimal::of($this->change->amount);
+        return $this->change->amount === null ? $this->worth() : BigDecimal::of($this->change->amount);
+    }
+
+    private function worth(): BigDecimal
+    {
+        return $this->sum ??= self::rows($this->rows);
     }
 
     /** What stands beside the sum that a person writes by hand: they have to have seen it. */
     public function mark(): string
     {
-        return seen([$this->change->only(['amount', 'amount_reason']), self::rows($this->rows), $this->unpriced()]);
+        return seen([$this->change->only(['amount', 'amount_reason']), $this->worth(), $this->unpriced()]);
     }
 
     /**
@@ -214,18 +219,19 @@ class ChangeSums
     /** The answer is about these very rows, this sum and these days, in whatever order they stand. What was sent never changes. */
     public function isSame(ChangeAnswer $sheet): bool
     {
-        return $this->same[$sheet->id] ??= $sheet->days === $this->change->days && $this->amount()->isEqualTo($sheet->amount) && self::agreed($sheet->lines) === ($this->asked ??= self::agreed($this->sheet()));
+        return $this->same[$sheet->id] ??= $sheet->mark() === ($this->asked ??= Changes::preview($this)->mark());
     }
 
     /**
-     * What the customer agrees to in a row. A line that the estimate has already is known by itself: when a colleague corrects its name, nobody has to be asked again.
+     * What the customer agrees to in a row, as it stands on the sheet. A line that the estimate has already is known by itself: when a colleague corrects its name, nobody has to be asked again.
+     * Nor when a new one gets into another section: the customer does not read that.
      *
      * @param  list<array<string, mixed>>  $rows  as sheet() gives them
      * @return list<string>
      */
     public static function agreed(array $rows): array
     {
-        $rows = array_map(fn (array $row) => json_encode(Arr::only($row, ['what', 'line', 'quantity', 'price', 'was', ...$row['line'] === null ? ['from', 'estimate', 'site', 'section', 'name', 'spec', 'unit'] : []])), $rows);
+        $rows = array_map(fn (array $row) => json_encode(Arr::only($row, ['what', 'line', 'quantity', 'price', 'was', ...$row['line'] === null ? ['site', 'name', 'spec', 'unit'] : []])), $rows);
         sort($rows);
 
         return $rows;
@@ -237,17 +243,23 @@ class ChangeSums
         return $this->change->amount === null && $this->unpriced() > 0;
     }
 
-    /** Another sum or another last day of the contract is not for the company alone to decide. A sum that is not known yet is no zero. */
+    /** Another sum or another last day of the contract is not for the company alone to decide, and neither is less work for the same money. A sum that is not known yet is no zero. */
     public function needsConsent(): bool
     {
-        return $this->change->days !== 0 || ! $this->amount()->isZero() || $this->isUnknown();
+        return $this->change->days !== 0 || ! $this->amount()->isZero() || $this->isUnknown() || $this->isLessForTheSame();
+    }
+
+    /** The contract stays as it is, and the customer would get less for it. */
+    public function isLessForTheSame(): bool
+    {
+        return $this->change->days === 0 && $this->amount()->isZero() && $this->worth()->isNegative();
     }
 
     /** What the customer has said about exactly this, last of all. An answer to other rows, another sum or other days is none. */
     public function answer(): ?ChangeAnswer
     {
         // What is in force stands there as it was agreed to, only its new lines have got their numbers since.
-        $isMeant = $this->change->status === 'approved' ? fn (ChangeAnswer $sheet) => $sheet->answer === 'yes' : fn (ChangeAnswer $sheet) => $sheet->answer !== null && $this->isSame($sheet);
+        $isMeant = $this->change->status === 'approved' ? fn (ChangeAnswer $sheet) => $sheet->in_force : fn (ChangeAnswer $sheet) => $sheet->answer !== null && $this->isSame($sheet);
 
         return $this->change->answers->last($isMeant);
     }

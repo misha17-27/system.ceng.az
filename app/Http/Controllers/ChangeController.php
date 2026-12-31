@@ -136,7 +136,9 @@ class ChangeController extends Controller
     {
         $change = $this->openChange($request, $id);
         if (! $change->canBeDescribedBy($request->user())) {
-            throw new HttpResponseException($this->back($change)->with('warning', $change->isCounting() ? 'Bu sorğunu onu yazan əməkdaş düzəldir.' : 'Sorğunun vəziyyəti: “'.Change::STATUSES[$change->status].'”. Onu indi dəyişmək olmaz.'));
+            $typed = $request->isMethod('get') ? $request->old('what') : $request->input('what');
+            throw new HttpResponseException($this->back($change)->with('warning', ($change->isCounting() ? 'Bu sorğunu onu yazan əməkdaş düzəldir.' : 'Sorğunun vəziyyəti: “'.Change::STATUSES[$change->status].'”. Onu indi dəyişmək olmaz.')
+                .(blank($typed) || $typed === $change->what ? '' : " Yazdığınız saxlanılmadı: “{$typed}”.")));
         }
 
         return $change;
@@ -234,7 +236,7 @@ class ChangeController extends Controller
     public function withdraw(Request $request, int $id)
     {
         $change = $this->openChange($request, $id);
-        $done = $this->changes->withdraw($change, $request->user(), $this->reason($request, 'gerigotur'));
+        $done = $this->sayWhy($request, $change, 'withdraw', 'gerigotur');
 
         return $this->back($change)->with(...$done ? ['success', 'Sorğu geri götürüldü.'] : ['warning', 'Bu sorğu artıq geri götürülüb.']);
     }

@@ -115,9 +115,15 @@ trait ChecksChanges
         if (! $change->isCounted()) {
             $this->changeCounted($change);
         }
-        $this->switchTo('manager')->post(route('changes.forward', $change->id), ['note' => $note])->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->pressForward($change, $note)->assertSessionHasNoErrors()->assertSessionHas('success');
 
         return $change->refresh();
+    }
+
+    /** With the page before their eyes as it is now. */
+    protected function pressForward(Change $change, ?string $note = null, User|string $who = 'manager'): TestResponse
+    {
+        return $this->switchTo($who)->post(route('changes.forward', $change->id), ['note' => $note, 'version' => (new ChangeCheck($change->fresh()))->mark()]);
     }
 
     /** These of the customer's people may agree to another price and another last day. The tick has its place beside the one for materials. */
@@ -154,6 +160,16 @@ trait ChecksChanges
     protected function changeOnPaper(Change $change, string $answer = 'yes', array $more = [], ?array $files = null, User|string $who = 'manager'): bool
     {
         return $this->changesBy($who)->paper($change, $this->whoIs($who), ['answer' => $answer, 'name' => 'Aygün Quliyeva', 'dated_on' => today()->format('Y-m-d'), 'comment' => null, 'form_key' => $this->key(), ...$more], $files ?? [$this->upload('imzali.pdf', self::PDF)]);
+    }
+
+    /**
+     * Gives it back to those who count, or ends it, from a page that has just been opened.
+     *
+     * @param  string  $action  "back", "refuse" or "withdraw"
+     */
+    protected function changeEnded(string $action, Change $change, string $reason = 'Lazım deyil', User|string $who = 'manager'): TestResponse
+    {
+        return $this->switchTo($who)->post(route("changes.{$action}", $change->id), ['reason' => $reason, 'version' => Changes::stands($change->fresh())]);
     }
 
     /** Opens the page first, as a person does. */

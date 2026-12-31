@@ -562,6 +562,8 @@ class Planning
                 return $change;
             })->values()->all();
             self::saveAll($tasks);
+            // Works and edits that nobody has approved yet wait for these as well, see change().
+            $this->arrange($schedule);
             LineProgress::keep($schedule, $settled);
 
             return $this->write($project, $user, $number, $reason, $said, $formKey);

@@ -98,6 +98,8 @@ return new class extends Migration
                 $table->string('amount_reason', 300)->nullable();
                 $table->integer('days');
                 $table->string('days_reason', 300)->nullable();
+                // Photos and papers that they could open beside it, by number.
+                $table->json('files')->nullable();
                 $table->date('answer_by')->nullable();
                 $table->foreignId('sent_by')->nullable()->constrained('users')->restrictOnDelete();
                 $table->timestamp('sent_at')->nullable();
@@ -108,6 +110,8 @@ return new class extends Migration
                 $table->string('comment', 1000)->nullable();
                 $table->foreignId('user_id')->nullable()->constrained()->restrictOnDelete();
                 $table->timestamp('answered_at')->nullable();
+                // By this answer the change came into force. The customer may have agreed to other numbers before and after it.
+                $table->boolean('in_force')->default(false);
                 // Only on paper: who has signed it and when. "user_id" is then the one who wrote it down here.
                 $table->string('name', 150)->nullable();
                 $table->date('dated_on')->nullable();

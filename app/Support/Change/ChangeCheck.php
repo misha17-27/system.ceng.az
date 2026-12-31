@@ -264,7 +264,7 @@ class ChangeCheck
     /**
      * What is not any more as it was when the request was counted, and matters for it. Other requests, reports, purchase prices and versions of the schedule do not stand in its way as long as they leave its own lines and works alone.
      *
-     * @return list<object{text: string, url: string, what: string}> "what": see problems()
+     * @return list<object{text: string, url: string, right: string, what: string}> see problems()
      */
     public function touched(): array
     {
@@ -288,13 +288,13 @@ class ChangeCheck
                 default => null,
             };
             if ($why !== null) {
-                $this->touched[] = (object) ['text' => "{$row->title()}: {$why}", 'url' => self::urlOf($row), 'what' => 'line'];
+                $this->touched[] = (object) ['text' => "{$row->title()}: {$why}", 'url' => self::urlOf($row), 'right' => 'countsChanges', 'what' => 'line'];
             }
         }
         $written = $this->change->tasks->pluck('task_id');
         $gone = $written->isEmpty() ? $written : $written->diff($this->days()->schedule->tasks->filter(fn (ScheduleTask $task) => $task->isInForce())->keys());
         foreach ($gone->isEmpty() ? [] : ScheduleTask::findMany($gone, ['id', 'title']) as $task) {
-            $this->touched[] = (object) ['text' => "“{$task->title}” işi qrafikdən çıxarılıb", 'url' => route('changes.days', $this->change->id), 'what' => 'days'];
+            $this->touched[] = (object) ['text' => "“{$task->title}” işi qrafikdən çıxarılıb", 'url' => route('changes.days', $this->change->id), 'right' => 'editsSchedule', 'what' => 'days'];
         }
 
         return $this->touched;
@@ -313,7 +313,7 @@ class ChangeCheck
      */
     public function mustHold(?string $right = null): void
     {
-        $texts = array_column([...$this->touched(), ...array_filter($this->problems(), fn (object $problem) => $right === null || $problem->right === $right)], 'text');
+        $texts = array_column(array_filter([...$this->touched(), ...$this->problems()], fn (object $problem) => $right === null || $problem->right === $right), 'text');
         if ($texts) {
             throw ValidationException::withMessages(['project' => count($texts) > self::SAID ? [...array_slice($texts, 0, self::SAID), 'və daha '.(count($texts) - self::SAID)] : $texts]);
         }
@@ -379,7 +379,7 @@ class ChangeCheck
         [$change, $contract] = [$this->change, $this->change->project->contract];
 
         return seen([
-            $change->only(['status', 'days', 'surplus', 'note']), $this->sums->amount(), $this->sums->sheet(), $change->answers->map(fn (ChangeAnswer $sheet) => [$sheet->id, $sheet->answer])->all(), $contract->sum(), $contract->endsOn()->format('Y-m-d'),
+            $change->only(['status', 'what', 'asked_by', 'site_id', 'done_quantity', 'done_unit', 'amount_reason', 'days', 'days_reason', 'surplus', 'note']), $this->sums->amount(), $this->sums->sheet(), $change->answers->map(fn (ChangeAnswer $sheet) => [$sheet->id, $sheet->answer])->all(), $contract->sum(), $contract->endsOn()->format('Y-m-d'),
             $this->sums->costs(), array_map(fn (object $one) => [$one->item->ref(), $one->quantity], $this->surplus()), $this->days()->foreseen(), array_column($this->touched(), 'text'), array_column($this->problems(), 'text'),
         ]);
     }

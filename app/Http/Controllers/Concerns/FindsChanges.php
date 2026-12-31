@@ -34,7 +34,7 @@ trait FindsChanges
     {
         $change = $this->openChange($request, $id);
         if (! $change->isOpen()) {
-            throw new HttpResponseException($this->back($change)->with('warning', 'Sorğunun vəziyyəti: “'.Change::STATUSES[$change->status].'”. Onu indi dəyişmək olmaz.'));
+            throw new HttpResponseException($this->back($change)->with('warning', 'Sorğunun vəziyyəti: “'.Change::STATUSES[$change->status].'”. Onu indi dəyişmək olmaz.'.$this->typedLine($request)));
         }
 
         return $change;
@@ -48,9 +48,32 @@ trait FindsChanges
         }
     }
 
+    /** A new line that was typed while a colleague was quicker. Of one that is there already only a number is lost. */
+    private function typedLine(Request $request): string
+    {
+        return filled($request->isMethod('get') ? $request->old('name') : $request->input('name')) ? $this->unsaved($request) : '';
+    }
+
     private function back(Change $change): RedirectResponse
     {
         return redirect()->route('changes.show', $change->id);
+    }
+
+    /**
+     * Gives it back or ends it, for a reason. While somebody was typing that, the customer may have answered: then they have to look again.
+     *
+     * @param  string  $action  giveBack, refuse or withdraw, see Changes
+     */
+    private function sayWhy(Request $request, Change $change, string $action, string $bag): bool
+    {
+        $reason = $this->reason($request, $bag);
+        $unchanged = function () use ($request, $change): void {
+            if ($request->input('version') !== Changes::stands($change)) {
+                throw ValidationException::withMessages(['reason' => 'Siz yazarkən sorğunun vəziyyəti dəyişib və ya sifarişçi cavab verib. Yuxarıda indiki vəziyyətə baxın, lazımdırsa, yenidən basın.']);
+            }
+        };
+
+        return $this->inBag($bag, fn () => $this->changes->{$action}($change, $request->user(), $reason, $unchanged));
     }
 
     /** Whoever sends it to the customer or puts it into force has to have seen what that is. */

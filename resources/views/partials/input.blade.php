@@ -4,7 +4,7 @@
 <div class="field @error($name) bad @enderror">
   <label for="{{ $at }}">{{ $label }} @if ($optional ?? false)<span class="hint">istəyə bağlı</span>@endif</label>
   @isset($options)
-    <select id="{{ $at }}" name="{{ $field }}" @if ($first) autofocus @endif>
+    <select id="{{ $at }}" name="{{ $field }}" @foreach ($extra ?? [] as $key => $text) {{ $key }}="{{ $text }}" @endforeach @if ($first) autofocus @endif>
       @foreach ($options as $key => $text)<option value="{{ $key }}" @selected((string) old($name, $value ?? '') === (string) $key)>{{ $text }}</option>@endforeach
     </select>
   @elseif(isset($textRows))

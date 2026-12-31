@@ -71,11 +71,11 @@ class CustomerView
         $meant = match ($this->state) {
             'asked' => $this->change->lastSheet(),
             'yes' => $this->change->lastAnswer(),
-            'approved' => $this->change->answers->last(fn (ChangeAnswer $one) => $one->answer === 'yes'),
+            'approved' => $this->change->answers->last(fn (ChangeAnswer $one) => $one->in_force),
             default => null,
         };
 
-        return $meant?->isLike($sheet) === true && ($this->state !== 'approved' || $this->change->days === $sheet->days && BigDecimal::of($this->change->amount)->isEqualTo($sheet->amount));
+        return $meant?->isLike($sheet) === true;
     }
 
     /**

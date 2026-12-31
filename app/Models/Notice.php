@@ -20,7 +20,7 @@ class Notice extends Model
         'handout' => 'Material sahəyə verilməlidir',
         'transfer_ask' => 'Material köçürməsini təsdiqləyin', 'transfer_answer' => 'Material köçürməsinin nəticəsi',
         'reserve' => 'Rezervi dəyişmək lazımdır',
-        'change' => 'Dəyişiklik sizi gözləyir', 'change_ask' => 'Dəyişikliyə cavab verin', 'change_due' => 'Dəyişikliyə cavab gözlənilir', 'change_result' => 'Dəyişikliyin nəticəsi',
+        'change' => 'Müqavilə dəyişikliyi', 'change_ask' => 'Dəyişikliyə cavab verin', 'change_due' => 'Dəyişikliyə cavab gözlənilir', 'change_result' => 'Dəyişikliyin nəticəsi',
         'change_work' => 'İş qrafiki dəyişib', 'change_stock' => 'Materialın həcmi dəyişib',
     ];
 
