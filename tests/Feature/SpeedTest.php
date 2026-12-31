@@ -427,4 +427,49 @@ class SpeedTest extends TestCase
         }
         $this->assertSame([], $grown);
     }
+
+    /** After the contract a corrected file makes a request instead of a version: it is compared, written and shown without a question for every line. The pages of the project ask no more often when many changes are in force. */
+    public function test_a_file_after_the_contract_and_the_changes_in_force_do_not_ask_the_database_more_often(): void
+    {
+        $counts = [];
+        foreach ([1, 3, 9] as $length) {
+            $this->project = $this->makeProject("Məktəb {$length}");
+            $this->project->members()->attach(array_column($this->people, 'id'));
+            $lines = array_map(fn (int $number) => $this->line((string) $number, '100', more: ['name' => "Boru {$number}"]), range(1, 4 * $length));
+            [$more, $gone, $begun, $done] = array_chunk($lines, $length);
+            $this->signed(['number' => "M-{$length}", 'amount' => (string) (8800 * $length), 'starts_on' => '2026-12-23']);
+            $this->approve($this->reported([...array_map(fn (EstimateLine $line) => [$line, '40'], $begun), ...array_map(fn (EstimateLine $line) => [$line, '100'], $done)]))->assertSessionHasNoErrors();
+            // Of the first there is more, the second are gone, of the third a part is done and of the fourth all of it. What is new stands in a building of its own as well.
+            $row = fn (EstimateLine $line, string $quantity, array $says = []) => $this->row($line->seq, $line->name, $quantity, ['site' => $line->site->code, ...$says]);
+            $rows = [...array_map(fn (EstimateLine $line) => $row($line, '140'), $more), ...array_map(fn (int $number) => $this->row((string) $number, "Qapı {$number}", '5', ['site' => $number % 2 ? 'B02' : 'B01', 'sale_price' => '30']), range(101, 100 + $length))];
+            $url = route('estimates.compare', $lines[0]->estimate_id);
+            $this->switchTo('estimator')->post(route('estimates.renew', $lines[0]->estimate_id), ['file' => $this->workbook($rows)])->assertSessionHasNoErrors();
+            $this->get($url)->assertOk()->assertSee('Smetada qalan mövqelər: '.$length);
+            $counts['the comparison'][] = end($this->asked)[1];
+            $change = $this->changeFromFile($rows, $lines[0]->estimate);
+            $counts['the request'][] = collect($this->asked)->last(fn (array $asked) => $asked[0] === 'POST smeta/{id}/yeni-versiya/muqayise')[1];
+            $this->assertSame(4 * $length, $change->lines()->count());
+
+            // As many are in force after that as the file is long.
+            for ($number = 1; $number < $length; $number++) {
+                $this->changeInForce($more[0], '1');
+            }
+            $this->changeApproved($change);
+            // The same file once more, now with other names and prices: it is a version, and what is done stays in it.
+            $this->switchTo('estimator')->post(route('estimates.renew', $lines[0]->estimate_id), ['file' => $this->workbook([...array_map(fn (EstimateLine $line) => $row($line->refresh(), qty($line->quantity), ['labor_price' => '6']), $more), ...array_map(fn (EstimateLine $line) => $row($line, '5', ['labor_price' => '6', 'sale_price' => '30']), $lines[0]->estimate->lines()->with('site')->where('name', 'like', 'Qapı%')->get()->all())])]);
+            $this->get($url)->assertOk()->assertSee('Smetada qalan mövqelər: '.(2 * $length));
+            $counts['the comparison of a version'][] = end($this->asked)[1];
+            $this->post($url, ['action' => 'save', 'version' => $this->versionOf($url)])->assertSessionHasNoErrors()->assertSessionHas('success');
+            $counts['the version'][] = end($this->asked)[1];
+            foreach (['projects.show', 'projects.edit', 'contracts.show', 'contracts.edit', 'changes', 'schedule', 'cabinet.show'] as $page) {
+                $this->switchTo('director')->get(route($page, $this->project->id))->assertOk();
+                $counts[$page][] = end($this->asked)[1];
+            }
+            $this->get(route('estimates.show', $lines[0]->estimate_id))->assertOk();
+            $counts['the estimate'][] = end($this->asked)[1];
+        }
+        foreach ($counts as $what => [, $short, $long]) {
+            $this->assertSame($short, $long, $what);
+        }
+    }
 }

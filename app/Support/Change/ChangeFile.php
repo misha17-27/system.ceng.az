@@ -83,7 +83,7 @@ class ChangeFile
 
     public function unpriced(): int
     {
-        return count(array_filter($this->rows, fn (ChangeLine $row) => $row->saleTotal() === null));
+        return count(array_filter($this->rows, fn (ChangeLine $row) => $row->sale_price === null));
     }
 
     /** @return ?string the code of the building, if all of it is about one */

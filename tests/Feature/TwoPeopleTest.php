@@ -7,9 +7,11 @@ use App\Models\AssistantKey;
 use App\Models\Attachment;
 use App\Models\Change;
 use App\Models\ChangeAnswer;
+use App\Models\ChangeLine;
 use App\Models\Contract;
 use App\Models\Customer;
 use App\Models\Estimate;
+use App\Models\EstimateLine;
 use App\Models\ImportDraft;
 use App\Models\LogEntry;
 use App\Models\MaterialRequestLine;
@@ -25,6 +27,7 @@ use App\Models\StockMovement;
 use App\Models\StockReserve;
 use App\Models\Transfer;
 use App\Support\Estimate\Estimates;
+use App\Support\Report\Progress;
 use App\Support\Role;
 use App\Support\Supply\Kept;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
@@ -522,11 +525,7 @@ class TwoPeopleTest extends TestCase
         foreach (range(1, self::ROUNDS) as $round) {
             $estimates[] = $estimate = Estimate::create(['project_id' => $this->project->id, 'number' => "Y-{$round}", 'vat' => 'ƏDV-siz', 'file' => 'x.xlsx', 'user_id' => $this->people['director']->id]);
             $this->line('1', '100', more: ['estimate_id' => $estimate->id]);
-            $draft = fn (string $who, string $quantity) => (string) ImportDraft::create([
-                'project_id' => $this->project->id, 'estimate_id' => $estimate->id, 'user_id' => $this->people[$who]->id, 'filename' => 'x.xlsx', 'file' => "drafts/{$who}-{$round}.xlsx",
-                'data' => ['info' => ['number' => '', 'dated_on' => '', 'vat' => ''], 'errors' => [], 'new_sites' => [], 'rows' => [['seq' => '1', 'site' => 'B01', 'section' => 'Dam işləri', 'name' => 'Dam örtüyü', 'spec' => '', 'kind' => 'both', 'unit' => 'm²', 'quantity' => $quantity, 'sale_price' => '22', 'purchase_price' => '12', 'labor_price' => '5', 'note' => '']]],
-            ])->id;
-            [$first[], $second[]] = [$draft('manager', '120'), $draft('director', '130')];
+            [$first[], $second[]] = [$this->draft($estimate, 'manager', '120'), $this->draft($estimate, 'director', '130')];
         }
         $answers = $this->together(['manager', 'director'], 'renew', $first, $second);
         foreach ($estimates as $round => $estimate) {
@@ -536,6 +535,15 @@ class TwoPeopleTest extends TestCase
         }
         // What was refused waits for its person with the new comparison.
         $this->assertSame(self::ROUNDS, ImportDraft::count());
+    }
+
+    /** A corrected file of an estimate with one line, which this person has loaded and is looking at. */
+    private function draft(Estimate $estimate, string $who, string $quantity): string
+    {
+        return (string) ImportDraft::create([
+            'project_id' => $this->project->id, 'estimate_id' => $estimate->id, 'user_id' => $this->people[$who]->id, 'filename' => 'x.xlsx', 'file' => "drafts/{$who}-{$estimate->id}.xlsx",
+            'data' => ['info' => ['number' => '', 'dated_on' => '', 'vat' => ''], 'errors' => [], 'new_sites' => [], 'rows' => [['seq' => '1', 'site' => 'B01', 'section' => 'Dam işləri', 'name' => 'Dam örtüyü', 'spec' => '', 'kind' => 'both', 'unit' => 'm²', 'quantity' => $quantity, 'sale_price' => '22', 'purchase_price' => '12', 'labor_price' => '5', 'note' => '']]],
+        ])->id;
     }
 
     /** PostgreSQL says it in the language of its server, and PDO puts a few English words before it. */
@@ -713,5 +721,58 @@ class TwoPeopleTest extends TestCase
             $this->assertNotSame($first[$round], $second[$round]);
             $this->assertSame([$first[$round] === 'passed' ? 'yes' : 'no', 'deciding'], [$sheet->refresh()->answer, $sheet->change()->sole()->status]);
         }
+    }
+
+    /** The manager approves a report about the same line. It says 5 m² more than the estimate has without the change, and that is paid for in either order. */
+    public function test_a_report_approved_at_the_same_moment_as_a_change_of_its_line_is_counted_once(): void
+    {
+        $this->travelTo('2026-12-23 10:00');
+        $lines = array_map(fn (int $round) => $this->line((string) $round, '100'), range(1, self::ROUNDS));
+        $this->signed(['amount' => '13200', 'starts_on' => '2026-12-23']);
+        $tasks = array_map(fn (EstimateLine $line) => $this->planned($line, '100', '2026-12-23', '2027-03-11'), $lines);
+        $this->approveSchedule()->assertSessionHasNoErrors();
+        $reports = array_map(fn (EstimateLine $line, int $daysAgo) => (string) $this->reported([[$line, '105']], daysAgo: $daysAgo)->id, $lines, array_keys($lines));
+        $changes = array_map(fn (EstimateLine $line) => $this->changeAgreed($this->changeRow($this->changeAsked(), $line, '10')), $lines);
+
+        [1 => $first, 2 => $second] = $this->together(['director', 'manager'], ['change', 'approve'], array_map(fn (Change $change) => (string) $change->id, $changes), $reports);
+        $this->assertSame(array_fill(0, self::ROUNDS, 'passed'), $second);
+        // Whoever has not seen the new report has to look again, and then nothing of the change is in force.
+        $passed = count(array_keys($first, 'passed'));
+        $this->assertSame([$passed, 1 + $passed], [Change::where('status', 'approved')->count(), $lines[0]->estimate->refresh()->version]);
+        foreach (array_keys($first, 'refused') as $round) {
+            $this->pressApprove($changes[$round])->assertSessionHasNoErrors()->assertSessionHas('success');
+        }
+        foreach ($lines as $round => $line) {
+            $this->assertSame(['110.0000', '110.0000'], [$line->refresh()->quantity, $tasks[$round]->refresh()->quantity]);
+        }
+        $progress = new Progress($this->project->refresh());
+        $this->assertSame([azn('13860'), azn('0'), azn('14520'), '95.5'], [azn($progress->done), azn($progress->beyond), azn($this->project->contract->sum()), $this->percent()]);
+        $this->assertSame([self::ROUNDS, self::ROUNDS], [LogEntry::where('text', 'like', 'Dəyişiklik № % təsdiqləndi.%')->count(), LogEntry::where('text', 'like', 'Hesabat % təsdiqləndi')->count()]);
+    }
+
+    /** Two people have loaded the corrected file of one estimate, or one person has pressed twice. The metres are asked for once. */
+    public function test_a_file_from_which_two_ask_for_a_change_at_once_makes_one_request(): void
+    {
+        $estimates = array_map(function (int $round) {
+            $estimate = Estimate::create(['project_id' => $this->project->id, 'number' => "Y-{$round}", 'vat' => 'ƏDV-siz', 'file' => 'x.xlsx', 'user_id' => $this->people['director']->id]);
+            $this->line('1', '100', more: ['estimate_id' => $estimate->id]);
+
+            return $estimate;
+        }, range(1, 2 * self::ROUNDS));
+        $this->signed();
+        [$for, $twice] = array_chunk($estimates, self::ROUNDS);
+        $file = fn (string $who) => fn (Estimate $estimate) => $this->draft($estimate, $who, '120').":{$this->key()}";
+        [1 => $first, 2 => $second] = $this->together(['manager', 'director'], 'ask', array_map($file('manager'), $for), array_map($file('director'), $for));
+        foreach (array_keys($for) as $round) {
+            $this->assertEqualsCanonicalizing(['passed', 'refused'], [$first[$round], $second[$round]]);
+        }
+        $this->assertSame([self::ROUNDS, self::ROUNDS], [Change::count(), ImportDraft::count()]);
+
+        File::delete(File::glob("{$this->folder}/{ready,go}-*", GLOB_BRACE));
+        $answers = $this->together('manager', 'ask', array_map($file('manager'), $twice));
+        $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
+        $this->assertSame([2 * self::ROUNDS, 2 * self::ROUNDS, self::ROUNDS], [Change::count(), ChangeLine::count(), ImportDraft::count()]);
+        $this->assertSame(array_fill(0, 2 * self::ROUNDS, '20.0000'), ChangeLine::pluck('quantity')->all());
+        $this->assertSame(range(1, 2 * self::ROUNDS), Change::orderBy('number')->pluck('number')->all());
     }
 }
