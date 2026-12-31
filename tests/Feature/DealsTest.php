@@ -192,7 +192,8 @@ class DealsTest extends TestCase
         $first = $this->deal('Elşən', 'volume', '3', $this->plaster);
         $form = route('deals.create', [$this->project->id, 'nov' => 'hecm', 'movqe' => $this->plaster->id]);
         // The plan does not stand in the box a second time.
-        $this->get($form)->assertSee('Bu iş üzrə artıq razılaşma var. Bu həmin işdir?')->assertSee('Eyni işi bölüşürlər: Elşən')->assertSee('Başqa işdir')->assertDontSee('value="500"', false);
+        $page = $this->get($form)->assertSee('Bu iş üzrə artıq razılaşma var. Bu həmin işdir?')->assertSee('Eyni işi bölüşürlər: Elşən')->assertSee('Başqa işdir');
+        $this->assertMatchesRegularExpression('/<input[^>]*name="quantity"[^>]*value=""/', $page->getContent());
         $this->post_('Rauf', 'volume', '3', $this->plaster)->assertSessionHasErrors(['job' => 'Bu mövqe üzrə artıq razılaşma var. Seçin: eyni işi bölüşürlər, yoxsa bu başqa işdir?']);
         $second = $this->deal('Rauf', 'volume', '3', $this->plaster, ['job' => (string) $first->id]);
         $other = $this->deal('Tural', 'volume', '5', $this->plaster, ['job' => Deals::OTHER]);
