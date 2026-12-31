@@ -10,7 +10,7 @@
 @else
 @if ($left->isNothing())<p class="empty">Açıq iş qalmayıb.</p>@endif
 @if ($left->open)<section><h2>Bitməyib</h2><p class="hint">Layihə bağlanandan sonra bunları bitirmək olmayacaq.</p>
-@foreach ($left->open as $row)@php($tag = $row->url ? 'a' : 'div')<{{ $tag }} class="row" @if ($row->url) href="{{ $row->url }}" @endif><strong>{{ $row->name }}</strong>@if ($row->hint)<span class="hint">{{ $row->hint }}</span>@endif<b>{{ $row->count }}</b></{{ $tag }}>@endforeach</section>@endif
+@foreach ($left->open as $row)@php($tag = $row->url ? 'a' : 'div')<{{ $tag }} class="row" @if ($row->url) href="{{ $row->url }}" @endif><strong>{{ $row->name }}</strong><span class="hint">{{ $row->hint }}</span><b>{{ $row->count }}</b></{{ $tag }}>@endforeach</section>@endif
 @if ($left->owed)<section><h2>Ödənilməyib</h2><p class="hint">Bunları layihə bağlanandan sonra da ödəmək olar. Ödənilənə qədər layihəni “Təhvil verilib” vəziyyətində saxlamaq daha yaxşıdır.</p>
 @foreach ($left->owed as $row)@php($tag = $row->url ? 'a' : 'div')<{{ $tag }} class="row" @if ($row->url) href="{{ $row->url }}" @endif><strong>{{ $row->name }}</strong><b>{{ $row->isSeen ? azn($row->sum).' AZN' : 'var' }}</b></{{ $tag }}>@endforeach</section>@endif
 @php($isHanded = $project->status === 'handed')
