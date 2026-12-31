@@ -175,6 +175,26 @@ class PerformerPaymentsTest extends TestCase
         $this->assertSame(1, MoneyOperation::count());
     }
 
+    /** "Why is it so little?" The page says what is not in the debt yet, on the page of one master and in the list. */
+    public function test_what_is_not_in_the_debt_yet(): void
+    {
+        [$waits, $unknown, $daily, $clear] = [$this->deal('Elşən', 'fixed', '440'), $this->deal('Kamil', 'fixed', who: 'manager'), $this->deal('Rauf', 'day', '35'), $this->owes('Vaqif', '70')];
+        $this->accrue($waits);
+        $texts = [
+            '440,00 AZN hesablanıb, amma hələ təsdiqlənməyib. Təsdiqlənəndə borca əlavə olunacaq.' => [true, false, false, false],
+            'İşinin qiyməti hələ yazılmayıb, ona görə borc natamam ola bilər.' => [false, true, false, false],
+            'Hələ hesablanmayan günlər borca daxil deyil.' => [false, false, true, false],
+        ];
+        foreach ([$waits, $unknown, $daily, $clear] as $at => $deal) {
+            $page = $this->said($this->switchTo('finance')->get($this->form($deal))->assertOk());
+            $this->assertSame(array_column($texts, $at), array_map(fn (string $text) => str_contains($page, $text), array_keys($texts)));
+        }
+        $list = $this->said($this->get(route('payments.list', $this->project->id)));
+        foreach (['Elşən Usta Darvazanın quraşdırılması 0,00 gözləyir: 440,00 0,00', 'Kamil Usta Darvazanın quraşdırılması 0,00 natamam 0,00', 'Rauf Usta Günlük 0,00 0,00', 'Vaqif Usta Darvazanın quraşdırılması 70,00 0,00'] as $row) {
+            $this->assertStringContainsString($row, $list);
+        }
+    }
+
     /** 300 accrued and 500 paid are an advance of 200. It covers neither the 70 of somebody else nor his own 900 in another project. */
     public function test_every_project_is_paid_for_itself(): void
     {

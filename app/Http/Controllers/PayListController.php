@@ -40,9 +40,11 @@ class PayListController extends Controller
     public function store(Request $request, int $id)
     {
         $project = $this->project($request, $id);
-        $rows = ['nullable', new Amount(allowZero: true, scale: 2)];
+        // One by one: "rows.*" is told after all the other fields, and the browser goes to the first mistake.
+        $boxes = array_map(fn (int|string $who) => "rows.{$who}", is_array($request->input('rows')) ? array_keys($request->input('rows')) : []);
+        $rows = array_fill_keys($boxes, ['nullable', new Amount(allowZero: true, scale: 2)]);
         if (in_array($request->input('action'), self::HELPS, true)) {
-            $request->validate(['rows' => 'nullable|array', 'rows.*' => $rows]);
+            $request->validate(['rows' => 'nullable|array', ...$rows]);
 
             return $this->help($request, new PayList($project));
         }
@@ -53,9 +55,9 @@ class PayListController extends Controller
                     $fail(self::NOBODY);
                 }
             }],
-            'rows.*' => $rows,
-            'account_id' => 'required|integer|exists:accounts,id',
+            ...$rows,
             'happened_on' => 'required|'.self::DAY.'|before_or_equal:today',
+            'account_id' => 'required|integer|exists:accounts,id',
             'advance' => 'nullable|string', 'version' => 'nullable|string',
             'photo' => Attachment::RULES,
             'form_key' => 'required|uuid',

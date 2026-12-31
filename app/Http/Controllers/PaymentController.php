@@ -148,9 +148,9 @@ class PaymentController extends Controller
         $project = $this->project($request, $request->integer('project_id'));
         $data = $request->validate([
             'performer_id' => 'required|integer',
-            'account_id' => 'required|integer|exists:accounts,id',
             'amount' => ['required', new Amount(scale: 2)],
             'happened_on' => 'required|'.self::DAY.'|before_or_equal:today',
+            'account_id' => 'required|integer|exists:accounts,id',
             'document' => 'nullable|string|max:100',
             'advance' => 'nullable|string',
             'photo' => Attachment::RULES,

@@ -16,7 +16,7 @@ use Illuminate\Validation\ValidationException;
  */
 class PayList
 {
-    /** @var Collection<int, object{performer: Performer, deals: Collection<int, Deal>, sums: object}> by performer, those who are owed something first. "deals" are his works of today, or else what he has done; "sums" is one of Wages::$debts */
+    /** @var Collection<int, object{performer: Performer, deals: Collection<int, Deal>, sums: object, beside: array<string, ?string>}> by performer, those who are owed something first. "deals" are his works of today, or else what he has done; "sums" is one of Wages::$debts */
     public readonly Collection $rows;
 
     public function __construct(public readonly Project $project)
@@ -26,7 +26,7 @@ class PayList
         $this->rows = $deals->toBase()->groupBy('performer_id')->map(function (Collection $his, int $who) use ($debts) {
             $now = $his->filter(fn (Deal $deal) => $deal->isInForce(today()));
 
-            return (object) ['performer' => $his[0]->performer, 'deals' => $now->isEmpty() ? $his : $now->values(), 'sums' => $debts[$who]];
+            return (object) ['performer' => $his[0]->performer, 'deals' => $now->isEmpty() ? $his : $now->values(), 'sums' => $debts[$who], 'beside' => self::beside($debts[$who])];
         })->sortBy(fn (object $row, int $who) => [! $row->sums->debt->isPositive(), Text::fold($row->performer->name), $who]);
     }
 
@@ -36,6 +36,24 @@ class PayList
         $today = today()->format('Y-m-d');
 
         return $sums->debt->isPositive() || ! $project->isClosed() && array_filter($sums->deals, fn (object $deal) => $deal->starts_on < day_after($today) && ($deal->ends_on === null || $deal->ends_on >= $today)) !== [];
+    }
+
+    /**
+     * Why he may say that more is owed to him: work that is not in the debt yet, or not known in money.
+     *
+     * @param  object  $sums  one of Wages::$debts
+     * @return array{waiting: ?string, unpriced: ?string, held: ?string, days: ?string}
+     */
+    public static function beside(object $sums): array
+    {
+        $has = fn (callable $such) => array_filter($sums->deals, fn (object $deal) => ! $deal->never && $such($deal)) !== [];
+
+        return [
+            'waiting' => $sums->waiting->isPositive() ? azn($sums->waiting).' AZN hesablanıb, amma hələ təsdiqlənməyib. Təsdiqlənəndə borca əlavə olunacaq.' : null,
+            'unpriced' => $sums->unpriced || $has(fn (object $deal) => ! $deal->rates) ? 'İşinin qiyməti hələ yazılmayıb, ona görə borc natamam ola bilər.' : null,
+            'held' => $sums->held->isPositive() ? azn($sums->held).' AZN borca daxil deyil: invoysda montajın qiyməti ayrıca yazılmayıb.' : null,
+            'days' => $has(fn (object $deal) => in_array($deal->kind, ['month', 'day'], true)) ? 'Hələ hesablanmayan günlər borca daxil deyil.' : null,
+        ];
     }
 
     /** What the page says of everybody, so that a refusal can name what has changed since: "12_44000" is a debt of 440 manats, "13_m5000" an advance of 50. Whoever sees this page sees these sums anyway. */
