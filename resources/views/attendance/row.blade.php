@@ -1,0 +1,15 @@
+{{-- One master, crew or contractor on this day. What was typed before stands here again, and beside it what is written now, if a colleague was faster. --}}
+@php([$key, $now, $performer] = [($row->counts ? 'people' : 'rows').".{$id}", App\Support\Labour\Attendance::answer($row), $row->performer])
+@php($chosen = Arr::has(old(), $key) ? (string) old($key) : $now ?? $row->suggested ?? '')
+@php($isFirst = ($errors->keys()[0] ?? null) === $key)
+<tr id="adam-{{ $id }}"><td class="what"><strong>{{ $performer->name }}</strong><span class="hint">{{ $performer->trade() }}</span>
+@if ($row->off)<div><span class="tag preparing">{{ ['leave' => 'Məzuniyyətdədir', 'illness' => 'Xəstədir'][$row->off->kind] }}</span></div><span class="hint">{{ $row->off->starts_on->format('d.m.Y') }} – {{ $row->off->ends_on->format('d.m.Y') }}</span>@endif
+@if ($row->elsewhere)<div><span class="tag preparing">{{ $row->elsewhere->isLessThan(1) ? 'Bu gün başqa layihədə yarım gün qeyd olunub' : 'Bu gün başqa layihədə qeyd olunub' }}</span></div>@endif</td>
+<td class="what">@foreach ($row->terms as $deal)@if ($deal->isUnknown())<div><span class="tag preparing">{{ $deal::UNKNOWN }}</span>@if ($edits && $user->editsTerms()) <a href="{{ route('deals.edit', $deal->id) }}">Şərtləri yaz</a>@endif</div>@else<span>{{ $deal->work() }}</span>@endif @endforeach</td>
+<td>@if (! $edits || $row->closed)<strong>{{ $now === null ? 'Qeyd olunmayıb' : App\Support\Labour\Attendance::said($row, $now) }}</strong>@if ($row->closed)<div class="hint">{{ $row->closed }}@if ($row->accrual && $edits) {{ $user->approvesReports() ? 'Səhvdirsə, əvvəlcə hesablamanı ləğv edin.' : 'Səhvdirsə, layihə rəhbərinə deyin.' }}@endif @if ($row->accrual && Route::has('accruals.show'))<a href="{{ route('accruals.show', $row->accrual) }}">Hesablamaya bax</a>@endif</div>@endif
+@elseif ($row->counts)<div class="field @error($key) bad @enderror" style="max-width:220px"><label for="adam-{{ $id }}-say">Neçə nəfər gəlib?</label><input id="adam-{{ $id }}-say" name="people[{{ $id }}]" value="{{ $chosen }}" inputmode="numeric" autocomplete="off" maxlength="10" aria-label="{{ $performer->name }}: neçə nəfər gəlib?" @if ($isFirst) autofocus @endif></div>
+@else<div class="field choices @error($key) bad @enderror" role="radiogroup" aria-label="{{ $performer->name }}">
+@foreach (App\Models\Attendance::SHARES + ($row->suggested === null || $chosen === '' ? ['' => 'Qeyd etmə'] : []) as $answer => $text)<label class="check"><input type="radio" name="rows[{{ $id }}]" value="{{ $answer }}" @checked($chosen === (string) $answer) @if ($isFirst && $chosen === (string) $answer) autofocus @endif> {{ $text }}</label>@endforeach</div>@endif
+@error($key)<p class="wrong" role="alert">{{ $message }}</p>@enderror
+@if ($edits && ! $row->closed && $errors->has('project'))@if ($now !== null && $chosen !== $now)<span class="partial">İndi yazılıb: {{ App\Support\Labour\Attendance::said($row, $now) }} ({{ $row->mark->by }})</span>
+@elseif (! Arr::has(old(), $key))<span class="partial">Siyahıya yeni düşüb</span>@endif @endif</td></tr>

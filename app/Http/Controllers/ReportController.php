@@ -10,6 +10,7 @@ use App\Models\ReportMaterial;
 use App\Models\Site;
 use App\Models\StockMovement;
 use App\Rules\Amount;
+use App\Support\Labour\Attendance;
 use App\Support\Notices;
 use App\Support\Report\Progress;
 use App\Support\Report\Reporting;
@@ -95,6 +96,7 @@ class ReportController extends Controller
             'before' => $report->status === 'approved' ? null : Progress::volumes($report->project_id, $lines, except: $report->corrects_id),
             'onSite' => $report->status === 'approved' ? null : Reporting::onSite($report, $report->materials->map->ref()->all()),
             'direct' => DirectUse::in($report),
+            'came' => Attendance::present($report->project_id, $report->work_date),
         ]);
     }
 
@@ -106,7 +108,7 @@ class ReportController extends Controller
         $last = DailyReport::where('project_id', $id)->where('user_id', $request->user()->id)->orderByDesc('id')->value('site_id');
 
         return view('reports.form', [
-            'project' => $project, 'sites' => $sites,
+            'project' => $project, 'sites' => $sites, 'people' => Attendance::reported($id, today()),
             'report' => new DailyReport(['site_id' => $last ?? ($buildings->count() === 1 ? $buildings->first()->id : null), 'work_date' => today()]),
         ]);
     }
@@ -150,7 +152,7 @@ class ReportController extends Controller
     {
         $report = $this->editable($request, $id);
 
-        return view('reports.form', ['project' => $report->project, 'report' => $report, 'sites' => collect()]);
+        return view('reports.form', ['project' => $report->project, 'report' => $report, 'sites' => collect(), 'people' => Attendance::reported($report->project_id, $report->work_date, $report)]);
     }
 
     public function update(Request $request, int $id)

@@ -1,0 +1,31 @@
+@extends('layout')
+@section('title', 'Kim gəlib?')
+@section('content')
+@php([$user, $days] = [auth()->user(), App\Support\Schedule\Workdays::DAYS])
+<p class="crumb"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p>
+<div class="head"><div><h1>Kim gəlib?</h1>@if ($sheet)<p style="margin:0"><strong>{{ $day->isToday() ? 'Bu gün, ' : '' }}{{ $day->format('d.m.Y') }}, {{ $days[$day->dayOfWeekIso] }}</strong></p>@endif</div>
+@if ($sheet)<a class="btn quiet" href="#basqa-gun">Başqa gün</a>@endif</div>
+@if ($sheet)
+@unless ($day->isToday())<p class="note warning">Bu, keçmiş gündür. <a href="{{ route('attendance', $project->id) }}">Bu günə keç</a></p>@endunless
+@if ($unsaid->isNotEmpty())<p class="note warning">Hələ qeyd olunmayıb: {{ $unsaid->implode(', ') }}.@if ($edits) Onları da qeyd edin və günü yadda saxlayın.@endif</p>@endif
+@if ($sheet->rows->isNotEmpty())<p>{{ match (true) {
+    $sheet->count !== null => "Yadda saxlanılıb: {$sheet->count} nəfər gəlib.".($edits ? ' Səhv varsa, dəyişin və yenidən yadda saxlayın.' : ''),
+    ! $edits => trim("{$sheet->rest} Bu gün üçün hələ heç kim qeyd olunmayıb."),
+    $sheet->rest !== null => "{$sheet->rest} Kim işləyibsə, onu qeyd edin.",
+    default => 'Hamı üçün “Gəlib” seçilib. Gəlməyəni və yarım gün işləyəni dəyişin, sonra aşağıda “Günü yadda saxla” düyməsini basın.',
+} }}</p>@endif
+@if ($edits)<form method="post" action="{{ route('attendance', [$project->id, 'gun' => $day->format('Y-m-d')]) }}">@csrf @include('partials.once') @include('partials.mark', ['version' => $sheet->version])@endif
+@if ($sheet->rows->isEmpty())<div class="empty"><h2>Siyahıda heç kim yoxdur</h2>{{ $edits ? 'Gələn adamı “Siyahıda yoxdur” düyməsi ilə yazın.' : ($project->isClosed() ? 'Layihə bağlıdır.' : 'Gələnləri prorab və ya layihə rəhbəri yazır.') }}</div>@endif
+@foreach ($lists as $whose => $rows)@if ($whose !== '')<h2 style="margin-top:24px">{{ $whose }}</h2>@endif
+<table class="grid"><thead><tr><th style="width:34%">Kim</th><th>Nə iş görür?</th><th style="width:346px">Gəlib?</th></tr></thead><tbody>
+@foreach ($rows as $id => $row)@include('attendance.row')@endforeach</tbody></table>@endforeach
+@if ($edits)@include('attendance.gate')
+<div class="actions" style="margin-top:20px"><button class="btn">Günü yadda saxla</button></div>
+@if ($sheet->rows->isNotEmpty())@include('attendance.left')@endif</form>@endif
+@endif
+
+<section id="basqa-gun"><h2>Başqa gün</h2>
+<form class="filter dates" method="get" action="{{ route('attendance', $project->id) }}">@include('partials.input', ['name' => 'gun', 'label' => 'Tarix', 'type' => 'date', 'value' => $typed, 'extra' => ['max' => today()->format('Y-m-d')]])<button class="btn quiet">Göstər</button></form>
+@if ($sheet)<div class="actions">@foreach (['Əvvəlki gün' => $day->copy()->subDay(), 'Növbəti gün' => $day->copy()->addDay()] as $which => $other)@unless ($other->isFuture())<a class="btn quiet" href="{{ route('attendance', [$project->id, 'gun' => $other->format('Y-m-d')]) }}">{{ $which }}: {{ $other->format('d.m.Y') }}</a>@endunless @endforeach</div>@endif
+@can('edit-tasks')@if (Route::has('days-off'))<p class="hint">Bayramı, məzuniyyəti və xəstəliyi <a href="{{ route('days-off') }}">İstirahət günləri</a> səhifəsində yazın.</p>@endif @endcan</section>
+@endsection

@@ -16,6 +16,7 @@ use App\Models\Transfer;
 use App\Support\Approval\Clearance;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Estimate\Totals;
+use App\Support\Labour\Attendance;
 use App\Support\Money\ProjectMoney;
 use App\Support\Projects;
 use App\Support\Report\Progress;
@@ -66,6 +67,7 @@ class ProjectController extends Controller
             // Whoever sees the profit is told what it does not have.
             'check' => $request->user()->checksDrawings() || $request->user()->seesCosts() ? DrawingCheck::of($project) : null,
             'waiting' => $request->user()->approvesReports() ? DailyReport::where('project_id', $id)->where('status', 'sent')->count() : 0,
+            'came' => $request->user()->seesWorkers() && ! $project->isClosed() ? Attendance::present($id, today()) : null,
             'transfers' => $request->user()->seesStock() && ! $project->isClosed() ? Transfer::where('project_id', $id)->where('status', 'waiting')->count() : 0,
             'estimates' => $project->estimates->map(fn ($estimate) => ['estimate' => $estimate, 'total' => Totals::sum($parts->where('estimate_id', $estimate->id))]),
             'sites' => $project->sites->map(fn ($site) => ['site' => $site, 'total' => Totals::sum($parts->where('site_id', $site->id))]),

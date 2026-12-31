@@ -5,6 +5,7 @@ use App\Http\Controllers\ApprovalOptionController;
 use App\Http\Controllers\ApprovalRuleController;
 use App\Http\Controllers\AssistantController;
 use App\Http\Controllers\AttachmentController;
+use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\CabinetApprovalController;
 use App\Http\Controllers\CabinetController;
@@ -492,6 +493,8 @@ Route::middleware('auth')->group(function () {
     Route::post('razilasma/{id}/qiymet', [DealController::class, 'price'])->middleware('can:edit-wages')->name('deals.price');
 
     // Who came, days off, salaries
+    Route::get('layihe/{id}/davamiyyet', [AttendanceController::class, 'show'])->middleware('can:see-workers')->name('attendance');
+    Route::post('layihe/{id}/davamiyyet', [AttendanceController::class, 'save'])->middleware('can:mark-workers');
 
     // What is accrued: by hand, by a stage, who decides, how it is divided
 

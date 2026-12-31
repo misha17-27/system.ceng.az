@@ -191,6 +191,13 @@ class OldFormTest extends TestCase
                 return ['manager', route('deals.edit', $deal->id), ['quantity' => '120'], ['quantity' => 'yüz'], ['quantity' => '110']];
             },
             'deals.show' => fn () => ['finance', route('deals.show', $this->deal('Vaqif', 'day', '35')->id), ['price' => '40'], ['price' => 'on'], ['price' => '45']],
+
+            // Who came, days off, salaries
+            'attendance.show' => function () {
+                [$man, $crew] = [$this->deal('Samir', 'day', '35')->performer_id, $this->deal('Samirin dəstəsi', 'day', '30', more: ['performer_kind' => 'crew'])->performer_id];
+
+                return ['foreman', route('attendance', $this->project->id), ['rows' => [$man => '0'], 'people' => [$crew => '6']], ['people' => [$crew => 'altı']], ['people' => [$crew => '5']]];
+            },
         ];
     }
 
