@@ -5,7 +5,7 @@ use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
-/** What the customer may see besides his drawings and photos, when a project was closed, and when an invoice was cancelled. No new table: everything else is counted from what is there. */
+/** What the customer may see besides his drawings and photos, when a project was closed, when an invoice was cancelled, and when a price was written late. No new table: everything else is counted from what is there. */
 return new class extends Migration
 {
     /** Rent and machinery among the first categories, see create_money_tables. People may have given them another name since. */
@@ -32,6 +32,8 @@ return new class extends Migration
             Schema::table('invoices', fn (Blueprint $table) => $table->timestamp('cancelled_at')->nullable());
             // Nothing can be changed in a cancelled invoice, so the last change was that.
             DB::table('invoices')->where('status', 'cancelled')->update(['cancelled_at' => DB::raw('updated_at')]);
+            // Null: it had a price when it was written, or the price came before anybody wrote the day down.
+            Schema::table('accruals', fn (Blueprint $table) => $table->date('priced_on')->nullable());
             // Money for a machine is not money for people, although it is asked about in the same way.
             DB::table('expense_categories')->whereIn('id', self::MACHINES)->where('covers', 'labour')->update(['covers' => 'machine']);
         });
@@ -41,6 +43,7 @@ return new class extends Migration
     {
         DB::transaction(function () {
             DB::table('expense_categories')->where('covers', 'machine')->update(['covers' => 'labour']);
+            Schema::table('accruals', fn (Blueprint $table) => $table->dropColumn('priced_on'));
             Schema::table('invoices', fn (Blueprint $table) => $table->dropColumn('cancelled_at'));
             DB::statement('drop index daily_reports_visible_index');
             Schema::table('daily_reports', fn (Blueprint $table) => $table->dropColumn(['visible_to_customer', 'customer_note']));

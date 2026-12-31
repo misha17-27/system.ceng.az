@@ -227,7 +227,8 @@ class Reporting
             $report->status = 'approved';
             $report->approved_by = $user->id;
             $report->approved_at = now();
-            $report->fill($told)->save();
+            // Until now the old report has said what the customer sees. Whoever was not asked leaves it as it stands there today, not as it was when the correction was begun.
+            $report->fill($told ?: ($old?->only(['visible_to_customer', 'customer_note']) ?? []))->save();
             journal("{$report->title()} təsdiqləndi".($report->visible_to_customer ? ', sifarişçi görür' : ''), $report->project);
             Accruing::ofReport($report, $old, $user);
             Notices::settle("report:{$report->id}");
@@ -278,7 +279,7 @@ class Reporting
                 }
             }
             $new = DailyReport::create([
-                ...$report->only(['project_id', 'site_id', 'work_date', 'weather', 'workers', 'idle_reason', 'lost_hours', 'plan_tomorrow', 'visible_to_customer', 'customer_note']),
+                ...$report->only(['project_id', 'site_id', 'work_date', 'weather', 'workers', 'idle_reason', 'lost_hours', 'plan_tomorrow']),
                 'user_id' => $user->id, 'corrects_id' => $report->id, 'correction_reason' => $reason, 'form_key' => (string) Str::uuid(),
             ]);
             $works = [];

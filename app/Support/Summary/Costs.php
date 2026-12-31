@@ -91,11 +91,11 @@ class Costs
                 $add($row->kind, $row->amount ?? Debts::sum([]), $row->amount === null);
             }
             $hasDocuments = ! in_array($only, [...self::POSITIONS, ...self::PAPERS], true);
-            foreach ($hasDocuments ? DB::query()->fromSub($this->documents(), 'documents')->groupBy('kind')->get(['kind', Exact::total('coins', 2, 'amount')]) : [] as $row) {
-                $add($this->key($row->kind), decimal($row->amount)->toScale(2));
+            foreach ($hasDocuments ? DB::query()->fromSub($this->documents(), 'documents')->groupBy('kind')->get(['kind', Exact::total('coins', 2, 'amount'), DB::raw('count(*) - count(coins) as unpriced')]) : [] as $row) {
+                $add($this->key($row->kind), decimal($row->amount ?? 0)->toScale(2), $row->unpriced > 0);
             }
             foreach ($this->site === null || ! $hasDocuments ? [] : DB::query()->fromSub($this->written(), 'documents')->whereNull('site_id')->groupBy('kind')->get(['kind', Exact::total('coins', 2, 'amount')]) as $row) {
-                $this->elsewhere[$this->key($row->kind)] = decimal($row->amount)->toScale(2);
+                $this->elsewhere[$this->key($row->kind)] = decimal($row->amount ?? 0)->toScale(2);
             }
             $order = array_flip(array_keys($this->names()));
             uksort($kinds, fn (string $a, string $b) => $order[$a] <=> $order[$b]);
@@ -200,9 +200,10 @@ class Costs
      * How much was used up and written off until the last day, and how much of that before the first one. What was turned back has never happened.
      *
      * @param  list<string>  $of
+     * @param  bool  $isShared  only general material, and also of whoever has used none of it since the first day: they share what was used before
      * @return list<object>
      */
-    private function moved(array $of): array
+    private function moved(array $of, bool $isShared = false): array
     {
         $written = 'coalesce((select daily_reports.user_id from report_materials join daily_reports on daily_reports.id = report_materials.report_id where report_materials.id = stock_movements.report_material_id), stock_movements.user_id)';
         $query = DB::table('stock_movements')->whereIntegerInRaw('stock_movements.project_id', $this->projectIds)->where('stock_movements.owner', 'company')->whereIn('stock_movements.kind', ['use', 'write_off'])->whereNull('stock_movements.reverses_id')
@@ -220,7 +221,7 @@ class Costs
         }
         $named = array_map(fn (string $column) => str_contains($column, '.') ? $column : "stock_movements.{$column}", $of);
         $before = $this->from === null ? '0' : 'case when happened_on < '.DB::escape($this->from).' then stock_movements.quantity else 0 end';
-        $query->groupBy(...$named)->when($this->from !== null, fn (Builder $query) => $query->havingRaw('max(happened_on) >= ?', [$this->from]));
+        $query->groupBy(...$named)->when($isShared, fn (Builder $query) => $query->where('sites.code', Site::GENERAL), fn (Builder $query) => $query->when($this->from !== null, fn (Builder $query) => $query->havingRaw('max(happened_on) >= ?', [$this->from])));
 
         return $query->get([...$named, Exact::sum($before, 'before'), Exact::sum('stock_movements.quantity', 'until')])->all();
     }
@@ -238,10 +239,8 @@ class Costs
             return [];
         }
         $here = [];
-        foreach ($this->moved(['project_id', 'estimate_line_id', 'extra_material_id', 'kind', 'for_site_id']) as $row) {
-            if ($row->code === Site::GENERAL) {
-                $here["{$row->kind}.".Supply::ref($row)][$row->for_site_id ?? 0] = [decimal($row->before), decimal($row->until)];
-            }
+        foreach ($this->moved(['project_id', 'estimate_line_id', 'extra_material_id', 'kind', 'for_site_id'], isShared: true) as $row) {
+            $here["{$row->kind}.".Supply::ref($row)][$row->for_site_id ?? 0] = [decimal($row->before), decimal($row->until)];
         }
         $found = [];
         foreach ($general as $row) {
@@ -348,22 +347,23 @@ class Costs
         return DB::query()->fromSub($this->accruals()->unionAll($expenses), 'written');
     }
 
+    /** Work that nobody has written a price for stands here as well: its sum is not known, and that is not nothing. */
     private function accruals(): Builder
     {
         $wages = $this->sums->work();
         // What an invoice has already is not counted a second time. It comes off the oldest work, as the invoice was there first. Kept here and not at the terms: they are the same for everybody who asks.
         $counted = $left = [];
         $twice = array_filter($wages->deals, fn (object $deal) => $deal->deducted->isPositive() || $deal->held->isPositive());
-        foreach ($twice ? DB::table('accruals')->whereIntegerInRaw('deal_id', array_keys($twice))->where('status', 'confirmed')->orderBy('to_on')->orderBy('id')->get(['id', 'deal_id', 'amount']) : [] as $row) {
+        foreach ($twice ? DB::table('accruals')->whereIntegerInRaw('deal_id', array_keys($twice))->where('status', 'confirmed')->whereNotNull('amount')->orderBy('to_on')->orderBy('id')->get(['id', 'deal_id', 'amount']) : [] as $row) {
             $deal = $twice[$row->deal_id];
             $rest = $left[$row->deal_id] ?? ($deal->held->isPositive() ? $deal->accrued : $deal->deducted);
-            $off = BigDecimal::min($rest, decimal($row->amount ?? 0));
-            [$left[$row->deal_id], $counted[$row->id]] = [$rest->minus($off), decimal($row->amount ?? 0)->minus($off)->toScale(2)];
+            $off = BigDecimal::min($rest, decimal($row->amount));
+            [$left[$row->deal_id], $counted[$row->id]] = [$rest->minus($off), decimal($row->amount)->minus($off)->toScale(2)];
             $off->isPositive() && $this->taken[$row->id] = $off->toScale(2);
         }
         $amount = $counted === [] ? 'accruals.amount' : 'case accruals.id '.implode(' ', array_map(fn (int $id, BigDecimal $sum) => "when {$id} then {$sum}", array_keys($counted), $counted)).' else accruals.amount end';
         $from = fn () => $this->within(DB::table('accruals')->join('deals', 'deals.id', '=', 'accruals.deal_id')->leftJoin('performers', 'performers.id', '=', 'deals.performer_id')->leftJoin('machines', 'machines.id', '=', 'deals.machine_id')
-            ->whereIntegerInRaw('accruals.project_id', $this->projectIds)->where('accruals.status', 'confirmed')->whereNotNull('accruals.amount'), 'accruals.to_on')
+            ->whereIntegerInRaw('accruals.project_id', $this->projectIds)->where('accruals.status', 'confirmed'), 'accruals.to_on')
             ->when($this->performer !== null, fn (Builder $query) => $query->where('deals.performer_id', $this->performer))->when($this->author !== null, fn (Builder $query) => $query->where('accruals.user_id', $this->author))
             ->when($this->whose !== null, fn (Builder $query) => match ($this->whose) {
                 'people' => $query->whereNull('deals.machine_id'), 'machines' => $query->whereNotNull('deals.machine_id'), default => $query->whereRaw('1 = 0'),
@@ -372,13 +372,13 @@ class Costs
             // As Machine::title() says it.
             ."case when machines.id is null then deals.title when machines.number is null then machines.kind else machines.kind || ', ' || machines.number end as what, {$sum} as coins, case when deals.machine_id is null then 'is' else 'texnika' end as kind");
         if ($this->items === null && $this->site === null && ! $this->isLoose) {
-            return $select($from()->whereRaw("{$amount} <> 0"), 'deals.estimate_line_id', 'null', Exact::coins($amount));
+            return $select($from()->whereRaw("({$amount} <> 0 or accruals.amount is null)"), 'deals.estimate_line_id', 'null', Exact::coins($amount));
         }
         // Part by part: some may be shared out among lines and buildings. The rest is where its line is, and if that is general work, where the report was written or what the terms say.
         $shares = $select($from()->join('accrual_shares', 'accrual_shares.accrual_id', '=', 'accruals.id')->whereNull('accrual_shares.replaced_at')->leftJoin('estimate_lines', 'estimate_lines.id', '=', 'accrual_shares.estimate_line_id'),
             'accrual_shares.estimate_line_id', 'coalesce(estimate_lines.site_id, accrual_shares.site_id)', Exact::coins('accrual_shares.amount'));
         $shared = 'coalesce((select '.Exact::added(Exact::coins('amount')).' from accrual_shares where accrual_id = accruals.id and replaced_at is null), 0)';
-        $rest = $select($from()->leftJoin('estimate_lines', 'estimate_lines.id', '=', 'deals.estimate_line_id')->leftJoin('sites', 'sites.id', '=', 'estimate_lines.site_id')->leftJoin('daily_reports', 'daily_reports.id', '=', 'accruals.report_id')->whereRaw(Exact::coins($amount)." - {$shared} <> 0"),
+        $rest = $select($from()->leftJoin('estimate_lines', 'estimate_lines.id', '=', 'deals.estimate_line_id')->leftJoin('sites', 'sites.id', '=', 'estimate_lines.site_id')->leftJoin('daily_reports', 'daily_reports.id', '=', 'accruals.report_id')->whereRaw('('.Exact::coins($amount)." - {$shared} <> 0 or accruals.amount is null)"),
             'deals.estimate_line_id', "case when sites.code <> '".Site::GENERAL."' then sites.id else coalesce(daily_reports.site_id, deals.site_id, sites.id) end", Exact::coins($amount)." - {$shared}");
         if ($this->isLoose) {
             $shares->whereNull('accrual_shares.estimate_line_id');

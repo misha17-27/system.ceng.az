@@ -116,7 +116,7 @@ class ReportController extends Controller
 
         return view('reports.show', [
             'report' => $report, 'project' => $report->project, 'version' => self::version($report), 'edits' => $edits, 'machines' => $machines, 'asksMachines' => $asksMachines, 'elsewhere' => $edits && ! $asksMachines && $machines->isEmpty() ? MachineTime::elsewhere($report) : [],
-            'approves' => $approves,
+            'approves' => $approves, 'approvalMark' => self::version($report).($this->tells($user, $report->project) ? self::notedBefore($report) : ''),
             'corrects' => $open && ! $report->isReplaced() && $report->canBeCorrectedBy($user),
             'tells' => $open && ! $report->isReplaced() && $this->tells($user, $report->project), 'noted' => self::noted($report),
             // An approved report is history: it does not compare itself with what came later.
@@ -394,10 +394,10 @@ class ReportController extends Controller
     public function approve(Request $request, int $id)
     {
         $report = $this->approvable($request, $id);
-        // Whoever was not asked says nothing about it, and a correction keeps what it has taken over from the old report.
+        // Whoever was not asked says nothing about it, and a correction takes over what stands in the old report.
         $told = $request->has('customer_note') && $this->tells($request->user(), $report->project) ? $this->told($request) : [];
-        $this->inBag('materiallar', fn () => $this->reporting->approve($report, $request->user(), function () use ($request, $report) {
-            if ($request->input('version') !== self::version($this->full($report))) {
+        $this->inBag('materiallar', fn () => $this->reporting->approve($report, $request->user(), function () use ($request, $report, $told) {
+            if ($request->input('version') !== self::version($this->full($report)).($told ? self::notedBefore($report) : '')) {
                 throw ValidationException::withMessages(['project' => 'Siz baxandan sonra hesabat dəyişib. Yenidən yoxlayın və təsdiqləyin.']);
             }
         }, $told));
@@ -423,6 +423,12 @@ class ReportController extends Controller
     private static function noted(DailyReport $report): string
     {
         return self::version($report->withoutRelations()->setRawAttributes(Arr::only($report->getAttributes(), ['id', 'visible_to_customer', 'customer_note'])));
+    }
+
+    /** Whoever approves a correction finds in his form what stands in the old report, so that is part of what he has seen. */
+    private static function notedBefore(DailyReport $report): string
+    {
+        return $report->corrects ? self::noted($report->corrects) : '';
     }
 
     /** The tick and the comment of a report that is approved already. */

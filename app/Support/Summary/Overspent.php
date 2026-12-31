@@ -9,6 +9,8 @@ use App\Support\Money\Debts;
 use App\Support\Money\ProjectMoney;
 use App\Support\Money\Sums;
 use Brick\Math\BigDecimal;
+use Illuminate\Database\Query\JoinClause;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /** Which projects have cost more than their estimates have planned. A rough sum that can only be too large says first which of them have to be looked at more closely. */
@@ -44,6 +46,7 @@ class Overspent
             $lines()->groupBy('invoice_lines.project_id')->get(['invoice_lines.project_id', Exact::sum('invoice_lines.delivery', 'sum')]),
             DB::table('accruals')->whereIntegerInRaw('project_id', $ids)->where('status', 'confirmed')->groupBy('project_id')->get(['project_id', Exact::sum('amount', 'sum')]),
             DB::table('expenses')->whereIntegerInRaw('project_id', $ids)->whereNull('cancelled_at')->groupBy('project_id')->get(['project_id', Exact::sum('amount', 'sum')]),
+            self::unpriced($ids),
         ] as $rows) {
             foreach ($rows as $row) {
                 $sums[$row->project_id] = decimal($row->sum)->plus($sums[$row->project_id] ?? 0);
@@ -51,5 +54,19 @@ class Overspent
         }
 
         return $sums;
+    }
+
+    /** Goods that came without a price are counted at the average of the same goods that have one, see ItemStock::worth(), and no average is above the highest price. */
+    private static function unpriced(array $ids): Collection
+    {
+        $of = fn (string $table) => "coalesce({$table}.estimate_line_id, 0) as line, coalesce({$table}.extra_material_id, 0) as extra";
+        $came = fn () => DB::table('receipts')->join('receipt_lines', 'receipt_lines.receipt_id', '=', 'receipts.id')->whereIntegerInRaw('receipts.project_id', $ids)->whereNotNull('receipts.posted_at')->where('receipts.source', 'company')->select('receipts.project_id')->selectRaw($of('receipt_lines'));
+        $prices = $came()->whereNotNull('receipt_lines.price')->addSelect('receipt_lines.price')->unionAll(DB::table('invoice_lines')->join('invoices', 'invoices.id', '=', 'invoice_lines.invoice_id')
+            ->whereIntegerInRaw('invoice_lines.project_id', $ids)->where('invoices.status', 'posted')->select('invoice_lines.project_id')->selectRaw($of('invoice_lines'))->addSelect('invoice_lines.price'));
+        $highest = DB::query()->fromSub($prices, 'prices')->groupBy('project_id', 'line', 'extra')->select(['project_id', 'line', 'extra'])->selectRaw('max(price) as price');
+
+        return DB::query()->fromSub($came()->whereNull('receipt_lines.price')->addSelect('receipt_lines.quantity'), 'bare')
+            ->joinSub($highest, 'highest', fn (JoinClause $same) => $same->on('highest.project_id', '=', 'bare.project_id')->on('highest.line', '=', 'bare.line')->on('highest.extra', '=', 'bare.extra'))
+            ->groupBy('bare.project_id')->get(['bare.project_id', Exact::money('bare.quantity', 'highest.price', 'sum')]);
     }
 }

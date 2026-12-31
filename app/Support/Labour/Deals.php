@@ -543,7 +543,7 @@ class Deals
             $stage->update(['amount' => $new[$stage->id]]);
         }
         $waiting = $live->filter(fn (Accrual $accrual) => $accrual->amount === null);
-        rewrite('accruals', $waiting->map(fn (Accrual $accrual) => [...$accrual->getAttributes(), 'price' => $new[$accrual->stage_id], 'amount' => $new[$accrual->stage_id], 'updated_at' => now()->format('Y-m-d H:i:s')])->values()->all());
+        rewrite('accruals', $waiting->map(fn (Accrual $accrual) => [...$accrual->getAttributes(), 'price' => $new[$accrual->stage_id], 'amount' => $new[$accrual->stage_id], ...Accruing::pricedNow($accrual), 'updated_at' => now()->format('Y-m-d H:i:s')])->values()->all());
 
         return $changed->isNotEmpty();
     }

@@ -154,10 +154,10 @@ class Unfinished
         return $this->open === [] && $this->owed === [];
     }
 
-    /** What the person has seen: whatever has come, gone or changed since makes another mark. The sums are in it, and nobody can find them out from it, see seen(). */
+    /** What the person has seen: whatever has come, gone or changed since makes another mark, and so does a handover that was taken back. The sums are in it, and nobody can find them out from it, see seen(). */
     public function mark(): string
     {
-        return seen([array_map(fn (object $row) => $row->ids, $this->open), array_map(fn (object $row) => (string) $row->sum, $this->owed)]);
+        return seen([$this->project->status, array_map(fn (object $row) => $row->ids, $this->open), array_map(fn (object $row) => (string) $row->sum, $this->owed)]);
     }
 
     /** For the journal, without sums. */

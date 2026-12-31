@@ -71,7 +71,7 @@
 @if ($edits || $approves || $corrects)<div class="actions" style="margin-top:28px">
 @if ($edits && $ready)<form method="post" action="{{ route('reports.send', $report->id) }}">@csrf<button class="btn">Hesabatı göndər</button></form>@endif
 @if ($edits && $report->status === 'draft')@include('partials.danger', ['bag' => 'sil', 'action' => route('reports.drop', [$project->id, $report->id]), 'text' => 'Qaralamanı sil', 'question' => 'Yazdıqlarınız və fotolar silinəcək.', 'yes' => 'Bəli, sil', 'deletes' => true])@endif
-@if ($approves)<form method="post" action="{{ route('reports.approve', $report->id) }}">@csrf<input type="hidden" name="version" value="{{ $version }}">@includeWhen($tells, 'reports.told')<button class="btn">Təsdiqlə</button></form>
+@if ($approves)<form method="post" action="{{ route('reports.approve', $report->id) }}">@csrf<input type="hidden" name="version" value="{{ $approvalMark }}">@includeWhen($tells, 'reports.told')<button class="btn">Təsdiqlə</button></form>
 @include('partials.danger', ['bag' => 'geri', 'action' => route('reports.back', $report->id), 'text' => 'Geri qaytar', 'question' => 'Nəyi düzəltmək lazımdır? Müəllif bunu görəcək.', 'yes' => 'Bəli, geri qaytar'])@endif
 @if ($corrects)@include('partials.danger', ['bag' => 'yeni', 'action' => route('reports.correct', $report->id), 'text' => 'Düzəliş yaz', 'question' => 'Təsdiqlənmiş hesabat dəyişmir. Onun surəti açılacaq: səhvi düzəldib göndərəcəksiniz. Nə səhv olub?', 'yes' => 'Bəli, düzəliş yaz'])@endif
 </div>@endif

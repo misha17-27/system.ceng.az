@@ -94,7 +94,7 @@ PHP 8.3+, Laravel 13, Blade, обычный CSS в `public/css/app.css`. Лок�
   | Ежедневный отчёт | `Report` | `Report` | `reports` | `Reports` |
   | Мастера, бригады и техника | `Labour` | `Performer`, `Deal`, `Machine`, `Attendance`, `DayOff`, `Salary`, `Accrual`, `Montage`, `PayList` | `performers`, `deals`, `machines`, `attendance`, `salaries`, `accruals`, `invoices/montage`, `payments/performer` | `Performer*`, `Deals`, `Machine*`, `Attendance`, `DaysOff`, `Salaries`, `Accrual*`, `Wages`, `Labour*`, `Montage` |
   | Деньги | `Money` | `Invoice`, `Payment`, `Expense`, `Cash` | `invoices`, `payments`, `expenses`, `cash` | `Invoices`, `Money` |
-  | Итоговые отчёты | `Summary` | `Summary`, `Outside` | `summary`, `stock/outside` | `Expected`, `Statement`, `Settled`, `Costs`, `ReportsFrame`, `Reasons`, `Outside`, `Overspent`, `OneFigure`, `ReportRights` |
+  | Итоговые отчёты | `Summary` | `Summary`, `Outside` | `summary`, `stock/outside` | `Expected`, `Statement`, `Settled`, `Costs`, `ReportsFrame`, `Reasons`, `Outside`, `Overspent`, `OneFigure`, `ReportRights`, `SummaryMistakes` |
   | Контроль | `Control` | `Panel`, `Task`, `Control`, `Cabinet` | `panel`, `tasks`, `control`, `cabinet` | `Panel`, `Tasks`, `Waiting`, `Control`, `Score`, `Cabinet` |
   | Голосовой помощник | `Assistant` | `Assistant`, `Mcp` | `assistant` | `Assistant*`, `Mcp` |
 

@@ -426,7 +426,7 @@ class Accruing
     {
         // Of a whole sum there is no quantity: it is worth its price.
         $worth = fn (Accrual $accrual) => self::sum(BigDecimal::of($accrual->quantity ?? 1), ($price = self::priceOf($rates, $accrual->to_on)) === null ? null : BigDecimal::of($price));
-        rewrite('accruals', $open->map(fn (Accrual $accrual) => [...$accrual->getAttributes(), ...$worth($accrual), 'updated_at' => now()->format('Y-m-d H:i:s')])->values()->all());
+        rewrite('accruals', $open->map(fn (Accrual $accrual) => [...$accrual->getAttributes(), ...$worth($accrual), ...self::pricedNow($accrual), 'updated_at' => now()->format('Y-m-d H:i:s')])->values()->all());
         // Whoever has divided it did so with the former sum. The parts are never more than the whole, so then it has to be divided again.
         $parts = $open->isEmpty() ? collect() : AccrualShare::whereNull('replaced_at')->whereIntegerInRaw('accrual_id', $open->modelKeys())->toBase()->get(['accrual_id', 'amount'])->groupBy('accrual_id');
         $tooMuch = $parts->isEmpty() ? collect() : $open->filter(fn (Accrual $accrual) => $parts->has($accrual->id) && Debts::sum($parts[$accrual->id]->map(fn (object $part) => decimal($part->amount)))->isGreaterThan($worth($accrual)['amount'] ?? 0));
@@ -438,6 +438,12 @@ class Accruing
             ...array_diff_key($accrual->getAttributes(), ['id' => 1, 'form_key' => 1, 'created_at' => 1, 'updated_at' => 1]), ...$worth($accrual), 'posted_on' => today()->format('Y-m-d 00:00:00'),
             'user_id' => $user->id, 'decided_by' => $user->id, 'decided_at' => now(),
         ])->values()->all());
+    }
+
+    /** The day on which its sum became known: until then it has taken nothing from the invoice that it shares with others, see Wages::deductions(). @return array{priced_on: ?string} */
+    public static function pricedNow(Accrual $accrual): array
+    {
+        return ['priced_on' => $accrual->amount === null ? today()->format('Y-m-d 00:00:00') : $accrual->getAttributes()['priced_on']];
     }
 
     /** @return array{price: ?string, amount: ?string} nothing is known without a price, and that is not zero */

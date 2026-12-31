@@ -108,7 +108,11 @@ class Choice
     {
         $day = fn (string $day) => Carbon::parse($day)->format('d.m.Y');
         $said = [
-            'dovr' => $this->from === null && $this->until === null ? 'Bütün dövr' : ($this->from === null ? '' : $day($this->from).' – ').$day($this->until ?? today()->format('Y-m-d')),
+            'dovr' => match (true) {
+                $this->from === null && $this->until === null => 'Bütün dövr',
+                $this->from === null => "Başlanğıcdan {$day($this->until)} tarixinədək",
+                default => $day($this->from).' – '.$day($this->until ?? today()->format('Y-m-d')),
+            },
             'layihe' => $this->project?->title() ?? 'Bütün layihələr',
             'bina' => $this->site ? "Bina: {$this->site->code} {$this->site->name}" : null,
             'q' => $this->has('q') ? "Mövqe: {$this->word('q')}" : null,

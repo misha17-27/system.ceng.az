@@ -124,7 +124,7 @@ class CostsReport implements Report
         }, $some);
         $rest = array_filter(array_diff_key($shown, array_flip(Costs::POSITIONS)), fn (object $kind) => $kind->isPart);
 
-        return [...$unknown ? [$why('Alış qiyməti məlum deyil', $names, count($unknown) - 5, route('summary.costs', $this->choice->with()))] : [], ...$rest ? [$why('Bəzi məbləğlər hələ yazılmayıb', array_map(fn (string $key) => [$rest[$key]->label, route('summary.costs', $this->choice->with(['nov' => $key]))], array_keys($rest)))] : []];
+        return [...$unknown ? [$why('Alış qiyməti məlum deyil', $names, count($unknown) - 5, route('summary.costs', $this->choice->with()))] : [], ...$rest ? [$why('Bəzi məbləğlər hələ yazılmayıb', array_map(fn (string $key) => [$rest[$key]->label, isset($this->names()[$key]) && $key !== $this->kind() ? route('summary.costs', $this->choice->with(['nov' => $key])) : ''], array_keys($rest)))] : []];
     }
 
     /** What may stand here two times, among the installation in invoices and among what masters have earned, until somebody has answered. Of the whole cost, and only for whoever may know what they earn. @return list<string> */
@@ -250,7 +250,7 @@ class CostsReport implements Report
         $rest = array_diff_key($this->costs->kinds($this->kind()), array_flip([...Costs::POSITIONS, 'catdirilma', 'montaj']));
         if (! $this->seesWages) {
             foreach (array_intersect_key($rest, ['is' => 1, 'texnika' => 1]) as $key => $kind) {
-                $parts[$key] = [1, fn () => [Table::row(['kind' => $kind->label, 'name' => $kind->label, 'amount' => $kind->amount])]];
+                $parts[$key] = [1, fn () => [Table::row(['kind' => $kind->label, 'name' => $kind->label, 'amount' => $kind->amount], hints: ['amount' => $kind->isPart ? 'natamam' : ''])]];
             }
             $rest = array_diff_key($rest, ['is' => 1, 'texnika' => 1]);
         }
@@ -322,6 +322,6 @@ class CostsReport implements Report
         // One accrual may be several rows here, shared out among lines: without an order of its own a page could have one of them twice and leave out another.
         $rows = $query->orderByDesc('day')->orderByDesc('type')->orderByDesc('id')->orderBy('line')->orderBy('site_id')->orderBy('coins')->when($many !== null, fn (Builder $query) => $query->offset($from)->limit($many))->select('*')->addSelect(Exact::shown('coins', 2, 'amount'))->get();
 
-        return $this->papers($rows->each(fn (object $row) => $row->amount = decimal($row->amount)->toScale(2)));
+        return $this->papers($rows->each(fn (object $row) => $row->amount = $row->coins === null ? null : decimal($row->amount)->toScale(2)));
     }
 }

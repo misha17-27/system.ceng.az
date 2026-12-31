@@ -260,7 +260,7 @@ class Wages
      * Every day is counted from what was written until then, so a day that is over stays as it was.
      *
      * @param  list<int>  $projectIds
-     * @return list<object{day: string, project_id: int, amount: BigDecimal, invoices: list<string>}> "amount" is what the debt to him has changed by, the oldest day first
+     * @return list<object{day: string, project_id: int, amount: BigDecimal, invoices: list<string>}> "amount" is what the debt to him has changed by, "invoices" are those that have changed it, the oldest day first
      */
     public static function deductions(array $projectIds, int $performerId): array
     {
@@ -280,13 +280,15 @@ class Wages
         $answers = DB::table('montage_answers')->whereIntegerInRaw('invoice_line_id', $montage->pluck('id')->unique()->all())->orderBy('id')->get();
         // Whoever else works on the same line: an invoice covers the work of all of them together, one after another.
         $deals = DB::table('deals')->whereIntegerInRaw('project_id', $projectIds)->whereIntegerInRaw('estimate_line_id', $lines)->orderBy('id')->get()->keyBy('id');
-        $accruals = DB::table('accruals')->whereIntegerInRaw('deal_id', $deals->keys()->all())->whereNotNull('decided_at')->whereIn('status', ['confirmed', 'cancelled'])->whereNotNull('amount')->get(['deal_id', 'amount', 'posted_on', 'cancelled_at']);
+        $accruals = DB::table('accruals')->whereIntegerInRaw('deal_id', $deals->keys()->all())->whereNotNull('decided_at')->whereIn('status', ['confirmed', 'cancelled'])->whereNotNull('amount')->get(['deal_id', 'amount', 'posted_on', 'priced_on', 'cancelled_at'])
+            // What had no price yet has taken nothing from anybody. In his own account it stands on the day of the work, and says there that its sum is not known.
+            ->each(fn (object $row) => $row->known_on = max($row->posted_on, $row->priced_on));
         $divided = $montage->reject(fn (object $row) => $row->is_labour);
         $back = $divided->isEmpty() ? [] : Coverage::returnedByDay($projectIds, $divided->pluck('supplier_id')->unique()->values()->all(), $divided->map(Supply::ref(...))->unique()->values()->all());
         $day = fn (?string $time) => $time === null ? null : substr($time, 0, 10);
         $days = [...$montage->map(fn (object $row) => $day($row->posted_at)), ...$montage->map(fn (object $row) => $day($row->cancelled_at)), ...$montage->map(fn (object $row) => $day($row->marked_at)), ...$answers->map(fn (object $row) => $day($row->created_at)),
-            ...$accruals->map(fn (object $row) => $day($row->posted_on)), ...$accruals->map(fn (object $row) => $day($row->cancelled_at)), ...array_merge([], ...array_map(array_keys(...), array_values($back)))];
-        [$days, $found, $before] = [array_unique(array_filter($days)), [], []];
+            ...$accruals->map(fn (object $row) => $day($row->known_on)), ...$accruals->map(fn (object $row) => $day($row->cancelled_at)), ...array_merge([], ...array_map(array_keys(...), array_values($back)))];
+        [$days, $found, $before, $parts] = [array_unique(array_filter($days)), [], [], []];
         sort($days);
         foreach ($days as $today) {
             $here = fn (?string $from, ?string $until) => $day($from) <= $today && ($until === null || $day($until) > $today);
@@ -312,20 +314,23 @@ class Wages
                 $terms[$id] = (object) [...(array) $deal, 'never' => $deal->ends_on !== null && $deal->ends_on < $deal->starts_on, 'accrued' => Debts::sum([]), 'deducted' => Debts::sum([]), 'held' => Debts::sum([]), 'counted' => Debts::sum([])];
             }
             foreach ($accruals as $row) {
-                if ($here($row->posted_on, $row->cancelled_at)) {
+                if ($here($row->known_on, $row->cancelled_at)) {
                     $terms[$row->deal_id]->accrued = $terms[$row->deal_id]->accrued->plus(decimal($row->amount)->toScale(2));
                 }
             }
-            self::twice($terms, $rows, $said);
+            [, , , $taken] = self::twice($terms, $rows, $said);
             foreach ($projectIds as $project) {
                 $his = array_filter($terms, fn (object $deal) => $deal->project_id === $project && $deal->performer_id === $performerId);
                 $off = Debts::sum(array_map(fn (object $deal) => $deal->accrued->minus($deal->counted), $his));
                 $change = ($before[$project] ?? Debts::sum([]))->minus($off);
-                if (! $change->isZero()) {
-                    $about = $montage->filter(fn (object $row) => $row->project_id === $project && in_array($row->line, array_column($his, 'estimate_line_id'), true));
-                    $found[] = (object) ['day' => $today, 'project_id' => $project, 'amount' => $change, 'invoices' => $about->pluck('number')->unique()->values()->all()];
-                    $before[$project] = $off;
+                if ($change->isZero()) {
+                    continue;
                 }
+                // What each line of an invoice takes off for him. If nobody knows how much of it is installation, everything he has earned waits for that line.
+                $now = array_filter(array_map(fn (object $row) => array_intersect_key(array_flip($row->holds), $his) !== [] ? 'held' : (string) Debts::sum(array_intersect_key($taken[$row->id] ?? [], $his)), $rows), fn (string $part) => $part !== '0.00');
+                $about = array_filter($now + ($parts[$project] ?? []), fn (string $part, int $line) => $part === 'held' || $part !== ($parts[$project][$line] ?? null) || ! isset($now[$line]), ARRAY_FILTER_USE_BOTH);
+                $found[] = (object) ['day' => $today, 'project_id' => $project, 'amount' => $change, 'invoices' => $montage->whereIn('id', array_keys($about))->pluck('number')->unique()->values()->all()];
+                [$before[$project], $parts[$project]] = [$off, $now];
             }
         }
 

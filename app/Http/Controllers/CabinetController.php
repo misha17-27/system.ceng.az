@@ -71,11 +71,11 @@ class CabinetController extends Controller
         ]);
     }
 
-    /** One of the parts that are opened as a whole. Whoever works here can look at it before the customer does. */
+    /** One of the parts that are opened as a whole. Whoever opens them can look at it before the customer does: nobody else, for a customer may do some work here, too. */
     public function section(Request $request, int $id, string $section)
     {
         $project = $this->project($request, $id)->load(['sites', 'estimates']);
-        abort_unless($project->opens($section) || ! $request->user()->isOutsider(), 404);
+        abort_unless($project->opens($section) || $request->user()->editsCabinet(), 404);
 
         return view("cabinet.{$section}", ['project' => $project, 'title' => Cabinet::SECTIONS[$section], ...match ($section) {
             // Only the plan in force. Who answers for a work, what it waits for and how far it is behind is nobody's business outside.

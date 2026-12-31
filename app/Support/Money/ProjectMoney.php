@@ -183,7 +183,7 @@ class ProjectMoney
      * Why the cost is "natamam". Whatever page, Excel or paper has this sum says it with these words.
      *
      * @param  bool  $withStock  what lies on the site counts as well: the page shows its value, too
-     * @return list<object{text: string, names: list<array{string, string}>, more: int, all: string, then: string, do: ?array{string, string, string}}> names: what it is about, and where it is put right; more: how many are not named; all: where they are; then: what has to happen
+     * @return list<object{text: string, names: list<array{string, string}>, more: int, all: string, then: string, do: ?array{string, string, string}}> names: what it is about, and where it is put right, or an empty text if this person may not go there; more: how many are not named; all: where they are; then: what has to happen
      */
     public function reasons(User $user, bool $withStock = false): array
     {
@@ -192,8 +192,8 @@ class ProjectMoney
             $found[] = (object) ['text' => $text, 'names' => $names, 'more' => max(0, $more), 'all' => $all, 'then' => $then, 'do' => $do];
         };
         if ($unpriced = $withStock ? $this->unpriced() : $this->gone()) {
-            $names = Items::many($this->project, array_slice($unpriced, 0, 5))->map(fn (EstimateLine|ExtraMaterial $item) => ["{$item->name} ({$item->code()})", route('stock.item', [$id, $item->ref()])])->values()->all();
-            $add('Alış qiyməti məlum deyil', $names, count($unpriced) - 5, route('stock', $id), 'İnvoys yazılanda qiymət özü görünəcək.', $user->editsMoney() && ! $this->project->isClosed() ? [route('invoices.create'), 'İnvoysu yazın', ', qiymət özü görünəcək.'] : null);
+            $names = Items::many($this->project, array_slice($unpriced, 0, 5))->map(fn (EstimateLine|ExtraMaterial $item) => ["{$item->name} ({$item->code()})", $user->seesStock() ? route('stock.item', [$id, $item->ref()]) : ''])->values()->all();
+            $add('Alış qiyməti məlum deyil', $names, count($unpriced) - 5, $user->seesStock() ? route('stock', $id) : '', $this->project->isClosed() ? 'Layihə bağlıdır: invoys yalnız layihə yenidən açılandan sonra yazıla bilər.' : 'İnvoys yazılanda qiymət özü görünəcək.', $user->editsMoney() && ! $this->project->isClosed() ? [route('invoices.create'), 'İnvoysu yazın', ', qiymət özü görünəcək.'] : null);
         }
         if ($this->isClosedTo($user)) {
             $this->wages->isPart && $add('Bəzi iş haqları hələ məlum deyil');
