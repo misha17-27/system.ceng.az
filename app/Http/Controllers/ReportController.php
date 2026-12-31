@@ -6,12 +6,15 @@ use App\Http\Controllers\Concerns\TakesPhotos;
 use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
+use App\Models\Project;
 use App\Models\ReportMaterial;
 use App\Models\ReportWork;
 use App\Models\Site;
 use App\Models\StockMovement;
+use App\Models\User;
 use App\Rules\Amount;
 use App\Support\Change\Unagreed;
+use App\Support\Control\Cabinet;
 use App\Support\Control\Duties;
 use App\Support\Labour\Attendance;
 use App\Support\Money\Wages;
@@ -27,6 +30,7 @@ use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -38,7 +42,7 @@ class ReportController extends Controller
     /** How many positions are offered at a time. */
     private const SHOWN = 50;
 
-    public function __construct(private Reporting $reporting) {}
+    public function __construct(private Reporting $reporting, private Cabinet $cabinet) {}
 
     public function index(Request $request, int $id)
     {
@@ -112,6 +116,7 @@ class ReportController extends Controller
             'report' => $report, 'project' => $report->project, 'version' => self::version($report), 'edits' => $edits, 'machines' => MachineTime::in($report), 'asksMachines' => $edits && MachineTime::isAsked($report),
             'approves' => $open && $report->status === 'sent' && $report->canBeApprovedBy($user),
             'corrects' => $open && ! $report->isReplaced() && $report->canBeCorrectedBy($user),
+            'tells' => $open && ! $report->isReplaced() && $this->tells($user, $report->project), 'noted' => self::noted($report),
             // An approved report is history: it does not compare itself with what came later.
             'before' => $before, 'beyond' => $isApproved ? Unagreed::works($report->project, $over) : null, 'asks' => $user->asksChanges() && $report->project->takesChanges(),
             'following' => Unagreed::following($report->project, $over, $isApproved ? null : $report),
@@ -384,15 +389,51 @@ class ReportController extends Controller
     public function approve(Request $request, int $id)
     {
         $report = $this->approvable($request, $id);
+        // Whoever was not asked says nothing about it, and a correction keeps what it has taken over from the old report.
+        $told = $request->has('customer_note') && $this->tells($request->user(), $report->project) ? $this->told($request) : [];
         $this->inBag('materiallar', fn () => $this->reporting->approve($report, $request->user(), function () use ($request, $report) {
             if ($request->input('version') !== self::version($this->full($report))) {
                 throw ValidationException::withMessages(['project' => 'Siz baxandan sonra hesabat dəyişib. Yenidən yoxlayın və təsdiqləyin.']);
             }
-        }));
+        }, $told));
         // The customer does not see the old report any more, and its photos do not go over to the new one by themselves.
         $closed = $report->corrects?->attachments()->where('visible_to_customer', true)->count();
 
         return redirect()->route('reports.show', $id)->with(array_filter(['success' => 'Hesabat təsdiqləndi.', 'warning' => $closed ? "Köhnə hesabatın {$closed} fotosu sifarişçi üçün bağlandı. Lazımdırsa, onları yeni hesabata əlavə edin." : null]));
+    }
+
+    /** Whether this person is asked what the customer reads. As long as the reports are closed to him nobody is. */
+    private function tells(User $user, Project $project): bool
+    {
+        return $project->opens('hesabatlar') && $user->opensCabinet($project);
+    }
+
+    /** @return array{visible_to_customer: bool, customer_note: ?string} */
+    private function told(Request $request): array
+    {
+        return ['visible_to_customer' => $request->boolean('visible'), 'customer_note' => $request->validate(['customer_note' => 'nullable|string|max:'.DailyReport::NOTE])['customer_note'] ?? null];
+    }
+
+    /** The mark of what stands there for the customer. The rest of an approved report does not change. */
+    private static function noted(DailyReport $report): string
+    {
+        return self::version($report->withoutRelations()->setRawAttributes(Arr::only($report->getAttributes(), ['id', 'visible_to_customer', 'customer_note'])));
+    }
+
+    /** The tick and the comment of a report that is approved already. */
+    public function note(Request $request, int $id, int $line)
+    {
+        $project = $this->openProject($request, $id);
+        abort_unless($request->user()->opensCabinet($project), 403);
+        $report = DailyReport::where('project_id', $id)->where('status', 'approved')->findOrFail($line);
+        $told = $this->told($request);
+        $this->cabinet->note($report, $told, function () use ($request, $report, $told) {
+            if ($request->input('version') !== self::noted($report) && ! is_written($report, $told)) {
+                throw ValidationException::withMessages(['project' => 'Siz yazarkən başqa əməkdaş bunu dəyişib. Sizin yazdıqlarınız aşağıda qalıb: yoxlayın və yenidən saxlayın.']);
+            }
+        });
+
+        return $this->toPart(route('reports.show', $line), 'sifarisci')->with('success', $told['visible_to_customer'] ? 'Yadda saxlanıldı. Sifarişçi bu hesabatı görür.' : 'Yadda saxlanıldı. Sifarişçi bu hesabatı görmür.');
     }
 
     public function sendBack(Request $request, int $id)

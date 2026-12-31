@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Notice;
 use App\Models\Task;
+use App\Support\Control\Cabinet;
 use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\BuildsProject;
@@ -56,6 +57,7 @@ class ViewingRightsTest extends TestCase
             ['post', route('tasks.create', $id), self::GIVES], ['put', route('tasks.edit', $task), self::GIVES], ['post', route('tasks.reopen', $task), self::GIVES], ['post', route('tasks.cancel', $task), self::GIVES],
             ['post', route('tasks.move', $task), [...self::GIVES, 'foreman']], ['post', route('notices.read'), [...self::WORKS, 'customer']],
             ['post', route('cabinet.photos', $id), ['manager']], ['post', route('cabinet.upload', $id), ['manager']], ['post', route('cabinet.open', [$id, 1]), ['manager']], ['delete', route('cabinet.drop', [$id, 1]), ['manager']],
+            ['post', route('cabinet.sections', $id), ['manager']], ['post', route('cabinet.shown', $id), ['manager']], ['post', route('cabinet.note', [$id, 1]), ['manager']],
         ];
         foreach (self::ROLES as $role) {
             $this->switchTo($role);
@@ -75,6 +77,7 @@ class ViewingRightsTest extends TestCase
             ['get', route('tasks.show', $task)], ['post', route('tasks.move', $task)], ['get', route('tasks.edit', $task)], ['put', route('tasks.edit', $task)], ['post', route('tasks.cancel', $task)], ['post', route('tasks.reopen', $task)],
             ['get', route('tasks.create', $id)], ['post', route('tasks.create', $id)], ['get', route('control.show', $this->people['foreman']->id)], ['get', route('notices.open', $notice)],
             ['get', route('cabinet.show', $id)], ['get', route('cabinet.files', $id)], ['post', route('cabinet.photos', $id)], ['post', route('cabinet.upload', $id)], ['post', route('cabinet.open', [$id, 1])], ['delete', route('cabinet.drop', [$id, 1])],
+            ['post', route('cabinet.sections', $id)], ['post', route('cabinet.shown', $id)], ['post', route('cabinet.note', [$id, 1])], ...array_map(fn (string $page) => ['get', route($page, $id)], array_values(Cabinet::PAGES)),
         ] as [$method, $url]) {
             $this->assertSame(404, $this->{$method}($url)->getStatusCode(), "{$method} {$url}");
         }

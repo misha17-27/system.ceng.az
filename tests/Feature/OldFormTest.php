@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Customer;
+use App\Models\DailyReport;
 use App\Models\Estimate;
 use App\Models\Preparation;
 use App\Models\PreparationTemplate;
@@ -29,6 +30,7 @@ class OldFormTest extends TestCase
     private const ELSEWHERE = [
         'accruals.show' => 'has only buttons, see AccrualPagesTest::test_a_sum_that_has_changed_is_looked_at_again',
         'approvals.rules' => 'has only ticks',
+        'cabinet.files' => 'has only ticks, see CabinetSectionsTest::test_the_manager_decides_and_the_director_only_where_there_is_none',
         'changes.paper' => 'takes a file, see ChangeCustomerTest::test_a_paper_is_about_the_numbers_that_were_signed',
         'drawings.table' => 'takes a file, and in it stands what it was made from',
         'expenses.index' => 'has only lists to choose from, see LabourExpensesTest',
@@ -95,6 +97,12 @@ class OldFormTest extends TestCase
 
         return [
             'projects.form' => fn () => ['manager', route('projects.edit', $project), ['address' => 'Nizami küçəsi 5'], ['name' => ''], ['name' => 'Məktəb']],
+            'reports.show' => function (): array {
+                $this->project->forceFill(['cabinet' => ['hesabatlar']])->save();
+                $this->approve($report = $this->reported([[$this->line('80', '10'), '5']], daysAgo: 5))->assertSessionHasNoErrors();
+
+                return ['manager', route('reports.show', $report->id), ['customer_note' => 'Dam bitdi'], ['customer_note' => str_repeat('a', DailyReport::NOTE + 1)], ['customer_note' => 'Divar bitdi']];
+            },
             'projects.site' => fn () => ['manager', route('sites.edit', [$project, $this->line('11', '1')->site_id]), ['name' => 'Şimal korpusu'], ['name' => ''], ['name' => 'Cənub korpusu']],
             'customers.form' => fn () => ['manager', route('customers.edit', Customer::first()), ['voen' => '1234567890'], ['email' => 'rauf'], ['email' => 'rauf@example.com']],
             'suppliers.form' => fn () => ['buyer', route('suppliers.edit', Supplier::first()->id), ['phone' => '050 111 22 33'], ['payment_days' => 'otuz'], ['payment_days' => '30']],

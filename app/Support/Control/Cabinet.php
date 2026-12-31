@@ -3,11 +3,14 @@
 namespace App\Support\Control;
 
 use App\Models\Attachment;
+use App\Models\DailyReport;
 use App\Models\Project;
 use App\Models\User;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Validation\ValidationException;
 
-/** What a customer may see of a project. Everything is closed until the manager opens it, one file at a time. */
+/** What a customer may see of a project. Everything is closed until the manager opens it: three parts as a whole, and one by one the reports, photos and documents. */
 class Cabinet
 {
     /** Address => name of the parts that are opened as a whole. Of the reports only those are shown that somebody has opened one by one. */
@@ -16,14 +19,19 @@ class Cabinet
     /** The routes of their pages. */
     public const PAGES = ['qrafik' => 'cabinet.schedule', 'hesabatlar' => 'cabinet.reports', 'odenisler' => 'cabinet.payments'];
 
-    /** @param list<string> $open of SECTIONS @return bool false if it was so already */
-    public function sections(Project $project, array $open): bool
+    /**
+     * @param  list<string>  $open  of SECTIONS
+     * @param  callable(): void  $unchanged  refuses if someone else has opened or closed one in the meantime
+     * @return bool false if it was so already
+     */
+    public function sections(Project $project, array $open, callable $unchanged): bool
     {
-        return $project->exclusively(function () use ($project, $open) {
+        return $project->exclusively(function () use ($project, $open, $unchanged) {
             [$before, $now] = [$project->refresh()->cabinet ?? [], array_values(array_intersect(array_keys(self::SECTIONS), $open))];
             if ($before === $now) {
                 return false;
             }
+            $unchanged();
             $project->forceFill(['cabinet' => $now ?: null])->save();
             $names = fn (array $some) => implode(', ', array_intersect_key(self::SECTIONS, array_flip($some)));
             $changes = array_filter(['açıldı' => $names(array_diff($now, $before)), 'bağlandı' => $names(array_diff($before, $now))]);
@@ -43,30 +51,63 @@ class Cabinet
      */
     public function choose(Project $project, array $shown, array $ticked): array
     {
-        return $project->exclusively(function () use ($project, $shown, $ticked) {
-            [$opened, $closed, $others] = [0, 0, 0];
-            foreach (Attachment::forCabinet($project, 'report')->whereKey(array_keys($shown))->get() as $photo) {
-                $wish = in_array($photo->id, $ticked, true);
-                if ($photo->visible_to_customer === $wish) {
+        return $this->pick($project, Attachment::forCabinet($project, 'report'), $shown, $ticked, 'fotolar');
+    }
+
+    /** The same with a page of approved reports. One that was corrected in the meantime is not among them any more. */
+    public function reports(Project $project, array $shown, array $ticked): array
+    {
+        return $this->pick($project, DailyReport::where('project_id', $project->id)->where('status', 'approved')->current(), $shown, $ticked, 'hesabatlar');
+    }
+
+    private function pick(Project $project, Builder $rows, array $shown, array $ticked, string $what): array
+    {
+        return $project->exclusively(function () use ($project, $rows, $shown, $ticked, $what) {
+            [$change, $others] = [[[], []], 0];
+            foreach ($rows->whereKey(array_keys($shown))->get() as $row) {
+                $wish = in_array($row->id, $ticked, true);
+                if ($row->visible_to_customer === $wish) {
                     continue;
                 }
-                if ($shown[$photo->id] === $wish) {
+                if ($shown[$row->id] === $wish) {
                     $others++;
 
                     continue;
                 }
-                $photo->forceFill(['visible_to_customer' => $wish])->save();
-                $wish ? $opened++ : $closed++;
+                $change[(int) $wish][] = $row->id;
             }
+            foreach (array_filter($change) as $wish => $ids) {
+                $rows->getModel()->newQuery()->whereKey($ids)->update(['visible_to_customer' => (bool) $wish]);
+            }
+            [$closed, $opened] = array_map(count(...), $change);
             if ($opened || $closed) {
-                journal("Sifarişçi üçün fotolar: açıldı {$opened}, bağlandı {$closed}", $project);
+                journal("Sifarişçi üçün {$what}: açıldı {$opened}, bağlandı {$closed}", $project);
             }
 
             return [$opened, $closed, $others];
         }, warns: false);
     }
 
-    /** @return bool false if the same file is here already */
+    /**
+     * One approved report and what is written beside it for the customer.
+     *
+     * @param  array{visible_to_customer: bool, customer_note: ?string}  $told
+     * @param  callable(): void  $unchanged  refuses if someone else has answered in the meantime
+     */
+    public function note(DailyReport $report, array $told, callable $unchanged): void
+    {
+        $report->project->exclusively(function () use ($report, $told, $unchanged) {
+            if ($report->refresh()->load('corrections')->isReplaced()) {
+                throw ValidationException::withMessages(['project' => 'Bu hesabat düzəldilib. Sifarişçi üçün yeni hesabatı açın.']);
+            }
+            $unchanged();
+            if ($report->fill($told)->isDirty()) {
+                $report->save();
+                journal("{$report->title()}: sifarişçi ".($report->visible_to_customer ? 'görür' : 'görmür').($report->wasChanged('customer_note') ? ', şərh dəyişdirildi' : ''), $report->project);
+            }
+        }, warns: false);
+    }
+
     public function add(Project $project, User $user, UploadedFile $file): bool
     {
         return $project->exclusively(fn () => Attachment::keep($file, $project, $user), warns: false);

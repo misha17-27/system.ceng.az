@@ -3,9 +3,11 @@
 namespace Tests\Feature;
 
 use App\Http\Controllers\SummaryController;
+use App\Models\Deal;
 use App\Models\EstimateLine;
 use App\Models\ExpenseCategory;
 use App\Models\ExtraMaterial;
+use App\Models\Invoice;
 use App\Support\Role;
 use App\Support\Summary\Table;
 use Brick\Math\BigDecimal;
@@ -249,6 +251,42 @@ class ReportsFrameTest extends TestCase
         // Who sees no report finds only what stands on the page of the project.
         $this->assertGreaterThan(30, $opened['director']);
         $this->assertLessThan(15, $opened['customer']);
+    }
+
+    /** The cards of a supplier, a master and a customer, the store, the check and plan and fact lead further, and only whom the other page is open to. */
+    public function test_the_cards_lead_to_the_reports(): void
+    {
+        [$stock, $check] = [route('stock', $this->project->id), route('check', $this->project->id)];
+        $this->spendOnEverything();
+        $performer = Deal::sole()->performer_id;
+        $supplier = Invoice::sole()->supplier_id;
+        $statement = fn (string $whom): string => 'href="'.route('summary.statement', ['kim' => $whom]).'"';
+        $customer = 'href="'.route('summary.customers', ['sifarisci' => $this->project->customer_id]).'"';
+        $extras = 'href="'.route('extras', $this->project->id).'"';
+        foreach (['finance' => true, 'director' => true, 'buyer' => true, 'manager' => false] as $who => $isOpen) {
+            $this->assertSame($isOpen, str_contains($this->switchTo($who)->get(route('suppliers.show', $supplier))->assertOk()->getContent(), $statement("t{$supplier}")), "supplier for {$who}");
+        }
+        foreach (['finance' => true, 'director' => true, 'foreman' => false] as $who => $isOpen) {
+            $this->assertSame($isOpen, str_contains($this->switchTo($who)->get(route('performers.show', $performer))->assertOk()->getContent(), $statement("u{$performer}")), "master for {$who}");
+        }
+        $this->assertStringContainsString($customer, $this->switchTo('director')->get(route('customers.edit', $this->project->customer_id))->assertOk()->getContent());
+        // The debt of the card is what the account of the statement ends with: 1 400 of the invoice less 300, and 450 of the master.
+        $this->assertStringContainsString('1 100,00', $this->said($this->get(route('suppliers.show', $supplier))));
+        $this->assertStringContainsString('Son qalıq L-001 23.12.2026 1 100,00', $this->said($this->get(route('summary.statement', ['kim' => "t{$supplier}"]))->assertOk()));
+
+        // Nobody has ever bought anything beside the estimate, so nobody is sent there.
+        foreach ([$stock, $check] as $page) {
+            $this->get($page)->assertOk()->assertDontSee($extras, false);
+        }
+        $extra = ExtraMaterial::create(['project_id' => $this->project->id, 'site_id' => $this->project->sites()->value('id'), 'name' => 'Vint', 'unit' => 'ədəd', 'reason' => 'Lazımdır', 'user_id' => $this->people['pricer']->id]);
+        $this->bring($extra, '10', '3');
+        $this->switchTo('estimator')->post(route('extras.approve', $extra->id))->assertSessionHasNoErrors();
+        $this->move($extra->refresh(), 'ver', '10')->assertSessionHasNoErrors();
+        $this->useOnSite($extra, '10');
+        foreach ([$stock, $check] as $page) {
+            $this->switchTo('director')->get($page)->assertOk()->assertSee($extras, false);
+        }
+        $this->get(route('summary.plan', ['layihe' => $this->project->id]))->assertOk()->assertSeeInOrder([$extras, 'Smetadan kənar material', '30,00'], false);
     }
 
     public function test_the_kind_stands_among_the_filters_too(): void

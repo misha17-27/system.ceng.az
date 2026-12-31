@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\EstimateLine;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Drawing\Gap;
+use App\Support\Summary\Outside;
 use App\Support\Supply\Supply;
 use Illuminate\Http\Request;
 
@@ -30,7 +31,7 @@ class CheckController extends Controller
         return match ($state) {
             'uygun' => view('check.equal', [...$page, 'gaps' => $this->paged($check->equal->values())]),
             'qalan' => view('check.silent', [...$page, 'lines' => $silent->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()]),
-            default => view('check.index', [...$page, 'lists' => [
+            default => view('check.index', [...$page, 'hasExtras' => $request->user()->seesStock() && Outside::count($project, $request->user()) !== null, 'lists' => [
                 'aciq' => $this->paged($check->open(), 'aciq')->fragment('aciq'),
                 'qerar' => $this->paged($check->decided()->sortByDesc(fn (Gap $gap) => $gap->last()?->id)->values(), 'qerar')->fragment('qerar'),
             ]]),

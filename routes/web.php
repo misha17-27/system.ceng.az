@@ -168,7 +168,11 @@ Route::middleware('auth')->group(function () {
         Route::get("kabinet/{id}/{$section}", [CabinetController::class, 'section'])->defaults('section', $section)->middleware('can:see-cabinet')->name($name);
     }
     Route::get('kabinet/{id}/fayllar', [CabinetController::class, 'files'])->middleware('can:edit-projects')->name('cabinet.files');
+    // In which project he may do it is checked there: the director only where there is no manager.
     Route::middleware('can:edit-cabinet')->group(function () {
+        Route::post('kabinet/{id}/bolmeler', [CabinetController::class, 'sections'])->name('cabinet.sections');
+        Route::post('kabinet/{id}/hesabat', [CabinetController::class, 'shown'])->name('cabinet.shown');
+        Route::post('kabinet/{id}/hesabat/{line}', [ReportController::class, 'note'])->name('cabinet.note');
         Route::post('kabinet/{id}/foto', [CabinetController::class, 'choose'])->name('cabinet.photos');
         Route::post('kabinet/{id}/sened', [CabinetController::class, 'upload'])->name('cabinet.upload');
         Route::post('kabinet/{id}/sened/{line}', [CabinetController::class, 'open'])->name('cabinet.open');

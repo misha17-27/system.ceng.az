@@ -106,8 +106,9 @@ class PlanReport implements Report
     /** @return list<object> what belongs to no line. Only for the whole project: a building has a report of its own costs */
     private function below(): array
     {
-        $row = fn (string $name, BigDecimal $sum, array $opens) => Table::row(['name' => $name, 'fact' => $sum], ['fact' => $this->costs($opens)]);
-        $rows = array_map(fn (string $key, BigDecimal $sum) => $row(PlanFact::BELOW[$key], $sum, ['movqesiz' => array_search($key, CostsReport::LOOSE, true)]), array_keys($below = $this->facts->below()), $below);
+        $row = fn (string $name, BigDecimal $sum, array $opens, array $links = []) => Table::row(['name' => $name, 'fact' => $sum], ['fact' => $this->costs($opens), ...$links]);
+        $list = $this->choice->user->seesStock() ? ['outside' => ['name' => route('extras', $this->choice->project->id)]] : [];
+        $rows = array_map(fn (string $key, BigDecimal $sum) => $row(PlanFact::BELOW[$key], $sum, ['movqesiz' => array_search($key, CostsReport::LOOSE, true)], $list[$key] ?? []), array_keys($below = $this->facts->below()), $below);
         $removed = $this->facts->isWhole() ? array_column($this->facts->removed(), 'fact') : [];
 
         return [...$rows, ...$removed ? [$row('Smetadan çıxarılmış mövqelər', Debts::sum($removed), ['movqe' => CostsReport::REMOVED])] : []];

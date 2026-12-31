@@ -403,10 +403,16 @@ class User extends Authenticatable
         return $this->hasRole(Role::Director, Role::Manager, Role::Customer);
     }
 
-    /** Opens photos and documents to the customer, each of them by hand. */
+    /** Opens something to a customer at all. In which project, see opensCabinet(). */
     public function editsCabinet(): bool
     {
-        return $this->hasRole(Role::Manager);
+        return $this->hasRole(Role::Manager, Role::Director);
+    }
+
+    /** What the customer sees of this project is the manager's business, and the director's where there is no manager. */
+    public function opensCabinet(Project $project): bool
+    {
+        return $this->hasRole(Role::Manager) || $this->isDirector() && ! $project->hasPerson(Role::Manager);
     }
 
     /** A customer who does no work here. The cabinet is all they have. */

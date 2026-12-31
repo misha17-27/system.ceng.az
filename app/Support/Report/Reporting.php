@@ -200,10 +200,11 @@ class Reporting
      * Counts the work, splits off what went over the estimate, takes the used material from the site and writes down what the masters have earned.
      *
      * @param  ?callable  $unchanged  refuses if the report is no longer what the person saw
+     * @param  array{}|array{visible_to_customer: bool, customer_note: ?string}  $told  what the customer reads, if whoever approves was asked about it
      */
-    public function approve(DailyReport $report, User $user, ?callable $unchanged = null): void
+    public function approve(DailyReport $report, User $user, ?callable $unchanged = null, array $told = []): void
     {
-        $report->project->exclusively(function () use ($report, $user, $unchanged) {
+        $report->project->exclusively(function () use ($report, $user, $unchanged, $told) {
             if ($report->refresh()->status === 'approved') {
                 return;
             }
@@ -226,8 +227,8 @@ class Reporting
             $report->status = 'approved';
             $report->approved_by = $user->id;
             $report->approved_at = now();
-            $report->save();
-            journal("{$report->title()} təsdiqləndi", $report->project);
+            $report->fill($told)->save();
+            journal("{$report->title()} təsdiqləndi".($report->visible_to_customer ? ', sifarişçi görür' : ''), $report->project);
             Accruing::ofReport($report, $old, $user);
             Notices::settle("report:{$report->id}");
         });

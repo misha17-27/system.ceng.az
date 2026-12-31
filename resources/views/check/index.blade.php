@@ -2,7 +2,8 @@
 @section('title', 'Cizgi ilə yoxlama')
 @section('content')
 <p class="crumb"><a href="{{ $project->url() }}">{{ $project->title() }}</a></p>
-<div class="head"><h1>Cizgi ilə yoxlama</h1>@if ($check->drawings->isNotEmpty() || $check->gaps->isNotEmpty())<a class="btn quiet" href="{{ route('drawings', $project->id) }}">Cizgilər</a>@endif</div>
+@php($isBegun = $check->drawings->isNotEmpty() || $check->gaps->isNotEmpty())
+<div class="head"><h1>Cizgi ilə yoxlama</h1>@if ($isBegun || $hasExtras)<div class="actions">@if ($isBegun)<a class="btn quiet" href="{{ route('drawings', $project->id) }}">Cizgilər</a>@endif @if ($hasExtras)<a class="btn quiet" href="{{ route('extras', $project->id) }}">Smetadan kənar materiallar</a>@endif</div>@endif</div>
 @if ($check->drawings->isEmpty() && $check->gaps->isEmpty())
 <p class="empty">Hələ cizgi yoxdur.{{ $edits ? ' Cizgiləri və spesifikasiyaları yükləyin, sonra oradakı həcmləri yazın. Sistem onları smeta ilə müqayisə edəcək və fərqləri göstərəcək.' : '' }}</p>
 @if ($edits)<div class="actions"><a class="btn" href="{{ route('drawings', $project->id) }}">Cizgi yüklə</a></div>@endif

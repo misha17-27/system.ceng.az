@@ -70,6 +70,7 @@ class StockController extends Controller
             'unknown' => $values->count() - $known->count(),
             'partly' => $known->filter(fn (BigDecimal $value, int $key) => $value->isPositive() && $stock[$items[$key]->ref()]->hasUnpriced())->count(),
             'waiting' => $waiting = ExtraMaterial::waiting()->with(['site', 'user', 'parent.site'])->where('project_id', $id)->orderBy('id')->get(), 'records' => ExtraRecord::of($waiting, $request->user(), $stock),
+            'hasExtras' => $waiting->isNotEmpty() || collect($stock)->keys()->contains(fn (int|string $ref) => str_starts_with((string) $ref, 'e')),
             'receipts' => Receipt::visibleTo($request->user())->with('supplier')->withMaterials()->where('project_id', $id)->orderByRaw('posted_at is null desc')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()->fragment('qebullar'),
         ]);
     }

@@ -18,7 +18,9 @@ use App\Support\Schedule\PlannedWork;
 use App\Support\Schedule\Schedule;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
+use Illuminate\Validation\Rule;
 
 /** The customer's page. The director and the manager open the very same page and see exactly what the customer does. */
 class CabinetController extends Controller
@@ -98,37 +100,82 @@ class CabinetController extends Controller
             ->select('attachments.*')->with('attachable.site')->simplePaginate(self::PHOTOS, pageName: 'sehife')->withQueryString()->fragment('fotolar');
     }
 
+    /** "Sifarişçi nəyi görsün?": the three parts, the photos, the documents and the reports. */
     public function files(Request $request, int $id)
     {
         $project = $this->project($request, $id);
 
         return view('cabinet.files', [
-            'project' => $project, 'edits' => $request->user()->editsCabinet() && ! $project->isClosed(),
+            'project' => $project, 'edits' => $request->user()->opensCabinet($project) && ! $project->isClosed(), 'version' => self::version(self::parts($project)),
             'documents' => $project->attachments()->with('user')->get(),
             'photos' => $this->photos(Attachment::forCabinet($project, 'report')),
+            'reports' => DailyReport::where('project_id', $id)->where('status', 'approved')->current()->with('site')->orderByDesc('work_date')->orderByDesc('id')->simplePaginate(self::PAGE, pageName: 'hesabat')->withQueryString()->fragment('hesabatlar'),
         ]);
+    }
+
+    /** The mark of the three ticks: whatever else is saved about the project does not concern them. */
+    private static function parts(Project $project): Project
+    {
+        return $project->withoutRelations()->setRawAttributes(Arr::only($project->getAttributes(), ['id', 'cabinet']));
+    }
+
+    /** Whoever sees the page need not be the one who decides, and in a closed project nobody does any more. */
+    private function opening(Request $request, int $id): Project
+    {
+        $project = $this->openProject($request, $id);
+        abort_unless($request->user()->opensCabinet($project), 403);
+
+        return $project;
+    }
+
+    public function sections(Request $request, int $id)
+    {
+        $project = $this->opening($request, $id);
+        $open = $request->validate(['sections' => 'array', 'sections.*' => ['required', Rule::in(array_keys(Cabinet::SECTIONS))]])['sections'] ?? [];
+        $isNew = $this->cabinet->sections($project, $open, fn () => $this->guardVersion($request, self::parts($project)));
+
+        return redirect()->route('cabinet.files', $id)->with(...$isNew ? ['success', 'Yadda saxlanıldı. Sifarişçi indi bunları görür: '.(implode(', ', array_intersect_key(Cabinet::SECTIONS, array_flip($project->cabinet ?? []))) ?: 'bölmələrin heç birini').'.'] : ['success', 'Heç nə dəyişmədi.']);
     }
 
     public function choose(Request $request, int $id)
     {
-        $project = $this->openProject($request, $id);
-        $data = $request->validate(['shown' => 'required|array|max:'.self::PHOTOS, 'shown.*' => 'required|boolean', 'ticked' => 'array', 'ticked.*' => 'integer']);
-        $shown = array_map(fn (mixed $open) => (bool) $open, array_filter($data['shown'], is_int(...), ARRAY_FILTER_USE_KEY));
-        [$new, $old, $others] = $this->cabinet->choose($project, $shown, array_map(fn (mixed $photo) => (int) $photo, $data['ticked'] ?? []));
-        $done = match (true) {
-            $new && $old => "Sifarişçi üçün {$new} foto açıldı, {$old} foto bağlandı.",
-            $new > 0 => "Sifarişçi üçün {$new} foto açıldı.",
-            $old > 0 => "Sifarişçi üçün {$old} foto bağlandı.",
+        $project = $this->opening($request, $id);
+
+        return $this->toPart(url()->previous(route('cabinet.files', $id)), 'fotolar')->with(...self::told('foto', 'fotonu', $this->cabinet->choose($project, ...self::ticks($request, self::PHOTOS))));
+    }
+
+    public function shown(Request $request, int $id)
+    {
+        $project = $this->opening($request, $id);
+
+        return $this->toPart(url()->previous(route('cabinet.files', $id)), 'hesabatlar')->with(...self::told('hesabat', 'hesabatı', $this->cabinet->reports($project, ...self::ticks($request, self::PAGE))));
+    }
+
+    /** @return array{array<int, bool>, array<int>} what stood on the page and whether the customer saw it, and what is ticked now */
+    private static function ticks(Request $request, int $most): array
+    {
+        $data = $request->validate(['shown' => "required|array|max:{$most}", 'shown.*' => 'required|boolean', 'ticked' => 'array', 'ticked.*' => 'integer']);
+
+        return [array_map(fn (mixed $open) => (bool) $open, array_filter($data['shown'], is_int(...), ARRAY_FILTER_USE_KEY)), array_map(fn (mixed $row) => (int) $row, $data['ticked'] ?? [])];
+    }
+
+    /** @param array{int, int, int} $done see Cabinet::choose() @return array{string, string} */
+    private static function told(string $what, string $whom, array $done): array
+    {
+        [$new, $old, $others] = $done;
+        $said = match (true) {
+            $new && $old => "Sifarişçi üçün {$new} {$what} açıldı, {$old} {$what} bağlandı.",
+            $new > 0 => "Sifarişçi üçün {$new} {$what} açıldı.",
+            $old > 0 => "Sifarişçi üçün {$old} {$what} bağlandı.",
             default => 'Heç nə dəyişmədi.',
         };
 
-        return $this->toPart(url()->previous(route('cabinet.files', $id)), 'fotolar')
-            ->with(...($others ? ['warning', "{$done} Bu arada başqa əməkdaş {$others} fotonu açıb və ya bağlayıb, onun seçimi saxlanıldı. Siyahını yoxlayın."] : ['success', $done]));
+        return $others ? ['warning', "{$said} Bu arada başqa əməkdaş {$others} {$whom} açıb və ya bağlayıb, onun seçimi saxlanıldı. Siyahını yoxlayın."] : ['success', $said];
     }
 
     public function upload(Request $request, int $id)
     {
-        $project = $this->openProject($request, $id);
+        $project = $this->opening($request, $id);
         $file = $request->validate(['file' => ['required', ...array_slice(Attachment::RULES, 1)]], ['file.required' => 'Fayl seçin.', 'file.max' => 'Fayl çox böyükdür. Ən çox 10 MB ola bilər.'])['file'];
 
         return redirect()->route('cabinet.files', $id)->with(...($this->cabinet->add($project, $request->user(), $file)
@@ -142,7 +189,7 @@ class CabinetController extends Controller
 
     public function open(Request $request, int $id, int $line)
     {
-        $project = $this->openProject($request, $id);
+        $project = $this->opening($request, $id);
         $file = $this->document($project, $line);
         $open = $request->boolean('open');
         $this->cabinet->show($project, $file, $open);
@@ -152,7 +199,7 @@ class CabinetController extends Controller
 
     public function drop(Request $request, int $id, int $line)
     {
-        $project = $this->openProject($request, $id);
+        $project = $this->opening($request, $id);
         // Pressing the button twice is no mistake.
         if ($file = $project->attachments()->find($line)) {
             $this->cabinet->drop($project, $file);

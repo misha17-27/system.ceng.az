@@ -21,6 +21,9 @@ class DailyReport extends Model
 
     public const PHOTOS = 20;
 
+    /** Signs in what is written beside it for the customer. */
+    public const NOTE = 1000;
+
     protected $fillable = ['project_id', 'site_id', 'user_id', 'work_date', 'weather', 'workers', 'idle_reason', 'lost_hours', 'plan_tomorrow', 'corrects_id', 'correction_reason', 'visible_to_customer', 'customer_note', 'form_key'];
 
     protected $attributes = ['status' => 'draft'];

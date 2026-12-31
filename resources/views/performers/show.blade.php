@@ -11,7 +11,7 @@
 @if ($performer->note)<div><dt>Qeyd</dt><dd>{{ $performer->note }}</dd></div>@endif</dl>@endif
 @if ($rents)<p class="note">Texnikasını icarəyə verir. Onun invoysunu və ya qəbzini ödənişə əlavə edin, ayrıca invoys kimi yazmayın: xərc iki dəfə sayılar.</p>
 @elseif ($performer->kind === 'company')<p class="note">Kim invoys göndərirsə, o təchizatçıdır: onun invoyslarını @can('see-purchases')<a href="{{ route('suppliers') }}">“Təchizatçılar” bölməsində</a>@else “Təchizatçılar” bölməsində @endcan yazın.</p>@endif
-<section id="layiheler"><h2>Layihələr</h2>
+<section id="layiheler"><div class="head"><h2>Layihələr</h2>@if ($wages && $projects->isNotEmpty())<a class="btn quiet" href="{{ route('summary.statement', ['kim' => "u{$performer->id}"]) }}">Hesablaşma çıxarışı</a>@endif</div>
 @if ($projects->isEmpty())<p class="empty">{{ $isElsewhere ? 'Sizin layihələrdə onunla razılaşma yoxdur, amma başqa layihədə var.' : 'Onunla hələ razılaşma yoxdur. '.App\Support\Labour\Performers::begin($user) }}</p>
 @else
 <table class="grid"><thead><tr><th>Layihə</th><th>Nə iş görür?</th>@if ($wages)<th class="n">Razılaşılıb</th><th class="n">Hesablanıb</th><th class="n">Ödənilib</th><th class="n">Borc</th><th class="n">Avans</th>@endif</tr></thead><tbody>

@@ -15,10 +15,10 @@ abstract class TestCase extends BaseTestCase
         return $this->tempFiles[] = tempnam(sys_get_temp_dir(), 'ceng');
     }
 
-    /** The page without the long random values of its hidden fields: any short number may stand in them by chance. */
+    /** The page without the long random values of its hidden fields, and without the moment when a file was put here, see versioned(): any short number may stand in them by chance. */
     protected static function withoutMarks(string $page): string
     {
-        return preg_replace('/(value|content)="[\w-]{12,}"/', '', $page);
+        return preg_replace('/(value|content)="[\w-]{12,}"|\?v=\d+/', '', $page);
     }
 
     protected function tearDown(): void

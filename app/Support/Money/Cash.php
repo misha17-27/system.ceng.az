@@ -76,7 +76,7 @@ class Cash
     }
 
     /**
-     * What happened to every account in a period. An operation that was turned back leaves the same column it had entered.
+     * What happened to every account in a period. An operation that was turned back leaves the same column it had entered, and what was given back to a customer makes the income smaller.
      *
      * @return Collection<int, array{name: string, start: BigDecimal, income: BigDecimal, paid: BigDecimal, in: BigDecimal, out: BigDecimal, corrected: BigDecimal, end: BigDecimal}> one row for an account
      */
@@ -96,7 +96,7 @@ class Cash
 
             return [
                 'name' => $account->name, 'start' => $start,
-                'income' => $sum($of('customer_income', 'supplier_refund')), 'paid' => $sum($of(...MoneyOperation::PAYMENTS))->negated(),
+                'income' => $sum($of('supplier_refund', ...Settled::KINDS)), 'paid' => $sum($of(...MoneyOperation::PAYMENTS))->negated(),
                 'in' => $sum($of('transfer')->filter($came)), 'out' => $sum($of('transfer')->reject($came))->negated(),
                 'corrected' => $sum($of('correction')), 'end' => $start->plus($sum($new)),
             ];

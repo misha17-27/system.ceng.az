@@ -273,10 +273,10 @@ class CabinetTest extends TestCase
     {
         $document = $this->document();
         $id = $this->project->id;
-        $this->get(route('cabinet.show', $id))->assertSee('Sifarişçi bu səhifəni belə görür.')->assertSee('Foto və sənədləri seç')->assertDontSee('Müqavilə.pdf');
+        $this->get(route('cabinet.show', $id))->assertSee('Sifarişçi bu səhifəni belə görür.')->assertSee('Sifarişçi nəyi görsün?')->assertDontSee('Müqavilə.pdf');
         $this->switchTo('director')->get(route('cabinet.files', $id))->assertOk()->assertSee('Müqavilə.pdf')->assertDontSee('Seçimi yadda saxla')->assertDontSee('Sənədi əlavə et')->assertDontSee('Sifarişçiyə aç');
         $this->get(route('files.show', $document->id))->assertOk();
-        foreach ([['post', route('cabinet.photos', $id)], ['post', route('cabinet.upload', $id)], ['post', route('cabinet.open', [$id, $document->id])], ['delete', route('cabinet.drop', [$id, $document->id])]] as [$method, $url]) {
+        foreach ([['post', route('cabinet.photos', $id)], ['post', route('cabinet.upload', $id)], ['post', route('cabinet.open', [$id, $document->id])], ['delete', route('cabinet.drop', [$id, $document->id])], ['post', route('cabinet.sections', $id)], ['post', route('cabinet.shown', $id)], ['post', route('cabinet.note', [$id, $this->report->id])]] as [$method, $url]) {
             $this->{$method}($url)->assertForbidden();
         }
         foreach (['estimator', 'foreman', 'buyer', 'storekeeper', 'finance', 'admin'] as $who) {
@@ -293,11 +293,11 @@ class CabinetTest extends TestCase
 
             return preg_match('/<a class="btn( quiet)?\s?" href="'.preg_quote(route('cabinet.files', $this->project->id), '/').'">([^<]+)</', $page, $found) ? [$found[1] === '', $found[2]] : [];
         };
-        $this->assertSame([[true, 'Foto və sənədləri seç'], [false, 'Foto və sənədlərə bax'], []], array_map($button, ['manager', 'director', 'customer']));
+        $this->assertSame([[true, 'Sifarişçi nəyi görsün?'], [false, 'Sifarişçi nəyi görsün?'], []], array_map($button, ['manager', 'director', 'customer']));
         $this->switchTo('manager')->get(route('cabinet.files', $this->project->id))->assertSee('Hələ sənəd yoxdur. Müqavilə, cizgi və ya icazəni aşağıda əlavə edin.');
         // In a project that is over nobody chooses any more.
         $this->project->update(['status' => 'closed']);
-        $this->assertSame([[false, 'Foto və sənədlərə bax'], [false, 'Foto və sənədlərə bax']], array_map($button, ['manager', 'director']));
+        $this->assertSame([[false, 'Sifarişçi nəyi görsün?'], [false, 'Sifarişçi nəyi görsün?']], array_map($button, ['manager', 'director']));
     }
 
     /** The customer reads what counts now. Of a report that was corrected neither the text nor the photos stay open, and whoever approves the new one is told so. */
@@ -309,9 +309,7 @@ class CabinetTest extends TestCase
         $this->post(route('reports.photos', $correction->id), ['photos' => [$this->jpeg('Yeni.jpg', 11)]])->assertSessionHasNoErrors();
         $this->post(route('reports.send', $correction->id))->assertSessionHasNoErrors();
         $listed = function (): array {
-            preg_match_all('/name="ticked\[\]" value="(\d+)"/', $this->switchTo('manager')->get(route('cabinet.files', $this->project->id))->assertOk()->getContent(), $photos);
-
-            return array_map(intval(...), $photos[1]);
+            return array_keys($this->switchTo('manager')->photoForm()['shown']);
         };
         // Until the correction is approved, the old report counts.
         $this->assertSame([$this->photo->id, $this->second->id], $listed());
@@ -347,7 +345,7 @@ class CabinetTest extends TestCase
         $this->project->members()->attach($both);
         $this->switchTo($both)->get(route('home'))->assertOk()->assertSee(route('projects.show', $this->project->id));
         $this->get(route('projects.show', $this->project->id))->assertOk()->assertSee('Sifarişçinin kabineti');
-        $this->get(route('cabinet.show', $this->project->id))->assertOk()->assertDontSee('Foto və sənədləri seç');
+        $this->get(route('cabinet.show', $this->project->id))->assertOk()->assertDontSee('Sifarişçi nəyi görsün?');
     }
 
     /** A picture with one more part at its head, as cameras and programs write them. */

@@ -4,7 +4,8 @@
 @php($costs = auth()->user()->seesCosts())
 @php($open = ! $project->isClosed())
 <p class="crumb"><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p>
-<div class="head"><h1>Anbar</h1>@if ($open && auth()->user()->keepsStock())<a class="btn" href="{{ route('receipts.create', $project->id) }}">Material qəbul et</a>@endif</div>
+@php($receives = $open && auth()->user()->keepsStock())
+<div class="head"><h1>Anbar</h1>@if ($receives || $hasExtras)<div class="actions">@if ($receives)<a class="btn" href="{{ route('receipts.create', $project->id) }}">Material qəbul et</a>@endif @if ($hasExtras)<a class="btn quiet" href="{{ route('extras', $project->id) }}">Smetadan kənar materiallar</a>@endif</div>@endif</div>
 @if ($waiting->isNotEmpty())<section style="margin-top:0"><h2>Yoxlama gözləyən materiallar</h2>
 @include('items.nobody', ['role' => 'estimator'])
 @foreach ($waiting as $extra)<div class="task"><div><h3><span class="code">{{ $extra->code() }}</span> {{ $extra->name }}, {{ $extra->unit }}</h3>@include('items.extra')</div>

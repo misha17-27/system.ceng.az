@@ -7,7 +7,7 @@
 @foreach (['VÖEN' => $supplier->voen, 'Əlaqə şəxsi' => $supplier->contact, 'Telefon' => $supplier->phone, 'E-poçt' => $supplier->email, 'Ünvan' => $supplier->address, 'Ödəniş müddəti' => $supplier->payment_days === null ? null : "{$supplier->payment_days} gün", 'Qeyd' => $supplier->note] as $label => $value)
 <div><dt>{{ $label }}</dt><dd>@if ($value === null)<span class="hint">yazılmayıb</span>@else{{ $value }}@endif</dd></div>@endforeach</dl></div>
 @can('see-money')
-<section id="hesablasma"><div class="head"><h2>Hesablaşma</h2></div>
+<section id="hesablasma"><div class="head"><h2>Hesablaşma</h2>@if ($debts->isNotEmpty() && auth()->user()->seesStatements())<a class="btn quiet" href="{{ route('summary.statement', ['kim' => "t{$supplier->id}"]) }}">Hesablaşma çıxarışı</a>@endif</div>
 @if ($debts->isNotEmpty())
 <table class="grid"><thead><tr><th>Layihə</th><th class="n">İnvoyslar, AZN</th><th class="n">Qaytarılan material</th><th class="n">Ödənilib</th><th class="n">Borc</th><th class="n">Avans</th></tr></thead><tbody>
 @php($all = fn (callable $of) => App\Support\Money\Debts::sum($debts->map($of)))@php($over = $all(fn ($debt) => $debt->overdue($late)))

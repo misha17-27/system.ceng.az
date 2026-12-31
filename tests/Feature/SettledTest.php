@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Account;
 use App\Models\Contract;
 use App\Models\MoneyOperation;
+use App\Support\Money\Cash;
 use App\Support\Money\Money;
 use App\Support\Money\ProjectMoney;
 use App\Support\Money\Settled;
@@ -102,5 +103,35 @@ class SettledTest extends TestCase
         $this->project->update(['status' => 'closed']);
         $this->refund('100');
         $this->assertSame('400.00', $this->settled()[3]);
+    }
+
+    public function test_the_refund_has_a_form_of_its_own(): void
+    {
+        $form = route('cash.create', 'sifarisciye');
+        $this->switchTo('finance')->get(route('cash'))->assertSeeInOrder(['Daxilolma yaz', $form, 'Sifarişçiyə qaytarılıb', 'Təchizatçı pul qaytarıb'], false);
+        $this->get($form)->assertRedirect(route('cash'))->assertSessionHas('warning', 'Sifarişçilərdən hələ pul gəlməyib, ona görə qaytarılası məbləğ yoxdur.');
+        $this->income($this->bank, '500');
+        // Whoever has another project has nothing to do with this one.
+        $this->makeProject('Bağça');
+        $this->switchTo('finance')->get($form)->assertOk()->assertSee('gəlib: 500,00 AZN')->assertDontSee('Bağça');
+        $typed = ['project_id' => $this->project->id, 'from_account_id' => $this->bank->id, 'amount' => '120,50', 'happened_on' => '2026-12-01', 'reason' => 'Müqavilə azalıb', 'document' => 'Q-3', 'form_key' => $this->key()];
+        $this->post($form, [...$typed, 'reason' => ''])->assertSessionHasErrors(['reason' => 'Səbəbi yazın.']);
+        $this->post($form, [...$typed, 'amount' => '500,01'])->assertSessionHasErrors('amount');
+        $this->post($form, $typed)->assertRedirect(route('cash'))->assertSessionHas('success', 'Yazıldı.');
+        $this->post($form, $typed)->assertSessionHas('warning', 'Bu əməliyyat artıq yazılıb, təkrar yazılmadı. Səhvdirsə, onu geri alın.');
+        $this->assertSame(['379.50', 'Q-3'], [$this->settled()[3], MoneyOperation::where('kind', 'customer_refund')->sole()->document]);
+        $this->assertStringContainsString('Sifarişçiyə qaytarılıb', $said = $this->said($this->get(route('cash'))));
+        $this->assertStringContainsString('Səbəb: Müqavilə azalıb', $said);
+        // It makes the income of the period smaller, and turned back it leaves the same column.
+        $income = fn (): string => (string) Cash::report('2026-12-01', '2026-12-31')->sole()['income'];
+        $this->assertSame('379.50', $income());
+        $this->reverse(MoneyOperation::where('kind', 'customer_refund')->sole())->assertSessionHasNoErrors();
+        $this->assertSame('500.00', $income());
+        // A project of others and a role that writes no money.
+        $this->post($form, [...$typed, 'project_id' => $this->makeProject('Yad')->id, 'form_key' => $this->key()])->assertSessionHasErrors('project_id');
+        foreach (['manager', 'buyer', 'customer'] as $who) {
+            $this->switchTo($who)->get($form)->assertForbidden();
+            $this->post($form, $typed)->assertForbidden();
+        }
     }
 }

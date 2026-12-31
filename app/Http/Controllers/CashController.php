@@ -11,6 +11,7 @@ use App\Rules\Amount;
 use App\Support\Money\Cash;
 use App\Support\Money\Debts;
 use App\Support\Money\Money;
+use App\Support\Money\Settled;
 use App\Support\Money\SupplierDebt;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\Request;
@@ -21,7 +22,7 @@ use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 class CashController extends Controller
 {
     /** Address => kind of the operation */
-    public const FORMS = ['daxilolma' => 'customer_income', 'qaytarma' => 'supplier_refund', 'kocurme' => 'transfer', 'duzelis' => 'correction'];
+    public const FORMS = ['daxilolma' => 'customer_income', 'sifarisciye' => 'customer_refund', 'qaytarma' => 'supplier_refund', 'kocurme' => 'transfer', 'duzelis' => 'correction'];
 
     public function __construct(private Money $money) {}
 
@@ -83,6 +84,16 @@ class CashController extends Controller
             return redirect()->route('cash.account')->with('warning', $accounts ? 'Köçürmə üçün iki hesab lazımdır. İkinci hesabı açın.' : 'Əvvəlcə kassa və ya bank hesabı açın.');
         }
         $projects = $request->user()->visibleProjects()->with('customer')->orderBy('code')->get()->keyBy('id');
+        $came = null;
+        if ($form === 'sifarisciye') {
+            // Only what has come can go back, and how much that is stands beside the name of the project.
+            $settled = new Settled($projects->modelKeys());
+            $projects = $projects->filter(fn (Project $project) => $settled->of($project->id)->came->isPositive());
+            if ($projects->isEmpty()) {
+                return redirect()->route('cash')->with('warning', 'Sifarişçilərdən hələ pul gəlməyib, ona görə qaytarılası məbləğ yoxdur.');
+            }
+            $came = fn (Project $project): string => ', gəlib: '.azn($settled->of($project->id)->came).' AZN';
+        }
         $advances = $form === 'qaytarma' ? $this->advances($projects) : [];
         if ($form === 'qaytarma' && ! $advances) {
             return redirect()->route('cash')->with('warning', 'Təchizatçılarda avans yoxdur. Material geri verilibsə, əvvəlcə anbarda onun qaytarılması yazılmalıdır.');
@@ -90,7 +101,7 @@ class CashController extends Controller
 
         return view('cash.form', [
             'form' => $form, 'kind' => self::FORMS[$form], 'accounts' => $accounts, 'advances' => $advances,
-            'projects' => $projects->map(fn (Project $project) => "{$project->title()} ({$project->customer->name})")->all(),
+            'projects' => $projects->map(fn (Project $project) => "{$project->title()} ({$project->customer->name})".($came ? $came($project) : ''))->all(),
         ]);
     }
 
@@ -116,6 +127,7 @@ class CashController extends Controller
                     'project_id' => ['required', 'integer', Rule::in($this->mine($request))], 'purpose' => ['required', Rule::in(array_keys(MoneyOperation::INCOMES))],
                     'to_account_id' => $account, 'document' => 'nullable|string|max:100', 'photo' => Attachment::RULES,
                 ],
+                'customer_refund' => ['project_id' => ['required', 'integer', Rule::in($this->mine($request))], 'from_account_id' => $account, 'reason' => 'required|string|max:300', 'document' => 'nullable|string|max:100'],
                 // The advance itself is checked behind the lock: after the first press there may be none any more, and the second press is no mistake.
                 'supplier_refund' => ['advance' => ['required', 'regex:/^\d{1,15}-\d{1,15}$/'], 'to_account_id' => $account, 'document' => 'nullable|string|max:100'],
                 'transfer' => ['from_account_id' => $account, 'to_account_id' => $account, 'document' => 'nullable|string|max:100'],
@@ -136,6 +148,8 @@ class CashController extends Controller
         if ($kind === 'supplier_refund') {
             [$supplier, $project] = explode('-', $data['advance']);
             $operation = $this->money->takeBack(Supplier::findOrFail($supplier), $request->user()->visibleProjects()->findOrFail($project), $request->user(), $values);
+        } elseif ($kind === 'customer_refund') {
+            $operation = $this->money->giveBack($request->user()->visibleProjects()->findOrFail($values['project_id']), $request->user(), $values);
         } else {
             $operation = $this->money->operate($request->user(), $values, $kind === 'customer_income' ? $request->file('photo') : null);
         }

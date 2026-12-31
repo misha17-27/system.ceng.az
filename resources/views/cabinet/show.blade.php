@@ -6,7 +6,7 @@
 <div class="head"><div><span class="code">{{ $project->code }}</span> <span class="tag {{ $project->status }}">{{ $project::STATUSES[$project->status] }}</span><h1>{{ $project->name }}</h1>@if ($project->address)<p class="hint">{{ $project->address }}</p>@endif
 {{-- Only the name: phones and addresses of the staff stay inside. --}}
 @if ($contact)<p>Əlaqələndirici şəxs: <strong>{{ $contact->full_name }}</strong></p>@endif @if ($project->handed_on)<p>Təhvil verilib: {{ $project->handed_on->format('d.m.Y') }}</p>@endif</div>
-@can('edit-projects')@php($chooses = auth()->user()->editsCabinet() && ! $project->isClosed())<a class="btn {{ $chooses ? '' : 'quiet' }}" href="{{ route('cabinet.files', $project->id) }}">{{ $chooses ? 'Foto və sənədləri seç' : 'Foto və sənədlərə bax' }}</a>@endcan</div>
+@can('edit-projects')<a class="btn {{ auth()->user()->opensCabinet($project) && ! $project->isClosed() ? '' : 'quiet' }}" href="{{ route('cabinet.files', $project->id) }}">Sifarişçi nəyi görsün?</a>@endcan</div>
 {{-- The customer has agreed to the days of the contract. How the staff plans the work inside of them is its own affair. --}}
 @php([$starts, $ends] = $project->contract ? [$project->contract->starts_on, $project->contract->endsOn()] : [$project->starts_on, $project->ends_on])
 @if ($starts || $ends)<dl class="sums small">@if ($starts)<div><dt>Başlama tarixi</dt><dd>{{ $starts->format('d.m.Y') }}</dd></div>@endif @if ($ends)<div><dt>Bitmə tarixi</dt><dd>{{ $ends->format('d.m.Y') }}</dd></div>@endif</dl>@endif
