@@ -2,9 +2,12 @@
 
 namespace App\Support\Money;
 
+use App\Models\EstimateLine;
+use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\User;
 use App\Support\Labour\Undone;
+use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
 use Brick\Math\BigDecimal;
 use Illuminate\Support\Collection;
@@ -174,6 +177,42 @@ class ProjectMoney
     public function unpriced(): array
     {
         return array_values(array_unique([...$this->gone(), ...$this->worth('value')[1]]));
+    }
+
+    /**
+     * Why the cost is "natamam". Whatever page, Excel or paper has this sum says it with these words.
+     *
+     * @param  bool  $withStock  what lies on the site counts as well: the page shows its value, too
+     * @return list<object{text: string, names: list<array{string, string}>, more: int, all: string, then: string, do: ?array{string, string, string}}> names: what it is about, and where it is put right; more: how many are not named; all: where they are; then: what has to happen
+     */
+    public function reasons(User $user, bool $withStock = false): array
+    {
+        [$id, $found] = [$this->project->id, []];
+        $add = function (string $text, array $names = [], int $more = 0, string $all = '', string $then = '', ?array $do = null) use (&$found): void {
+            $found[] = (object) ['text' => $text, 'names' => $names, 'more' => max(0, $more), 'all' => $all, 'then' => $then, 'do' => $do];
+        };
+        if ($unpriced = $withStock ? $this->unpriced() : $this->gone()) {
+            $names = Items::many($this->project, array_slice($unpriced, 0, 5))->map(fn (EstimateLine|ExtraMaterial $item) => ["{$item->name} ({$item->code()})", route('stock.item', [$id, $item->ref()])])->values()->all();
+            $add('Alış qiyməti məlum deyil', $names, count($unpriced) - 5, route('stock', $id), 'İnvoys yazılanda qiymət özü görünəcək.', $user->editsMoney() && ! $this->project->isClosed() ? [route('invoices.create'), 'İnvoysu yazın', ', qiymət özü görünəcək.'] : null);
+        }
+        if ($this->isClosedTo($user)) {
+            $this->wages->isPart && $add('Bəzi iş haqları hələ məlum deyil');
+
+            return $found;
+        }
+        foreach ($this->undone()->groupBy('kind') as $kind => $some) {
+            $add(Undone::KINDS[$kind], $some->take(5)->map(fn (Undone $one) => [$one->name, $one->url($user)])->values()->all(), $some->count() - 5, route('deals', $id));
+        }
+
+        return $found;
+    }
+
+    /** One of them for Excel and for paper, where nothing can be pressed. @param object $reason see reasons() */
+    public static function inWords(object $reason): string
+    {
+        $names = implode('; ', array_column($reason->names, 0)).($reason->more ? " və daha {$reason->more}" : '');
+
+        return $reason->text.($names === '' ? '' : ": {$names}").'.';
     }
 
     /** @return Collection<int, Undone> why something that masters have earned is not in the cost */

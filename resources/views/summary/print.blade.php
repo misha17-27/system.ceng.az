@@ -17,7 +17,7 @@
 <p>{{ implode('. ', $report->words()) }}. {{ now()->format('d.m.Y H:i') }}, {{ $choice->user->full_name }}</p>
 @include('summary.table', ['rows' => $table->rows(), 'isWhole' => true])
 
-@foreach ($table->remarks as $text)<p class="hint">{{ $text }}</p>@endforeach
+@foreach ($table->notes() as $text)<p class="hint">{{ $text }}</p>@endforeach
 @if ($key === 'hesablasma' && $report->whom())<dl class="facts sign"><div><dt>Caspian Engineering Group</dt><dd>&nbsp;</dd></div><div><dt>{{ $report->whom()->name }}</dt><dd>&nbsp;</dd></div></dl>@endif @endif
 </main>
 </body>

@@ -105,6 +105,37 @@ class SettledTest extends TestCase
         $this->assertSame('400.00', $this->settled()[3]);
     }
 
+    /** Under every project the numbers of the report, and below them all his projects together. */
+    public function test_the_card_of_the_customer_adds_up_his_projects(): void
+    {
+        [$school, $shop] = [$this->project, $this->makeProject('Mağaza')];
+        $shop->members()->attach($this->people['finance']);
+        $this->signed('200000');
+        $this->income($this->bank, '35000');
+        $this->change('1000');
+        $this->project = $shop;
+        $this->signed('50000');
+        $this->income($this->bank, '60000');
+        $this->project = $school;
+        // Nothing is signed yet, and money has come.
+        $this->makeProject('Həyət');
+        $card = route('customers.edit', $school->customer_id);
+        $said = $this->said($this->switchTo('director')->get($card)->assertOk());
+        $this->assertStringContainsString('indiki məbləğ 201 000,00, gəlib 35 000,00, qalıb 166 000,00 AZN', $said);
+        $this->assertStringContainsString('gəlib 60 000,00, artıq ödəniş 10 000,00 AZN', $said);
+        $this->assertStringContainsString('İndiki məbləğ, cəmi 251 000,00 AZN Gəlib, cəmi 95 000,00 AZN Müqavilə üzrə qalan məbləğ 166 000,00 AZN Artıq ödəniş 10 000,00 AZN', $said);
+        $report = $this->said($this->get(route('summary.customers', ['sifarisci' => $school->customer_id]))->assertOk());
+        $this->assertStringContainsString('İndiki məbləğ 251 000,00 Gəlib 95 000,00 Müqavilə üzrə qalan məbləğ 166 000,00 Artıq ödəniş 10 000,00', $report);
+        $this->assertStringContainsString('Həyət', $said);
+        // The manager knows of one of them only, and so do his sums.
+        $said = $this->said($this->switchTo('manager')->get($card)->assertOk());
+        $this->assertStringContainsString('İndiki məbləğ, cəmi 201 000,00 AZN Gəlib, cəmi 35 000,00 AZN Müqavilə üzrə qalan məbləğ 166 000,00 AZN', $said);
+        $this->assertStringNotContainsString('60 000,00', $said);
+        foreach (['estimator', 'finance', 'customer'] as $who) {
+            $this->switchTo($who)->get($card)->assertForbidden();
+        }
+    }
+
     public function test_the_refund_has_a_form_of_its_own(): void
     {
         $form = route('cash.create', 'sifarisciye');

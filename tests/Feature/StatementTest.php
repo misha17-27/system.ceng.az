@@ -115,6 +115,32 @@ class StatementTest extends TestCase
         $this->assertStringNotContainsString('1 200,00', $list.$account);
     }
 
+    /** Both have earned something, and of one of them nobody has written how much: then no sum with it is called whole. */
+    public function test_work_without_a_price(): void
+    {
+        $line = $this->line('1', '500', more: ['kind' => 'work', 'purchase_price' => null, 'labor_price' => '8']);
+        $unpriced = $this->deal('Elşən', 'volume', null, $line);
+        $priced = $this->deal('Rauf', 'volume', '5', $line, ['job' => (string) $unpriced->id]);
+        $this->accepted($line, '60', [$unpriced->id => '40', $priced->id => '20']);
+        $page = fn (array $of) => $this->said($this->switchTo('finance')->get(route('summary.statement', $of))->assertOk());
+        $why = 'Natamam: bəzi hesablamaların qiyməti hələ yazılmayıb, onlar borca daxil deyil.';
+        $his = $page(['kim' => "u{$unpriced->performer_id}", 'dovr' => 'butun']);
+        $this->assertStringContainsString('Borc, AZN 0,00 natamam', $his);
+        $this->assertMatchesRegularExpression('/Son qalıq .{0,40}0,00 natamam/u', $his);
+        $this->assertStringContainsString($why, $his);
+        $this->assertStringNotContainsStringIgnoringCase('natamam', $page(['kim' => "u{$priced->performer_id}", 'dovr' => 'butun']));
+        // He stands in the list of everybody although nothing is owed to him yet, as far as anybody knows.
+        $all = $page([]);
+        $this->assertStringContainsString('Elşən 0,00 natamam', $all);
+        $this->assertStringContainsString('Rauf 100,00', $all);
+        $this->assertStringContainsString($why, $all);
+        // Before the work was done nothing was missing.
+        $this->assertStringNotContainsStringIgnoringCase('natamam', $page(['kim' => "u{$unpriced->performer_id}", 'bas' => '2026-10-01', 'son' => '2026-10-31']));
+        $this->price($unpriced, '8', today()->format('Y-m-d'))->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Borc, AZN 320,00', $page(['kim' => "u{$unpriced->performer_id}", 'dovr' => 'butun']));
+        $this->assertStringNotContainsStringIgnoringCase('natamam', $page([]));
+    }
+
     public function test_a_corrected_report(): void
     {
         $line = $this->line('1', '500', more: ['kind' => 'work', 'purchase_price' => null, 'labor_price' => '8']);

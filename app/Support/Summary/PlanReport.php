@@ -61,7 +61,8 @@ class PlanReport implements Report
         $lines = Table::row([...array_map(fn (mixed $sum) => $sum instanceof BigDecimal ? $sum : '', (array) $total), 'name' => $this->facts->isWhole() ? 'Smeta mövqeləri, cəmi' : 'Cəmi, yalnız seçilən mövqelər'], hints: ['difference' => $total->ahead->isPositive() ? 'qabaqcadan hesablanıb: '.azn($total->ahead) : ''], isSum: true);
         // What belongs to no line has no plan either, so the difference is that of the lines alone, and the cost of the project is a sum of its own.
         $below = ($others = $this->below()) ? [$lines, ...$others] : [];
-        $isPart = $this->sums && $this->facts->isWhole() && (new ProjectMoney($this->choice->project, $this->sums))->isPart();
+        $money = $this->sums && $this->facts->isWhole() ? new ProjectMoney($this->choice->project, $this->sums) : null;
+        $isPart = $money?->isPart() === true;
         $all = $below ? Table::row(['name' => 'Faktiki maya dəyəri', 'fact' => Debts::sum([$total->fact, ...array_map(fn (object $row) => $row->cells['fact'], $others)])], hints: ['fact' => $isPart ? 'natamam' : ''], isSum: true) : $lines;
         $top = $costs ? ['Görülən işin planı' => $total->planned, 'Mövqelər üzrə faktiki' => $total->fact, ...$total->ahead->isPositive() ? ['Qabaqcadan hesablanıb' => $total->ahead] : [], 'Fərq' => $total->difference, 'Görülən işin satışı' => $total->sold, 'Görülən işin nəticəsi' => $total->result, ...$this->facts->isWhole() ? ['Faktiki maya dəyəri' => $all->cells['fact']] : []] : ['Satış' => $total->sale, 'Görülən işin satışı' => $total->sold];
 
@@ -73,7 +74,7 @@ class PlanReport implements Report
         }, $all, array_values(array_filter([
             $total->unknown ? "Qiyməti yazılmamış mövqelər: {$total->unknown}. Onların planı məlum deyil, fərqə daxil edilməyib." : null, $total->parts ? "Natamam: {$total->parts} mövqedə materialın qiyməti məlum deyil." : null,
             'Hesabatda olmayan materialın işlədilən miqdarı görülmüş sayılır.', $costs ? 'Ümumi material binalara bölünür, işlərə bölünmür.' : null,
-        ])), $top, partial: [...$total->parts ? ['Mövqelər üzrə faktiki'] : [], ...$isPart ? ['Faktiki maya dəyəri'] : []], isNoted: $costs);
+        ])), $top, partial: [...$total->parts ? ['Mövqelər üzrə faktiki'] : [], ...$isPart ? ['Faktiki maya dəyəri'] : []], isNoted: $costs, reasons: $isPart ? $money->reasons($this->choice->user) : []);
     }
 
     /** @param bool $isExcel the unit and the prices have columns of their own there */

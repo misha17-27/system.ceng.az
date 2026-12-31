@@ -4,6 +4,7 @@ namespace App\Support\Summary;
 
 use App\Models\Project;
 use App\Support\LongTable;
+use App\Support\Money\ProjectMoney;
 use App\Support\Workbook;
 use Brick\Math\BigDecimal;
 use Closure;
@@ -39,11 +40,18 @@ class Table
      * @param  ?array<string, BigDecimal>  $top  what the page says first, by name. Null: the sums of the total
      * @param  list<string>  $partial  the names of those that lack something
      * @param  bool  $isNoted  whether a few words may stand below its numbers. In Excel a number stays a number, so there they have a column of their own
+     * @param  list<object>  $reasons  why a sum is not all of it, see ProjectMoney::reasons(). On the page every name leads to where it is put right
      */
     public function __construct(
         public readonly array $columns, public readonly int $count, private readonly Closure $rows, public readonly ?object $total = null, public readonly array $remarks = [],
-        private readonly ?array $top = null, public readonly array $partial = [], private readonly bool $isNoted = false,
+        private readonly ?array $top = null, public readonly array $partial = [], private readonly bool $isNoted = false, public readonly array $reasons = [],
     ) {}
+
+    /** What Excel and the paper say below the rows. @return list<string> */
+    public function notes(): array
+    {
+        return [...array_map(fn (object $reason, int $at) => ($at === 0 ? 'Natamam hesab, çünki: ' : '').ProjectMoney::inWords($reason), $this->reasons, array_keys($this->reasons)), ...$this->remarks];
+    }
 
     /** The page has fifty rows at a time, so the sums of everything stand above them. On paper and in Excel they are the last row. @return array<string, BigDecimal> */
     public function top(): array
@@ -132,7 +140,7 @@ class Table
             $add($row);
         }
         $this->total && $add($this->total);
-        foreach ($this->remarks as $text) {
+        foreach ($this->notes() as $text) {
             $table->add(['A' => $text], $plain);
         }
 

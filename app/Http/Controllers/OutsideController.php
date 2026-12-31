@@ -22,6 +22,6 @@ class OutsideController extends Controller
     {
         $project = $this->project($request, $id)->load('sites');
 
-        return Outside::table($project, $request->user())->download(self::TITLE, [$project->title(), today()->format('d.m.Y').' tarixinə'], 'smetadan_kenar', $project);
+        return Outside::table($project, $request->user(), isExcel: true)->download(self::TITLE, [$project->title(), today()->format('d.m.Y').' tarixinə'], 'smetadan_kenar', $project);
     }
 }

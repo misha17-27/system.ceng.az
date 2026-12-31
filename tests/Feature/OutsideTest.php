@@ -68,6 +68,38 @@ class OutsideTest extends TestCase
         $this->assertSame('30.00', (string) (new ProjectMoney($this->project))->outside());
     }
 
+    /** Excel says beside every material who answers for it, whether the customer has agreed to it, and what the estimate planned for it. */
+    public function test_what_only_excel_has(): void
+    {
+        [$valve, $cable] = [$this->extra('Ventil', ['approved_by' => $this->people['estimator']->id]), $this->extra('Kabel', ['approved_at' => null])];
+        $this->receive($this->ordered($valve, '20', '5'), '12');
+        $this->ask($cable, '7');
+        $line = $this->line('2', '20', more: ['name' => 'Ventil mövqeyi', 'purchase_price' => '4.5']);
+        DB::table('extra_materials')->where('id', $valve->id)->update(['line_id' => $line->id]);
+        $this->demandApproval();
+        $rows = function (string $who): array {
+            file_put_contents($path = $this->tempFile(), $this->switchTo($who)->get(route('extras.excel', $this->project->id))->assertOk()->streamedContent());
+            $rows = \PhpOffice\PhpSpreadsheet\IOFactory::load($path)->getActiveSheet()->toArray(null, false, false);
+            $names = array_values(array_filter($rows, fn (array $row) => $row[0] === 'Material'))[0];
+            $found = [];
+            foreach ($rows as $row) {
+                if (preg_match('/ (Ventil|Kabel)\b/u', (string) $row[0], $name)) {
+                    $found[$name[1]] = array_filter(array_combine($names, $row), filled(...));
+                }
+            }
+
+            return $found;
+        };
+        $all = $rows('director');
+        $this->assertSame(['Estimator', '4.5', '5'], [$all['Ventil']['Məsul'], (string) $all['Ventil']['Smetada alış qiyməti'], (string) $all['Ventil']['Orta alış qiyməti']]);
+        // As long as nobody has confirmed it, whoever can do that answers for it.
+        $this->assertSame('Estimator', $all['Kabel']['Məsul']);
+        $this->assertArrayNotHasKey('Smetada alış qiyməti', $all['Kabel']);
+        $this->assertArrayNotHasKey('Smetada alış qiyməti', $rows('storekeeper')['Ventil']);
+        // The page itself stays as short as it was.
+        $this->switchTo('director')->get(route('extras', $this->project->id))->assertDontSee('Smetada alış qiyməti')->assertDontSee('Məsul');
+    }
+
     public function test_who_sees_it_and_what(): void
     {
         $this->assertStringContainsString('Smetadan kənar material yoxdur', $this->switchTo('storekeeper')->get(route('extras', $this->project->id))->assertOk()->getContent());

@@ -100,6 +100,33 @@ class CostsReport implements Report
         return $this->choice->projects->only($this->choice->projectIds())->contains(fn (Project $project) => (new ProjectMoney($project, $this->sums))->isPart());
     }
 
+    /**
+     * Why something is missing. Of one project all of it, and of several which ones: each of them says it on its own page.
+     *
+     * @param  array<string, object>  $shown  the kinds that stand here
+     * @return list<object> see ProjectMoney::reasons()
+     */
+    private function reasons(array $shown): array
+    {
+        $why = fn (string $text, array $names = [], int $more = 0, string $all = '') => (object) ['text' => $text, 'names' => $names, 'more' => max(0, $more), 'all' => $all, 'then' => '', 'do' => null];
+        if ($this->isWhole()) {
+            $part = $this->choice->projects->only($this->choice->projectIds())->map(fn (Project $project) => new ProjectMoney($project, $this->sums))->filter->isPart();
+
+            return $this->choice->project ? $part->flatMap(fn (ProjectMoney $money) => $money->reasons($this->choice->user))->values()->all()
+                : [$why('Bu layihələrdə hər şey məlum deyil', $part->take(5)->map(fn (ProjectMoney $money, int $id) => [$this->code($id), route('summary.costs', $this->choice->with(['layihe' => $id]))])->values()->all(), $part->count() - 5, route('summary.costs', $this->choice->with()))];
+        }
+        $unknown = array_values(array_filter(array_intersect_key($shown, array_flip(Costs::POSITIONS)) ? $this->costs->largest($this->kind() ?: null) : [], fn (object $row) => $row->isPart));
+        [$lines, $extras] = $this->named($some = array_slice($unknown, 0, 5));
+        $names = array_map(function (object $row) use ($lines, $extras) {
+            $item = str_starts_with($row->ref, 'e') ? $extras[(int) substr($row->ref, 1)] : $lines[(int) $row->ref];
+
+            return ["{$item->name} ({$item->code()})", $this->choice->user->seesStock() ? route('stock.item', [$row->project_id, $row->ref]) : route('projects.show', $row->project_id)];
+        }, $some);
+        $rest = array_filter(array_diff_key($shown, array_flip(Costs::POSITIONS)), fn (object $kind) => $kind->isPart);
+
+        return [...$unknown ? [$why('Alış qiyməti məlum deyil', $names, count($unknown) - 5, route('summary.costs', $this->choice->with()))] : [], ...$rest ? [$why('Bəzi məbləğlər hələ yazılmayıb', array_map(fn (string $key) => [$rest[$key]->label, route('summary.costs', $this->choice->with(['nov' => $key]))], array_keys($rest)))] : []];
+    }
+
     /** What may stand here two times, among the installation in invoices and among what masters have earned, until somebody has answered. Of the whole cost, and only for whoever may know what they earn. @return list<string> */
     private function twice(): array
     {
@@ -109,6 +136,14 @@ class CostsReport implements Report
         $isAsked = $this->choice->user->approvesReports() && $this->choice->projects->only(array_keys($found))->contains(fn (Project $project) => ! $project->isClosed());
 
         return $found ? ['Təkrar ola bilər: '.azn(Debts::sum($found)).' AZN. Təchizatçının invoysundakı montaj ilə ustanın gördüyü iş eyni ola bilər.'.($isAsked ? ' Layihənin “Ustalar və texnika” səhifəsində “Eyni işdir?” sualına cavab verin.' : '')] : [];
+    }
+
+    /** @return ?string where the question is answered, if this person is asked about the one project that was chosen */
+    public function asks(): ?string
+    {
+        $project = $this->choice->project;
+
+        return $project && ! $project->isClosed() && $this->choice->user->approvesReports() && $this->twice() !== [] ? route('deals', $project->id).'#ne-etmeli' : null;
     }
 
     /** One line with all that belongs to it, or whatever has these words. @return ?array{lines: list<int>, extras: list<int>} null for everything */
@@ -153,6 +188,7 @@ class CostsReport implements Report
         // The whole cost lacks something exactly where it does on the panel: a package that nobody has divided is still counted, all of it as goods.
         $isPart = $this->isWhole() ? $this->lacks() : in_array(true, array_column($shown, 'isPart'), true);
         $partial = $isPart ? ['Cəmi, AZN'] : [];
+        $reasons = $isPart ? $this->reasons($shown) : [];
         $total = Table::row(['name' => 'Cəmi', 'amount' => $sum = Debts::sum(array_column($shown, 'amount'))], hints: ['amount' => $isPart ? 'natamam' : ''], isSum: true);
         if ($this->kind() === '' && ! $isWhole) {
             $rows = [];
@@ -161,7 +197,7 @@ class CostsReport implements Report
                 $rows[] = Table::row(['name' => $kind->label, 'amount' => $kind->amount], $opens ? ['name' => route('summary.costs', $this->choice->with(['nov' => $key])), 'amount' => route('summary.costs', $this->choice->with(['nov' => $key]))] : [], ['amount' => $kind->isPart ? 'natamam' : '']);
             }
 
-            return new Table(['name' => ['Növ', Table::TEXT, 40], 'amount' => ['Məbləğ, AZN', Table::MONEY, 18]], count($rows), fn (int $from, ?int $many) => array_slice($rows, $from, $many), $total, $remarks, ['Cəmi, AZN' => $sum], $partial, isNoted: true);
+            return new Table(['name' => ['Növ', Table::TEXT, 40], 'amount' => ['Məbləğ, AZN', Table::MONEY, 18]], count($rows), fn (int $from, ?int $many) => array_slice($rows, $from, $many), $total, $remarks, ['Cəmi, AZN' => $sum], $partial, isNoted: true, reasons: $reasons);
         }
         $several = $this->choice->project === null;
         $positions = in_array($this->kind(), Costs::POSITIONS, true);
@@ -186,7 +222,7 @@ class CostsReport implements Report
                 }
                 $from = max(0, $from - $counts[$key]);
             }
-        }, $total, $remarks, ['Cəmi, AZN' => $sum], $partial, isNoted: true);
+        }, $total, $remarks, ['Cəmi, AZN' => $sum], $partial, isNoted: true, reasons: $reasons);
     }
 
     /** What stands one below the other: positions, then invoices, then what the database brings page by page. @return array<string, array{int, callable(int, ?int): iterable<object>}> how many rows, and some of them */

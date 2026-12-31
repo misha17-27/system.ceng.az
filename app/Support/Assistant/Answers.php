@@ -42,6 +42,8 @@ use App\Support\Money\Cash;
 use App\Support\Money\Debts;
 use App\Support\Money\PayList;
 use App\Support\Money\ProjectMoney;
+use App\Support\Money\Settled;
+use App\Support\Money\Sums;
 use App\Support\Money\SupplierDebt;
 use App\Support\Money\Wages;
 use App\Support\Notices;
@@ -53,6 +55,7 @@ use App\Support\Schedule\Warning;
 use App\Support\Schedule\Warnings;
 use App\Support\Schedule\WorkMaterial;
 use App\Support\Search;
+use App\Support\Summary\Expected;
 use App\Support\Supply\DirectUse;
 use App\Support\Supply\Items;
 use App\Support\Supply\ItemStock;
@@ -137,6 +140,8 @@ class Answers
             $user->seesContracts() && $found->contract ? self::row($found->contract->title(), [self::day($found->contract->dated_on), self::money($found->contract->sum()), 'son gün '.self::day($found->contract->endsOn())]) : null,
             ...$user->seesChanges() && $found->contract ? $this->undecided(Changes::waiting([$found->id])[$found->id] ?? null, $progress) : [],
             ...$money ? $this->spent($found, $money) : [],
+            $user->seesSettlements() ? self::row('Sifarişçi ilə hesablaşma', $this->settled($found)) : null,
+            $user->seesCosts() ? 'Gözlənilən nəticə: '.$this->expected($found) : null,
             $schedule?->endsOn() ? self::row('İş qrafiki', self::pace($schedule)) : null,
             $late ? "Vaxtı keçmiş tapşırıqlar: {$late}" : null,
             $unpaid ? "Ödəniş vaxtı keçmiş invoyslar: {$unpaid}" : null,
@@ -229,6 +234,22 @@ class Answers
         ]);
     }
 
+    /** @return list<?string> the same sums as in the report "Sifarişçilərlə hesablaşma" */
+    private function settled(Project $project): array
+    {
+        $sums = (new Settled([$project->id]))->of($project->id);
+
+        return ['gəlib '.self::money($sums->came), $sums->now === null ? null : ($sums->extra->isPositive() ? 'artıq ödəniş '.self::money($sums->extra) : 'müqavilə üzrə qalan məbləğ '.self::money($sums->rest))];
+    }
+
+    /** As the page of the result says it: what will be left of the contract. */
+    private function expected(Project $project): string
+    {
+        $found = (new Expected([$project->id], new Sums([$project->id])))->of($project);
+
+        return $found === null ? self::UNKNOWN : self::money($found->result).($found->isPart ? ' (natamam)' : '');
+    }
+
     /** @return list<?string> */
     private function spent(Project $project, ProjectMoney $money): array
     {
@@ -242,7 +263,6 @@ class Answers
                 'invoyslar üzrə mal alınıb '.self::money($money->invoiced), 'biz ödəmişik '.self::money(Debts::sum(array_column($parts, 'paid'))), self::OWED['suppliers'][0].' '.self::money($money->owed), $some(self::OWED['performers'][0], 'performers', 'debt'),
                 $some('ödənilməmiş əlavə xərclər', 'expenses', 'debt'), $some(self::OWED['suppliers'][1], 'suppliers', 'advance'), $some(self::OWED['performers'][1], 'performers', 'advance'), $isClosed ? 'bəzi məbləğlər sizə bağlıdır' : null,
             ]),
-            $this->user->seesSettlements() ? 'Sifarişçidən gəlib: '.self::money($money->settled()->came) : null,
             $this->user->seesCosts() ? self::row('Faktiki', ['maya dəyəri '.$sum($money->cost(), $money->isPart()), 'qalan materialın dəyəri '.$sum($money->stockValue(), $money->stockUnknown())]) : null,
         ];
     }

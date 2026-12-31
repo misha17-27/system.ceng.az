@@ -5,7 +5,9 @@ namespace App\Support\Summary;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\User;
+use App\Support\Approval\Clearance;
 use App\Support\Money\Debts;
+use App\Support\Supply\ExtraRecord;
 use App\Support\Supply\ItemStock;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
@@ -35,12 +37,15 @@ class Outside
     }
 
     /** The value of what was used of the first group is ProjectMoney::outside(). */
-    public static function table(Project $project, User $user): Table
+    public static function table(Project $project, User $user, bool $isExcel = false): Table
     {
         [$items, $costs] = [self::items($project, $user), $user->seesCosts()];
         $refs = $items->map(fn (ExtraMaterial $item) => $item->ref())->all();
         $needs = $refs === [] ? [] : Supply::needs($project, $items);
         $stock = $refs === [] ? [] : ($costs ? Supply::stock($project->id, $refs) : Supply::amounts($project->id, $refs));
+        // Excel has room for who answers for it, whether the customer has agreed, and the price the estimate has now.
+        $agreed = $isExcel && $user->seesApprovals() && $items->isNotEmpty() ? Clearance::in($project, $items) : null;
+        $records = $isExcel ? ExtraRecord::of($items, $user, $costs ? $stock : null) : [];
         [$rows, $sums] = [[], []];
         foreach ([['Smetada yoxdur', $items->whereNull('line_id')], ['Smetaya əlavə edilib', $items->whereNotNull('line_id')]] as $group => [$title, $some]) {
             if ($some->isEmpty()) {
@@ -55,16 +60,18 @@ class Outside
                     'code' => $item->code(), 'name' => $item->name, 'unit' => $item->unit, 'parent' => $item->parent ? "{$item->parent->code()} {$item->parent->name}" : '', 'drawn' => $need->total() ?? '',
                     'asked' => self::some($need->requested), 'way' => self::some($need->onWay), 'came' => self::some($came), 'used' => self::some($here->used()), 'lost' => self::some($here->lost()), 'hand' => self::some($here->onHand()),
                     'buy' => $need->toBuy() === null ? '' : self::some(BigDecimal::max($need->toBuy(), 0)),
-                    ...$costs ? ['price' => $came->isZero() ? '' : $here->averagePrice(), 'value' => $here->used()->isZero() ? '' : $here->usedValue()] : [],
+                    'who' => implode(', ', $records[$item->id]->people ?? []), 'agreed' => $agreed?->isNeeded($item) ? $agreed->text($item) : '',
+                    ...$costs ? ['planned' => $item->line === null ? '' : ($item->line->purchase_price === null ? null : BigDecimal::of($item->line->purchase_price)), 'price' => $came->isZero() ? '' : $here->averagePrice(), 'value' => $here->used()->isZero() ? '' : $here->usedValue()] : [],
                 ], ['name' => route('stock.item', [$project->id, $item->ref()]), ...$item->parent ? ['parent' => route('stock.item', [$project->id, $item->parent->ref()])] : []],
                     ['name' => collect([$item->unit, $item->line ? "{$item->line->code()} mövqeyi olub" : ($item->isApproved() ? null : 'yoxlama gözləyir'), $item->reason])->filter()->implode(', '), 'value' => $costs && $here->usedValue()?->isPositive() && $here->hasUnpriced() ? 'natamam' : '']);
             }
         }
 
         return new Table([
-            'name' => ['Material', Table::TEXT, 44], 'parent' => ['Əsas material', Table::TEXT, 30], 'drawn' => ['Cizgidə', Table::QUANTITY, 12], 'asked' => ['Sifariş gözləyir', Table::QUANTITY, 12], 'way' => ['Yoldadır', Table::QUANTITY, 12], 'came' => ['Gəlib', Table::QUANTITY, 12],
+            'name' => ['Material', Table::TEXT, 44], 'parent' => ['Əsas material', Table::TEXT, 30], ...$isExcel ? ['who' => ['Məsul', Table::TEXT, 24]] : [], ...$agreed ? ['agreed' => ['Sifarişçinin razılığı', Table::TEXT, 30]] : [],
+            'drawn' => ['Cizgidə', Table::QUANTITY, 12], 'asked' => ['Sifariş gözləyir', Table::QUANTITY, 12], 'way' => ['Yoldadır', Table::QUANTITY, 12], 'came' => ['Gəlib', Table::QUANTITY, 12],
             'used' => ['İşlədilib', Table::QUANTITY, 12], 'lost' => ['İtki', Table::QUANTITY, 12], 'hand' => ['Qalıb', Table::QUANTITY, 12], 'buy' => ['Alınmalı', Table::QUANTITY, 12],
-            ...$costs ? ['price' => ['Orta alış qiyməti', Table::MONEY, 14], 'value' => ['İşlədilənin dəyəri, AZN', Table::MONEY, 18]] : [],
+            ...$costs && $isExcel ? ['planned' => ['Smetada alış qiyməti', Table::MONEY, 14]] : [], ...$costs ? ['price' => ['Orta alış qiyməti', Table::MONEY, 14], 'value' => ['İşlədilənin dəyəri, AZN', Table::MONEY, 18]] : [],
         ], count($rows), fn (int $from, ?int $many) => array_slice($rows, $from, $many), null, isset($sums[1]) ? ['Smetaya əlavə edilmiş material öz mövqeyi ilə birlikdə hesablanır.'] : [], $costs && isset($sums[0]) ? ['Smetadan kənar material, AZN' => $sums[0]] : [], isNoted: $costs);
     }
 

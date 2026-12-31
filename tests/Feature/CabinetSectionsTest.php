@@ -107,6 +107,23 @@ class CabinetSectionsTest extends TestCase
         $this->get(route('files.tile', $photo->id))->assertNotFound();
     }
 
+    public function test_a_long_schedule_stands_on_two_pages(): void
+    {
+        foreach (range(1, 51) as $number) {
+            $this->planned($this->line((string) $number, '10', more: ['name' => "İş {$number}"]), '10', '2026-12-14', '2027-01-09');
+        }
+        $this->approveSchedule();
+        $this->open('qrafik');
+        $url = route(Cabinet::PAGES['qrafik'], $this->project->id);
+        $works = function (int $page) use ($url): array {
+            preg_match_all('/İş \d+ 14\.12\.2026/u', $this->said($this->switchTo('customer')->get("{$url}?sehife={$page}")->assertOk()), $found);
+
+            return $found[0];
+        };
+        [$first, $second] = [$works(1), $works(2)];
+        $this->assertSame([50, 1, 51], [count($first), count($second), count(array_unique([...$first, ...$second]))]);
+    }
+
     public function test_the_manager_decides_and_the_director_only_where_there_is_none(): void
     {
         [$page, $save] = [route('cabinet.files', $this->project->id), route('cabinet.sections', $this->project->id)];

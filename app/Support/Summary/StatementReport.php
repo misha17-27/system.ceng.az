@@ -16,6 +16,9 @@ use Illuminate\Support\Facades\DB;
 /** "Hesablaşma çıxarışı": whom the company owes something today and who has an advance, or day by day how it has come to that with one of them. */
 class StatementReport implements Report
 {
+    /** He has earned more than stands here, and nobody has written how much. */
+    private const UNPRICED = 'Natamam: bəzi hesablamaların qiyməti hələ yazılmayıb, onlar borca daxil deyil.';
+
     private readonly Supplier|Performer|null $whom;
 
     public function __construct(private readonly Choice $choice)
@@ -53,13 +56,16 @@ class StatementReport implements Report
     private function everybody(): Table
     {
         [$user, $ids, $zero] = [$this->choice->user, $this->choice->projectIds(), Debts::sum([])];
-        $groups = [];
-        $people = fn (iterable $debts, callable $whose, callable $owed) => collect($debts)->groupBy($whose)->map(fn ($some) => [Debts::sum($some->map(fn ($one) => $owed($one)[0])), Debts::sum($some->map(fn ($one) => $owed($one)[1]))])->reject(fn (array $sums) => $sums[0]->isZero() && $sums[1]->isZero());
+        [$groups, $unknown] = [[], []];
+        $people = fn (iterable $debts, callable $whose, callable $owed, array $unknown = []) => collect($debts)->groupBy($whose)->map(fn ($some) => [Debts::sum($some->map(fn ($one) => $owed($one)[0])), Debts::sum($some->map(fn ($one) => $owed($one)[1]))])->reject(fn (array $sums, int $who) => $sums[0]->isZero() && $sums[1]->isZero() && ! isset($unknown[$who]));
         if ($user->seesCash()) {
             $groups['Təchizatçılar'] = ['t', Supplier::class, $people(Debts::totals($ids), fn ($debt) => $debt->supplierId, fn ($debt) => [$debt->debt(), $debt->advance])];
         }
         if ($user->seesWages()) {
-            $groups['Ustalar və texnika'] = ['u', Performer::class, $people((new Wages($ids, hasJobs: false))->debts, fn ($debt) => $debt->performer, fn ($debt) => [$debt->debt, $debt->advance])];
+            $debts = (new Wages($ids, hasJobs: false))->debts;
+            // He has earned something, and nobody has written how much: he stands in the list, whatever the rest comes to.
+            $unknown = array_flip(array_column(array_filter($debts, fn (object $debt) => $debt->unpriced > 0), 'performer'));
+            $groups['Ustalar və texnika'] = ['u', Performer::class, $people($debts, fn ($debt) => $debt->performer, fn ($debt) => [$debt->debt, $debt->advance], $unknown)];
         }
         [$rows, $all] = [[], [$zero, $zero]];
         $words = array_filter(explode(' ', Text::fold($this->choice->word('ad'))));
@@ -75,7 +81,7 @@ class StatementReport implements Report
         };
         foreach ($groups as $title => [$mark, $model, $sums]) {
             $names = $model::whereIntegerInRaw('id', $sums->keys())->orderBy('name')->pluck('name', 'id')->filter(fn (string $name) => array_all_in($words, Text::fold($name)));
-            $add($title, $names->map(fn (string $name, int $id) => Table::row(['name' => $name, 'debt' => $sums[$id][0], 'advance' => $sums[$id][1]], ['name' => route('summary.statement', $this->choice->with(['kim' => "{$mark}{$id}", 'ad' => null, ...$days]))]))->values()->all());
+            $add($title, $names->map(fn (string $name, int $id) => Table::row(['name' => $name, 'debt' => $sums[$id][0], 'advance' => $sums[$id][1]], ['name' => route('summary.statement', $this->choice->with(['kim' => "{$mark}{$id}", 'ad' => null, ...$days]))], ['debt' => $mark === 'u' && isset($unknown[$id]) ? 'natamam' : '']))->values()->all());
         }
         if ($user->seesCash()) {
             $paid = '(select '.Exact::added(Exact::coins('payment_allocations.amount')).' from payment_allocations join money_operations on money_operations.id = payment_allocations.operation_id where payment_allocations.expense_id = expenses.id and not exists (select 1 from money_operations as back where back.reverses_id = money_operations.id))';
@@ -84,10 +90,12 @@ class StatementReport implements Report
             $add('Ödənilməmiş xərclər', $unpaid->map(fn (object $row) => Table::row(['name' => $row->payee, 'debt' => decimal($row->rest)->toScale(2), 'advance' => ''], $user->seesMoney() ? ['name' => route('expenses.show', $row->id)] : [], ['name' => Carbon::parse($row->spent_on)->format('d.m.Y').", {$this->choice->projects[$row->project_id]->title()}"]))->values()->all());
         }
         $isPart = ! $user->seesCash() || ! $user->seesWages();
+        $lacks = array_filter($rows, fn (object $row) => ($row->hints['debt'] ?? '') !== '') !== [];
 
         return new Table(['name' => ['Ad', Table::TEXT, 46], 'debt' => ['Borc, AZN', Table::MONEY, 18], 'advance' => ['Avans, AZN', Table::MONEY, 18]], count($rows), fn (int $from, ?int $many) => array_slice($rows, $from, $many),
             // Whoever sees only a part must not find out the rest by subtraction.
-            $isPart ? null : Table::row(['name' => 'Cəmi', 'debt' => $all[0], 'advance' => $all[1]], isSum: true), [$isPart ? 'Bəzi məbləğlər sizə bağlıdır.' : 'Bir layihənin və ya bir adamın avansı başqasının borcunu bağlamır, ona görə bu iki məbləğ bir-birindən çıxılmır.']);
+            $isPart ? null : Table::row(['name' => 'Cəmi', 'debt' => $all[0], 'advance' => $all[1]], isSum: true), [$isPart ? 'Bəzi məbləğlər sizə bağlıdır.' : 'Bir layihənin və ya bir adamın avansı başqasının borcunu bağlamır, ona görə bu iki məbləğ bir-birindən çıxılmır.', ...$lacks ? [self::UNPRICED] : []],
+            partial: $lacks ? ['Borc, AZN'] : [], isNoted: true);
     }
 
     private function account(): Table
@@ -96,7 +104,7 @@ class StatementReport implements Report
         $today = today()->format('Y-m-d');
         $until = $this->choice->until ?? $today;
         $statement = $this->whom instanceof Supplier ? Statement::ofSupplier($this->whom->id, $ids) : Statement::ofPerformer($this->whom->id, $ids);
-        [$rows, $debt, $advance] = [[], Debts::sum([]), Debts::sum([])];
+        [$rows, $debt, $advance, $lacks] = [[], Debts::sum([]), Debts::sum([]), false];
         $isAdvance = fn (BigDecimal $rest) => $rest->isNegative() ? 'avans' : '';
         $parts = $statement->within($this->choice->from, $until);
         foreach ($this->choice->projects->only(array_keys($parts)) as $id => $project) {
@@ -108,7 +116,8 @@ class StatementReport implements Report
                 $rows[] = Table::row(['project' => $project->code, 'day' => $row->day, 'name' => $row->what, 'more' => $row->amount === null ? null : ($row->amount->isPositive() ? $row->amount : ''), 'less' => $row->amount?->isNegative() ? $row->amount->negated() : '', 'rest' => $row->rest],
                     ($url = $this->urlOf($row)) ? ['name' => $url] : [], ['rest' => $isAdvance($row->rest)]);
             }
-            $rows[] = Table::row(['project' => $project->code, 'day' => $until, 'name' => 'Son qalıq', 'rest' => $part->closing], hints: ['rest' => $isAdvance($part->closing)], isSum: true);
+            $lacks = $lacks || $part->unknown > 0;
+            $rows[] = Table::row(['project' => $project->code, 'day' => $until, 'name' => 'Son qalıq', 'rest' => $part->closing], hints: ['rest' => implode(', ', array_filter([$isAdvance($part->closing), $part->unknown > 0 ? 'natamam' : '']))], isSum: true);
             [$debt, $advance] = [$debt->plus(BigDecimal::max($part->closing, 0)), $advance->plus(BigDecimal::max($part->closing->negated(), 0))];
         }
         $left = $this->whom instanceof Supplier && $until === $today ? $this->unpaid($ids) : [];
@@ -117,7 +126,8 @@ class StatementReport implements Report
             'name' => ['Sənəd', Table::TEXT, 44], 'project' => ['Layihə', Table::TEXT, 10], 'day' => ['Gün', Table::DAY, 12], 'more' => ['Artıb, AZN', Table::MONEY, 16], 'less' => ['Azalıb, AZN', Table::MONEY, 16], 'rest' => ['Qalıq, AZN', Table::MONEY, 16],
         ], count($rows = [...$rows, ...$left]), fn (int $from, ?int $many) => array_slice($rows, $from, $many), null, array_values(array_filter([
             'Borc: '.azn($debt).' AZN.'.($advance->isPositive() ? ' Avans: '.azn($advance).' AZN. Bir layihənin avansı başqa layihənin borcunu bağlamır.' : ''),
-        ])), ['Borc, AZN' => $debt, ...$advance->isPositive() ? ['Avans, AZN' => $advance] : []], isNoted: true);
+            $lacks ? self::UNPRICED : null,
+        ])), ['Borc, AZN' => $debt, ...$advance->isPositive() ? ['Avans, AZN' => $advance] : []], $lacks ? ['Borc, AZN'] : [], isNoted: true);
     }
 
     /** What of the debt of today every invoice still has. @return list<object> */

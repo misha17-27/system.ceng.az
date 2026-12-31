@@ -52,9 +52,9 @@ class Statement
         foreach ($accruals as $one) {
             [$day, $amount] = [substr($one->posted_on, 0, 10), $one->amount === null ? null : decimal($one->amount)->toScale(2)];
             $what = "Hesablama № {$one->id}";
-            $rows[] = self::row($one->project_id, $day, 'accrual', $one->deal_id, $what, $amount);
+            $rows[] = self::row($one->project_id, $day, 'accrual', $one->deal_id, $what, $amount, unknown: $amount === null ? 1 : 0);
             if ($one->cancelled_at !== null) {
-                $rows[] = self::row($one->project_id, max($day, substr($one->cancelled_at, 0, 10)), 'accrual', $one->deal_id, "{$what} ləğv edilib", $amount?->negated());
+                $rows[] = self::row($one->project_id, max($day, substr($one->cancelled_at, 0, 10)), 'accrual', $one->deal_id, "{$what} ləğv edilib", $amount?->negated(), unknown: $amount === null ? -1 : 0);
             }
         }
         foreach (Wages::deductions($projectIds, $performerId) as $one) {
@@ -81,10 +81,10 @@ class Statement
         return $rows;
     }
 
-    /** @param ?BigDecimal $amount how much more is owed, below zero: less. Null: nobody has written the price yet */
-    private static function row(int $project, string $day, string $type, int|string|null $id, string $what, ?BigDecimal $amount): object
+    /** @param ?BigDecimal $amount how much more is owed, below zero: less. Null: nobody has written the price yet @param int $unknown 1 if the sum lacks something from this day on, -1 if it does so no more */
+    private static function row(int $project, string $day, string $type, int|string|null $id, string $what, ?BigDecimal $amount, int $unknown = 0): object
     {
-        return (object) ['project_id' => $project, 'day' => $day, 'type' => $type, 'id' => $id, 'what' => $what, 'amount' => $amount];
+        return (object) ['project_id' => $project, 'day' => $day, 'type' => $type, 'id' => $id, 'what' => $what, 'amount' => $amount, 'unknown' => $unknown];
     }
 
     /** @param list<object> $rows */
@@ -105,7 +105,7 @@ class Statement
      * Every project apart: a debt in one of them is not covered by an advance in another.
      *
      * @param  ?string  $from  the first day, null for the beginning
-     * @return array<int, object{opening: BigDecimal, rows: list<object>, closing: BigDecimal}> by project, only where there is something. Below zero: an advance. A row has "rest", what is owed after it
+     * @return array<int, object{opening: BigDecimal, rows: list<object>, closing: BigDecimal, unknown: int}> by project, only where there is something. Below zero: an advance. A row has "rest", what is owed after it. unknown: how many accruals have no price on the last day, so the debt is not all of it
      */
     public function within(?string $from, string $until): array
     {
@@ -117,8 +117,9 @@ class Statement
             foreach ($here as $row) {
                 $row->rest = $rest = $rest->plus($row->amount ?? 0);
             }
-            if ($here !== [] || ! $opening->isZero()) {
-                $found[$project] = (object) ['opening' => $opening, 'rows' => $here, 'closing' => $rest];
+            $unknown = array_sum(array_column(array_filter($rows, fn (object $row) => $row->day <= $until), 'unknown'));
+            if ($here !== [] || ! $opening->isZero() || $unknown > 0) {
+                $found[$project] = (object) ['opening' => $opening, 'rows' => $here, 'closing' => $rest, 'unknown' => $unknown];
             }
         }
 

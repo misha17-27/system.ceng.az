@@ -6,6 +6,7 @@ use App\Models\Customer;
 use App\Models\LogEntry;
 use App\Models\Project;
 use App\Models\User;
+use App\Support\Money\Settled;
 use App\Support\Role;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -36,8 +37,10 @@ class CustomerController extends Controller
         $projects = $request->user()->visibleProjects(tenders: true)->where('customer_id', $customer->id)->with(['tender', 'contract', 'offers', 'estimates'])->orderByDesc('id')->get();
         $here = fn (Builder|BelongsToMany $query) => $query->whereKey($projects->modelKeys());
 
+        $signed = $request->user()->seesSettlements() ? $projects->reject->isTender()->modelKeys() : [];
+
         return view('customers.form', [
-            'customer' => $customer, 'projects' => $projects, 'version' => self::version($this->card($customer)),
+            'customer' => $customer, 'projects' => $projects, 'settled' => $signed ? new Settled($signed) : null, 'signed' => $signed, 'version' => self::version($this->card($customer)),
             'guests' => User::whereHas('roles', fn (Builder $query) => $query->where('role', Role::Customer->value))->whereHas('memberProjects', $here)
                 ->with(['roles', 'memberProjects' => fn (BelongsToMany $query) => $here($query)->withPivot('may_approve', 'may_agree')->orderBy('projects.id')])
                 ->addSelect(['signed_in_at' => LogEntry::signIns()->selectRaw('max(created_at)')->whereColumn('user_id', 'users.id')])->withCasts(['signed_in_at' => 'datetime'])->orderBy('full_name')->get(),
