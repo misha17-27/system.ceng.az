@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Account;
 use App\Models\Accrual;
+use App\Models\Attendance;
 use App\Models\DayOff;
 use App\Models\Deal;
 use App\Models\Expense;
@@ -12,6 +13,7 @@ use App\Models\MoneyOperation;
 use App\Models\Notice;
 use App\Models\Performer;
 use App\Models\ReportLabour;
+use App\Support\Labour\Deals;
 use App\Support\Money\PayList;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\BuildsProject;
@@ -110,6 +112,27 @@ class MachineOwnersTest extends TestCase
         // What is written about his own terms leaves those of the machine alone.
         $this->price($own, '45', '2026-12-22')->assertSessionHasNoErrors();
         $this->assertSame([['50.0000'], ['40.0000', '45.0000']], array_map(fn (Deal $deal) => $deal->rates()->orderBy('starts_on')->pluck('price')->all(), [$machine, $own]));
+    }
+
+    /** The machine was written by mistake, and it goes away alone. The days on which he was marked are his own, and the salary of another project has left them out already. */
+    public function test_a_machine_that_was_written_by_mistake_takes_none_of_his_days(): void
+    {
+        $this->travelTo('2026-12-31 18:00');
+        [$machine, $own] = $this->both();
+        $bridge = $this->makeProject('Körpü');
+        $bridge->members()->attach([$this->people['manager']->id, $this->people['foreman']->id]);
+        $there = $this->deal($own->performer, 'month', '2700', more: ['starts_on' => '2026-12-01'], project: $bridge);
+        $this->mark($own, '2026-12-29', '2026-12-30');
+        $this->mark($there, '2026-12-01', '2026-12-28');
+        $this->mark($there, '2026-12-31');
+        $this->confirmSalaries('2026-12', project: $bridge, who: 'director');
+        // 27 days of work in December, and two of them were here.
+        $this->assertSame('2500.00', $this->owed($there)[0]);
+        $this->assertSame([null, ['2026-12-29', '2026-12-30']], [Deals::marked($machine), Deals::marked($own)->days]);
+        $url = route('deals.show', $machine->id);
+        $this->assertStringContainsString(self::LABEL.' bu layihədən silinəcək. Onun vaxtı hələ yazılmayıb.', $this->seen($url, 'manager'));
+        $this->from($url)->delete(route('deals.drop', [$this->project->id, $machine->id]), ['version' => $this->versionOf($url)])->assertSessionHasNoErrors()->assertSessionHas('success', 'Silindi: '.self::LABEL.'.');
+        $this->assertSame([[$own->id, $there->id], 2, null], [Deal::orderBy('id')->pluck('id')->all(), Attendance::where('project_id', $this->project->id)->count(), $own->refresh()->ends_on]);
     }
 
     /** He was ill for three days, and somebody else sat in the machine. */

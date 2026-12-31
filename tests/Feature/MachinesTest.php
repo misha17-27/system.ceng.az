@@ -327,7 +327,15 @@ class MachinesTest extends TestCase
 
     public function test_the_list_says_where_a_machine_stands_and_names_no_project_of_others(): void
     {
-        $this->switchTo('finance')->get(route('machines'))->assertOk()->assertSee('Hələ texnika yoxdur. Layihədə “Texnika gəldi” düyməsini basın.');
+        // Whoever has no such button reads who has it.
+        $unused = $this->machine('Buldozer', 'BD-1');
+        foreach (['foreman' => 'Layihədə “Texnika gəldi” düyməsini basın.', 'finance' => 'Texnika gələndə onu prorab yazır.'] as $who => $begin) {
+            $this->switchTo($who)->get(route('machines.show', $unused->id))->assertOk()->assertSee("Hələ heç bir layihədə yazılmayıb. {$begin}");
+        }
+        $unused->delete();
+        foreach (['foreman' => 'Layihədə “Texnika gəldi” düyməsini basın.', 'finance' => 'Texnika gələndə onu prorab yazır.'] as $who => $begin) {
+            $this->switchTo($who)->get(route('machines'))->assertOk()->assertSee("Hələ texnika yoxdur. {$begin}");
+        }
         $bridge = $this->bridge();
         $crane = $this->came($this->machine('Kran', '99-KK-001'), 'Elçin Quliyev', project: $bridge, who: 'manager');
         $here = $this->came(more: ['site_id' => $this->project->sites()->where('code', 'B02')->value('id')]);
