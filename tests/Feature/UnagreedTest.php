@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\DailyReport;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
 use App\Models\Project;
@@ -353,16 +354,8 @@ class UnagreedTest extends TestCase
             $report->works()->create(['estimate_line_id' => $line->id, 'quantity' => '11', 'extra_quantity' => '0']);
         }
         $report->forceFill(['status' => 'approved', 'approved_by' => $this->people['manager']->id, 'approved_at' => now()])->save();
-        $asked = function (string $url): int {
-            $this->switchTo('manager')->get($url)->assertOk();
-            DB::enableQueryLog();
-            DB::flushQueryLog();
-            $this->get($url)->assertOk();
-
-            return count(DB::getQueryLog());
-        };
         $url = route('changes', $this->project->id);
-        $many = $asked($url);
+        $many = $this->queries($url);
         $block = $this->block();
         $this->assertStringContainsString('90,00', $block);
         $this->assertStringContainsString('B01-020', $block);
@@ -371,6 +364,62 @@ class UnagreedTest extends TestCase
         $this->assertStringContainsString('B01-021', $second);
         $this->assertStringContainsString('90,00', $second);
         $report->works()->whereNotIn('estimate_line_id', $lines->take(2)->pluck('id'))->delete();
-        $this->assertSame($asked($url), $many);
+        $this->assertSame($this->queries($url), $many);
+    }
+
+    /** How many times a page asks the database, when it is opened a second time. */
+    private function queries(string $url, string $who = 'manager'): int
+    {
+        $this->switchTo($who)->get($url)->assertOk();
+        DB::enableQueryLog();
+        DB::flushQueryLog();
+        $this->get($url)->assertOk();
+
+        return count(DB::getQueryLog());
+    }
+
+    /** Work with a request and without, work that goes on under another number, material with a question of the drawings and without: twice as much of each is asked for in one go. */
+    public function test_the_pages_ask_no_more_often_when_there_is_more_of_it(): void
+    {
+        $this->people['manager']->forceFill(['can_view_costs' => true])->save();
+        $first = $this->line('1', '10');
+        $this->signed();
+        [$drawing, $counts] = [$this->drawing(), []];
+        $add = function (int $number) use ($drawing): void {
+            // One person writes one report a day.
+            $this->travel(2)->days();
+            [$plain, $known, $split] = array_map(fn (int $kind) => $this->line((string) (10 * $number + $kind), '10', more: ['name' => "İş {$number} {$kind}"]), [1, 2, 3]);
+            $this->done($split, '4');
+            $this->changeInForce($split, null, '9');
+            $this->approve($this->reported([[$plain, '12'], [$known, '13'], [$split, '2']]))->assertSessionHasNoErrors();
+            $this->changeRow($this->changeAsked(), $known, '3');
+            $this->changeAsked(['done_quantity' => '3', 'done_unit' => 'm²', 'files' => [$this->picture()]]);
+            $extra = $this->extra("Vint {$number}", '5', '2');
+            $this->changeNew($this->changeAsked(), "Vint {$number}", '5', '3', ['unit' => 'ədəd', 'kind' => 'material', 'extra_material_id' => $extra->id]);
+            $this->extra("Boru {$number}", '7', '2');
+            $this->volume($drawing, "Boru {$number}", '9', ['unit' => 'ədəd']);
+        };
+        $report = fn () => DailyReport::where('status', 'approved')->latest('id')->firstOrFail();
+        $draft = $this->report();
+        foreach ([2 => [1, 2], 4 => [3, 4]] as $many => $numbers) {
+            foreach ($numbers as $number) {
+                $add($number);
+            }
+            // One report about all of it, and one that is only being written. The 6 that go on under another number have something left.
+            $lines = EstimateLine::where('id', '!=', $first->id)->where('quantity', '!=', '6')->pluck('id');
+            foreach ([$long = $report(), $draft] as $one) {
+                $one->works()->delete();
+                foreach ($lines as $id) {
+                    $one->works()->create(['estimate_line_id' => $id, 'quantity' => '11', 'extra_quantity' => $one === $draft ? '0' : '1']);
+                }
+            }
+            $counts[$many] = ['list' => $this->queries(route('changes', $this->project->id)), 'report' => $this->queries(route('reports.show', $long->id)), 'draft' => $this->queries(route('reports.show', $draft->id), 'foreman'),
+                'project' => $this->queries(route('projects.show', $this->project->id)), 'panel' => $this->queries(route('panel'), 'director')];
+        }
+        $page = $this->listOf('manager').$this->said($this->get(route('changes', [$this->project->id, 'is' => 2]))->assertOk());
+        foreach (['İş 4 1', 'İş 4 2', 'mövqeyinə yazın', 'Vint 4', 'Boru 4', 'Əvvəlcə cizgi ilə fərq'] as $part) {
+            $this->assertStringContainsString($part, $page);
+        }
+        $this->assertSame($counts[2], $counts[4]);
     }
 }
