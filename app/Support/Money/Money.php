@@ -289,7 +289,7 @@ class Money
             $payments = $ofThisList->get();
             PaymentAllocation::insert($payments->map(fn (MoneyOperation $payment) => ['operation_id' => $payment->id, 'project_id' => $project->id, 'amount' => $payment->amount])->all());
             Attachment::keep($file, $payments[0]->setRelation('project', $project), $user);
-            journal('Siyahı ilə ödəniş yazıldı: '.$payments->map(fn (MoneyOperation $payment) => "{$chosen[$payment->performer_id]->performer->name} (№ {$payment->id})")->implode(', '), $project);
+            journal("Siyahı ilə ödəniş yazıldı, {$payments->count()} nəfər: ".Text::some($payments->map(fn (MoneyOperation $payment) => "{$chosen[$payment->performer_id]->performer->name} (№ {$payment->id})")->all(), 20), $project);
 
             return $payments;
         });
