@@ -17,6 +17,7 @@ use App\Models\StockReserve;
 use App\Models\Tender;
 use App\Models\User;
 use App\Support\Approval\ApprovalRules;
+use App\Support\Control\Duties;
 use App\Support\Control\Tasks;
 use App\Support\Labour\Undone;
 use App\Support\Money\Debts;
@@ -120,10 +121,10 @@ class Notices
         Notice::whereIn('subject', (array) $subjects)->when($type, fn ($query) => $query->where('type', $type))->whereNull('read_at')->update(['read_at' => now()]);
     }
 
-    /** Nobody can see to anything in a closed project any more. Only its debts can still be paid. */
+    /** Nobody can see to anything in a closed project any more. Only its debts can still be paid, and a daily report may be missing in another project, see reports(). */
     public static function close(Project $project): void
     {
-        Notice::where('project_id', $project->id)->whereNotIn('type', [...self::PAYMENTS, 'wages'])->whereNull('read_at')->update(['read_at' => now()]);
+        Notice::where('project_id', $project->id)->whereNotIn('type', [...self::PAYMENTS, 'wages', 'report_due'])->whereNull('read_at')->update(['read_at' => now()]);
     }
 
     /** The page it is about is gone. */
@@ -283,7 +284,58 @@ class Notices
             'reminded_on' => $user->editsMoney() ? fn () => Money::exclusively(fn () => self::payments()) : null,
             'tenders_on' => $user->seesTenders() ? fn () => DB::transaction(fn () => self::tenders()) : null,
             'warned_on' => $user->seesSchedule() || $user->isOutsider() ? fn () => self::ofToday($user) : null,
+            'reports_on' => $user->hasRole(Role::Foreman) ? fn () => self::missingReports([$user->id]) : null,
         ]);
+    }
+
+    /**
+     * Called after everything that can change it: a report was begun, sent or thrown away, or somebody has no such duty any more. Whoever has not been told yet will be with the first page of a day.
+     * It is done when the rest is written and nothing is locked any more: the last of several people sees what all of them have done, and nobody who waits here keeps another one waiting.
+     *
+     * @param  ?int  $author  whose report it is, null for everybody
+     */
+    public static function reports(?int $author = null): void
+    {
+        DB::afterCommit(fn () => rescue(function () use ($author) {
+            $day = Duties::lastWorkday();
+            self::missingReports($author ? [$author] : array_keys(Duties::days($day, $day, [])), fn () => Notice::where('type', 'report_due')->when($author, fn (Builder $query) => $query->where('notifiable_id', $author))->pluck('notifiable_id')->all());
+        }));
+    }
+
+    /**
+     * Foremen who have not written about the last working day. One report a day is enough, whatever the project, so a person has one notification: the next day that is missing takes its place.
+     * Two who look at the same person take turns, or the older answer could be written last. Nothing else may be locked before: the rows of the people are taken in the order of their numbers, and a project is never waited for with them in hand.
+     *
+     * @param  list<int>  $people
+     * @param  ?callable(): list<int>  $told  if only those are meant who have been told already
+     */
+    private static function missingReports(array $people, ?callable $told = null): void
+    {
+        DB::transaction(function () use ($people, $told) {
+            // First a write that changes nothing, see Project::exclusively(). Without a number it finds nobody, and SQLite takes its lock all the same.
+            DB::table('users')->where('id', $people ? min($people) : 0)->update(['is_active' => DB::raw('is_active')]);
+            if (count($people) > 1) {
+                DB::table('users')->whereIntegerInRaw('id', $people)->orderBy('id')->lock('for no key update')->pluck('id');
+            }
+            if (! $people = $told ? $told() : $people) {
+                return;
+            }
+            [$day, $wanted] = [Duties::lastWorkday(), []];
+            $off = Duties::off($day);
+            $said = fn (string $day) => date('d.m.Y', strtotime($day));
+            $missing = Duties::missing($day, $people, $off);
+            $drafts = Duties::drafts($day, $missing);
+            foreach ($missing as $user) {
+                // On a Sunday, on a holiday and while this person has leave the next working day is still to come.
+                $until = ($last = Duties::until($day, $user->id, $off)) === today()->format('Y-m-d') ? 'Bu gün günün' : "{$said($last)} tarixinin";
+                [$draft, $isOnly] = [$drafts[$user->id] ?? null, $user->memberProjects->count() === 1];
+                $text = "{$said($day)} üçün gündəlik hesabat ".($draft
+                    ? "qaralamada qalıb, hələ göndərilməyib. Onu tamamlayıb “Hesabatı göndər” düyməsini basın. {$until} sonuna qədər göndərsəniz, vaxtında sayılacaq."
+                    : 'yazılmayıb. '.($isOnly ? '' : 'Layihəni açıb “Hesabat yaz” düyməsini basın və bu tarixi seçin. ')."{$until} sonuna qədər yazsanız, vaxtında sayılacaq.");
+                $wanted["{$user->id} report_due reports:{$user->id}"] = self::row('report_due', "reports:{$user->id}", $draft->project_id ?? $user->memberProjects->first()->id, $user, $text, ['day' => [$day], 'isOnly' => $isOnly, 'draft' => $draft?->id]);
+            }
+            self::remind(Notice::where('type', 'report_due')->whereIntegerInRaw('notifiable_id', $people), $wanted);
+        });
     }
 
     /**
@@ -563,7 +615,7 @@ class Notices
     }
 
     /**
-     * Brings the reminders among these up to date. What is settled goes away. What was read is new again when another of its days has come, and otherwise only its words change.
+     * Brings the reminders among these up to date. What is settled goes away. What was read is new again when another of its days has come, and otherwise only its words and its project change.
      *
      * @param  Builder<Notice>  $known
      * @param  array<string, array>  $wanted  by person, type and subject; "day" in the data says which of its days have come
@@ -576,7 +628,8 @@ class Notices
         }
         [$new, $same] = collect($wanted)->partition(fn (array $row, string $key) => ! $known->has($key) || array_diff((array) json_decode($row['data'])->day, (array) $known[$key]->data['day']));
         // Whoever has read of it knows that already.
-        $same->each(fn (array $row, string $key) => $known[$key]->forceFill(['data' => json_decode($row['data'], true)])->save());
+        rewrite('notifications', $same->filter(fn (array $row, string $key) => $row['project_id'] !== $known[$key]->project_id || json_decode($row['data'], true) !== $known[$key]->data)
+            ->map(fn (array $row, string $key) => ['project_id' => $row['project_id'], 'data' => $row['data'], 'updated_at' => now()] + $known[$key]->getAttributes())->values()->all());
         self::renew($new->values()->all());
     }
 }

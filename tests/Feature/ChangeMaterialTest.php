@@ -54,6 +54,8 @@ class ChangeMaterialTest extends TestCase
         $this->signed();
         foreach (['100' => '0', '130' => '30'] as $quantity => $left) {
             $extra = $this->extra("Membran {$quantity}", '100');
+            $record = fn () => $this->said($this->switchTo('director')->get(route('stock.item', [$this->project->id, $extra->ref()]))->assertOk());
+            $this->assertStringContainsString('gəlib: 100 m² Büdcədə yoxdur, qiyməti məlum deyil Məsul: Estimator', $record());
             $this->assertNull($this->need($extra)->toBuy());
             $change = $this->changeAsked();
             $row = $this->changeNew($change, $extra->name, (string) $quantity, '30', ['extra_material_id' => $extra->id, 'purchase_price' => '20', 'labor_price' => '4']);
@@ -62,6 +64,7 @@ class ChangeMaterialTest extends TestCase
             $this->assertSame([$left, $left], $this->toBuy($line, $extra));
             // The estimator need not confirm any more what the customer pays for.
             $this->assertSame([$line->id, true, 'director'], [$extra->refresh()->line_id, $extra->isApproved(), User::findOrFail($extra->approved_by)->username]);
+            $this->assertStringContainsString('gəlib: 100 m² Müqavilə dəyişikliyi ilə smetaya əlavə olunub, qiyməti məlum deyil Təsdiqlədi: Director', $record());
         }
         $this->assertSame([], $this->told('extra', 'estimator'));
         $this->move($extra, 'ver', '100')->assertSessionHasNoErrors();

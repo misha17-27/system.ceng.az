@@ -7,8 +7,11 @@ use App\Models\ExtraMaterial;
 use App\Models\LogEntry;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestLine;
+use App\Models\ReceiptLine;
 use App\Models\Supplier;
+use App\Support\Role;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Tests\BuildsProject;
 use Tests\TestCase;
@@ -97,6 +100,56 @@ class RequestsTest extends TestCase
         $this->bring($item, '130');
         $this->assertNumbers(['-30'], [$this->need($item)->toBuy()]);
         $this->switchTo('foreman')->get(route('requests.create', [$this->project->id, 'movqe' => $item->ref()]))->assertSeeInOrder(['Artıqdır', '30 m²'])->assertDontSee('Alınmalıdır');
+    }
+
+    /** Whoever needs more of a material has to know when the rest comes. From whom it comes is said to those who deal with suppliers. */
+    public function test_what_is_on_its_way_says_when_it_comes_and_from_whom(): void
+    {
+        $this->travelTo('2027-02-24 10:00');
+        [$item, $other] = [$this->line('14', '500'), $this->line('15', '500')];
+        $order = $this->buy([[$this->decided($item, '200'), '200', '12']], ['expected_on' => '2027-03-05']);
+        $this->buy([[$this->decided($other, '70'), '70', '12']], ['expected_on' => '2027-03-04']);
+        $form = route('requests.create', [$this->project->id, 'movqe' => $item->ref()]);
+        [$receipt, $draft] = array_map(fn (string $who) => route('receipts.line', [$this->startReceipt(null, who: $who)->id, 'movqe' => $item->ref()]), ['storekeeper', 'estimator']);
+        $page = route('stock.item', [$this->project->id, $item->ref()]);
+        foreach ([['manager', $form], ['buyer', $form], ['storekeeper', $receipt], ['finance', $page], ['director', $page]] as [$who, $url]) {
+            $answer = $this->switchTo($who)->get($url)->assertOk()->assertSee(route('orders.show', $order->id))->assertDontSee('04.03.2027')->assertDontSee('gecikir');
+            $this->assertStringContainsString('05.03.2027: 200 m², Metal MMC', $this->said($answer), "{$who}, {$url}");
+        }
+        foreach ([['foreman', $form], ['foreman', $page], ['estimator', $draft], ['estimator', $page]] as [$who, $url]) {
+            $answer = $this->switchTo($who)->get($url)->assertOk()->assertDontSee('Metal MMC')->assertDontSee(route('orders.show', $order->id));
+            $this->assertStringContainsString('05.03.2027: 200 m²', $this->said($answer), "{$who}, {$url}");
+        }
+        // The drawings need more, and somebody has decided that the company provides it. Then the need is counted together with all that this material is there for, and the day stays.
+        $this->volume($this->drawing(), $item, '600');
+        $this->decideGap($this->gap($item), 'included', ['cost' => '1200'], 'director')->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Cizgi üzrə əlavə 100 m²', $told = $this->said($this->switchTo('manager')->get($form)));
+        $this->assertStringContainsString('05.03.2027: 200 m², Metal MMC', $told);
+        // What has come is not on its way any more, and then nothing is said about it.
+        $this->receive($order, '150');
+        $this->assertStringContainsString('05.03.2027: 50 m², Metal MMC', $this->said($this->switchTo('manager')->get($form)));
+        $this->receive($order, '50');
+        $this->switchTo('manager')->get($form)->assertOk()->assertDontSee('05.03.2027');
+    }
+
+    public function test_orders_on_their_way_stand_by_the_day_and_the_late_ones_are_named(): void
+    {
+        $this->travelTo('2027-02-24 10:00');
+        $item = $this->line('14', '1000');
+        $other = Supplier::create(['name' => 'Örtük MMC']);
+        $form = route('requests.create', [$this->project->id, 'movqe' => $item->ref()]);
+        $order = fn (string $quantity, ?string $day, array $more = []) => $this->buy([[$this->decided($item, $quantity, ['excess_reason' => 'Bir də lazımdır']), $quantity, '12']], ['expected_on' => $day, ...$more]);
+        $order('30', null);
+        $this->assertStringContainsString('Günü yazılmayıb: 30 m², Metal MMC', $this->said($this->switchTo('manager')->get($form)));
+        $order('20', '2027-03-12', ['supplier_id' => $other->id]);
+        $order('10', '2027-02-23');
+        $page = $this->said($this->switchTo('manager')->get($form)->assertSeeInOrder(['23.02.2027: 10 m², Metal MMC</a><span class="loss">, gecikir</span>', '12.03.2027: 20 m², Örtük MMC', 'Günü yazılmayıb: 30 m²'], false)->assertDontSee('və daha'));
+        $this->assertSame(1, substr_count($page, 'gecikir'));
+        // One lorry brings all that an order has of it, whoever has asked for it. The day that is today is not over yet.
+        $this->buy(array_map(fn (string $quantity) => [$this->decided($item, $quantity, ['excess_reason' => 'Bir də lazımdır']), $quantity, '12'], ['40', '5']), ['expected_on' => '2027-02-24']);
+        $order('50', '2027-05-01');
+        $page = $this->said($this->switchTo('manager')->get($form)->assertSeeInOrder(['23.02.2027: 10 m²', 'gecikir', '24.02.2027: 45 m², Metal MMC', '12.03.2027: 20 m², Örtük MMC', 'və daha 2 sifariş'])->assertDontSee('01.05.2027')->assertDontSee('Günü yazılmayıb'));
+        $this->assertSame([1, true], [substr_count($page, 'gecikir'), str_contains($page, 'Yoldadır 155 m²')]);
     }
 
     public function test_request_over_the_need_wants_a_reason(): void
@@ -311,6 +364,232 @@ class RequestsTest extends TestCase
         $list = $page('manager', 'requests.show', $request->id);
         $this->assertStringContainsString('Vint Smetadan kənar material, əlavə detal 20 ədəd', $list);
         $this->assertStringContainsString('Generator Smetadan kənar material 20 ədəd', $list);
+    }
+
+    /** Asked for on the site, ordered and brought in parts: the estimator confirms a figure and not a name, and the budget has nothing for it. */
+    public function test_record_of_a_material_outside_the_estimate_says_how_much_it_is_and_what_it_costs(): void
+    {
+        $site = $this->line('14', '500')->site_id;
+        $this->project->members()->attach($this->person('rauf', [Role::Estimator]));
+        $this->switchTo('foreman')->post(route('requests.create', $this->project->id), [...$this->newMaterial('Kabel', 'm', $site), 'quantity' => '300'])->assertSessionHas('success');
+        [$cable, $request] = [ExtraMaterial::with('site')->sole(), MaterialRequest::sole()];
+        $record = function (string $who, string $page = 'stock') use ($cable): string {
+            $said = $this->said($this->switchTo($who)->get($page === 'purchases' ? route($page) : route($page, [$this->project->id, ...$page === 'stock.item' ? [$cable->ref()] : []]))->assertOk());
+            $this->assertStringContainsString('Səbəb: Nasos üçün Ayrıca material. Yazdı: Foreman', $said);
+
+            return explode('Yazdı: Foreman', $said, 2)[1];
+        };
+        // A draft is nobody's business yet: its author reads the reason and nothing that others would have to do.
+        $this->assertStringNotContainsString('İstənilib', $record('foreman', 'stock.item'));
+
+        $this->post(route('requests.send', $request->id))->assertSessionHas('success');
+        $this->assertStringStartsWith(' İstənilib: 300 m Büdcədə yoxdur, qiyməti məlum deyil Məsul: Estimator, Rauf', $record('director'));
+        $this->assertStringStartsWith(' İstənilib: 300 m Məsul: Estimator, Rauf', $record('buyer', 'purchases'));
+        $this->assertStringStartsWith(' İstənilib: 300 m Büdcədə yoxdur, qiyməti məlum deyil Məsul:', $record('director', 'purchases'));
+        // What somebody has taken back nobody asks for any more.
+        $this->ask($cable, '40', ['excess_reason' => 'Bir də lazımdır']);
+        $this->assertStringStartsWith(' İstənilib: 340 m ', $record('foreman'));
+        $this->post(route('requests.cancel', MaterialRequest::latest('id')->value('id')), ['reason' => 'Səhv yazmışam'])->assertSessionHas('success');
+
+        $asked = $request->lines()->sole();
+        $this->decide($asked, '0')->assertSessionHasNoErrors();
+        $order = $this->buy([[$asked, '200', '1.5']]);
+        // 200 × 1,50, and what nobody has ordered yet has no price.
+        $this->assertStringStartsWith(' İstənilib: 300 m, yoldadır: 200 m Büdcədə yoxdur, əlavə xərc: 300,00 AZN natamam: bəzi qiymətlər məlum deyil Məsul:', $record('director'));
+        $this->receive($order, '150');
+        $this->buy([[$asked, '100', '2']]);
+        // 150 × 1,50 are here, 50 × 1,50 and 100 × 2,00 on their way.
+        $all = ' İstənilib: 300 m, yoldadır: 150 m, gəlib: 150 m';
+        foreach (['stock', 'stock.item'] as $page) {
+            $this->assertStringStartsWith("{$all} Büdcədə yoxdur, əlavə xərc: 500,00 AZN Məsul: Estimator, Rauf", $record('director', $page), $page);
+            // What it costs is for those who see purchase prices: the buyer and finance see them in the orders alone, and the estimator only with the tick.
+            foreach (['estimator', 'foreman', 'buyer', 'storekeeper', 'finance'] as $who) {
+                $this->assertStringStartsWith("{$all} Məsul: Estimator, Rauf", $record($who, $page), "{$who}, {$page}");
+            }
+        }
+        $this->people['estimator']->forceFill(['can_view_costs' => true])->save();
+        $this->assertStringStartsWith("{$all} Büdcədə yoxdur, əlavə xərc: 500,00 AZN", $record('estimator'));
+
+        // What goes back to the supplier is neither here nor paid for.
+        $this->move($cable, 'techizatciya', '10', ['receipt_line_id' => ReceiptLine::sole()->id, 'reason' => 'Zay'])->assertSessionHasNoErrors();
+        $this->assertStringStartsWith(' İstənilib: 300 m, yoldadır: 150 m, gəlib: 140 m Büdcədə yoxdur, əlavə xərc: 485,00 AZN Məsul:', $record('director'));
+
+        // Once somebody has confirmed it, that person answers for it.
+        $this->switchTo('estimator')->post(route('extras.approve', $cable->id))->assertSessionHas('success');
+        $this->assertStringContainsString('əlavə xərc: 485,00 AZN Təsdiqlədi: Estimator ', $record('director', 'stock.item'));
+    }
+
+    /** The price may stand in an invoice alone, and what the customer brings costs nothing. */
+    public function test_unknown_price_of_a_material_outside_the_estimate_is_not_called_zero(): void
+    {
+        $site = $this->line('14', '500')->site_id;
+        $new = fn (string $name) => ExtraMaterial::with('site')->findOrFail(ExtraMaterial::create(['project_id' => $this->project->id, 'site_id' => $site, 'name' => $name, 'unit' => 'm', 'reason' => 'Bərkitmə', 'user_id' => $this->people['pricer']->id])->id);
+        [$cable, $pipe] = [$new('Kabel'), $new('Boru')];
+        $record = fn (ExtraMaterial $extra) => preg_split('/Yazdı: \\w+/', $this->said($this->switchTo('director')->get(route('stock.item', [$this->project->id, $extra->ref()]))->assertOk()), 2)[1];
+        $this->bring($cable, '200');
+        $this->assertStringStartsWith(' Gəlib: 200 m Büdcədə yoxdur, qiyməti məlum deyil Məsul: Estimator', $record($cable));
+        $this->bring($cable, '100', '2');
+        // 100 × 2,00
+        $this->assertStringStartsWith(' Gəlib: 300 m Büdcədə yoxdur, əlavə xərc: 200,00 AZN natamam: bəzi qiymətlər məlum deyil', $record($cable));
+        $this->invoice([[$cable, '200', '1.50']], ['number' => 'INV-17']);
+        $this->assertStringStartsWith(' Gəlib: 300 m Büdcədə yoxdur, əlavə xərc: 500,00 AZN Məsul:', $record($cable));
+
+        $this->bring($pipe, '40', source: 'customer');
+        $this->assertStringStartsWith(' Gəlib: 40 m Məsul: Estimator', $record($pipe));
+
+        // The invoice of what is still on its way is about the same goods: 30 × 2,50 are paid once.
+        $this->switchTo('foreman')->post(route('requests.create', $this->project->id), [...$this->newMaterial('Sement', 'kisə', $site), 'quantity' => '30'])->assertSessionHas('success');
+        $asked = MaterialRequestLine::with('extraMaterial.site')->sole();
+        $this->post(route('requests.send', $asked->request_id))->assertSessionHas('success');
+        $this->decide($asked, '0')->assertSessionHasNoErrors();
+        $this->buy([[$asked, '30', '2.5']]);
+        $this->invoice([[$asked->extraMaterial, '30', '2.50']], ['number' => 'INV-19']);
+        $this->assertStringStartsWith(' İstənilib: 30 kisə, invoysda: 30 kisə, yoldadır: 30 kisə Büdcədə yoxdur, əlavə xərc: 75,00 AZN Məsul:', $record($asked->extraMaterial));
+
+        // Finance is the first to write about it: no request, order or receipt speaks of it yet.
+        $invoice = $this->invoice([], ['total' => '136.50', 'number' => 'INV-18'], post: false);
+        $this->post(route('invoices.line', [$invoice->id, $this->project->id]), [...$this->newMaterial('Qapı', 'ədəd', $site), 'quantity' => '3', 'price' => '45.5'])->assertSessionHasNoErrors();
+        $this->postInvoice($invoice)->assertSessionHasNoErrors();
+        $this->assertStringStartsWith(' İnvoysda: 3 ədəd Büdcədə yoxdur, əlavə xərc: 136,50 AZN Məsul: Estimator', $record(ExtraMaterial::with('site')->latest('id')->first()));
+    }
+
+    /** Written down without a form. As long as no document names it, only its author knows of it. */
+    private function outside(string $name, string $author = 'foreman'): ExtraMaterial
+    {
+        $site = $this->project->sites()->first()->id ?? $this->line('14', '500')->site_id;
+
+        return ExtraMaterial::with('site')->findOrFail(ExtraMaterial::create(['project_id' => $this->project->id, 'site_id' => $site, 'name' => $name, 'unit' => 'm', 'reason' => 'Bərkitmə', 'user_id' => $this->people[$author]->id])->id);
+    }
+
+    /** What the director reads of it between its author and whoever answers for it. */
+    private function saysOfIt(string $said, ExtraMaterial $extra): void
+    {
+        $page = $this->said($this->switchTo('director')->get(route('stock.item', [$extra->project_id, $extra->ref()]))->assertOk());
+        $this->assertMatchesRegularExpression('/Yazdı: \w+ '.preg_quote(ltrim("{$said} "), '/').'Məsul: Estimator/u', $page);
+    }
+
+    /** What has come, what was invoiced beyond that and what is on its way beyond that: every metre is paid once, whichever paper speaks of it first. */
+    public function test_what_a_material_outside_the_estimate_costs_is_counted_once_and_nothing_of_it_disappears(): void
+    {
+        // 100 × 2,00 are owed, however much of it has come.
+        $this->invoice([[$cable = $this->outside('Kabel', 'finance'), '100', '2']], ['number' => 'A-1']);
+        $this->saysOfIt('İnvoysda: 100 m Büdcədə yoxdur, əlavə xərc: 200,00 AZN', $cable);
+        $this->bring($cable, '40');
+        $this->saysOfIt('İnvoysda: 100 m, gəlib: 40 m Büdcədə yoxdur, əlavə xərc: 200,00 AZN', $cable);
+        $this->bring($cable, '60');
+        $this->saysOfIt('Gəlib: 100 m Büdcədə yoxdur, əlavə xərc: 200,00 AZN', $cable);
+
+        // The order has no price, and the invoice of the same supplier says it.
+        $order = $this->ordered($pipe = $this->outside('Boru'), '100', '');
+        $this->saysOfIt('İstənilib: 100 m, yoldadır: 100 m Büdcədə yoxdur, qiyməti məlum deyil', $pipe);
+        $this->invoice([[$pipe, '60', '2']], ['number' => 'A-2']);
+        $this->saysOfIt('İstənilib: 100 m, invoysda: 60 m, yoldadır: 100 m Büdcədə yoxdur, əlavə xərc: 120,00 AZN natamam: bəzi qiymətlər məlum deyil', $pipe);
+        $this->invoice([[$pipe, '40', '2.5']], ['number' => 'A-3']);
+        $this->saysOfIt('İstənilib: 100 m, invoysda: 100 m, yoldadır: 100 m Büdcədə yoxdur, əlavə xərc: 220,00 AZN', $pipe);
+        // Half of it comes: 60 × 2,00 and 40 × 2,50 are still the same money.
+        $this->receive($order, '50');
+        $this->saysOfIt('İstənilib: 100 m, invoysda: 100 m, yoldadır: 50 m, gəlib: 50 m Büdcədə yoxdur, əlavə xərc: 220,00 AZN', $pipe);
+
+        // An invoice for a part of the order: 30 × 3,00 of the invoice and 70 × 2,00 of the order.
+        $this->ordered($rope = $this->outside('Kanat'), '100', '2');
+        $this->invoice([[$rope, '30', '3']], ['number' => 'A-4']);
+        $this->saysOfIt('İstənilib: 100 m, invoysda: 30 m, yoldadır: 100 m Büdcədə yoxdur, əlavə xərc: 230,00 AZN', $rope);
+        // Another supplier has not written about these goods but about his own.
+        $this->invoice([[$rope, '10', '5']], ['number' => 'A-5', 'supplier_id' => Supplier::create(['name' => 'Kanat MMC'])->id]);
+        $this->saysOfIt('İstənilib: 100 m, invoysda: 40 m, yoldadır: 100 m Büdcədə yoxdur, əlavə xərc: 280,00 AZN', $rope);
+
+        // What was received by mistake and turned back has never come.
+        $receipt = $this->bring($wire = $this->outside('Məftil', 'pricer'), '100');
+        $this->switchTo('storekeeper')->post(route('receipts.cancel', $receipt->id), ['reason' => 'Səhv'])->assertSessionHasNoErrors();
+        $this->saysOfIt('', $wire);
+        $this->invoice([[$wire, '100', '2']], ['number' => 'A-6']);
+        $this->saysOfIt('İnvoysda: 100 m Büdcədə yoxdur, əlavə xərc: 200,00 AZN', $wire);
+    }
+
+    /** A request stays open when its goods come without an order, but nothing is missing that somebody still has to put a price on. */
+    public function test_material_outside_the_estimate_that_has_come_without_an_order_is_not_missing(): void
+    {
+        $this->ask($cable = $this->outside('Kabel'), '100');
+        $this->bring($cable, '70', '2');
+        // 30 m are still to be bought, and nobody knows for how much.
+        $this->saysOfIt('İstənilib: 100 m, gəlib: 70 m Büdcədə yoxdur, əlavə xərc: 140,00 AZN natamam: bəzi qiymətlər məlum deyil', $cable);
+        $this->bring($cable, '30', '2');
+        $this->saysOfIt('İstənilib: 100 m, gəlib: 100 m Büdcədə yoxdur, əlavə xərc: 200,00 AZN', $cable);
+
+        // The customer has given all of it, so the company pays nothing.
+        $this->ask($pipe = $this->outside('Boru'), '100');
+        $this->bring($pipe, '40', source: 'customer');
+        $this->saysOfIt('İstənilib: 100 m, gəlib: 40 m Büdcədə yoxdur, qiyməti məlum deyil', $pipe);
+        $this->bring($pipe, '60', source: 'customer');
+        $this->saysOfIt('İstənilib: 100 m, gəlib: 100 m', $pipe);
+    }
+
+    /** There may be many of them, in all the projects of a buyer. */
+    public function test_many_materials_outside_the_estimate_are_read_in_one_go(): void
+    {
+        $second = $this->makeProject('Körpü');
+        $second->members()->attach(array_column($this->people, 'id'));
+        [$first, $sites] = [$this->project, [$this->project->id => $this->line('14', '500')->site_id, $second->id => $this->line('14', '500', project: $second)->site_id]];
+        $ask = function (string $name) use ($sites): void {
+            $this->switchTo('foreman')->post(route('requests.create', $this->project->id), $this->newMaterial($name, 'm', $sites[$this->project->id]))->assertSessionHas('success');
+            $this->post(route('requests.send', MaterialRequest::latest('id')->value('id')))->assertSessionHas('success');
+        };
+        $count = function (string $who, string $page): int {
+            $url = route($page, $page === 'stock' ? [$this->project->id] : []);
+            // The first visit marks the notices as read.
+            $this->switchTo($who)->get($url)->assertOk();
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->get($url)->assertOk();
+
+            return count(DB::getQueryLog());
+        };
+        foreach ([$first, $second] as $this->project) {
+            array_map($ask, ['Kabel', 'Boru']);
+        }
+        $this->project = $first;
+        $few = ['stock' => $count('director', 'stock'), 'purchases' => $count('director', 'purchases')];
+        foreach ([$first, $second] as $this->project) {
+            array_map($ask, ['Lampa', 'Rozetka', 'Generator']);
+        }
+        $this->project = $first;
+        $this->assertSame($few, ['stock' => $count('director', 'stock'), 'purchases' => $count('director', 'purchases')]);
+        // Where nobody confirms such a material, those answer for it who can find somebody.
+        $second->members()->detach($this->people['estimator']);
+        $page = $this->said($this->switchTo('buyer')->get(route('purchases'))->assertOk());
+        $this->assertSame([5, 5], [substr_count($page, 'Məsul: Estimator'), substr_count($page, 'Məsul: Director')]);
+    }
+
+    /** A buyer has all projects on one page, and in each of them such a material may have come already, with a price or without, or be on its way. */
+    public function test_materials_outside_the_estimate_of_twenty_projects_are_read_as_quickly_as_those_of_two(): void
+    {
+        $add = function (int $number): void {
+            $this->project = $this->makeProject("Körpü {$number}");
+            $this->project->members()->attach(array_column($this->people, 'id'));
+            $this->ask($cable = $this->outside("Kabel {$number}"), '50');
+            $this->bring($cable, '10', $number % 2 ? '2' : null);
+            if ($number % 3 === 0) {
+                $this->invoice([[$cable, '20', '3']], ['number' => "K-{$number}"]);
+            }
+        };
+        $count = function (string $who): int {
+            $this->switchTo($who)->get(route('purchases'))->assertOk();
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->get(route('purchases'))->assertOk();
+            DB::disableQueryLog();
+
+            return count(DB::getQueryLog());
+        };
+        // One with a price and one without, and an invoice for one of them.
+        array_map($add, [2, 3]);
+        $few = [$count('director'), $count('buyer')];
+        array_map($add, range(4, 21));
+        $this->assertSame($few, [$count('director'), $count('buyer')]);
+        $page = $this->said($this->switchTo('director')->get(route('purchases')));
+        // 10 × 2,00 have come and 40 m are to be bought. Of the third one 10 × 2,00 have come, and 10 more of 20 are in the invoice at 3,00.
+        $this->assertStringContainsString('İstənilib: 50 m, gəlib: 10 m Büdcədə yoxdur, əlavə xərc: 20,00 AZN natamam: bəzi qiymətlər məlum deyil', $page);
+        $this->assertStringContainsString('İstənilib: 50 m, invoysda: 20 m, gəlib: 10 m Büdcədə yoxdur, əlavə xərc: 50,00 AZN natamam: bəzi qiymətlər məlum deyil', $page);
     }
 
     /** Whoever has looked for a material in vain has typed its name already. */

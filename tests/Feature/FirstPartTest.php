@@ -316,6 +316,58 @@ class FirstPartTest extends TestCase
         $this->get(route('customers.create'))->assertOk()->assertDontSee('Sistemə giriş');
     }
 
+    /** Whoever waits for an answer of the customer sees whether anybody has been here at all. The staff is not watched like that. */
+    public function test_it_is_remembered_when_the_people_of_a_customer_signed_in(): void
+    {
+        $this->travelTo('2027-02-24 09:00');
+        $card = route('customers.edit', $this->customer);
+        $codes = array_map(fn (string $name) => $this->post(route('users.store'), ['full_name' => $name, 'username' => $name, 'roles' => ['customer'], 'projects' => [$this->project->id]])->viewData('code'), ['Leyla' => 'Leyla', 'Nigar' => 'Nigar']);
+        $this->person('menecer', [Role::Manager], member: true);
+        $this->get($card)->assertOk()->assertSeeInOrder(['Leyla', 'L-001 Məktəb', 'Verilən parolla hələ daxil olmayıb', 'Nigar', 'L-001 Məktəb', 'Verilən parolla hələ daxil olmayıb']);
+        $signIn = function (string $username, string $password, string $at): void {
+            $this->travelTo($at);
+            auth()->logout();
+            $this->flushSession();
+            $this->post(route('login'), ['username' => $username, 'password' => $password]);
+        };
+        $entries = fn () => LogEntry::with('user')->where('text', 'Sistemə daxil oldu')->orderBy('id')->get()->map(fn (LogEntry $entry) => [$entry->user->full_name, $entry->project_id, $entry->created_at->format('d.m.Y H:i')])->all();
+
+        // A wrong password is no sign-in, and what they open afterwards is not written down.
+        $signIn('leyla', 'x', '2027-02-24 15:20');
+        $this->assertGuest();
+        $signIn('leyla', $codes['Leyla'], '2027-02-24 15:30');
+        $this->post(route('password.save'), ['current_password' => $codes['Leyla'], 'password' => self::PASSWORD, 'password_confirmation' => self::PASSWORD])->assertRedirect(route('home'));
+        $this->get(route('cabinet.show', $this->project->id))->assertOk();
+        $signIn('menecer', self::PASSWORD, '2027-02-24 16:00');
+        $this->assertSame([['Leyla', null, '24.02.2027 15:30']], $entries());
+        $this->get($card)->assertOk()->assertSeeInOrder(['Leyla', 'L-001 Məktəb', 'Son giriş: 24.02.2027 15:30', 'Nigar', 'L-001 Məktəb', 'Verilən parolla hələ daxil olmayıb']);
+
+        $signIn('leyla', self::PASSWORD, '2027-02-25 08:05');
+        $this->assertCount(2, $entries());
+        $this->switchTo($this->director);
+        $this->get($card)->assertOk()->assertSeeInOrder(['Leyla', 'L-001 Məktəb', 'Son giriş: 25.02.2027 08:05', 'Nigar'])->assertDontSee('24.02.2027');
+        // In the journal they stand among everything else. They belong to no project.
+        $this->get(route('journal'))->assertOk()->assertSeeInOrder(['Sistemə daxil oldu', 'Leyla</span>', '25.02.2027 08:05', 'Sistemə daxil oldu', 'Leyla</span>', '24.02.2027 15:30'], false);
+    }
+
+    /** Whoever has replaced the first password has been here, although nobody wrote down when. */
+    public function test_a_sign_in_that_was_not_written_down_is_not_denied(): void
+    {
+        $this->person('leyla', [Role::Customer], member: true);
+        $this->get(route('customers.edit', $this->customer))->assertOk()->assertSeeInOrder(['Leyla', 'L-001 Məktəb', 'Son giriş: məlum deyil'])->assertDontSee('hələ daxil olmayıb');
+        // With a new password nobody has come yet, and that is all that is said: whether they were here before is not known.
+        $leyla = User::firstWhere('username', 'leyla');
+        $code = $this->post(route('users.reset', $leyla->id))->assertOk()->viewData('code');
+        $this->get(route('customers.edit', $this->customer))->assertOk()->assertSeeInOrder(['Leyla', 'L-001 Məktəb', 'Verilən parolla hələ daxil olmayıb'])->assertDontSee('Hələ daxil olmayıb')->assertDontSee('Son giriş');
+        $this->travelTo('2027-02-24 15:30');
+        auth()->logout();
+        $this->post(route('login'), ['username' => 'leyla', 'password' => $code]);
+        // A sign-in that was written down stays, whatever becomes of the password.
+        $this->switchTo($this->director);
+        $this->post(route('users.reset', $leyla->id))->assertOk();
+        $this->get(route('customers.edit', $this->customer))->assertOk()->assertSeeInOrder(['Leyla', 'Son giriş: 24.02.2027 15:30'])->assertDontSee('daxil olmayıb');
+    }
+
     public function test_everything_needs_a_login(): void
     {
         auth()->logout();

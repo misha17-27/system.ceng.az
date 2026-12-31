@@ -158,6 +158,18 @@ class ItemStock
         return $sum;
     }
 
+    /**
+     * What the company has paid for all that it has had, as it stands on the documents. Of what has come from another building, or was given to one, only the average is known.
+     *
+     * @param  BigDecimal  $bought  see Supply::bought()
+     */
+    public function paid(BigDecimal $bought): ?BigDecimal
+    {
+        [$priced, , $unpriced] = $this->own();
+
+        return $priced->plus($unpriced)->isEqualTo($bought) ? $this->boughtValue() : $this->worth($bought);
+    }
+
     /** What so much of the company's own has cost on average. Null while not one price is known. */
     public function worth(BigDecimal $quantity): ?BigDecimal
     {

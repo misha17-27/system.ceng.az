@@ -33,6 +33,8 @@ class Reporting
     public function start(Project $project, User $user, array $data): DailyReport
     {
         return $project->exclusively(function () use ($project, $user, $data) {
+            // Whatever becomes of it, once it is done.
+            Notices::reports($user->id);
             $known = DailyReport::firstWhere('form_key', $data['form_key']);
             if ($same = $this->sameDay($user->id, (int) $data['site_id'], $data['work_date'], $known ? [$known->id] : [])) {
                 return $same;
@@ -62,6 +64,7 @@ class Reporting
                 throw ValidationException::withMessages(['work_date' => 'Bu tarix üçün hesabatınız artıq var. Başqa tarix seçin.']);
             }
             $report->update($data);
+            Notices::reports($report->user_id);
 
             return $report->wasChanged('work_date') ? Doers::move($report) : [];
         });
@@ -138,6 +141,7 @@ class Reporting
             }
             $report->attachments->each->delete();
             $report->delete();
+            Notices::reports($report->user_id);
         }, warns: false);
     }
 
@@ -158,6 +162,7 @@ class Reporting
             $report->save();
             journal("{$report->title()} göndərildi", $report->project);
             Notices::settle("report:{$report->id}", 'returned');
+            Notices::reports($report->user_id);
             // Nobody approves a report of their own, so another manager is looked for.
             Notices::tell('report', "report:{$report->id}", $report->project, $report->project->inCharge(Role::Manager, exceptUser: $report->user_id), "{$report->title()}, {$report->user->full_name}");
         });

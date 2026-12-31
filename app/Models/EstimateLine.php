@@ -64,7 +64,18 @@ class EstimateLine extends Model
     /** The code is unique only inside one estimate, so the estimate's number goes next to it. A line that is gone may have the code of another one. */
     public function hint(): string
     {
-        return collect(["Smeta {$this->estimate->number}", $this->section, $this->spec, $this->isRemoved() ? 'smetadan çıxarılıb' : null])->filter()->implode(', ');
+        return $this->about("Smeta {$this->estimate->number}");
+    }
+
+    /** The same for the one line that somebody has chosen: its quantity goes by the present version, and the paper in their hand may be an earlier one. */
+    public function chosenHint(): string
+    {
+        return $this->about("Smeta {$this->estimate->number}".($this->estimate->version > 1 ? ", versiya {$this->estimate->version}" : ''));
+    }
+
+    private function about(string $estimate): string
+    {
+        return collect([$estimate, $this->section, $this->spec, $this->isRemoved() ? 'smetadan çıxarılıb' : null])->filter()->implode(', ');
     }
 
     /** A newer version of the estimate does not have it. */

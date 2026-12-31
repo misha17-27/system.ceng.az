@@ -126,14 +126,15 @@ class Coverage
      * What the invoices of a project say about the price; the average if there are several.
      * Whatever has a price of its own keeps it, that of the order as a rule. Only an invoice with installation goes before it: the order may have had both in one price, or divided them in another way.
      *
+     * @param  int|array<int>  $projectId  one, or several at once
      * @param  ?array<string>  $refs  only of these positions, null for all
      * @param  array<int, BigDecimal>  $agreed  the prices that are known without an invoice, by receipt line
      * @return array<int, BigDecimal> by receipt line; of those with a price of their own only the ones that it is not true for any more
      */
-    public static function prices(int $projectId, ?array $refs = null, array $agreed = []): array
+    public static function prices(int|array $projectId, ?array $refs = null, array $agreed = []): array
     {
         $prices = [];
-        foreach (self::load([$projectId], refs: $refs) as $coverage) {
+        foreach (self::load((array) $projectId, refs: $refs) as $coverage) {
             $quantity = $sum = $packed = [];
             foreach ($coverage->parts as $part) {
                 [$receipt, $bill, $own] = [$part->receipt, $coverage->bills[$part->bill], $agreed[$part->receipt] ?? null];
@@ -178,6 +179,12 @@ class Coverage
     public function billed(): BigDecimal
     {
         return array_reduce($this->bills, fn (BigDecimal $sum, array $bill) => $sum->plus($bill['quantity']), BigDecimal::zero());
+    }
+
+    /** @return list<array{quantity: BigDecimal, price: BigDecimal, day: string, receipt: int, rest: BigDecimal}> what was invoiced and has not come yet, "rest" is how much */
+    public function ahead(): array
+    {
+        return array_values(array_filter($this->bills, fn (array $bill) => $bill['rest']->isPositive()));
     }
 
     /** @return array<int> the receipt lines that an invoice line is about */

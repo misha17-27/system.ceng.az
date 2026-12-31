@@ -12,7 +12,7 @@ use Illuminate\Support\Facades\Route;
 class Notice extends Model
 {
     public const TYPES = [
-        'request' => 'Material sifarişi', 'order_check' => 'Təchizatçıya sifarişi yoxlayın', 'report' => 'Hesabat təsdiq gözləyir', 'returned' => 'Hesabat geri qaytarılıb',
+        'request' => 'Material sifarişi', 'order_check' => 'Təchizatçıya sifarişi yoxlayın', 'report' => 'Hesabat təsdiq gözləyir', 'returned' => 'Hesabat geri qaytarılıb', 'report_due' => 'Gündəlik hesabat göndərilməyib',
         'due' => 'Ödəniş vaxtı yaxınlaşır', 'late' => 'Ödəniş vaxtı keçib', 'extra' => 'Material yoxlama gözləyir', 'task' => 'Yeni tapşırıq',
         'tender' => 'Tender üzrə xatırlatma', 'offer' => 'Qiymət təklifi təsdiq gözləyir', 'offer_back' => 'Qiymət təklifi geri qaytarılıb', 'offer_ok' => 'Qiymət təklifi təsdiqlənib', 'contract' => 'Yeni müqavilə',
         'difference' => 'Smeta yoxlaması üzrə sual', 'preparation' => 'Hazırlıq işi',
@@ -30,7 +30,7 @@ class Notice extends Model
 
     /** The right that opens the page it leads to, see User. */
     private const RIGHTS = [
-        'request' => 'seesRequests', 'order_check' => 'seesPurchases', 'report' => 'seesReports', 'returned' => 'seesReports',
+        'request' => 'seesRequests', 'order_check' => 'seesPurchases', 'report' => 'seesReports', 'returned' => 'seesReports', 'report_due' => 'writesReports',
         'due' => 'seesMoney', 'late' => 'seesMoney', 'extra' => 'seesStock', 'task' => 'seesTasks',
         'tender' => 'seesTenders', 'offer' => 'seesTenders', 'offer_back' => 'seesTenders', 'offer_ok' => 'seesTenders', 'contract' => 'seesContracts',
         'difference' => 'checksDrawings', 'preparation' => 'seesPreparations',
@@ -77,6 +77,8 @@ class Notice extends Model
         return match ($kind) {
             'request' => route('requests.show', $id),
             'report' => route('reports.show', $id),
+            // What was begun is only to be sent. Of one project the form opens on the day that is missing, and of several the person has to choose.
+            'reports' => isset($this->data['draft']) ? route('reports.show', $this->data['draft']) : ($this->data['isOnly'] ? route('reports.create', [$this->project_id, 'gun' => $this->data['day'][0]]) : route('home')),
             'invoice' => route('invoices.show', $id),
             'task' => route('tasks.show', $id),
             'extras' => route('stock', $id),

@@ -13,6 +13,7 @@ use App\Models\ChangeAnswer;
 use App\Models\ChangeLine;
 use App\Models\Contract;
 use App\Models\Customer;
+use App\Models\DailyReport;
 use App\Models\DayOff;
 use App\Models\Deal;
 use App\Models\Estimate;
@@ -34,7 +35,10 @@ use App\Models\ScheduleVersion;
 use App\Models\StockMovement;
 use App\Models\StockReserve;
 use App\Models\Transfer;
+use App\Models\User;
+use App\Support\Control\Duties;
 use App\Support\Estimate\Estimates;
+use App\Support\Notices;
 use App\Support\Report\Progress;
 use App\Support\Role;
 use App\Support\Schedule\Workdays;
@@ -356,6 +360,70 @@ class TwoPeopleTest extends TestCase
         $this->assertSame(self::ROUNDS, StockMovement::where('kind', 'use')->count());
         $this->assertNumbers(['60', '40'], [$this->stock($item)->used(), $this->stock($item)->at('site')]);
         $this->assertSame('60.0', $this->percent());
+    }
+
+    /**
+     * Foremen who have not written about the last working day, each in this project and in another one, with what they have begun.
+     *
+     * @return array<int, array{User, Project, DailyReport}>
+     */
+    private function owing(): array
+    {
+        [$line, $day] = [$this->line('1', '1000'), Duties::lastWorkday()];
+        $rows = array_map(function (int $round): array {
+            $this->people["usta{$round}"] = $foreman = $this->person("usta{$round}", [Role::Foreman]);
+            $foreman->memberProjects()->attach([$this->project->id, ($other = $this->makeProject("Körpü {$round}"))->id]);
+
+            return [$foreman, $other];
+        }, range(1, self::ROUNDS));
+        Duties::sync();
+        DB::table('report_duties')->update(['starts_on' => $day]);
+
+        return array_map(function (array $row, int $round) use ($line, $day): array {
+            $this->fill($report = $this->report("usta{$round}", more: ['work_date' => $day]), [[$line, '1']]);
+
+            return [...$row, $report];
+        }, $rows, range(1, self::ROUNDS));
+    }
+
+    /** One project after another is closed, and in the same moment a foreman of it sends what was missing, from another project. Nobody asks for it any more, and those who have not sent theirs are still asked. */
+    public function test_a_report_sent_while_another_project_is_closed_is_not_asked_for_again(): void
+    {
+        $rows = $this->owing();
+        foreach ($rows as [$foreman]) {
+            Notices::daily($foreman)['reports_on']();
+        }
+        $this->assertSame(self::ROUNDS, Notice::where('type', 'report_due')->count());
+        $late = $this->people['foreman'];
+        Notices::daily($late)['reports_on']();
+        $answers = $this->together(['foreman', 'director'], ['submit', 'shut'], array_map(fn (array $row) => $row[2]->id, $rows), array_map(fn (array $row) => $row[1]->id, $rows));
+        $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
+        $this->assertSame(self::ROUNDS, DailyReport::where('status', 'sent')->count());
+        $this->assertSame([$late->id], Notice::where('type', 'report_due')->pluck('notifiable_id')->all());
+    }
+
+    /** The first page of the day looks for a missing report, and on another screen the same person is just sending it. */
+    public function test_a_report_sent_while_the_day_begins_is_not_asked_for(): void
+    {
+        $rows = $this->owing();
+        $answers = $this->together('foreman', ['submit', 'first'], array_map(fn (array $row) => $row[2]->id, $rows), array_map(fn (array $row) => $row[0]->id, $rows));
+        $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
+        $this->assertSame(0, Notice::where('type', 'report_due')->count());
+    }
+
+    /** Whoever saves the card of a foreman holds that person and then wants all projects, to have them counted again. Whoever sends the report holds the project, and must not want the person as well. */
+    public function test_a_report_sent_while_the_card_of_its_author_is_saved_keeps_nobody_waiting(): void
+    {
+        $rows = $this->owing();
+        foreach ($rows as [$foreman]) {
+            Notices::daily($foreman)['reports_on']();
+        }
+        $answers = $this->together(['foreman', 'director'], ['submit', 'staff'], array_map(fn (array $row) => $row[2]->id, $rows), array_map(fn (array $row) => "{$row[0]->id}:storekeeper", $rows));
+        $this->assertSame([1 => array_fill(0, self::ROUNDS, 'passed'), 2 => array_fill(0, self::ROUNDS, 'passed')], $answers);
+        $this->assertSame(0, Notice::where('type', 'report_due')->count());
+        foreach ($rows as [$foreman]) {
+            $this->assertEqualsCanonicalizing(['foreman', 'storekeeper'], $foreman->roles()->pluck('role')->all());
+        }
     }
 
     public function test_two_payments_of_60_from_a_cash_box_with_100_only_one_passes(): void

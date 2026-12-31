@@ -9,7 +9,7 @@
     'Yeni, təsdiq gözləyir' => $task->isChanged() && ! $task->is_leaving && ! $gone ? [$task->wanted('quantity'), $task->wanted('starts_on'), $task->wanted('ends_on')] : null,
 ]))
 <p class="crumb"><a href="{{ route('schedule', $project->id) }}">İş qrafiki</a></p>
-<div class="head"><div><h1>{{ $task->title }}</h1><p class="hint"><span class="code">{{ $line->code() }}</span> {{ $line->name === $task->title ? $line->hint() : "{$line->name}. {$line->hint()}" }}<br><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p></div>@unless ($gone)@include('schedule.state', ['state' => $work?->state() ?? 'draft'])@endunless</div>
+<div class="head"><div><h1>{{ $task->title }}</h1><p class="hint"><span class="code">{{ $line->code() }}</span> {{ $line->name === $task->title ? $line->chosenHint() : "{$line->name}. {$line->chosenHint()}" }}<br><a href="{{ route('projects.show', $project->id) }}">{{ $project->title() }}</a></p></div>@unless ($gone)@include('schedule.state', ['state' => $work?->state() ?? 'draft'])@endunless</div>
 @if (! $canEnd && $errors->getBag('bitib')->any())<p class="note error" role="alert">{{ $errors->getBag('bitib')->first() }}</p>@endif
 
 @if ($gone)<p class="note warning">Bu iş qrafikdən çıxarılıb (versiya {{ $task->removed_in }}).</p>

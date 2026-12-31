@@ -9,6 +9,7 @@ use App\Models\Performer;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Site;
+use App\Models\Task;
 use App\Models\Transfer;
 use App\Models\User;
 use App\Support\Change\Changes;
@@ -131,6 +132,8 @@ class Projects
         $unbilled = array_filter(Coverage::load([$project->id]), fn (Coverage $goods) => collect($goods->open)->contains(fn (BigDecimal $rest) => $rest->isPositive()));
         $stock = Supply::amounts($project->id);
         $counts = array_filter([
+            // The defects that were found before the handover are tasks as well.
+            'Bitməyib: %d tapşırıq' => Task::open()->where('project_id', $project->id)->count(),
             // Two suppliers may have brought the same material.
             'Gəlib, amma invoysu yoxdur: %d material' => collect($unbilled)->keys()->unique(fn (string $key) => Str::afterLast($key, '.'))->count(),
             // Unlike the rest of this list they do not wait until the project is opened again, see Changes::close().

@@ -328,6 +328,20 @@ class Schedule
     }
 
     /**
+     * Of many projects those where firstNeeds() may find something: mostly nothing has to be asked project by project.
+     *
+     * @param  list<int>  $projectIds
+     * @param  list<string>  $refs  materials of these projects
+     * @return list<int>
+     */
+    public static function speaking(array $projectIds, array $refs): array
+    {
+        $named = Supply::only(DB::table('schedule_materials')->join('schedule_tasks', 'schedule_tasks.id', '=', 'schedule_materials.task_id')->whereIn(aside('project_id'), $projectIds)->whereNull('removed_in'), 'schedule_materials', $refs);
+
+        return [...$named->distinct()->pluck('project_id')->all(), ...DrawingCheck::sharing($projectIds)];
+    }
+
+    /**
      * What toBuy() says about these materials.
      *
      * @param  Collection<int, EstimateLine|ExtraMaterial>  $items

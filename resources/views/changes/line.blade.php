@@ -5,7 +5,7 @@
 @php([$unit, $isGone, $isOut, $page] = [$line->unit, $line->isRemoved(), $said['isOut'] ?? false, route('changes.show', $change->id)])
 @php($way = $said === null || $isOut ? null : ($said['quantity']->isZero() ? 'same' : ($said['quantity']->isPositive() ? 'more' : 'less')))
 <p class="crumb"><a href="{{ $page }}">{{ $change->title() }}</a></p>
-<h1><span class="code">{{ $line->code() }}</span> {{ $line->name }}</h1><p class="hint">{{ $line->hint() }}</p>
+<h1><span class="code">{{ $line->code() }}</span> {{ $line->name }}</h1><p class="hint">{{ $line->chosenHint() }}</p>
 <dl class="sums small"><div><dt>Müqavilədə</dt><dd>{{ $signed ? qty($signed[0])." {$unit}" : 'yoxdur' }}</dd></div><div><dt>İndi smetada</dt><dd>{{ $isGone ? 'yoxdur' : qty($line->plan())." {$unit}" }}</dd></div>
 <div><dt>Görülüb</dt><dd>{{ qty($done) }} {{ $unit }}</dd></div><div><dt>Satış qiyməti</dt><dd>{{ $line->sale_price === null ? 'məlum deyil' : price($line->sale_price).' AZN' }}</dd></div></dl>
 @foreach ($parts as $part)<p class="hint">Eyni iş başqa qiymətlə: <a href="{{ route('changes.line', [$change->id, 'movqe' => $part->id]) }}">{{ $part->code() }}</a>, {{ qty($part->plan()) }} {{ $part->unit }}{{ $part->sale_price === null ? '' : ', '.price($part->sale_price).' AZN' }}. Görülən iş hamısı üzrə birlikdə yoxlanılır.</p>@endforeach

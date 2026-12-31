@@ -17,6 +17,7 @@ use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Closure;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Database\Query\Expression;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
@@ -53,10 +54,13 @@ class Supply
      */
     private static function movements(int|array $projectIds, ?array $refs): Builder
     {
-        $project = aside('stock_movements.project_id', $refs !== null);
-        $query = DB::table('stock_movements');
+        return self::only(self::in(DB::table('stock_movements'), aside('stock_movements.project_id', $refs !== null), $projectIds), 'stock_movements', $refs);
+    }
 
-        return self::only(is_array($projectIds) ? $query->whereIn($project, $projectIds) : $query->where($project, $projectIds), 'stock_movements', $refs);
+    /** @param int|array<int> $projectIds one or several */
+    private static function in(Builder $query, Expression|string $project, int|array $projectIds): Builder
+    {
+        return is_array($projectIds) ? $query->whereIn($project, $projectIds) : $query->where($project, $projectIds);
     }
 
     /**
@@ -83,21 +87,22 @@ class Supply
     }
 
     /**
+     * @param  int|array<int>  $projectId  one, or several at once
      * @param  ?array  $sources  if they have been read for many projects together, see sourcesOf()
      * @return array<string, ItemStock> by position, with what the company has paid for it
      */
-    public static function stock(int $projectId, ?array $refs = null, ?array $sources = null): array
+    public static function stock(int|array $projectId, ?array $refs = null, ?array $sources = null): array
     {
         if (! $items = self::amounts($projectId, $refs)) {
             return [];
         }
         $asked = array_keys($items);
-        $sources = array_filter($items, fn (ItemStock $item) => $item->hasCome()) ? $sources ?? self::sources($projectId) : [];
+        $sources = array_filter($items, fn (ItemStock $item) => $item->hasCome()) ? $sources ?? array_replace(...self::sourcesOf(array_values((array) $projectId))) : [];
         if ($sources && $refs !== null) {
             $refs = array_map(strval(...), array_unique([...$refs, ...array_merge(...array_map(fn ($ref) => array_keys(self::upstream((string) $ref, $sources)), $refs))]));
         }
         // Goods that came without a price stay apart, one by one: an invoice may say what each of them cost. So do those that stand in an invoice with installation: its price goes before that of the order.
-        $packed = 'coalesce(stock_movements.estimate_line_id, -stock_movements.extra_material_id) in (select coalesce(goods.estimate_line_id, -goods.extra_material_id) from invoice_lines as goods where goods.project_id = '.$projectId.' and not goods.is_labour and goods.invoice_id in ('.Coverage::PACKED.'))';
+        $packed = 'coalesce(stock_movements.estimate_line_id, -stock_movements.extra_material_id) in (select coalesce(goods.estimate_line_id, -goods.extra_material_id) from invoice_lines as goods where goods.project_id in ('.implode(', ', array_map(intval(...), (array) $projectId)).') and not goods.is_labour and goods.invoice_id in ('.Coverage::PACKED.'))';
         $alone = fn (string $column) => "case when receipt_line_id is not null and (receipt_lines.price is null or {$packed}) then {$column} end";
         $rows = self::movements($projectId, $refs)->leftJoin('receipt_lines', 'receipt_lines.id', '=', 'stock_movements.receipt_line_id')
             ->where('owner', 'company')->whereIn('kind', ['receipt', 'supplier_return'])
@@ -263,10 +268,16 @@ class Supply
         return $sums;
     }
 
-    /** @return array<string, BigDecimal> what the company has had from its suppliers, without what went back to them, by position. What another building has given counts where it is now */
-    public static function bought(int $projectId, array $refs): array
+    /**
+     * What the company has had from its suppliers, without what went back to them. What another building has given counts where it is now.
+     *
+     * @param  int|array<int>  $projectIds
+     * @param  string  $owner  "customer": the same of what the customer has brought
+     * @return array<string, BigDecimal> by position
+     */
+    public static function bought(int|array $projectIds, array $refs, string $owner = 'company'): array
     {
-        return self::movements($projectId, $refs)->where('owner', 'company')->whereIn('kind', ['receipt', 'supplier_return', 'transfer'])->groupBy('estimate_line_id', 'extra_material_id')
+        return self::movements($projectIds, $refs)->where('owner', $owner)->whereIn('kind', ['receipt', 'supplier_return', 'transfer'])->groupBy('estimate_line_id', 'extra_material_id')
             ->get(['estimate_line_id', 'extra_material_id', Exact::sum('case when to_place is null then -quantity else quantity end', 'quantity')])
             ->mapWithKeys(fn (object $row) => [self::ref($row) => decimal($row->quantity)])->all();
     }
@@ -280,16 +291,17 @@ class Supply
     /**
      * What the suppliers still have to bring, line by line.
      *
+     * @param  int|array<int>  $projectIds
      * @param  ?array<string>  $refs  null for the whole project
-     * @return Collection<int, object{id: int, order_id: int, supplier_id: int, expected_on: ?string, estimate_line_id: ?int, extra_material_id: ?int, for_site_id: ?int, price: int|float|string|null, approval_id: ?int, left: BigDecimal}>
+     * @return Collection<int, object{id: int, order_id: int, supplier_id: int, supplier: string, expected_on: ?string, estimate_line_id: ?int, extra_material_id: ?int, for_site_id: ?int, price: int|float|string|null, approval_id: ?int, left: BigDecimal}>
      */
-    public static function arriving(int $projectId, ?array $refs): Collection
+    public static function arriving(int|array $projectIds, ?array $refs): Collection
     {
-        $query = DB::table('purchase_order_lines')
-            ->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_lines.order_id')
+        $query = self::in(DB::table('purchase_order_lines'), aside('purchase_orders.project_id', $refs !== null), $projectIds)
+            ->join('purchase_orders', 'purchase_orders.id', '=', 'purchase_order_lines.order_id')->join('suppliers', 'suppliers.id', '=', 'purchase_orders.supplier_id')
             ->join('material_request_lines', 'material_request_lines.id', '=', 'purchase_order_lines.request_line_id')->join('material_requests', 'material_requests.id', '=', 'material_request_lines.request_id')
-            ->where(aside('purchase_orders.project_id', $refs !== null), $projectId)->whereIn('purchase_orders.status', PurchaseOrder::OPEN)
-            ->select('purchase_order_lines.id', 'purchase_order_lines.quantity', 'purchase_order_lines.price', 'purchase_order_lines.approval_id', 'estimate_line_id', 'extra_material_id', 'material_request_lines.for_site_id', 'order_id', 'supplier_id', 'expected_on', 'request_line_id', 'material_request_lines.quantity as wanted', 'stock_quantity', 'material_requests.sent_at as asked_at')
+            ->whereIn('purchase_orders.status', PurchaseOrder::OPEN)
+            ->select('purchase_order_lines.id', 'purchase_order_lines.quantity', 'purchase_order_lines.price', 'purchase_order_lines.approval_id', 'estimate_line_id', 'extra_material_id', 'material_request_lines.for_site_id', 'order_id', 'supplier_id', 'suppliers.name as supplier', 'expected_on', 'request_line_id', 'material_request_lines.quantity as wanted', 'stock_quantity', 'material_requests.sent_at as asked_at')
             // Asked in one go, as in ordered().
             ->selectSub(self::come()->whereColumn('receipt_lines.order_line_id', 'purchase_order_lines.id')->select(Exact::sum('stock_movements.quantity', 'quantity')), 'came')
             // With all the other orders for the same request.
@@ -301,18 +313,45 @@ class Supply
         });
     }
 
-    /** @return array<string, BigDecimal> asked for and not yet ordered, by position */
-    public static function requested(int $projectId, array $refs): array
+    /**
+     * The same as the orders that bring it: the nearest day first, and those without a day last. An order may have a material in several lines, and it comes in one go all the same.
+     *
+     * @param  Collection<int, object>  $rows  see arriving()
+     * @return array<string, list<object{order_id: int, supplier: string, expected_on: ?string, left: BigDecimal}>> by position
+     */
+    private static function orders(Collection $rows): array
     {
-        return self::leftover(self::asking($projectId, $refs), fn (object $row) => $row->left);
+        return $rows->filter(fn (object $row) => $row->left->isPositive())->groupBy(self::ref(...))->map(fn (Collection $rows) => $rows->groupBy('order_id')
+            ->map(fn (Collection $lines) => (object) ['order_id' => $lines[0]->order_id, 'supplier' => $lines[0]->supplier, 'expected_on' => $lines[0]->expected_on, 'left' => BigDecimal::sum(...$lines->pluck('left'))])
+            ->sortBy(fn (object $order) => [$order->expected_on ?? '9999', $order->order_id])->values()->all())->all();
     }
 
-    /** @return Collection<int, object{id: int, estimate_line_id: ?int, extra_material_id: ?int, for_site_id: ?int, left: BigDecimal}> the same line by line, never below zero */
-    public static function asking(int $projectId, array $refs): Collection
+    /**
+     * Everything that the requests ask for, whatever has become of it since. A draft asks nobody for anything yet.
+     *
+     * @param  int|array<int>  $projectIds
+     * @return array<string, BigDecimal> by position
+     */
+    public static function asked(int|array $projectIds, array $refs): array
     {
-        $query = DB::table('material_request_lines')
+        $query = self::in(DB::table('material_request_lines'), aside('material_requests.project_id'), $projectIds)->join('material_requests', 'material_requests.id', '=', 'material_request_lines.request_id')
+            ->whereNotIn('material_requests.status', ['draft', 'cancelled'])->where('material_request_lines.status', '!=', 'cancelled')->groupBy('estimate_line_id', 'extra_material_id');
+
+        return self::only($query, 'material_request_lines', $refs)->get(['estimate_line_id', 'extra_material_id', Exact::sum('quantity', 'quantity')])->mapWithKeys(fn (object $row) => [self::ref($row) => decimal($row->quantity)])->all();
+    }
+
+    /** @param int|array<int> $projectIds @return array<string, BigDecimal> asked for and not yet ordered, by position */
+    public static function requested(int|array $projectIds, array $refs): array
+    {
+        return self::leftover(self::asking($projectIds, $refs), fn (object $row) => $row->left);
+    }
+
+    /** @param int|array<int> $projectIds @return Collection<int, object{id: int, estimate_line_id: ?int, extra_material_id: ?int, for_site_id: ?int, left: BigDecimal}> the same line by line, never below zero */
+    public static function asking(int|array $projectIds, array $refs): Collection
+    {
+        $query = self::in(DB::table('material_request_lines'), aside('material_requests.project_id'), $projectIds)
             ->join('material_requests', 'material_requests.id', '=', 'material_request_lines.request_id')
-            ->where(aside('material_requests.project_id'), $projectId)->whereIn('material_requests.status', MaterialRequest::OPEN)
+            ->whereIn('material_requests.status', MaterialRequest::OPEN)
             ->where('material_request_lines.status', '!=', 'cancelled')
             ->select('material_request_lines.id', 'quantity', 'stock_quantity', 'estimate_line_id', 'extra_material_id', 'for_site_id', 'sent_at as asked_at');
         $rows = self::only($query, 'material_request_lines', $refs)->get();
@@ -354,13 +393,14 @@ class Supply
         $check ??= DrawingCheck::needed($project, $items);
         $goods = $check?->wanting($items) ?? $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => ['item' => $item]])->all();
         $refs = array_keys($goods);
-        [$stock, $onWay, $requested] = [self::amounts($project->id, $refs), self::onWay($project->id, $refs), self::requested($project->id, $refs)];
+        [$stock, $arriving, $requested] = [self::amounts($project->id, $refs), self::arriving($project->id, $refs), self::requested($project->id, $refs)];
+        [$onWay, $orders] = [self::leftover($arriving, fn (object $row) => $row->left), self::orders($arriving)];
 
-        return function (array $more) use ($items, $check, $isAsked, $goods, $stock, $onWay, $requested): array {
+        return function (array $more) use ($items, $check, $isAsked, $goods, $stock, $onWay, $orders, $requested): array {
             $alone = [];
             foreach ($goods as $ref => ['item' => $item]) {
                 $here = $stock[$ref] ??= new ItemStock;
-                $alone[$ref] = new Need($item instanceof EstimateLine ? $item->plan() : null, $here->used(), $here->onHand(), BigDecimal::sum($onWay[$ref] ?? 0, $more[$ref] ?? 0), $requested[$ref] ?? BigDecimal::zero());
+                $alone[$ref] = new Need($item instanceof EstimateLine ? $item->plan() : null, $here->used(), $here->onHand(), BigDecimal::sum($onWay[$ref] ?? 0, $more[$ref] ?? 0), $requested[$ref] ?? BigDecimal::zero(), orders: $orders[$ref] ?? []);
             }
             $shares = $check ? new Shares($goods, $alone, $stock, $isAsked) : null;
 

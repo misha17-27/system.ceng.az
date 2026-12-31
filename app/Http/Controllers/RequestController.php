@@ -13,6 +13,7 @@ use App\Rules\Amount;
 use App\Support\Approval\Clearance;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Drawing\Gap;
+use App\Support\Estimate\Estimates;
 use App\Support\Notices;
 use App\Support\Schedule\Schedule;
 use App\Support\Schedule\WorkMaterial;
@@ -151,7 +152,7 @@ class RequestController extends Controller
 
         $isKnown = $item && ! $item instanceof Gap;
 
-        return $this->pick($request, $project, ['title' => $title, 'back' => $back, 'backText' => $backText, 'fields' => 'requests.fields', 'need' => $need,
+        return $this->pick($request, $project, ['title' => $title, 'back' => $back, 'backText' => $backText, 'fields' => 'requests.fields', 'need' => $need, 'atFirst' => Estimates::atFirst($item),
             // It may lie in the store and be meant for another building or another request.
             'inStore' => $isKnown ? Kept::ofItem($item, $project->id) : null, 'isShared' => $isKnown && $project->shares($item), ...$gap ? [
             'keep' => ['ferq' => $gap->ref], 'preset' => $this->preset($gap, Supply::lacking($gap, $ref === '' ? null : $item, $check)[1], isNew: $ref === ''),

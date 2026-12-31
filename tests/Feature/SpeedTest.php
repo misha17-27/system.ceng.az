@@ -301,7 +301,7 @@ class SpeedTest extends TestCase
     private function pages(array $opened = []): array
     {
         // What a new day brings up to date is asked about only once, with the first page.
-        $isNoNewDay = array_fill_keys(['reminded_on', 'tenders_on', 'warned_on'], today()->format('Y-m-d'));
+        $isNoNewDay = array_fill_keys(['reminded_on', 'tenders_on', 'warned_on', 'reports_on'], today()->format('Y-m-d'));
         $counts = [];
         foreach (Route::getRoutes()->getRoutes() as $route) {
             [$name, $address] = [$route->getName(), $route->uri()];
@@ -358,6 +358,30 @@ class SpeedTest extends TestCase
         }
         $this->assertSame([], $grown);
         $this->assertNoTableIsReadWhole();
+    }
+
+    /** Everything that anybody does stands in the journal, and the card of a customer asks it for a few sign-ins. */
+    public function test_the_last_sign_ins_are_found_without_reading_the_journal(): void
+    {
+        $opened = function (): int {
+            $this->statements = [];
+            $this->switchTo('director')->get(route('customers.edit', $this->project->customer_id))->assertOk()->assertSeeText('Son giriş');
+
+            return end($this->asked)[1];
+        };
+        // The first visit also asks for the roles of the director.
+        $opened();
+        $few = $opened();
+        $this->project->members()->attach(array_map(fn (int $number) => $this->person("nümayəndə{$number}", [Role::Customer])->id, range(1, 5)));
+        $this->assertSame($few, $opened());
+
+        $asked = array_values(array_filter(array_keys($this->statements), fn (string $sql) => str_contains($sql, 'log_entries')));
+        $this->assertCount(1, $asked);
+        // In a nearly empty table PostgreSQL reads all of it, unless it is told not to.
+        $isLite = DB::getDriverName() === 'sqlite';
+        $isLite || DB::statement('set local enable_seqscan to off');
+        $plan = json_encode(DB::select(($isLite ? 'explain query plan ' : 'explain ').$asked[0], $this->statements[$asked[0]]));
+        $this->assertStringContainsString($isLite ? 'SEARCH log_entries USING INDEX log_entries_sign_ins_index (user_id=?)' : 'using log_entries_sign_ins_index on log_entries', $plan);
     }
 
     /** Nearly everything that people press in a day is a draft, a request, a task or a photo. In a big project it takes a second or two to count the warnings again, and none of them follows from these. */

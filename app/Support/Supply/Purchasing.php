@@ -115,9 +115,11 @@ class Purchasing
      */
     public function inOrder(Collection $lines): Collection
     {
-        foreach ($lines->groupBy('request.project_id') as $some) {
+        $projects = $lines->groupBy('request.project_id');
+        $speaking = array_flip(Schedule::speaking($projects->keys()->all(), $lines->map(fn (MaterialRequestLine $line) => $line->ref())->unique()->values()->all()));
+        foreach ($projects as $id => $some) {
             $project = $some->first()->request->project;
-            $needs = Schedule::firstNeeds($project, $some->map(fn (MaterialRequestLine $line) => $line->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref()));
+            $needs = ! isset($speaking[$id]) ? [] : Schedule::firstNeeds($project, $some->map(fn (MaterialRequestLine $line) => $line->item())->unique(fn (EstimateLine|ExtraMaterial $item) => $item->ref()));
             $some->each(fn (MaterialRequestLine $line) => $line->need = $needs[$line->ref()][$project->shares($line->item()) ? (int) $line->for_site_id : 0] ?? null);
         }
 

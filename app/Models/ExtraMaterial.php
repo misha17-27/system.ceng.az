@@ -61,6 +61,12 @@ class ExtraMaterial extends Model
         return 'Smetadan kənar material'.($this->parent_line_id ? ', əlavə detal' : '');
     }
 
+    /** No estimate has it, so there is no version to name, see EstimateLine. */
+    public function chosenHint(): string
+    {
+        return $this->hint();
+    }
+
     public function isApproved(): bool
     {
         return $this->approved_at !== null;

@@ -43,7 +43,7 @@ class PurchasesTest extends TestCase
         $this->assertSame('partial', $order->fresh()->status);
         $this->assertNumbers(['60', '40'], [$this->need($item)->onHand, $this->need($item)->onWay]);
         $this->switchTo('buyer')->get(route('orders.show', $order->id))
-            ->assertSeeInOrder(['Qismən qəbul edilib', 'data-l="Sifariş">100 m²', 'data-l="Gəlib">60 m²', 'data-l="Açıq qalıb">40 m²'], false);
+            ->assertSeeInOrder(['Qismən qəbul edilib', 'data-l="Sifariş">100 m²', 'data-l="Gəlib">60 m²', 'data-l="Açıq qalıb"><span>40 m²'], false);
         $line = MaterialRequestLine::sole();
         $this->assertSame(['partial', 'partial'], [$line->status, $line->request->status]);
 
@@ -215,6 +215,60 @@ class PurchasesTest extends TestCase
         foreach ([route('orders.show', $order->id), route('purchases'), route('suppliers.show', $this->supplier->id)] as $page) {
             $this->get($page)->assertSee('30,00 AZN')->assertSee('natamam');
         }
+    }
+
+    /** 100 m³ at 80 are ordered and 90 have come: the 10 that are still open are worth 800. What the supplier takes for the delivery is no material that is missing. */
+    public function test_an_open_order_says_what_its_rest_is_worth(): void
+    {
+        $lines = [[$this->decided($this->line('1', '1000', 'UM', ['name' => 'Beton', 'unit' => 'm³']), '100'), '100', '80'], [$this->decided($this->line('14', '500'), '40'), '40', '12']];
+        $order = $this->buy($lines, ['delivery_cost' => '150']);
+        $page = fn (PurchaseOrder $order, string $who = 'buyer') => $this->said($this->switchTo($who)->get(route('orders.show', $order->id))->assertOk());
+        $this->assertStringContainsString('Cəmi 8 630,00 AZN Hələ gəlməyib 8 480,00 AZN', $page($order));
+        $this->receive($order, '90', '40');
+        foreach (['buyer', 'finance', 'director', 'pricer'] as $who) {
+            $this->assertStringContainsString('Cəmi 8 630,00 AZN Hələ gəlməyib 800,00 AZN', $said = $page($order, $who));
+            $this->assertStringContainsString('100 m³ 90 m³ 10 m³ 800,00 AZN 80,00 8 000,00', $said);
+            // All of this one is here, and nothing is worth nothing.
+            $this->assertStringContainsString('40 m² 40 m² 0 m² 12,00 480,00', $said);
+        }
+        // Whoever sees no prices of orders counts the goods and nothing else.
+        foreach (['manager', 'storekeeper'] as $who) {
+            $this->assertStringContainsString('100 m³ 90 m³ 10 m³', $page($order, $who));
+            $this->get(route('orders.show', $order->id))->assertDontSee('800,00')->assertDontSee('Hələ gəlməyib');
+        }
+
+        // Nothing is waited for any more, for one reason or another.
+        $this->receive($order, '10');
+        $this->assertStringContainsString('Qəbul edilib', $page($order));
+        $this->assertStringNotContainsString('Hələ gəlməyib', $page($order));
+        $order = $this->ordered($this->line('15', '100'), '20');
+        $this->assertStringContainsString('Hələ gəlməyib 200,00 AZN', $page($order));
+        $this->post(route('orders.cancel', $order->id), ['reason' => 'Bahadır'])->assertSessionHasNoErrors();
+        $this->assertStringNotContainsString('Hələ gəlməyib', $page($order));
+        // Nobody has placed it, and in a closed project nobody will.
+        $order = $this->buy([[MaterialRequestLine::latest('id')->first(), '20', '10']], ['action' => 'draft']);
+        $this->closeProject();
+        $this->assertStringContainsString('Qaralama', $page($order));
+        $this->assertStringNotContainsString('Hələ gəlməyib', $page($order));
+    }
+
+    public function test_rest_of_an_order_is_rounded_line_by_line_and_says_what_is_not_known(): void
+    {
+        $lines = array_map(fn (string $seq) => $this->decided($this->line($seq, '100'), '10'), ['14', '15', '16', '17']);
+        $rest = fn (PurchaseOrder $order) => preg_match('/Hələ gəlməyib (.*?) Kod Material/u', $this->said($this->switchTo('buyer')->get(route('orders.show', $order->id))->assertOk()), $found) ? $found[1] : null;
+        // 3 × 0,335 = 1,005, so 1,01 twice. That more has come of the third than was ordered makes the others no cheaper.
+        $order = $this->buy([[$lines[0], '10', '0,335'], [$lines[1], '10', '0,335'], [$lines[2], '10', '50']]);
+        $this->postReceipt($this->startReceipt($order), ['7', '7', '12'], ['confirm_over' => 1])->assertSessionHasNoErrors();
+        $this->assertSame('2,02 AZN', $rest($order));
+
+        $order = $this->buy([[$lines[3], '6', '10'], [$this->decided($this->line('18', '100'), '5'), '5', ''], [$this->decided($this->line('19', '100'), '5'), '5', '0']]);
+        $this->assertSame('60,00 AZN natamam: bəzi qiymətlər məlum deyil', $rest($order));
+        // Only what still has to come matters: the one without a price is here, and then it is the only one that is not.
+        $this->receive($order, '2', '5');
+        $this->assertSame('40,00 AZN', $rest($order));
+        $order = $this->buy([[$lines[3], '4', '10'], [$this->decided($this->line('20', '100'), '5'), '5', '']]);
+        $this->receive($order, '4', '1');
+        $this->assertSame('məlum deyil', $rest($order));
     }
 
     public function test_draft_order_is_seen_only_by_those_who_buy(): void

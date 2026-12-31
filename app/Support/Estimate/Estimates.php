@@ -7,11 +7,13 @@ use App\Models\ChangeLine;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\EstimateVersion;
+use App\Models\ExtraMaterial;
 use App\Models\ImportDraft;
 use App\Models\PriceChange;
 use App\Models\Project;
 use App\Models\User;
 use App\Support\Drawing\Drawings;
+use App\Support\Drawing\Gap;
 use App\Support\Files;
 use App\Support\Notices;
 use App\Support\Schedule\Planning;
@@ -401,6 +403,26 @@ class Estimates
         $version = new EstimateVersion;
         $version->forceFill(['estimate_id' => $estimate->id, ...$estimate->only(['version', 'origin', 'file', 'dated_on', 'note']), 'user_id' => $user->id])->save();
         DB::table('estimate_version_lines')->insertUsing(['estimate_version_id', 'estimate_line_id', ...self::LINE], $estimate->lines()->reorder()->toBase()->selectRaw("{$version->id} as estimate_version_id")->addSelect(['id', ...self::LINE]));
+    }
+
+    /**
+     * How much of it the first version had, if that is not what the estimate has now. For the one position that somebody has chosen: it asks the database.
+     *
+     * @param  EstimateLine|ExtraMaterial|Gap|null  $item  only the first of them stands in an estimate
+     */
+    public static function atFirst(?object $item): ?string
+    {
+        if (! $item instanceof EstimateLine || $item->estimate->version === 1) {
+            return null;
+        }
+        $first = DB::table('estimate_version_lines')->where('estimate_line_id', $item->id)
+            ->whereIn('estimate_version_id', fn (Builder $query) => $query->from('estimate_versions')->where('estimate_id', $item->estimate_id)->where('version', 1)->select('id'))->value('quantity');
+        if ($first === null) {
+            return 'yox idi';
+        }
+
+        // Its unit is the same: another one makes another line, see EstimateChanges.
+        return decimal($first)->isEqualTo($item->plan()) ? null : qty(decimal($first))." {$item->unit}";
     }
 
     /** The lines of an earlier version, by the names the present ones have. */

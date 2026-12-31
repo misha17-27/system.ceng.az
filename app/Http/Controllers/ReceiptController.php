@@ -11,6 +11,7 @@ use App\Models\ReceiptLine;
 use App\Models\Supplier;
 use App\Rules\Amount;
 use App\Support\Approval\Clearance;
+use App\Support\Estimate\Estimates;
 use App\Support\Money\Coverage;
 use App\Support\Notices;
 use App\Support\Supply\DirectUse;
@@ -117,7 +118,7 @@ class ReceiptController extends Controller
 
         return $this->pick($request, $receipt->project, [
             'title' => 'Material əlavə et', 'back' => route('receipts.show', $id), 'backText' => $receipt->title(), 'fields' => 'receipts.fields', 'also' => Items::leftBehind($receipt->project),
-            'priced' => $this->entersPrice($request, $receipt), 'need' => $item ? Supply::needs($receipt->project, [$item])[$item->ref()] : null,
+            'priced' => $this->entersPrice($request, $receipt), 'need' => $item ? Supply::needs($receipt->project, [$item])[$item->ref()] : null, 'atFirst' => Estimates::atFirst($item),
         ]);
     }
 

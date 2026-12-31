@@ -6,6 +6,7 @@ use App\Models\DayOff;
 use App\Models\Performer;
 use App\Models\User;
 use App\Support\Control\Control;
+use App\Support\Notices;
 use App\Support\Text;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Arr;
@@ -56,6 +57,7 @@ class DaysOff
             }
             $off = DayOff::create([...Arr::only($data, ['kind', 'starts_on', 'ends_on', 'name']), ...$whose, 'user_id' => $user->id, 'form_key' => $key]);
             journal("İstirahət günü yazıldı: {$off->said()}, {$off->period()}");
+            self::told($off);
 
             return $off;
         });
@@ -78,12 +80,21 @@ class DaysOff
         }
     }
 
+    /** On a day off nobody owes a report, and what comes after it is in time until later. The masters write none. */
+    private static function told(DayOff $off): void
+    {
+        if ($off->performer_id === null) {
+            Notices::reports($off->person_id);
+        }
+    }
+
     /** Salaries that have been confirmed stay as they are. */
     public function drop(DayOff $off): void
     {
         all_or_nothing(function () use ($off) {
             if (DayOff::whereKey($off->id)->delete()) {
                 journal("İstirahət günü silindi: {$off->said()}, {$off->period()}");
+                self::told($off);
             }
         });
     }

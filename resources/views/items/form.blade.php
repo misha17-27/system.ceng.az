@@ -3,7 +3,7 @@
 @section('content')
 <div class="narrow"><p class="crumb"><a href="{{ $url }}">Başqa material seç</a></p>
 @if ($item)
-<h1>{{ $item->name }}</h1><p class="hint"><span class="code">{{ $item->code() }}</span> {{ $item->hint() }}</p>
+<h1>{{ $item->name }}</h1><p class="hint"><span class="code">{{ $item->code() }}</span> {{ $item->chosenHint() }}</p>
 @else
 <h1>Smetada olmayan material</h1>
 <p>{{ $parent ? "Əsas material: {$parent->code()} {$parent->name}" : 'Ayrıca material, əlavə detal deyil.' }}</p>

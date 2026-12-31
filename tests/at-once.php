@@ -15,6 +15,7 @@
  *        ... give <quantity>:<from line>:<to line>[:<form key>], confirm <transfer>, withdraw <transfer>, undo <transfer>
  *        ... reserve <quantity>:<position>:<building>[:<form key>], provide <quantity>:<line of a request> (what the buyer takes from the store)
  *        ... change <change of the contract> (approves it), sheet <what the customer was sent>:<answer, or "back">, ask <draft of an estimate>:<form key> (for a change, from the file)
+ *        ... submit <report> (sends it), shut <project> (closes it), first <person> (the first page of the day)
  *        ... send <change of the contract>[:<form key>] (to the customer), signed <change of the contract>:<answer> (on paper, the file is photo.jpg)
  *        ... attend <project>:<master>:<share of the day, or how many of a crew>:<day>, rest <first day of a holiday>:<last day>[:<form key>]
  *        ... divide <installation in the price>:<invoice line>, met <answer to "Eyni işdir?">:<terms>:<invoice line>
@@ -64,6 +65,7 @@ use App\Support\Mobilization\Preparations;
 use App\Support\Money\Billing;
 use App\Support\Money\Money;
 use App\Support\Money\PayList;
+use App\Support\Notices;
 use App\Support\Projects;
 use App\Support\Report\Reporting;
 use App\Support\Schedule\Planning;
@@ -182,6 +184,21 @@ $prepare = [
         $report = DailyReport::findOrFail($what);
 
         return fn () => app(Reporting::class)->approve($report, $user);
+    },
+    'submit' => function (string $what): Closure {
+        $report = DailyReport::findOrFail($what);
+
+        return fn () => app(Reporting::class)->send($report);
+    },
+    'shut' => function (string $what): Closure {
+        $done = Project::findOrFail($what);
+
+        return fn () => app(Projects::class)->close($done);
+    },
+    'first' => function (string $what): Closure {
+        $person = User::findOrFail($what);
+
+        return fn () => Notices::daily($person)['reports_on']();
     },
     'pay' => function (string $what) use ($project, $user): Closure {
         [$amount, $account, $key] = [...explode(':', $what), (string) Str::uuid()];
@@ -399,7 +416,7 @@ $prepare = [
 // without a lock both people then read the same 40, or the same last code of a project. Rounds without it catch a database that is busy.
 $pause = 0;
 DB::listen(function (QueryExecuted $query) use (&$pause): void {
-    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates|stock_reserves|transfers|performers|deals|accruals|changes|change_lines|change_answers|attendances|days_off)"|"code" from "projects"/', $query->sql)) {
+    if ($pause && str_starts_with($query->sql, 'select') && preg_match('/from "(stock_movements|money_operations|payment_allocations|invoices|offers|tenders|contracts|estimates|import_drafts|assistant_keys|schedule_tasks|schedule_versions|attachments|users|user_roles|approvals|approval_items|preparation_templates|stock_reserves|transfers|performers|deals|accruals|changes|change_lines|change_answers|attendances|days_off|report_duties|daily_reports)"|"code" from "projects"/', $query->sql)) {
         usleep($pause);
     }
 });
