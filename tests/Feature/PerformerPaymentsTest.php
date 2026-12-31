@@ -296,7 +296,7 @@ class PerformerPaymentsTest extends TestCase
             $payments->unique('list_key')->count(), $payments->unique('id')->count(), $this->balance($box), array_map(fn (int $who) => (string) $this->wages()->debt($who, $this->project->id)->debt, [$elshan, $kamil, $rauf]),
             array_map(fn (int $who) => (string) $this->wages()->debt($who, $this->project->id)->advance, [$elshan, $kamil, $rauf]),
         ]);
-        $this->assertSame("Siyahı ilə ödəniş yazıldı: Elşən (№ {$payments[0]->id}), Kamil (№ {$payments[1]->id}), Rauf (№ {$payments[2]->id})", LogEntry::latest('id')->value('text'));
+        $this->assertSame("Siyahı ilə ödəniş yazıldı, 3 nəfər: Elşən (№ {$payments[0]->id}); Kamil (№ {$payments[1]->id}); Rauf (№ {$payments[2]->id})", LogEntry::latest('id')->value('text'));
         // One paper for all of them. Every payment leads to it and to the others of the same list.
         $file = Attachment::sole();
         foreach ($payments as $payment) {
