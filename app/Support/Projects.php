@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\Change;
 use App\Models\DailyReport;
 use App\Models\Notice;
+use App\Models\Performer;
 use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Site;
@@ -14,13 +15,17 @@ use App\Support\Change\Changes;
 use App\Support\Control\Duties;
 use App\Support\Estimate\Estimates;
 use App\Support\Labour\Deals;
+use App\Support\Labour\Salary;
+use App\Support\Labour\Undone;
 use App\Support\Money\Coverage;
 use App\Support\Money\ProjectMoney;
+use App\Support\Money\Sums;
 use App\Support\Supply\ItemStock;
 use App\Support\Supply\Kept;
 use App\Support\Supply\Supply;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -118,7 +123,7 @@ class Projects
     /**
      * What the question before the closing names: most of it cannot be done in a closed project any more. In a big project it takes a while to find out.
      *
-     * @return list<string>
+     * @return list<string|array{string, string}> with the page where it is put right, if it is a single one
      */
     public function unfinished(Project $project, User $user): array
     {
@@ -136,12 +141,39 @@ class Projects
             'Sifarişlər üçün ayrılıb, hələ sahəyə verilməyib: %d material' => count(array_filter(Kept::of($project->id, $stock, isWhole: true), fn (Kept $item) => $item->claims() !== [])),
             'Anbarda və sahədə qalıb: %d material' => count(array_filter($stock, fn (ItemStock $item) => $item->onHand()->isPositive())),
         ]);
-        $debt = (new ProjectMoney($project))->debt;
+        $sums = new Sums([$project->id]);
+        $undone = Undone::of($project, $sums->wages())->groupBy('kind')->map(fn (Collection $some, string $kind) => [Undone::KINDS[$kind].': '.Text::some($some->pluck('name')->all(), 5), route('deals', $project->id).'#ne-etmeli']);
 
-        return [
-            ...array_map('sprintf', array_keys($counts), $counts),
-            ...$debt->isPositive() ? ['Ödənilməmiş borc'.($user->seesCash() ? ': '.azn($debt).' AZN' : ' var').'. Borc ödənilənə qədər layihəni “Təhvil verilib” statusunda saxlamaq daha yaxşıdır.'] : [],
-        ];
+        return [...array_map('sprintf', array_keys($counts), $counts), ...$undone->values(), ...self::unpaidDays($project), ...self::owed(new ProjectMoney($project, $sums), $user)];
+    }
+
+    /**
+     * Whoever is paid by the month or by the day and still works there today. Closing the project ends his work as well, and then nobody can confirm the days of this month any more.
+     *
+     * @return list<array{string, string}>
+     */
+    private static function unpaidDays(Project $project): array
+    {
+        $today = today()->format('Y-m-d');
+        // Whoever has left before has a month that is over, see Undone.
+        $rows = array_filter(Salary::of($project->id, today()), fn (object $row) => $row->accrual === null && $row->days->isPositive() && $row->from <= $today && ($row->deal->ends_on === null || substr($row->deal->ends_on, 0, 10) >= $today));
+        $names = $rows === [] ? [] : Performer::whereIntegerInRaw('id', array_map(fn (object $row) => $row->deal->performer_id, $rows))->orderBy('id')->pluck('name')->all();
+
+        return $names === [] ? [] : [['Bu ayın maaşı hələ təsdiqlənməyib: '.Text::some($names, 5).'. Əvvəlcə “İşdən çıxıb” yazın və günlərini təsdiqləyin.', route('deals', $project->id)]];
+    }
+
+    /** @return list<string> whom the money is owed to, and how much for whoever may know it */
+    private static function owed(ProjectMoney $money, User $user): array
+    {
+        $whom = ['suppliers' => 'təchizatçılara', 'performers' => 'ustalara', 'expenses' => 'əlavə xərclər üzrə'];
+        $parts = array_filter(array_map(fn (string $part) => $money->parts[$part]->debt, array_combine(array_keys($whom), array_keys($whom))), fn (BigDecimal $debt) => $debt->isPositive());
+        if ($parts === []) {
+            return [];
+        }
+        $sees = $user->seesCash();
+        $named = array_map(fn (string $part) => $whom[$part].($sees && count($parts) > 1 ? ' '.azn($parts[$part]) : ''), array_keys($parts));
+
+        return ['Ödənilməmiş borc'.($sees ? ': '.azn($money->debt).' AZN' : ' var').' ('.implode($sees ? '; ' : ', ', $named).'). Borc ödənilənə qədər layihəni “Təhvil verilib” statusunda saxlamaq daha yaxşıdır.'];
     }
 
     /** Nothing can be written in it any more, see Project::exclusively(), but debts can still be paid. */
@@ -167,6 +199,7 @@ class Projects
             }
             // From here on it is open, so the rest is done like everything else in a project, and the warnings are counted at the end of it.
             $project->refresh()->exclusively(function () use ($project, $reason) {
+                Project::labourChanged();
                 Duties::sync();
                 journal('Layihə yenidən açıldı. Status: '.self::stage($project).". Səbəb: {$reason}", $project);
             });

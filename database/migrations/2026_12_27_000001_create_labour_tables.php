@@ -265,7 +265,7 @@ return new class extends Migration
         DB::transaction(function () {
             // The older system knows neither these payments nor their files and notices, and would stop at them.
             DB::table('attachments')->where('attachable_type', 'payment')->delete();
-            DB::table('notifications')->whereIn('type', ['terms', 'montage', 'wage_over', 'salary', 'accrual', 'accrual_back', 'wages'])->delete();
+            DB::table('notifications')->whereIn('type', ['terms', 'wage_price', 'accrual', 'accrual_back', 'salary', 'wages', 'package', 'montage', 'montage_off', 'wage_over'])->delete();
             $paid = fn () => DB::table('money_operations')->where('kind', 'performer_payment');
             DB::table('payment_allocations')->whereIn('operation_id', $paid()->select('id'))->delete();
             $paid()->whereNotNull('reverses_id')->delete();

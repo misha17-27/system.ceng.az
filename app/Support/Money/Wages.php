@@ -4,10 +4,10 @@ namespace App\Support\Money;
 
 use App\Models\Accrual;
 use App\Support\Exact;
+use App\Support\Labour\Salary;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Query\Builder;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -18,11 +18,11 @@ class Wages
 {
     /**
      * @var array<int, object> the terms by their id, whole, with: rates (how many prices are written), price (of today), accrued, waiting (sums), done (the quantity of both), confirmed, waits, unpriced (how many accruals), earlier (how many of the confirmed ones are older than this month),
-     *                         deducted (is in an invoice already), held (nobody knows how much of an invoice it is), counted (what is left: the cost and the debt), months (that are over and not confirmed), never (in force on no day)
+     *                         deducted (is in an invoice already), held (nobody knows how much of an invoice it is), counted (what is left: the cost and the debt), months (that are over and not confirmed; of a day wage one for all of them), due (which months these are, see Salary::due()), never (in force on no day)
      */
     public array $deals = [];
 
-    /** @var array<int, object> installation in posted invoices by the line of the invoice: id, project_id, invoice_id, number, line (of the estimate), volume, amount (null: nobody knows how much of the price it is), back (what of it went back to the supplier along with the goods, and is not in the amount), left (what of it is no work of a master), jobs (what was answered) */
+    /** @var array<int, object> installation in posted invoices by the line of the invoice: id, project_id, invoice_id, number, line (of the estimate), volume, amount (null: nobody knows how much of the price it is), back (what of it went back to the supplier along with the goods, and is not in the amount), left (what of it is no work of a master), jobs (what was answered), holds (whose pay waits until somebody has written the amount) */
     public array $montage = [];
 
     /** @var array<int, object> the works that are paid by volume, by job: accepted, accrued, settled, others (the reports give it to somebody else), mounted (by a supplier), free (may still be given to somebody), left (nobody has been paid for it), over (accrued, but not accepted) */
@@ -58,7 +58,7 @@ class Wages
         foreach ($deals as $deal) {
             $this->deals[$deal->id] = (object) [
                 ...(array) $deal, 'price' => $deal->price === null ? null : decimal($deal->price), 'accrued' => $zero, 'waiting' => $zero, 'done' => $none, 'confirmed' => 0, 'earlier' => 0, 'waits' => 0, 'unpriced' => 0,
-                'deducted' => $zero, 'held' => $zero, 'counted' => $zero, 'months' => 0,
+                'deducted' => $zero, 'held' => $zero, 'counted' => $zero, 'months' => 0, 'due' => [],
                 // The project was closed before their first day.
                 'never' => $deal->ends_on !== null && $deal->ends_on < $deal->starts_on,
             ];
@@ -81,28 +81,9 @@ class Wages
     /** Months that nobody has confirmed although they are over, or he has left, and days of those who are paid by the day. */
     private function countMonths(): void
     {
-        [$today, $month] = [today()->format('Y-m-d'), today()->startOfMonth()];
-        $days = [];
-        foreach ($this->deals as $deal) {
-            if ($deal->never || $deal->performer_id === null) {
-                continue;
-            }
-            if ($deal->kind === 'month') {
-                // On its last day this month may be confirmed already, and that says nothing about the ones before.
-                [$last, $confirmed] = $deal->ends_on !== null && $deal->ends_on < $today ? [Carbon::parse($deal->ends_on), $deal->confirmed] : [$month->copy()->subDay(), $deal->earlier];
-                $first = Carbon::parse($deal->starts_on);
-                $deal->months = max(0, ($last->year - $first->year) * 12 + $last->month - $first->month + 1 - $confirmed);
-            } elseif ($deal->kind === 'day') {
-                $days[] = $deal->id;
-            }
-        }
-        $unpaid = $days === [] ? [] : DB::table('deals')
-            ->join('attendances', fn ($join) => $join->on('attendances.project_id', '=', 'deals.project_id')->on('attendances.performer_id', '=', 'deals.performer_id')->on('attendances.work_date', '>=', 'deals.starts_on'))
-            ->whereIntegerInRaw('deals.id', $days)->whereNull('attendances.accrual_id')->where('attendances.share', '>', 0)
-            ->where(fn (Builder $end) => $end->whereNull('deals.ends_on')->orWhereColumn('attendances.work_date', '<=', 'deals.ends_on'))
-            ->where(fn (Builder $due) => $due->where('attendances.work_date', '<', $month->format('Y-m-d'))->orWhere('deals.ends_on', '<', $today))->distinct()->pluck('deals.id');
-        foreach ($unpaid as $id) {
-            $this->deals[$id]->months = 1;
+        foreach (Salary::due($this->deals) as $id => $months) {
+            [$deal, $deal->due] = [$this->deals[$id], $months];
+            $deal->months = $deal->kind === 'month' ? count($months) : 1;
         }
     }
 
@@ -149,7 +130,7 @@ class Wages
         }
         $unclear = [];
         foreach ($this->montage as $row) {
-            $row->left = $row->amount;
+            [$row->left, $row->holds] = [$row->amount, []];
             foreach ($byLine["{$row->project_id}.{$row->line}"] ?? [] as $deal) {
                 $answer = $this->met["{$deal->id}.{$row->id}"] = $answers["{$deal->id}.{$row->id}"] ?? null;
                 if ($answer !== null) {
@@ -159,7 +140,7 @@ class Wages
                     $this->asked["{$deal->id}.{$row->id}"] = true;
                 }
                 if ($row->amount === null && ! in_array($answer, ['shared', 'other'], true)) {
-                    $unclear[$deal->id] = true;
+                    [$unclear[$deal->id], $row->holds[]] = [true, $deal->id];
                 } elseif ($row->amount !== null && $answer === 'same') {
                     $part = BigDecimal::min($row->left, $deal->accrued->minus($deal->deducted));
                     [$row->left, $deal->deducted] = [$row->left->minus($part), $deal->deducted->plus($part)];

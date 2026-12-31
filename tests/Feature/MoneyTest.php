@@ -671,9 +671,10 @@ class MoneyTest extends TestCase
         // Bought 1 200, used 720 and 300 more spent, paid 500, owed 1 000, on hand 480.
         $this->assertNumbers(['1200', '1020', '500', '1000', '480', '0'], [$money->invoiced, $money->cost(), $money->paid, $money->debt, $money->stockValue(), $money->advance]);
         $page = $this->switchTo('director')->get(route('projects.show', $this->project->id))->assertOk();
-        foreach (['1200', '1020', '500', '1000', '480'] as $sum) {
+        foreach (['1200', '1020', '480'] as $sum) {
             $page->assertSee(azn($sum).' AZN');
         }
+        $this->assertStringContainsString('Təchizatçılar 500,00 700,00 Ustalar və texnika 0,00 0,00 Əlavə xərclər 0,00 300,00 Cəmi 500,00 1 000,00', $this->said($page));
         // Finance sees the documents it works with, but neither the cost nor the average price of the stock.
         $this->switchTo('finance')->get(route('projects.show', $this->project->id))->assertSee(azn('1200').' AZN')->assertDontSee('Faktiki maya dəyəri')->assertDontSee(azn('1020'))->assertDontSee(azn('480'));
         $this->switchTo('foreman')->get(route('projects.show', $this->project->id))->assertDontSee('<h2>Maliyyə</h2>', false)->assertDontSee(azn('1200'));

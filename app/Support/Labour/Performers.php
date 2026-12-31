@@ -100,6 +100,10 @@ class Performers
             if ($performer->wasChanged()) {
                 journal("Kart dəyişdirildi: {$performer->name}".($former === $performer->name ? '' : ". Əvvəl: {$former}"));
             }
+            if ($performer->wasChanged('name')) {
+                // The notifications about the masters name him.
+                Labour::recount(Deal::where('performer_id', $performer->id)->distinct()->pluck('project_id'));
+            }
         });
     }
 

@@ -205,17 +205,12 @@ class Mounting
     }
 
     /**
-     * What an invoice says about installation changes what masters are owed and what is asked about them. Whoever follows that hears of it when the money is written:
-     * the project has a lock of its own, and nobody waits for it while he holds that of the money.
+     * What an invoice says about installation changes what masters are owed and what is asked about them.
      *
      * @param  iterable<int>  $projectIds
      */
     public static function tell(iterable $projectIds): void
     {
-        DB::afterCommit(function () use ($projectIds) {
-            foreach (Project::whereIn('id', $projectIds)->where('status', '!=', 'closed')->whereExists(Deal::selectRaw('1')->whereColumn('deals.project_id', 'projects.id'))->get() as $project) {
-                rescue(fn () => Labour::change($project, fn () => null));
-            }
-        });
+        Labour::recount($projectIds);
     }
 }

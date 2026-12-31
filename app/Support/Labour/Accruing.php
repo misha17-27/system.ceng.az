@@ -9,11 +9,13 @@ use App\Models\Deal;
 use App\Models\DealStage;
 use App\Models\EstimateLine;
 use App\Models\Performer;
+use App\Models\Project;
 use App\Models\ReportLabour;
 use App\Models\User;
 use App\Support\Exact;
 use App\Support\Money\Debts;
 use App\Support\Money\Wages;
+use App\Support\Notices;
 use Brick\Math\BigDecimal;
 use Brick\Math\RoundingMode;
 use Illuminate\Database\Query\Builder;
@@ -40,6 +42,8 @@ class Accruing
      */
     public static function ofReport(DailyReport $report, ?DailyReport $old, User $user): void
     {
+        // More is accepted now, or less, whoever has done it.
+        Project::labourChanged();
         if ($old !== null) {
             self::end(DB::table('accruals')->where('report_id', $old->id), 'Hesabat düzəldilib', $user);
         }
@@ -173,6 +177,8 @@ class Accruing
             $accrual->forceFill(['status' => 'confirmed', 'decided_by' => $user->id, 'decided_at' => now()]);
         }
         $accrual->save();
+        // What was refused before is written anew.
+        Notices::settle(Accrual::where('deal_id', $deal->id)->where('stage_id', $accrual->stage_id)->where('status', 'refused')->pluck('id')->map(fn (int $id) => "accrual:{$id}")->all(), 'accrual_back');
         $deal->loadMissing(Deal::NAMED);
         journal("{$accrual->title()} yazıldı: {$deal->said()}".match (true) {
             $accrual->stage_id !== null => ", mərhələ “{$accrual->stage->name}”",
@@ -199,6 +205,11 @@ class Accruing
             }
             $accrual->forceFill(['status' => $isConfirmed ? 'confirmed' : 'refused', 'decided_by' => $user->id, 'decided_at' => now(), 'decide_reason' => $isConfirmed ? null : $reason])->save();
             journal("{$accrual->title()} ".($isConfirmed ? 'təsdiqləndi' : 'rədd edildi').": {$accrual->deal->said()}".($isConfirmed ? '' : ". Səbəb: {$reason}"), $accrual->project);
+            if (! $isConfirmed) {
+                // Not why: whoever refuses it writes what it should have been, and its author may not see sums.
+                $accrual->loadMissing(['user', 'stage']);
+                Notices::tell('accrual_back', "accrual:{$accrual->id}", $accrual->project, [$accrual->user], "{$accrual->deal->said()}, {$accrual->about()}. Səbəbi hesablamanın səhifəsində yazılıb");
+            }
         });
     }
 

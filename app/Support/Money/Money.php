@@ -237,6 +237,7 @@ class Money
             $operation = $this->write($user, [...$data, 'kind' => 'performer_payment', 'project_id' => $project->id, 'performer_id' => $performer->id, 'purpose' => PayList::purpose($sums, $amount)], [['project_id' => $project->id, 'amount' => $data['amount']]]);
             Attachment::keep($file, $operation, $user);
             journal("{$operation->title()} yazıldı: {$performer->name}", $project);
+            Notices::wagesPaid($project->id);
 
             return $operation;
         });

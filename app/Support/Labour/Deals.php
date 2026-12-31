@@ -563,6 +563,7 @@ class Deals
     /** From the day a project is closed nobody comes and nothing is earned there any more. It happens inside the transaction that closes it, see Projects::close(). */
     public static function closeAll(Project $project): void
     {
+        Project::labourChanged();
         Deal::where('project_id', $project->id)->where(fn (Builder $last) => $last->whereNull('ends_on')->orWhere('ends_on', '>=', day_after(today()->format('Y-m-d'))))->update(['ends_on' => today()]);
     }
 

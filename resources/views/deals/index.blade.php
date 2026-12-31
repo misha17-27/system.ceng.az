@@ -14,7 +14,10 @@
 @else
 {{-- The totals of the columns below. What an invoice has already is no debt to the master, so it is said here, too. --}}
 @if ($user->seesWages())@php([$sum, $all] = [$wages->of($project->id), fn (string $what) => App\Support\Money\Debts::sum(array_column($wages->debts, $what))])<dl class="sums"><div><dt>Hesablanıb</dt><dd>{{ azn($all('accrued')) }} AZN @if ($sum->isPart)<span class="partial">natamam</span>@endif</dd>
-@foreach (['deducted' => 'invoysdadır', 'held' => 'invoys bölünməyib'] as $what => $about)@if ($all($what)->isPositive())<span class="hint">{{ $about }}: {{ azn($all($what)) }}</span>@endif @endforeach</div><div><dt>Ödənilib</dt><dd>{{ azn($sum->paid) }} AZN</dd></div><div><dt>Borc</dt><dd>{{ azn($sum->debt) }} AZN</dd></div><div><dt>Artıq avans</dt><dd>{{ azn($sum->advance) }} AZN</dd></div></dl>@endif
+@foreach (['deducted' => 'invoysdadır', 'held' => 'invoys bölünməyib'] as $what => $about)@if ($all($what)->isPositive())<span class="hint">{{ $about }}: {{ azn($all($what)) }}</span>@endif @endforeach</div><div><dt>Ödənilib</dt><dd>{{ azn($sum->paid) }} AZN</dd></div><div><dt>Borc</dt><dd>{{ azn($sum->debt) }} AZN</dd></div><div><dt>Artıq avans</dt><dd>{{ azn($sum->advance) }} AZN</dd></div></dl>
+{{-- What this person can put right stands above. The rest is for others, and here it only explains the word. --}}
+@php($others = $undone->filter(fn (App\Support\Labour\Undone $one) => $one->isPart() && (! $open || ! $one->isFor($user))))
+@if ($others->isNotEmpty())<div class="note warning">Natamam hesab, çünki:<ul>@include('deals.reasons', ['reasons' => $others])</ul></div>@endif @endif
 <section id="isleyenler" style="margin-top:20px"><h2>İşləyənlər</h2>
 @if ($present->isEmpty())<p class="empty">İndi heç kim işləmir.</p>@else @include('deals.people', ['people' => $present])@endif</section>
 @if ($ended->isNotEmpty())<section id="bitenler"><h2>İşi bitənlər</h2>

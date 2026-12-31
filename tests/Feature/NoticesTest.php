@@ -285,6 +285,7 @@ class NoticesTest extends TestCase
         $transfer = $this->give($line, $this->line('1', '100', 'B02'), '1', who: 'storekeeper')->id;
         // There is a second building now, so it matters which of them general material is for.
         $this->bring($cement = $this->line('8', '50', 'UM', ['kind' => 'material', 'name' => 'Sement']), '1', '10');
+        $accrual = $this->accrue($this->deal('Elşən', 'fixed', '900'))->id;
         // One of every kind for one person, who gets a new role again and again.
         $subjects = ['request' => "request:{$request}", 'order_check' => "order:{$order}", 'report' => "report:{$report}", 'returned' => "report:{$report}", 'due' => "invoice:{$invoice}", 'late' => "invoice:{$invoice}", 'extra' => "extras:{$this->project->id}", 'task' => "task:{$task}",
             'tender' => "tender:{$tender->id}", 'offer' => "offer:{$offer}", 'offer_back' => "offer:{$offer}", 'offer_ok' => "offer:{$offer}", 'contract' => "contract:{$tender->id}", 'difference' => "difference:{$this->project->id}/s{$line->id}", 'preparation' => "preparations:{$this->project->id}/{$this->people['estimator']->id}",
@@ -292,21 +293,25 @@ class NoticesTest extends TestCase
             'approval_ask' => "decision:{$this->project->id}/{$approval}", 'approval_due' => "approval:{$approval}", 'approval_check' => "approval:{$draft}", 'approval_back' => "approval:{$draft}", 'approval_answer' => "approval:{$approval}", 'approval_rule' => "approval_rules:{$this->project->id}", 'misfit' => "receipt:{$receipt}", 'handout' => "handouts:{$this->project->id}",
             'transfer_ask' => "transfer:{$transfer}", 'transfer_answer' => "transfer:{$transfer}",
             'reserve' => "reserve:{$this->project->id}/{$cement->id}",
-            'change' => "change:{$change->id}", 'change_ask' => "agreement:{$tender->id}/{$sheet}", 'change_due' => "change:{$change->id}", 'change_result' => "change:{$change->id}", 'change_work' => $works, 'change_stock' => "stock:{$this->project->id}/{$line->ref()}"];
+            'change' => "change:{$change->id}", 'change_ask' => "agreement:{$tender->id}/{$sheet}", 'change_due' => "change:{$change->id}", 'change_result' => "change:{$change->id}", 'change_work' => $works, 'change_stock' => "stock:{$this->project->id}/{$line->ref()}",
+            ...array_fill_keys(['terms', 'wage_price', 'accrual'], $masters = "workers:{$this->project->id}"), 'salary' => "salaries:{$this->project->id}", ...array_fill_keys(['package', 'montage', 'wage_over'], $masters),
+            'accrual_back' => "accrual:{$accrual}", 'montage_off' => "{$masters}/{$invoice}", 'wages' => "wages:{$this->project->id}"];
         $this->assertSame(array_keys(Notice::TYPES), array_keys($subjects));
         Notice::query()->delete();
         $person = $this->people['estimator'];
         foreach ($subjects as $type => $subject) {
             Notices::tell($type, $subject, str_starts_with($type, 'change') ? $tender : $this->project, [$person], "Söz: {$type}.", $type === 'surplus' ? ['lines' => [$line->id => '10']] : []);
         }
-        $this->assertSame(38, Notice::where('notifiable_id', $person->id)->count());
+        $this->assertSame(48, Notice::where('notifiable_id', $person->id)->count());
         [$offers, $early, $plan] = [['tender', 'offer', 'offer_back', 'offer_ok', 'contract', 'difference'], ['request', 'report', 'returned', 'extra', 'task', 'preparation'], ['work_start', 'work_late', 'work_material', 'purchase', 'change_work']];
         // The questions themselves go to the customer alone.
         [$staff, $answers, $changes] = [array_values(array_diff(array_keys($subjects), ['approval_ask', 'change_ask'])), ['approval_due', 'approval_answer', 'misfit', 'handout', 'transfer_answer', 'change_stock'], ['change', 'change_due', 'change_result']];
+        // Only whoever pays can pay the salaries.
+        $labour = ['terms', 'wage_price', 'accrual', 'salary', 'package', 'montage', 'wage_over', 'accrual_back', 'montage_off'];
         foreach ([
-            [Role::Director, $staff], [Role::Manager, $staff],
-            [Role::Estimator, ['reserve', ...$early, ...$offers, ...$plan, ...$answers, ...$changes]], [Role::Foreman, [...$early, ...$plan, ...$answers, ...$changes]],
-            [Role::Buyer, ['request', 'order_check', 'due', 'late', 'extra', 'task', 'preparation', 'delivery', 'surplus', 'approval_check', 'approval_back', ...$plan, ...$answers]], [Role::Storekeeper, ['request', 'order_check', 'extra', 'task', 'preparation', 'delivery', 'surplus', 'reserve', ...$plan, ...$answers]], [Role::Finance, ['order_check', 'due', 'late', 'extra', 'task', 'contract', 'preparation', 'delivery', 'surplus', 'misfit', 'handout', 'transfer_answer', 'change_stock', ...$plan, ...$changes]],
+            [Role::Director, $staff], [Role::Manager, array_values(array_diff($staff, ['wages']))],
+            [Role::Estimator, ['reserve', ...$early, ...$offers, ...$plan, ...$answers, ...$changes, ...$labour]], [Role::Foreman, [...$early, ...$plan, ...$answers, ...$changes, ...$labour]],
+            [Role::Buyer, ['request', 'order_check', 'due', 'late', 'extra', 'task', 'preparation', 'delivery', 'surplus', 'approval_check', 'approval_back', ...$plan, ...$answers]], [Role::Storekeeper, ['request', 'order_check', 'extra', 'task', 'preparation', 'delivery', 'surplus', 'reserve', ...$plan, ...$answers]], [Role::Finance, ['order_check', 'due', 'late', 'extra', 'task', 'contract', 'preparation', 'delivery', 'surplus', 'misfit', 'handout', 'transfer_answer', 'change_stock', ...$plan, ...$changes, ...$labour, 'wages']],
             [Role::Customer, ['approval_ask', 'change_ask']],
         ] as [$role, $types]) {
             $person->setRoles([$role->value]);
