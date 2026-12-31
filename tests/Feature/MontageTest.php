@@ -573,7 +573,7 @@ class MontageTest extends TestCase
         $second = $this->invoice([[$this->line, '10', '9']])->lines()->sole();
         $this->divide($second, null)->assertSessionHasNoErrors();
         $this->assertStringContainsString('Montajın məbləği invoysda ayrılmayıb. Məbləğ və ya eyni iş olmadığı yazılana qədər ustaya hesablanan haqq maya dəyərinə və borca daxil deyil. Paketi böl', $this->said($part('finance')));
-        $this->assertStringContainsString('Montajın məbləği invoysda ayrılmayıb. Məbləği maliyyəçi yazır.', $this->said($part('manager')));
+        $this->assertStringContainsString('Montajın məbləği invoysda ayrılmayıb. Məbləği maliyyə əməkdaşı yazır.', $this->said($part('manager')));
         $this->assertStringContainsString('Quraşdırılıb: həcm yazılmayıb', $this->said($part('foreman')));
         $this->sameWork($deal, $second, 'shared', 'director')->assertSessionHasNoErrors();
         $this->assertStringNotContainsString('daxil deyil', $this->said($part('finance')));

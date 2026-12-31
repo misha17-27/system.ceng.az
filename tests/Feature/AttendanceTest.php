@@ -12,6 +12,8 @@ use App\Models\Performer;
 use App\Models\Project;
 use App\Support\Labour\Accruing;
 use App\Support\Labour\Attendance;
+use App\Support\Labour\Deals;
+use App\Support\Labour\Salary;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -716,5 +718,60 @@ class AttendanceTest extends TestCase
         app(Accruing::class)->cancel(Accrual::where('deal_id', $rauf->id)->sole(), $this->people['director'], 'Səhv');
         $leave()->assertSessionHasNoErrors();
         $this->assertSame(['2026-12-24', 21], [$rauf->refresh()->ends_on->format('Y-m-d'), Mark::where('performer_id', $rauf->performer_id)->count()]);
+    }
+
+    /** The bridge has said that he was there, so the salary here has left those days out. Now nobody takes them back there any more: nobody at all would pay him for them. */
+    public function test_marks_that_the_salary_of_another_project_counts_on_stay(): void
+    {
+        $this->travelTo('2026-12-31 18:00');
+        [$bridge, $here] = [$this->bridge(), $this->deal('Vaqif', 'month', '2700', more: ['starts_on' => '2026-12-01'])];
+        $there = $this->deal($here->performer, 'month', '2700', more: ['starts_on' => '2026-12-28'], project: $bridge);
+        $this->mark($here, '2026-12-01', '2026-12-28');
+        $this->mark($there, '2026-12-29', '2026-12-30');
+        $this->mark($here, '2026-12-31');
+        $this->confirmSalaries('2026-12');
+        // 27 days of work in December, and two of them were on the bridge.
+        $this->assertSame('2500.00', $this->owed($here)[0]);
+        $url = route('deals.show', $there->id);
+        $leave = fn (string $day, ?string $taken = null) => $this->switchTo('foreman')->from($url)->post(route('deals.leave', $there->id), ['day' => $day, 'taken' => $taken]);
+        $cancelled = 'Qeyd səhvdirsə, əvvəlcə orada həmin ayın maaşı ləğv edilməlidir.';
+        $leave('2026-12-28')->assertSessionHasErrorsIn('getdi', ['day' => "Vaqif 29, 30 dekabr günlərində burada qeyd olunub, ona görə başqa layihədə bu günlərin maaşı hesablanmayıb. Son gün bundan əvvəl ola bilməz. {$cancelled}"]);
+        $leave('2026-12-29')->assertSessionHasErrorsIn('getdi', ['day' => "Vaqif 30.12.2026 tarixində burada qeyd olunub, ona görə başqa layihədə bu günün maaşı hesablanmayıb. Son gün bundan əvvəl ola bilməz. {$cancelled}"]);
+        // Neither do they go with the terms, and the page does not offer it.
+        $this->switchTo('manager')->get($url)->assertOk()->assertDontSee('Razılaşmanı sil');
+        $drop = fn () => $this->from($url)->delete(route('deals.drop', [$bridge->id, $there->id]), ['taken' => Deals::marked($there)->mark, 'version' => Deals::version($there)]);
+        $drop()->assertSessionHasErrors(['project' => "Vaqif 29, 30 dekabr günlərində burada qeyd olunub, ona görə başqa layihədə bu günlərin maaşı hesablanmayıb. Razılaşma silinsə, onları heç kim ödəməz. {$cancelled}"]);
+        $this->assertSame([2, null], [Mark::where('project_id', $bridge->id)->count(), $there->refresh()->ends_on]);
+        // The salary is taken back, and then the marks go with whoever has never worked there.
+        app(Accruing::class)->cancel(Accrual::where('deal_id', $here->id)->sole(), $this->people['director'], 'Səhv');
+        $leave('2026-12-29')->assertSessionHasErrorsIn('getdi', ['taken']);
+        $this->switchTo('manager')->get($url)->assertOk()->assertSee('Razılaşmanı sil');
+        $drop()->assertSessionHasNoErrors()->assertSessionHas('success');
+        $this->assertSame([0, 1], [Mark::where('project_id', $bridge->id)->count(), Deal::count()]);
+    }
+
+    /** Here he was on leave, and came to the bridge on two of these days: the leave pays only the rest of them. A holiday nobody pays at all, and where he was marked in both places each project has counted its own. */
+    public function test_only_marks_that_change_the_salary_elsewhere_have_to_stay(): void
+    {
+        $this->travelTo('2026-12-31 18:00');
+        [$bridge, $here] = [$this->bridge(), $this->deal('Vaqif', 'month', '2700', more: ['starts_on' => '2026-12-01'])];
+        $there = $this->deal($here->performer, 'day', '40', more: ['starts_on' => '2026-12-21'], project: $bridge);
+        $off = fn (string $kind, string $from, string $to, ?int $whose = null) => DayOff::create(['kind' => $kind, 'starts_on' => $from, 'ends_on' => $to, 'performer_id' => $whose, 'user_id' => $this->people['manager']->id, 'form_key' => $this->key()]);
+        $off('leave', '2026-12-22', '2026-12-23', $here->performer_id);
+        $off('holiday', '2026-12-31', '2026-12-31');
+        $this->mark($here, '2026-12-01', '2026-12-21');
+        foreach (['2026-12-24', '2026-12-25', '2026-12-26', '2026-12-28', '2026-12-29', '2026-12-30'] as $day) {
+            $this->mark($here, $day, share: '0.5');
+            $this->mark($there, $day, share: '0.5');
+        }
+        // The foreman here did not know of the leave.
+        $this->mark($here, '2026-12-22', share: '0');
+        $this->mark($there, '2026-12-22', '2026-12-23');
+        $this->mark($there, '2026-12-31');
+        $this->confirmSalaries('2026-12');
+        $days = Deals::marked($there)->days;
+        $this->assertCount(9, $days);
+        $this->assertSame(['2026-12-22', '2026-12-23'], Salary::reliedOn($bridge->id, $here->performer_id, $days));
+        $this->assertSame([], Salary::reliedOn($bridge->id, $here->performer_id, []));
     }
 }

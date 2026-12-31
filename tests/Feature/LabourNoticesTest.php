@@ -217,6 +217,13 @@ class LabourNoticesTest extends TestCase
         $this->price($orxan, '900', '2026-12-21')->assertSessionHasNoErrors();
         $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
         $this->assertSame($waits(3), $wages());
+        // Somebody has come into the team or left it, and the next action counts everything anew.
+        $this->project->newQuery()->update(['reminded_on' => null]);
+        app(Accruing::class)->cancel($vaqif->accruals()->sole(), $this->people['director'], 'Səhv');
+        $this->assertSame($waits(2), $wages());
+        $this->project->newQuery()->update(['reminded_on' => null]);
+        $this->confirmSalaries('2026-12-01', unmarkedWorked: true);
+        $this->assertSame($waits(3), $wages());
         $payment = $this->payPerformer($rauf, $bank, $this->owed($rauf)[2]);
         $this->assertSame($waits(2), $wages());
         $this->reverse($payment)->assertSessionHasNoErrors();

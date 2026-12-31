@@ -94,7 +94,7 @@ class DealController extends Controller
             'deal' => $deal, 'project' => $deal->project, 'wages' => $wages, 'row' => $wages->deals[$id], 'partners' => $deal->isCompared() ? $deal->partners()->with('performer')->whereKeyNot($id)->get() : collect(),
             'history' => $request->user()->seesWages() ? $deal->history()->with('user')->get() : collect(),
             'accruals' => $deal->accruals()->with(['stage', 'user'])->simplePaginate(self::PAGE, pageName: 'hesablama')->fragment('hesablamalar'), 'done' => Accrual::live()->whereIntegerInRaw('stage_id', $deal->stages->modelKeys())->get()->keyBy('stage_id'),
-            'room' => Accruing::room($deal, $wages), 'edits' => $edits, 'canDrop' => $canDrop = $edits && ! Deals::isUsed($deal), 'marked' => $canDrop ? Deals::marked($deal) : null, 'version' => Deals::version($deal), ...$deal->machine_id === null ? [] : $this->timeOf($deal),
+            'room' => Accruing::room($deal, $wages), 'edits' => $edits, 'canDrop' => $canDrop = $edits && Deals::canGo($deal), 'marked' => $canDrop ? Deals::marked($deal) : null, 'version' => Deals::version($deal), ...$deal->machine_id === null ? [] : $this->timeOf($deal),
         ]);
     }
 
