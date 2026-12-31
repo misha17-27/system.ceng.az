@@ -386,6 +386,22 @@ class AttendanceTest extends TestCase
         $this->post($this->day('2026-12-28'), $form)->assertSessionHasNoErrors()->assertSessionHas('success');
     }
 
+    /** A number was mistyped, and in the meantime a colleague has made one person of the crew, or taken it off the list. Its box is gone, so the top of the page says why nothing was saved. */
+    public function test_a_mistake_in_a_box_that_is_gone(): void
+    {
+        $this->works('Elşən');
+        $crew = $this->crew();
+        $form = fn () => ['form_key' => $this->key(), 'version' => $this->switchTo('foreman')->versionOf($this->day()), 'rows' => [$this->performerId('Elşən') => '0.5'], 'people' => [$crew->performer_id => 'altı']];
+        $send = fn (array $form) => $this->from($this->day())->followingRedirects()->post($this->day('2026-12-28'), $form)->assertOk();
+        $send($form())->assertSee('Tam rəqəm yazın. Məsələn: 6')->assertDontSee('Siz qeyd edərkən bu günün siyahısı dəyişib.');
+        foreach ([fn () => $crew->performer->update(['kind' => 'person']), fn () => $crew->delete()] as $change) {
+            $old = $form();
+            $change();
+            $this->assertSame('0.5', $this->shown($send($old)->assertSee('Siz qeyd edərkən bu günün siyahısı dəyişib.'))['Elşən']);
+            $this->assertSame([], $this->marks());
+        }
+    }
+
     /** The estimator and finance see who came, and change nothing. In a closed project nobody does. */
     public function test_who_sees_the_day_and_who_marks_it(): void
     {
@@ -504,6 +520,27 @@ class AttendanceTest extends TestCase
         // Yesterday's reports and those of other projects are not of this day.
         DailyReport::create([...$first->only(['project_id', 'site_id', 'user_id', 'weather']), 'work_date' => '2026-12-26', 'workers' => 2, 'form_key' => $this->key()]);
         $this->assertSame('6', $box($new)[0]);
+    }
+
+    /** Where nobody works on terms, nobody keeps the attendance either, and the report does not ask for it day after day. */
+    public function test_a_report_asks_for_the_attendance_only_where_somebody_works_on_terms(): void
+    {
+        $report = $this->report(more: ['workers' => 5]);
+        $speaks = fn (): array => array_map(fn (string $url) => str_contains($this->get($url)->assertOk()->getContent(), 'avamiyyət'), [route('reports.create', $this->project->id), route('reports.show', $report->id)]);
+        $this->works('Tural', project: $this->bridge());
+        $this->switchTo('foreman');
+        $this->assertSame([false, false], $speaks());
+        // Terms that begin tomorrow, and those that ended yesterday, are none of today.
+        $deal = $this->works('Elşən', ['starts_on' => '2026-12-29']);
+        $this->switchTo('foreman');
+        $this->assertSame([false, false], $speaks());
+        $deal->update(['starts_on' => '2026-12-28']);
+        $this->assertSame([true, true], $speaks());
+        $deal->update(['starts_on' => '2026-12-01', 'ends_on' => '2026-12-27']);
+        $this->assertSame([false, false], $speaks());
+        // Whoever was marked was there, whatever became of his terms.
+        $this->mark($deal, '2026-12-28');
+        $this->assertSame([true, true], $speaks());
     }
 
     private function performerId(string $name): int

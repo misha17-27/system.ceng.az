@@ -86,6 +86,7 @@ class ReportController extends Controller
         Notices::seen($user, "report:{$id}");
         $open = ! $report->project->isClosed();
         $lines = $report->works->pluck('estimate_line_id')->all();
+        $came = Attendance::present($report->project_id, $report->work_date);
 
         return view('reports.show', [
             'report' => $report, 'project' => $report->project, 'version' => self::version($report),
@@ -96,7 +97,7 @@ class ReportController extends Controller
             'before' => $report->status === 'approved' ? null : Progress::volumes($report->project_id, $lines, except: $report->corrects_id),
             'onSite' => $report->status === 'approved' ? null : Reporting::onSite($report, $report->materials->map->ref()->all()),
             'direct' => DirectUse::in($report),
-            'came' => Attendance::present($report->project_id, $report->work_date),
+            'came' => $came, 'isKept' => Attendance::isKept($report->project_id, $report->work_date, $came),
         ]);
     }
 

@@ -35,13 +35,18 @@ class AttendanceController extends Controller
         $sheet = Attendance::sheet($project, $day = Carbon::parse($typed));
         [$mine, $others] = $sheet->rows->partition(fn (object $row) => $row->terms->contains('responsible_id', $user->id));
 
-        return view('attendance.show', [
+        $page = view('attendance.show', [
             'project' => $project, 'day' => $day, 'typed' => $typed, 'sheet' => $sheet, 'edits' => $user->marksWorkers() && ! $project->isClosed(), 'alike' => $this->alike($request),
             // Whoever opens the page finds his own people first.
             'lists' => array_filter($mine->isEmpty() || $others->isEmpty() ? ['' => $sheet->rows] : ['Sizin adamlarınız' => $mine, 'Digər adamlar' => $others], fn (Collection $rows) => $rows->isNotEmpty()),
             // The day is saved, and of these people nobody has said anything: they came later, or the number of a crew is missing.
             'unsaid' => $sheet->count === null || $sheet->rest !== null ? collect() : $sheet->rows->filter(fn (object $row) => $row->mark === null && $row->closed === null && $row->off === null && $row->elsewhere === null)->map(fn (object $row) => $row->performer->name),
         ]);
+        // A number was mistyped, and a colleague has taken its box off the list in the meantime.
+        $wrong = $request->session()->get('errors')?->messages() ?? [];
+        $isGone = fn (string $box) => preg_match('/^(rows|people)\.(\d+)$/D', $box, $at) && ($sheet->rows[$at[2]] ?? null)?->counts !== ($at[1] === 'people');
+
+        return array_filter(array_keys($wrong), $isGone) === [] ? $page : $page->withErrors([...$wrong, 'project' => Attendance::CHANGED]);
     }
 
     /** Nobody can have come tomorrow. */
