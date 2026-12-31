@@ -900,7 +900,7 @@ class AcceptanceTest extends TestCase
         $this->assertSays([
             'Qəbul təsdiqləndi. Material dərhal istifadə olunub, anbara yazılmayıb.', 'UM-001 Beton Smeta S-1, Beton işləri Dərhal istifadə olunub: Bina 01, 60 m³; Bina 02, 30 m³ 90 m³ Dərhal istifadə olunub',
         ], $this->said($this->followingRedirects()->post($save, ['action' => 'post', 'lines' => [$line->id => ['quantity' => '90', 'uses' => $line->refresh()->usesMark()]]])));
-        $this->assertSays(['Qismən qəbul edilib', 'UM-001 Beton Smeta S-1, Beton işləri Material sifarişi № 1 100 m³ 90 m³ 10 m³ 80,00 8 000,00'], $this->page('orders.show', $order->id, 'buyer'));
+        $this->assertSays(['Qismən qəbul edilib', 'Hələ gəlməyib 800,00 AZN', 'UM-001 Beton Smeta S-1, Beton işləri Material sifarişi № 1 100 m³ 90 m³ 10 m³ 800,00 AZN 80,00 8 000,00'], $this->page('orders.show', $order->id, 'buyer'));
         $this->assertSays(['UM-001 Beton Smeta S-1, Beton işləri 0 m³ 0 m³ 0 m³'], $this->page('stock', $this->project->id, 'storekeeper'));
 
         // The invoice of the supplier comes on top, and nothing is counted a second time.
