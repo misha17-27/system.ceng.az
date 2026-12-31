@@ -37,9 +37,9 @@ class MontageTest extends TestCase
     }
 
     /** A hundred ordered for nine, all of it here and on the site. */
-    private function delivered(): void
+    private function delivered(string $price = '9'): void
     {
-        $this->receive($this->ordered($this->line, '100', '9'), '100');
+        $this->receive($this->ordered($this->line, '100', $price), '100');
         $this->move($this->line, 'ver', '100')->assertSessionHasNoErrors();
     }
 
@@ -83,14 +83,14 @@ class MontageTest extends TestCase
         return $row;
     }
 
-    /** The example of the task, both ways of writing it. */
+    /** The example of the task, both ways of writing it. What was agreed in the order does not matter any more, whether it is the same price or another one. */
     public function test_an_order_at_nine_and_an_invoice_with_installation(): void
     {
-        foreach ([4 => false, 2 => true] as $day => $isOnePrice) {
+        foreach ([8 => [false, '9.5'], 6 => [true, '9.5'], 4 => [false, '9'], 2 => [true, '9']] as $day => [$isOnePrice, $price]) {
             $this->line = $this->line("15.{$day}", '500');
             $before = [$this->cost(), (string) $this->debt()->debt()];
             $more = fn (string $now, string $was) => (string) decimal($now)->minus($was)->toScale(2);
-            $this->delivered();
+            $this->delivered($price);
             $this->worked('60', daysAgo: $day);
             $this->billed($isOnePrice);
             // 60 × 6 and the 300 of the installation.
@@ -580,6 +580,16 @@ class MontageTest extends TestCase
         $this->assertStringContainsString('Montajı bu invoysda olan ustaların işi yenidən maya dəyərinə və borca yazılacaq: Elşən, Darvazanın quraşdırılması (B01-014) Səbəb', $question());
         $this->assertStringNotContainsString('Rauf', $question());
         $this->assertSame('', $question('manager'));
+        // What the supplier has installed turns out to be another work: the answer about the first one says nothing any more, and it counts again as soon as that is the work again.
+        $counted = fn () => (string) $this->wages()->of($this->project->id)->accrued;
+        $panel = $this->line('16', '500', more: ['name' => 'Panellərin quraşdırılması', 'kind' => 'work']);
+        $this->assertSame('2400.00', $counted());
+        $this->divide($row, '300', '100', ['movqe' => $panel->ref(), 'reason' => 'Panellərdir'])->assertSessionHasNoErrors();
+        $this->assertStringNotContainsString('ustaların işi', $question());
+        $this->assertSame('2700.00', $counted());
+        $this->divide($row, '300', '100', ['movqe' => $this->line->ref(), 'reason' => 'Darvazadır'])->assertSessionHasNoErrors();
+        $this->assertStringContainsString('yazılacaq: Elşən, Darvazanın quraşdırılması (B01-014) Səbəb', $question());
+        $this->assertSame('2400.00', $counted());
         // Nobody knows how much it is: whoever has earned something waits for that, unless it is another work.
         $this->divide($row, null, null, ['reason' => 'Məlum deyil'])->assertSessionHasNoErrors();
         $this->accrue($idle, who: 'director');
@@ -760,5 +770,17 @@ class MontageTest extends TestCase
             $this->billed($more !== 2);
         }
         $this->assertSame($few, $all());
+        // Nor does the page of an invoice for more prices that were divided, and divided again.
+        $lines = array_map(fn (int $code) => [$this->line((string) $code, '500', more: ['name' => "Panel {$code}"]), '10', '9'], range(30, 35));
+        $asks = function (array $lines) use ($count): int {
+            $invoice = $this->invoice($lines);
+            foreach ($invoice->lines()->get() as $row) {
+                $this->divide($row, '30')->assertSessionHasNoErrors();
+                $this->divide($row, '20', more: ['reason' => 'Akt üzrə'])->assertSessionHasNoErrors();
+            }
+
+            return $count('finance', route('invoices.show', $invoice->id));
+        };
+        $this->assertSame($asks(array_slice($lines, 0, 2)), $asks($lines));
     }
 }
