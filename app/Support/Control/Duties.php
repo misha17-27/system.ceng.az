@@ -71,6 +71,19 @@ class Duties
         return self::people()->with(['memberProjects' => fn ($query) => $query->where('status', 'active')->orderBy('projects.id')])->findMany($owing);
     }
 
+    /**
+     * Reports about that day which these people have begun and not sent, each in a project that is still in progress.
+     *
+     * @param  Collection<int, User>  $people  see missing()
+     * @return array<int, DailyReport> by person, the one that was begun last
+     */
+    public static function drafts(string $day, Collection $people): array
+    {
+        $drafts = $people->isEmpty() ? collect() : DailyReport::where('status', 'draft')->whereNull('corrects_id')->whereIntegerInRaw('user_id', $people->modelKeys())->where('work_date', '>=', $day)->where('work_date', '<', day_after($day))->orderBy('id')->get(['id', 'user_id', 'project_id']);
+
+        return $drafts->filter(fn (DailyReport $draft) => $people->find($draft->user_id)->memberProjects->contains($draft->project_id))->keyBy('user_id')->all();
+    }
+
     /** A report comes in time until this day is over: the next one on which work is done. */
     public static function until(string $day): string
     {

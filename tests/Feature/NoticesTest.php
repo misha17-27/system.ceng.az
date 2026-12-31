@@ -354,7 +354,7 @@ class NoticesTest extends TestCase
 
         $this->assertSame('1', $this->bell('foreman'));
         $this->assertSame(['foreman' => [self::owes('23.12.2026'), true]], $this->missing());
-        $this->assertStringContainsString('Gündəlik hesabat yazılmayıb '.self::owes('23.12.2026').' L-001 Məktəb, 24.12.2026 08:00 Yeni', $this->said($this->get(route('notices'))->assertOk()));
+        $this->assertStringContainsString('Gündəlik hesabat göndərilməyib '.self::owes('23.12.2026').' L-001 Məktəb, 24.12.2026 08:00 Yeni', $this->said($this->get(route('notices'))->assertOk()));
         // The form is open on the day that is missing, and otherwise on this one.
         $form = route('reports.create', [$this->project->id, 'gun' => '2026-12-23']);
         $this->get(route('notices.open', Notice::sole()->id))->assertRedirect($form);
@@ -373,6 +373,46 @@ class NoticesTest extends TestCase
         // Sent back, it has come all the same.
         $this->switchTo('manager')->post(route('reports.back', $draft->id), ['reason' => 'Foto yoxdur'])->assertSessionHasNoErrors();
         $this->bell('foreman');
+        $this->assertSame([], $this->missing());
+    }
+
+    /** What is written already is not to be written once more: only the button is missing. */
+    public function test_a_report_that_was_written_and_not_sent_is_called_a_draft_and_opened(): void
+    {
+        $waits = '23.12.2026 üçün gündəlik hesabat qaralamada qalıb, hələ göndərilməyib. Onu tamamlayıb “Hesabatı göndər” düyməsini basın. Bu gün günün sonuna qədər göndərsəniz, vaxtında sayılacaq.';
+        $leads = fn (): string => $this->switchTo('foreman')->get(route('notices.open', Notice::where('type', 'report_due')->sole()->id))->headers->get('Location');
+        $second = $this->makeProject('Körpü');
+        $second->members()->attach($this->people['foreman']);
+        Duties::sync();
+        $line = $this->line('1', '100');
+        $this->fill($draft = $this->report(), [[$line, '5']]);
+        // Another day that was never sent says nothing about this one, and somebody else may correct a report of that day.
+        $this->report(more: ['work_date' => '2026-12-22']);
+        $this->travelTo('2026-12-24 08:00');
+        $this->assertSame('1', $this->bell('foreman'));
+        $this->assertSame(['foreman' => [$waits, true]], $this->missing());
+        $this->assertStringContainsString("Gündəlik hesabat göndərilməyib {$waits} L-001 Məktəb", $this->said($this->get(route('notices'))->assertOk()));
+        $this->assertSame(route('reports.show', $draft->id), $leads());
+        $this->get($leads())->assertOk()->assertSee('Hesabatı göndər');
+
+        // Moved to this day, it is not about the missing one any more.
+        $this->put(route('reports.edit', $draft->id), [...$draft->only(['weather', 'workers']), 'work_date' => '2026-12-24'])->assertSessionHasNoErrors();
+        $this->assertSame(['foreman' => [self::owes('23.12.2026', isChosen: false), false]], $this->missing());
+        $this->assertSame(route('home'), $leads());
+        // Begun today for that day, thrown away, and begun once more in the other project.
+        $again = $this->report(more: ['work_date' => '2026-12-23']);
+        $this->assertSame([['foreman' => [$waits, false]], route('reports.show', $again->id)], [$this->missing(), $leads()]);
+        $this->delete(route('reports.drop', [$this->project->id, $again->id]))->assertSessionHasNoErrors();
+        $this->assertSame(['foreman' => [self::owes('23.12.2026', isChosen: false), false]], $this->missing());
+        [$first, $this->project] = [$this->project, $second];
+        $this->fill($last = $this->report(more: ['work_date' => '2026-12-23']), [[$this->line('1', '100', project: $second), '5']]);
+        $this->assertSame([['foreman' => [$waits, false]], route('reports.show', $last->id), $second->id], [$this->missing(), $leads(), Notice::where('type', 'report_due')->sole()->project_id]);
+        // In a closed project nobody can send it, so it has to be written in the other one.
+        $this->closeProject()->assertSessionHas('success');
+        $this->assertSame(['foreman' => [self::owes('23.12.2026'), false]], $this->missing());
+        $this->assertSame(route('reports.create', [$first->id, 'gun' => '2026-12-23']), $leads());
+        $this->project = $first;
+        $this->reported([[$line, '5']], daysAgo: 1);
         $this->assertSame([], $this->missing());
     }
 

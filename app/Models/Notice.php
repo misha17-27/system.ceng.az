@@ -10,7 +10,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 class Notice extends Model
 {
     public const TYPES = [
-        'request' => 'Material sifarişi', 'order_check' => 'Təchizatçıya sifarişi yoxlayın', 'report' => 'Hesabat təsdiq gözləyir', 'returned' => 'Hesabat geri qaytarılıb', 'report_due' => 'Gündəlik hesabat yazılmayıb',
+        'request' => 'Material sifarişi', 'order_check' => 'Təchizatçıya sifarişi yoxlayın', 'report' => 'Hesabat təsdiq gözləyir', 'returned' => 'Hesabat geri qaytarılıb', 'report_due' => 'Gündəlik hesabat göndərilməyib',
         'due' => 'Ödəniş vaxtı yaxınlaşır', 'late' => 'Ödəniş vaxtı keçib', 'extra' => 'Material yoxlama gözləyir', 'task' => 'Yeni tapşırıq',
         'tender' => 'Tender üzrə xatırlatma', 'offer' => 'Qiymət təklifi təsdiq gözləyir', 'offer_back' => 'Qiymət təklifi geri qaytarılıb', 'offer_ok' => 'Qiymət təklifi təsdiqlənib', 'contract' => 'Yeni müqavilə',
         'difference' => 'Smeta yoxlaması üzrə sual', 'preparation' => 'Hazırlıq işi',
@@ -71,8 +71,8 @@ class Notice extends Model
         return match ($kind) {
             'request' => route('requests.show', $id),
             'report' => route('reports.show', $id),
-            // Of one project the form opens on the day that is missing. Of several the person has to choose.
-            'reports' => $this->data['isOnly'] ? route('reports.create', [$this->project_id, 'gun' => $this->data['day'][0]]) : route('home'),
+            // What was begun is only to be sent. Of one project the form opens on the day that is missing, and of several the person has to choose.
+            'reports' => isset($this->data['draft']) ? route('reports.show', $this->data['draft']) : ($this->data['isOnly'] ? route('reports.create', [$this->project_id, 'gun' => $this->data['day'][0]]) : route('home')),
             'invoice' => route('invoices.show', $id),
             'task' => route('tasks.show', $id),
             'extras' => route('stock', $id),

@@ -113,10 +113,10 @@ class Notices
         Notice::whereIn('subject', (array) $subjects)->when($type, fn ($query) => $query->where('type', $type))->whereNull('read_at')->update(['read_at' => now()]);
     }
 
-    /** Nobody can see to anything in a closed project any more. Only its debts can still be paid. */
+    /** Nobody can see to anything in a closed project any more. Only its debts can still be paid, and a daily report may be missing in another project, see reports(). */
     public static function close(Project $project): void
     {
-        Notice::where('project_id', $project->id)->whereNotIn('type', self::PAYMENTS)->whereNull('read_at')->update(['read_at' => now()]);
+        Notice::where('project_id', $project->id)->whereNotIn('type', [...self::PAYMENTS, 'report_due'])->whereNull('read_at')->update(['read_at' => now()]);
     }
 
     /** The page it is about is gone. */
@@ -276,40 +276,57 @@ class Notices
             'reminded_on' => $user->editsMoney() ? fn () => Money::exclusively(fn () => self::payments()) : null,
             'tenders_on' => $user->seesTenders() ? fn () => DB::transaction(fn () => self::tenders()) : null,
             'warned_on' => $user->seesSchedule() || $user->isOutsider() ? fn () => self::ofToday($user) : null,
-            'reports_on' => $user->hasRole(Role::Foreman) ? fn () => DB::transaction(fn () => self::missingReports([$user->id])) : null,
+            'reports_on' => $user->hasRole(Role::Foreman) ? fn () => self::missingReports([$user->id]) : null,
         ]);
     }
 
     /**
-     * Called after everything that can put an end to it: a report has come, or somebody has no such duty any more. Whoever has not been told yet will be with the first page of a day.
+     * Called after everything that can change it: a report was begun, sent or thrown away, or somebody has no such duty any more. Whoever has not been told yet will be with the first page of a day.
+     * It is done when the rest is written and nothing is locked any more: the last of several people sees what all of them have done, and nobody who waits here keeps another one waiting.
      *
-     * @param  ?int  $author  whose report has come, null for everybody
+     * @param  ?int  $author  whose report it is, null for everybody
      */
     public static function reports(?int $author = null): void
     {
-        $told = Notice::where('type', 'report_due')->when($author, fn (Builder $query) => $query->where('notifiable_id', $author))->pluck('notifiable_id')->all();
-        if ($told) {
-            self::missingReports($told);
-        }
+        DB::afterCommit(fn () => rescue(function () use ($author) {
+            $day = Duties::lastWorkday();
+            self::missingReports($author ? [$author] : array_keys(Duties::days($day, $day)), fn () => Notice::where('type', 'report_due')->when($author, fn (Builder $query) => $query->where('notifiable_id', $author))->pluck('notifiable_id')->all());
+        }));
     }
 
     /**
      * Foremen who have not written about the last working day. One report a day is enough, whatever the project, so a person has one notification: the next day that is missing takes its place.
+     * Two who look at the same person take turns, or the older answer could be written last. Nothing else may be locked before: the rows of the people are taken in the order of their numbers, and a project is never waited for with them in hand.
      *
      * @param  list<int>  $people
+     * @param  ?callable(): list<int>  $told  if only those are meant who have been told already
      */
-    private static function missingReports(array $people): void
+    private static function missingReports(array $people, ?callable $told = null): void
     {
-        [$day, $wanted] = [Duties::lastWorkday(), []];
-        $said = fn (string $day) => date('d.m.Y', strtotime($day));
-        // On a Sunday the next working day is still to come.
-        $until = ($last = Duties::until($day)) === today()->format('Y-m-d') ? 'Bu gün günün' : "{$said($last)} tarixinin";
-        foreach (Duties::missing($day, $people) as $user) {
-            $isOnly = $user->memberProjects->count() === 1;
-            $text = "{$said($day)} üçün gündəlik hesabat yazılmayıb. ".($isOnly ? '' : 'Layihəni açıb “Hesabat yaz” düyməsini basın və bu tarixi seçin. ')."{$until} sonuna qədər yazsanız, vaxtında sayılacaq.";
-            $wanted["{$user->id} report_due reports:{$user->id}"] = self::row('report_due', "reports:{$user->id}", $user->memberProjects->first()->id, $user, $text, ['day' => [$day], 'isOnly' => $isOnly]);
-        }
-        self::remind(Notice::where('type', 'report_due')->whereIntegerInRaw('notifiable_id', $people), $wanted);
+        DB::transaction(function () use ($people, $told) {
+            // First a write that changes nothing, see Project::exclusively(). Without a number it finds nobody, and SQLite takes its lock all the same.
+            DB::table('users')->where('id', $people ? min($people) : 0)->update(['is_active' => DB::raw('is_active')]);
+            if (count($people) > 1) {
+                DB::table('users')->whereIntegerInRaw('id', $people)->orderBy('id')->lock('for no key update')->pluck('id');
+            }
+            if (! $people = $told ? $told() : $people) {
+                return;
+            }
+            [$day, $wanted] = [Duties::lastWorkday(), []];
+            $said = fn (string $day) => date('d.m.Y', strtotime($day));
+            // On a Sunday the next working day is still to come.
+            $until = ($last = Duties::until($day)) === today()->format('Y-m-d') ? 'Bu gün günün' : "{$said($last)} tarixinin";
+            $missing = Duties::missing($day, $people);
+            $drafts = Duties::drafts($day, $missing);
+            foreach ($missing as $user) {
+                [$draft, $isOnly] = [$drafts[$user->id] ?? null, $user->memberProjects->count() === 1];
+                $text = "{$said($day)} üçün gündəlik hesabat ".($draft
+                    ? "qaralamada qalıb, hələ göndərilməyib. Onu tamamlayıb “Hesabatı göndər” düyməsini basın. {$until} sonuna qədər göndərsəniz, vaxtında sayılacaq."
+                    : 'yazılmayıb. '.($isOnly ? '' : 'Layihəni açıb “Hesabat yaz” düyməsini basın və bu tarixi seçin. ')."{$until} sonuna qədər yazsanız, vaxtında sayılacaq.");
+                $wanted["{$user->id} report_due reports:{$user->id}"] = self::row('report_due', "reports:{$user->id}", $draft->project_id ?? $user->memberProjects->first()->id, $user, $text, ['day' => [$day], 'isOnly' => $isOnly, 'draft' => $draft?->id]);
+            }
+            self::remind(Notice::where('type', 'report_due')->whereIntegerInRaw('notifiable_id', $people), $wanted);
+        });
     }
 
     /**
