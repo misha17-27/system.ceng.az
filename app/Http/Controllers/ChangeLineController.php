@@ -100,7 +100,8 @@ class ChangeLineController extends Controller
         [$site, $text] = [$this->word($request, 'bina'), $this->word($request, 'q')];
         $chosen = $project->sites->firstWhere('code', '===', $site)?->code ?? '';
         $isEmpty = $project->estimates->isEmpty();
-        $nothing = 'Layihənin smetası hələ yüklənməyib. '.($request->user()->importsEstimates() ? 'Əvvəlcə layihənin səhifəsində “Smeta yüklə” düyməsini basın. ' : '').'Yalnız məbləğ və ya müddət dəyişirsə, bunu sorğunun səhifəsində yazın.';
+        $nothing = 'Layihənin smetası hələ yüklənməyib. '.($request->user()->importsEstimates() ? 'Əvvəlcə layihənin səhifəsində “Smeta yüklə” düyməsini basın. ' : '')
+            .($request->user()->editsSchedule() ? 'Yalnız məbləğ və ya müddət dəyişirsə, bunu sorğunun səhifəsində yazın.' : 'Yalnız məbləğ dəyişirsə, bunu sorğunun səhifəsində yazın. Müddəti layihə rəhbəri yazır.');
         $found = $isEmpty ? collect() : Items::search($project, $chosen, $text, withExtrasFor: $request->user(), withWorks: true, withRemoved: true)->reject(fn (EstimateLine|ExtraMaterial $item) => $item instanceof ExtraMaterial && $item->line_id !== null)
             // Most of all something is changed that is there. What was taken out is found among the last ones.
             ->sortBy(fn (EstimateLine|ExtraMaterial $item) => match (true) { $item instanceof ExtraMaterial => 1, $item->isRemoved() => 2, default => 0 })->values();
