@@ -145,6 +145,8 @@ class CostsReport implements Report
 
     public function table(bool $isWhole = false, bool $isExcel = false): Table
     {
+        // The mark beside the whole cost asks for all that is known about the pay, see lacks(). So it is read once, and not first without the debts.
+        $this->isWhole() && $this->sums->wages();
         $shown = $this->kind() === '' ? $this->costs->kinds() : array_intersect_key($this->costs->kinds($this->kind()), [$this->kind() => 1]);
         $elsewhere = $this->costs->elsewhere($this->kind());
         $remarks = [...array_intersect_key($shown, array_flip(Costs::POSITIONS)) ? ['Material bu günkü orta alış qiyməti ilə hesablanır. Yeni invoys gələndə keçmiş ayların məbləği dəyişə bilər.'] : [], ...$elsewhere->isZero() ? [] : ['Binası bilinməyən xərclər bura daxil deyil: '.azn($elsewhere).' AZN.'], ...$this->twice()];

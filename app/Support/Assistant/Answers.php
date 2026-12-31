@@ -242,7 +242,7 @@ class Answers
                 'invoyslar üzrə mal alınıb '.self::money($money->invoiced), 'biz ödəmişik '.self::money(Debts::sum(array_column($parts, 'paid'))), self::OWED['suppliers'][0].' '.self::money($money->owed), $some(self::OWED['performers'][0], 'performers', 'debt'),
                 $some('ödənilməmiş əlavə xərclər', 'expenses', 'debt'), $some(self::OWED['suppliers'][1], 'suppliers', 'advance'), $some(self::OWED['performers'][1], 'performers', 'advance'), $isClosed ? 'bəzi məbləğlər sizə bağlıdır' : null,
             ]),
-            'Sifarişçidən gəlib: '.self::money($money->settled()->came),
+            $this->user->seesSettlements() ? 'Sifarişçidən gəlib: '.self::money($money->settled()->came) : null,
             $this->user->seesCosts() ? self::row('Faktiki', ['maya dəyəri '.$sum($money->cost(), $money->isPart()), 'qalan materialın dəyəri '.$sum($money->stockValue(), $money->stockUnknown())]) : null,
         ];
     }

@@ -80,6 +80,9 @@ class AssistantTest extends TestCase
             $this->assertStringContainsString($part, $answer);
         }
         $this->assertStringNotContainsString('keçmiş invoyslar', $answer);
+        // The buyer knows what the company owes, and no page tells him what the customer has paid.
+        $this->assertStringContainsString('təchizatçılara borc 380,00 AZN', $answer = $this->asks('buyer', 'project'));
+        $this->assertStringNotContainsString('Sifarişçidən gəlib', $answer);
         $this->cement->forceFill(['purchase_price' => null])->save();
         $this->assertStringContainsString('Plan: maya dəyəri 8 500,00 AZN, mənfəət 2 500,00 AZN, natamam: 1 mövqenin alış və ya işçilik qiyməti məlum deyil, onlar cəmə daxil deyil', $this->asks('director', 'project'));
 

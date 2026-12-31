@@ -6,7 +6,7 @@
 <h1>{{ $title }}</h1>
 @if ($rows)<p class="hint">{{ implode('. ', $report->words()) }}</p>@endif
 {{-- The first figure comes before everything that can be chosen: on a phone nobody has to look for it. --}}
-@if ($rows?->isNotEmpty() && ($sums = $table->top()))<dl class="sums small">@foreach ($sums as $name => $sum)<div><dt>{{ $name }}</dt><dd>{{ azn($sum) }}@if (in_array($name, $table->partial, true)) <span class="partial">natamam</span>@endif</dd></div>@endforeach</dl>@endif
+@if ($rows?->isNotEmpty() && ($sums = $table->top()))<dl class="sums small">@foreach ($sums as $name => $sum)<div><dt>{{ $name }}</dt><dd><span class="fig">{{ azn($sum) }}</span>@if (in_array($name, $table->partial, true)) <span class="partial">natamam</span>@endif</dd></div>@endforeach</dl>@endif
 @if ($report instanceof App\Support\Summary\CostsReport && $report->isPart())<p class="crumb"><a href="{{ route('summary.costs', $choice->with(['nov' => null, 'movqe' => null, 'movqesiz' => null])) }}">Bütün növlər</a></p>@endif
 @if ($key === 'plan-fakt' && $choice->site && auth()->user()->seesCosts())<p class="crumb"><a href="{{ route('summary.costs', ['layihe' => $choice->project->id, 'bina' => $choice->site->code, 'dovr' => 'butun']) }}">Bu binanın bütün xərcləri</a></p>@endif
 @includeWhen($report->hasDays(), 'summary.days')

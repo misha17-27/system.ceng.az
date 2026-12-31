@@ -60,11 +60,11 @@ class OutsideTest extends TestCase
         $money = new ProjectMoney($this->project, $sums = new Sums([$this->project->id]));
         $kinds = (new Costs([$this->project->id], $sums))->kinds();
         $this->assertSame(['75.00', '75.00', '5.00'], [(string) $money->outside(), (string) $kinds['kenar']->amount, (string) $kinds['itki']->amount]);
-        $this->assertStringContainsString('<dt>Smetadan kənar material, AZN</dt><dd>75,00</dd>', $page);
+        $this->assertStringContainsString('<dt>Smetadan kənar material, AZN</dt><dd><span class="fig">75,00</span></dd>', $page);
         // The change of the contract has made a line of it: it is not outside any more, and it is counted with that line.
         $line2 = $this->line('2', '20', more: ['name' => 'Ventil mövqeyi']);
         DB::table('extra_materials')->where('id', $valve->id)->update(['line_id' => $line2->id]);
-        $this->get(route('extras', $this->project->id))->assertSee('B01-002 mövqeyi olub')->assertSee('<dt>Smetadan kənar material, AZN</dt><dd>30,00</dd>', false);
+        $this->get(route('extras', $this->project->id))->assertSee('B01-002 mövqeyi olub')->assertSee('<dt>Smetadan kənar material, AZN</dt><dd><span class="fig">30,00</span></dd>', false);
         $this->assertSame('30.00', (string) (new ProjectMoney($this->project))->outside());
     }
 
