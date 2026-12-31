@@ -18,10 +18,13 @@ use App\Support\Change\ChangeTable;
 use App\Support\Change\ChangeTurn;
 use App\Support\Change\CustomerView;
 use App\Support\Change\Entry;
+use App\Support\Change\Source;
+use App\Support\Change\Unagreed;
 use App\Support\Notices;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
+use Illuminate\Pagination\Paginator;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
@@ -30,6 +33,9 @@ use Illuminate\Validation\Rule;
 class ChangeController extends Controller
 {
     use FindsChanges, TakesFiles;
+
+    /** So much work without consent stands on one page of it: the list of the requests is below. */
+    private const LOOSE = 20;
 
     /** What the form writes. */
     private const ABOUT = ['what', 'asked_by', 'site_id', 'done_quantity', 'done_unit'];
@@ -42,10 +48,14 @@ class ChangeController extends Controller
         // Where a price is still missing, what the other rows add up to is not the difference of the contract.
         $changes = Change::with(['site', 'user'])->withExists(['lines as is_partial' => fn (Builder $rows) => $rows->unpriced()])->where('project_id', $id)->inOrder()->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString()->fragment('sorgular');
 
+        // Until there is a contract nobody has agreed to anything yet, and the estimate itself is put right.
+        $unagreed = $project->contract ? new Unagreed($project) : null;
+
         return view('changes.index', [
             'project' => $project, 'contract' => $project->contract, 'changes' => $changes, 'waiting' => Changes::waiting([$id])[$id] ?? null,
+            'unagreed' => $unagreed, 'loose' => tap($this->paged($unagreed->rows ?? collect(), 'is', self::LOOSE)->fragment('razilasdirilmamis'), fn (Paginator $page) => $unagreed?->explained($page->items())),
             'amounts' => $request->user()->seesSale() ? ChangeSums::amounts($changes->items()) : [],
-            'asks' => $project->contract && ! $project->isClosed() && $request->user()->asksChanges(),
+            'asks' => $project->takesChanges() && $request->user()->asksChanges(),
         ]);
     }
 
@@ -103,12 +113,16 @@ class ChangeController extends Controller
     public function create(Request $request, int $id)
     {
         $project = $this->contracted($request, $id);
-        $source = $this->word($request, 'menbe');
-        if ($known = Changes::known($project, [$source])->first()) {
+        $key = $this->word($request, 'menbe');
+        $source = $key === '' ? null : Source::find($project, $request->user(), $key);
+        if ($known = $source?->change ?? Changes::known($project, [$key])->first()) {
             return redirect()->route('changes.show', $known->id)->with('warning', 'Bu barədə dəyişiklik sorğusu artıq açılıb.');
         }
+        if ($key !== '' && ! $source) {
+            return redirect()->route('changes', $id)->with('warning', Source::GONE);
+        }
 
-        return $this->form($project, new Change(['source' => $source === '' ? null : $source]));
+        return $this->form($project, new Change($source ? [...$source->about, 'source' => $source->key] : []), $source);
     }
 
     public function edit(Request $request, int $id)
@@ -128,9 +142,9 @@ class ChangeController extends Controller
         return $change;
     }
 
-    private function form(Project $project, Change $change)
+    private function form(Project $project, Change $change, ?Source $source = null)
     {
-        return view('changes.form', ['project' => $project, 'change' => $change, 'buildings' => self::buildings($project), 'version' => self::version(self::about($change)), 'most' => Change::FILES]);
+        return view('changes.form', ['project' => $project, 'change' => $change, 'said' => $source?->said() ?? [], 'buildings' => self::buildings($project), 'version' => self::version(self::about($change)), 'most' => Change::FILES]);
     }
 
     /** Only what the form shows: while it is open, a colleague may count the rows and the days, and that is no business of this form. */
@@ -176,7 +190,7 @@ class ChangeController extends Controller
         $project = $this->contracted($request, $id);
         $key = $request->validate(['form_key' => 'required|uuid', 'source' => 'nullable|string|max:40']);
         [$about, $photos, $papers] = $this->validated($request, $project);
-        $change = $this->changes->open($project, $request->user(), [...$key, ...$about], $photos, $papers);
+        $change = Source::open($this->changes, $project, $request->user(), [...$key, ...$about], $photos, $papers);
 
         return $this->back($change)->with(...match (true) {
             $change->wasRecentlyCreated => ['success', 'Göndərildi. İndi dəyişiklik hesablanacaq, nəticəsi sizə bildiriləcək.'],

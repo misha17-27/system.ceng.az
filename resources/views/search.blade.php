@@ -18,5 +18,6 @@
 <ul>@can('see-cash')<li><strong>borc</strong> və təchizatçının və ya layihənin adı: borcu göstərir</li>@endcan
 <li><strong>qalıq</strong> və materialın adı: anbarda qalığı göstərir</li>
 <li><strong>smeta</strong> və layihənin adı: smetanı açır</li>
+@can('see-changes')<li><strong>dəyişiklik</strong> və layihənin adı: müqavilənin necə dəyişdiyini və nəyin gözlədiyini göstərir</li>@endcan
 @can('see-purchases')<li><strong>təchizatçı</strong> və adı: təchizatçının səhifəsini açır</li>@endcan</ul></div>@endif
 @endsection

@@ -1,0 +1,3 @@
+{{-- The way to a request from the place where its reason is seen: the button, or the number of the request that is open already. "source" is what App\Support\Change\Source opens it from, "change" comes from App\Support\Change\Opened, "mayAsk" says whether this person may open one here. --}}
+@if ($change)<a class="btn quiet" href="{{ route('changes.show', $change->id) }}">{{ $change->title() }}</a> @include('partials.status', ['status' => $change->status, 'names' => $change::STATUSES])
+@elseif ($mayAsk && $source !== null)<a class="btn quiet" href="{{ route('changes.create', [$project->id, 'menbe' => $source]) }}">{{ $button ?? 'Dəyişiklik sorğusu aç' }}</a>@endif

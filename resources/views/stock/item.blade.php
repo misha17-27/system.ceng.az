@@ -22,6 +22,7 @@
 @if ($gives)<a class="btn quiet" href="{{ route('transfers.create', [$project->id, $item->ref()]) }}">Başqa binaya ver</a>@endif</div>@endif
 @include('stock.kept')
 <section><h2>Ehtiyac</h2>@include('items.need', ['unit' => $item->unit])@include('approvals.state')</section>
+@include('changes.way', ['text' => 'Bu material müqavilədə yoxdur: sifarişçi onun üçün pul ödəməyə hələ razılıq verməyib. Dəyişiklik sorğusu açın.'])
 <section id="hereketler"><h2>Hərəkətlər</h2>
 @if ($movements->isEmpty())<p class="empty">Bu material hələ anbara gəlməyib.</p>@else
 <table class="grid"><thead><tr><th>Tarix</th><th>Əməliyyat</th><th class="n">Miqdar</th><th>Kim</th>@if ($keeps)<th></th>@endif</tr></thead><tbody>

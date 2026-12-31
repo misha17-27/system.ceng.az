@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Models\Change;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\ExtraMaterial;
@@ -20,9 +21,10 @@ use Illuminate\Contracts\Database\Query\Builder;
 use Illuminate\Database\Eloquent\Collection as Eloquent;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
- * What was typed or said in the search field. "borc Metal", "qalıq sement", "smeta Məktəb" and "təchizatçı Metal"
+ * What was typed or said in the search field. "borc Metal", "qalıq sement", "smeta Məktəb", "dəyişiklik Məktəb" and "təchizatçı Metal"
  * name a page; anything else is looked for in all that the person may see. Sums of money never get here:
  * they are on the pages the search leads to, and those check the rights again.
  */
@@ -31,12 +33,14 @@ class Search
     public const SHOWN = 20;
 
     /** The words that name a page, the strongest first. */
-    private const PAGES = ['borc' => 'debts', 'qali[qg]' => 'balances', 'smeta' => 'estimates', 'techizatci' => 'suppliers'];
+    private const PAGES = ['borc' => 'debts', 'qali[qg]' => 'balances', 'deyisikli[ky]' => 'changes', 'smeta' => 'estimates', 'techizatci' => 'suppliers'];
 
-    /** What may follow them: people also say "borcu", "qalığından" and "smetaları", but "Borçalı" is a name. */
-    private const ENDINGS = '(lar)?([iu]|s[iu]|[iu]?[mn]|[iu]?[mn][iu]z)?(n?[iua]|ya|la|n?[iu]n|n?da(n|k[iu])?)?(d[iu]r)?';
+    /** What may follow them: people also say "borcu", "qalığından", "dəyişiklikləri" and "smetaları", but "Borçalı" is a name. */
+    private const ENDINGS = '(l[ae]r)?([iu]|s[iu]|[iu]?[mn]|[iu]?[mn][iu]z)?(n?[iuae]|y[ae]|l[ae]|n?[iu]n|n?d[ae](n|k[iu])?)?(d[iu]r)?';
 
-    private const HEADINGS = ['debts' => 'Borc', 'balances' => 'Qalıq', 'estimates' => 'Smetalar', 'suppliers' => 'Təchizatçılar'];
+    private const HEADINGS = ['debts' => 'Borc', 'balances' => 'Qalıq', 'changes' => self::CHANGES, 'estimates' => 'Smetalar', 'suppliers' => 'Təchizatçılar'];
+
+    private const CHANGES = 'Müqavilə dəyişiklikləri';
 
     /** @var list<string> */
     private array $words;
@@ -92,6 +96,7 @@ class Search
             'Təchizatçılar' => $this->suppliersLike($words, fn (Supplier $supplier) => "{$supplier->name} {$supplier->voen} {$supplier->categories}"),
             'İnvoyslar' => $this->invoices($words),
             'Material sifarişləri' => $this->requests($words),
+            self::CHANGES => $this->changeRequests($words),
         ], fn (Collection $rows) => $rows->isNotEmpty());
     }
 
@@ -130,6 +135,19 @@ class Search
             ->filter(fn (Estimate $estimate) => self::fits($this->rest, "{$this->projects[$estimate->project_id]->title()} {$estimate->number}"))
             ->sortBy(fn (Estimate $estimate) => $this->projects->keys()->search($estimate->project_id))->values()
             ->map(fn (Estimate $estimate) => ['url' => route('estimates.show', $estimate->id), 'title' => "Smeta {$estimate->number}", 'hint' => $this->projects[$estimate->project_id]->title(), 'value' => $estimate->dated_on?->format('d.m.Y')]);
+    }
+
+    /** The list of a project says what waits and what the contract is now. A number alone is that of a request, and not a part of the code of a project. */
+    private function changes(): Collection
+    {
+        if (! $this->user->seesChanges()) {
+            return collect();
+        }
+        if (preg_match('/^\d{1,9}$/', implode(' ', $this->rest), $number)) {
+            return $this->changeRows(Change::visibleTo($this->user)->where('number', (int) $number[0]));
+        }
+
+        return $this->projects->filter(fn (Project $project) => self::fits($this->rest, $project->title()))->map(fn (Project $project) => [...$this->projectRow($project), 'url' => route('changes', $project->id)])->values();
     }
 
     /** First among what has been in the store. Only if there is no such material, among all of them. */
@@ -278,6 +296,27 @@ class Search
         return $found->toBase()->map(fn (MaterialRequest $request) => [
             'url' => route('requests.show', $request->id), 'title' => $request->title(), 'value' => MaterialRequest::STATUSES[$request->status],
             'hint' => collect([$this->projects[$request->project_id]->title(), $request->user->full_name, ($request->sent_at ?? $request->created_at)->format('d.m.Y')])->concat($materials->get($request->id, collect())->take(3)->pluck('name'))->implode(', '),
+        ]);
+    }
+
+    /** What is to be changed in the contract: known by its number, by who has written it and by what it says. */
+    private function changeRequests(array $words): Collection
+    {
+        if (! $this->user->seesChanges()) {
+            return collect();
+        }
+        $authors = User::pluck('full_name', 'id')->all();
+        $title = "('".rtrim(Change::called(0), '0')."' || number || ' ' || what)";
+        $orHas = fn (Builder $query, string $word) => $query->orWhereRaw(...Words::in($title, $word))->orWhereIntegerInRaw('user_id', Words::named($authors, $word));
+
+        return $this->changeRows($this->narrow(Change::visibleTo($this->user), $words, $orHas, $this->orOfProject('project_id')));
+    }
+
+    private function changeRows(Builder $found): Collection
+    {
+        return $found->with('user')->orderByDesc('id')->limit(self::SHOWN + 1)->get()->toBase()->map(fn (Change $change) => [
+            'url' => route('changes.show', $change->id), 'title' => $change->title(), 'value' => Change::STATUSES[$change->status],
+            'hint' => collect([$this->projects[$change->project_id]->title(), $change->user->full_name, $change->created_at->format('d.m.Y'), Str::limit($change->what, 100)])->implode(', '),
         ]);
     }
 }
