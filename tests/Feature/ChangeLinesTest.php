@@ -378,6 +378,37 @@ class ChangeLinesTest extends TestCase
         $this->assertSame($second->id, $change->lines()->sole()->estimate_id);
     }
 
+    /** A contract can be signed before the first estimate is there. A line has no place to go to then, but the sum and the days can change all the same. */
+    public function test_before_the_first_estimate_there_is_no_line_to_write(): void
+    {
+        $bridge = $this->makeProject('Körpü');
+        $bridge->members()->attach(array_column($this->people, 'id'));
+        $bridge->estimates()->delete();
+        [$school, $this->project] = [$this->project, $bridge];
+        $this->signed();
+        $this->ask($this->line('1', '10', project: $school), '5', ['movqe' => null, 'esas' => 'yox', 'name' => 'Boru', 'unit' => 'm', 'site_id' => $bridge->sites()->create(['code' => 'B01', 'name' => 'Körpü'])->id, 'extra_reason' => 'Lazımdır']);
+        $extra = ExtraMaterial::sole();
+        $change = $this->changeAsked();
+        $nothing = 'Layihənin smetası hələ yüklənməyib. Yalnız məbləğ və ya müddət dəyişirsə, bunu sorğunun səhifəsində yazın.';
+        $this->page($change)->assertSee($nothing)->assertDontSee('Yeni mövqe')->assertDontSee('Boru');
+        $this->page($change, ['q' => 'boru'])->assertSee($nothing);
+        $this->page($change, who: 'director')->assertSee('Əvvəlcə layihənin səhifəsində “Smeta yüklə” düyməsini basın.');
+        $this->switchTo('estimator');
+        // The forms cannot be reached by an old address either.
+        $list = route('changes.line', $change->id);
+        foreach ([['yeni' => 1], ['movqe' => $extra->ref()]] as $query) {
+            $this->get($url = route('changes.line', [$change->id, ...$query]))->assertRedirect($list);
+            $this->post($url, ['name' => 'Dam', 'section' => 'Dam', 'unit' => 'm²', 'kind' => 'both', 'quantity' => '5', 'price' => '10', 'site_id' => $bridge->sites()->value('id'), 'form_key' => $this->key()])->assertRedirect($list)->assertSessionHas('warning');
+        }
+        $this->assertSame(0, ChangeLine::count());
+        $this->changesBy('estimator')->setAmount($change, $this->people['estimator'], '500', 'Endirim ləğv olunub', fn () => null);
+        $this->changeDays($change, 3);
+        $this->switchTo('manager')->get(route('changes.days', $change->id))->assertOk();
+        $this->assertStringContainsString('200 500,00', $this->said($this->get(route('changes.show', $change->id))->assertOk()));
+        $this->changeApproved($change);
+        $this->assertSame(['200500.00', '2027-07-03'], [(string) $bridge->contract->refresh()->sum(), $bridge->contract->endsOn()->format('Y-m-d')]);
+    }
+
     public function test_a_material_from_outside_the_estimate_becomes_a_line(): void
     {
         $parent = $this->line('1', '100');

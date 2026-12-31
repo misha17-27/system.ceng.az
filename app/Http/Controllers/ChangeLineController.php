@@ -51,6 +51,14 @@ class ChangeLineController extends Controller
         return $change;
     }
 
+    /** A contract can be signed before the first estimate is loaded, and until then a line has no place to go to. The list says what to do. */
+    private function mustHaveEstimate(Change $change): void
+    {
+        if ($change->project->estimates->isEmpty()) {
+            throw new HttpResponseException(redirect()->route('changes.line', $change->id)->with('warning', 'Smeta olmadan mövqe yazmaq olmaz.'));
+        }
+    }
+
     /** A line of the estimate, a new one, or first the list of all that can be changed. */
     public function create(Request $request, int $id)
     {
@@ -90,7 +98,9 @@ class ChangeLineController extends Controller
         $project = $change->project->load('sites');
         [$site, $text] = [$this->word($request, 'bina'), $this->word($request, 'q')];
         $chosen = $project->sites->firstWhere('code', '===', $site)?->code ?? '';
-        $found = Items::search($project, $chosen, $text, withExtrasFor: $request->user(), withWorks: true, withRemoved: true)->reject(fn (EstimateLine|ExtraMaterial $item) => $item instanceof ExtraMaterial && $item->line_id !== null)
+        $isEmpty = $project->estimates->isEmpty();
+        $nothing = 'Layihənin smetası hələ yüklənməyib. '.($request->user()->importsEstimates() ? 'Əvvəlcə layihənin səhifəsində “Smeta yüklə” düyməsini basın. ' : '').'Yalnız məbləğ və ya müddət dəyişirsə, bunu sorğunun səhifəsində yazın.';
+        $found = $isEmpty ? collect() : Items::search($project, $chosen, $text, withExtrasFor: $request->user(), withWorks: true, withRemoved: true)->reject(fn (EstimateLine|ExtraMaterial $item) => $item instanceof ExtraMaterial && $item->line_id !== null)
             // Most of all something is changed that is there. What was taken out is found among the last ones.
             ->sortBy(fn (EstimateLine|ExtraMaterial $item) => match (true) { $item instanceof ExtraMaterial => 1, $item->isRemoved() => 2, default => 0 })->values();
         $items = $found->take(self::OFFERED);
@@ -98,8 +108,8 @@ class ChangeLineController extends Controller
 
         return view('items.lines', [
             'title' => 'Hansı mövqe dəyişir?', 'intro' => 'Mövqeni tapın və üzərinə basın. Əvvəllər smetadan çıxarılan mövqelər və smetadan kənar materiallar da buradadır.', 'back' => route('changes.show', $change->id), 'backText' => $change->title(),
-            'button' => ['Yeni mövqe', route('changes.line', [$change->id, 'yeni' => 1])], 'sites' => $project->sites, 'chosen' => $chosen, 'query' => $text, 'items' => $items, 'total' => $found->count(),
-            'empty' => 'Bu layihənin smetasında hələ mövqe yoxdur.', 'unfound' => 'Uyğun mövqe tapılmadı. Başqa söz yazın. Smetada belə iş yoxdursa, “Yeni mövqe” düyməsini basın.',
+            'button' => $isEmpty ? null : ['Yeni mövqe', route('changes.line', [$change->id, 'yeni' => 1])], 'sites' => $project->sites, 'chosen' => $chosen, 'query' => $text, 'items' => $items, 'total' => $found->count(),
+            'empty' => $isEmpty ? $nothing : 'Bu layihənin smetasında hələ mövqe yoxdur.', 'unfound' => $isEmpty ? $nothing : 'Uyğun mövqe tapılmadı. Başqa söz yazın. Smetada belə iş yoxdursa, “Yeni mövqe” düyməsini basın.',
             'to' => fn (EstimateLine|ExtraMaterial $item) => route('changes.line', [$change->id, 'movqe' => $item->ref()]),
             'beside' => $items->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => $item instanceof ExtraMaterial || $item->isRemoved() ? 'smetada yoxdur' : qty($item->plan())." {$item->unit}"]),
             'notes' => $items->filter(fn (EstimateLine|ExtraMaterial $item) => isset($said[$item->ref()]))->mapWithKeys(fn (EstimateLine|ExtraMaterial $item) => [$item->ref() => ['Bu sorğuda: '.ChangeRows::words($said[$item->ref()])]]),
@@ -163,6 +173,7 @@ class ChangeLineController extends Controller
 
     private function newForm(Request $request, Change $change, ChangeLine $row)
     {
+        $this->mustHaveEstimate($change);
         $project = $change->project;
         $sections = EstimateLine::whereIn('estimate_id', $project->estimates->modelKeys())->whereNull('removed_in')->distinct()->orderBy('section')->limit(200)->pluck('section');
 
@@ -232,6 +243,7 @@ class ChangeLineController extends Controller
         if ($row === null) {
             return redirect()->route('changes.line', [$change->id, 'yeni' => 1])->withInput($request->except('version'))->with('warning', 'Bu mövqe siz yazarkən sorğudan silinib. Yazdıqlarınız aşağıda qalıb: lazımdırsa, onu yeni mövqe kimi əlavə edin.');
         }
+        $this->mustHaveEstimate($change);
         [$said, $sum] = [$this->newLine($request, $change, $row, $row->exists ? $row->extraMaterial : $extra), $change->amount];
         if ($row->exists) {
             // Read once more under the lock: what was found before it may be old by now.
