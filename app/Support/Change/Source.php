@@ -181,7 +181,8 @@ class Source
         if (! $known && ! in_array($approval->status, ['approved', 'changes'], true)) {
             return null;
         }
-        $items = $approval->items->map(fn (ApprovalItem $row) => $row->item());
+        // Only the page of the question itself has read its positions already.
+        $items = $approval->loadMissing(array_map(fn (string $name) => "items.{$name}", ApprovalItem::ITEM))->items->map(fn (ApprovalItem $row) => $row->item());
         $names = $items->map(fn (EstimateLine|ExtraMaterial $item) => "{$item->code()} {$item->name}")->implode(', ');
         $answer = $approval->status === 'approved' ? "Sifarişçi “{$approval->name()}” materialını təsdiqləyib" : 'Sifarişçi başqa material istəyir';
         $words = $approval->status === 'changes' && filled($approval->comment) ? ". Sifarişçi yazıb: {$approval->comment}" : '';

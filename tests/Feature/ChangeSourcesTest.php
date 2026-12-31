@@ -418,6 +418,12 @@ class ChangeSourcesTest extends TestCase
         $third = $this->sendToCustomer($this->askCustomer($this->line('3', '50'), '50'));
         $this->customerSays($third, 'refused', ['comment' => 'Lazım deyil'])->assertSessionHasNoErrors();
         $this->switchTo('manager')->get($this->form("approval:{$third->id}"))->assertSessionHas('warning', Source::GONE);
+
+        // One answer about two positions: the form names both.
+        [$fourth, $fifth] = [$this->line('4', '50'), $this->line('5', '20')];
+        $both = $this->sendToCustomer($this->askCustomer($fourth, '50', ['lines' => [$fifth->ref() => ['on' => '1', 'quantity' => '20']]]));
+        $this->customerSays($both)->assertSessionHasNoErrors();
+        $this->assertStringContainsString('Mövqe: B01-004 Dam örtüyü, B01-005 Dam örtüyü', $this->filledIn("approval:{$both->id}", 'manager')['what']);
     }
 
     /** The contract ends on 30.06.2027, a Wednesday, and the works on 12.07.2027, a Monday: ten working days later. */
