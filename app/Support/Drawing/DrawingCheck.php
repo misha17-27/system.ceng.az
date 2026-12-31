@@ -234,6 +234,20 @@ class DrawingCheck
         return $items->contains($isOther) || self::hasOther($project) ? self::needed($project, $items) : null;
     }
 
+    /**
+     * Where a material may lie under several codes at all, asked for many projects at once: in all the others shared() finds nothing.
+     *
+     * @param  list<int>  $projectIds
+     * @return list<int> some of these projects
+     */
+    public static function sharing(array $projectIds): array
+    {
+        return ExtraMaterial::whereIntegerInRaw('project_id', $projectIds)->where(fn (Builder $query) => $query->whereNotNull('drawing_lines')->orWhereNotNull('line_id'))->toBase()->select('project_id')
+            ->union(DB::table('changes')->whereIntegerInRaw('project_id', $projectIds)->whereIn('id', DB::table('change_lines')->whereNotNull('from_line_id')->whereNotNull('estimate_line_id')->select('change_id'))->select('project_id'))
+            ->union(DB::table('differences')->whereIntegerInRaw('project_id', $projectIds)->whereIn('decision', [...Difference::PROVIDED, Difference::CUSTOMER])->select('project_id'))
+            ->pluck('project_id')->all();
+    }
+
     /** Something stands under a code of its own that belongs to a line of the estimate: it was ordered because of the drawings, or a change of the contract has made it so. */
     private static function hasOther(Project $project): bool
     {

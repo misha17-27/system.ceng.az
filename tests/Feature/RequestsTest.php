@@ -560,6 +560,38 @@ class RequestsTest extends TestCase
         $this->assertSame([5, 5], [substr_count($page, 'Məsul: Estimator'), substr_count($page, 'Məsul: Director')]);
     }
 
+    /** A buyer has all projects on one page, and in each of them such a material may have come already, with a price or without, or be on its way. */
+    public function test_materials_outside_the_estimate_of_twenty_projects_are_read_as_quickly_as_those_of_two(): void
+    {
+        $add = function (int $number): void {
+            $this->project = $this->makeProject("Körpü {$number}");
+            $this->project->members()->attach(array_column($this->people, 'id'));
+            $this->ask($cable = $this->outside("Kabel {$number}"), '50');
+            $this->bring($cable, '10', $number % 2 ? '2' : null);
+            if ($number % 3 === 0) {
+                $this->invoice([[$cable, '20', '3']], ['number' => "K-{$number}"]);
+            }
+        };
+        $count = function (string $who): int {
+            $this->switchTo($who)->get(route('purchases'))->assertOk();
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->get(route('purchases'))->assertOk();
+            DB::disableQueryLog();
+
+            return count(DB::getQueryLog());
+        };
+        // One with a price and one without, and an invoice for one of them.
+        array_map($add, [2, 3]);
+        $few = [$count('director'), $count('buyer')];
+        array_map($add, range(4, 21));
+        $this->assertSame($few, [$count('director'), $count('buyer')]);
+        $page = $this->said($this->switchTo('director')->get(route('purchases')));
+        // 10 × 2,00 have come and 40 m are to be bought. Of the third one 10 × 2,00 have come, and 10 more of 20 are in the invoice at 3,00.
+        $this->assertStringContainsString('İstənilib: 50 m, gəlib: 10 m Büdcədə yoxdur, əlavə xərc: 20,00 AZN natamam: bəzi qiymətlər məlum deyil', $page);
+        $this->assertStringContainsString('İstənilib: 50 m, invoysda: 20 m, gəlib: 10 m Büdcədə yoxdur, əlavə xərc: 50,00 AZN natamam: bəzi qiymətlər məlum deyil', $page);
+    }
+
     /** Whoever has looked for a material in vain has typed its name already. */
     public function test_word_that_was_looked_for_is_the_name_of_the_new_material(): void
     {
