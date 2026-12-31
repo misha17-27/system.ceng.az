@@ -950,6 +950,25 @@ class ChangeDaysTest extends TestCase
         $this->assertSame(['80 01.03–12.03', ['late', '20', '20.03']], [$this->plan($task), $look()]);
     }
 
+    /** The paint waits for the tiles. Somebody has written that the tiles end on the 17th, so the paint is to begin on the 18th, and both wait for an approval. Meanwhile changes of the paint come into force. */
+    public function test_a_work_goes_on_waiting_for_an_edit_that_nobody_has_approved(): void
+    {
+        $this->signed(['starts_on' => '2027-02-22']);
+        [$tiles, $paint] = [$this->line('1', '100', more: ['name' => 'Kafel', 'kind' => 'work']), $this->line('2', '100', more: ['name' => 'Boya', 'kind' => 'work'])];
+        [$first, $second] = [$this->inForce($tiles, '100', '2027-03-01', '2027-03-11'), $this->inForce($paint, '100', '2027-03-12', '2027-03-23')];
+        $this->after($second, $first)->assertSessionHasNoErrors();
+        $url = route('schedule.edit', $first->id);
+        $this->switchTo('manager')->put($url, [...$this->scheduleForm($tiles, '100', '2027-03-01', '2027-03-17'), 'version' => $this->versionOf($url)])->assertSessionHasNoErrors();
+        $this->assertSame('100 18.03–29.03', $this->wanted($second));
+        // As many days as before, and then one more.
+        foreach ([['-5', '95 12.03–23.03', '95 18.03–29.03'], ['5', '100 12.03–24.03', '100 18.03–30.03']] as [$more, $plan, $wanted]) {
+            $this->changeApproved($this->changeRow($this->changeAsked(), $paint->refresh(), $more));
+            $this->assertSame([$plan, $wanted], [$this->plan($second), $this->wanted($second)], $more);
+        }
+        $this->approveSchedule('Kafel uzanır')->assertSessionHasNoErrors();
+        $this->assertSame(['100 01.03–17.03', '100 18.03–30.03'], [$this->plan($first), $this->plan($second)]);
+    }
+
     /** A line was taken out before the contract was signed, and its work still stands in the schedule. A request brings the line back, and its work with it. */
     public function test_the_work_of_a_line_that_comes_back_counts_again(): void
     {

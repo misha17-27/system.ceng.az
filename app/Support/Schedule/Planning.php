@@ -445,6 +445,8 @@ class Planning
     private static function saveAll(Collection $tasks): void
     {
         rewrite('schedule_tasks', $tasks->filter(fn (ScheduleTask $task) => $task->isDirty())->map(fn (ScheduleTask $task) => ['updated_at' => now()] + $task->getAttributes())->values()->all());
+        // One of them may be saved once more, and then only what differs from the row as it is now is written.
+        $tasks->each->syncOriginal();
     }
 
     /**
