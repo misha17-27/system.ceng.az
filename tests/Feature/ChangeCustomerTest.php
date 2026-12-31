@@ -6,6 +6,7 @@ use App\Models\Change;
 use App\Models\ChangeAnswer;
 use App\Models\LogEntry;
 use App\Models\Notice;
+use App\Models\Project;
 use App\Models\User;
 use App\Support\Change\ChangeCheck;
 use App\Support\Role;
@@ -505,6 +506,35 @@ class ChangeCustomerTest extends TestCase
     }
 
     /** They read everything and have no buttons. A made-up form gives them no answer either. */
+    /** A project that is handed over keeps its sheets, and nobody answers, sends or hides anything there any more. */
+    public function test_in_a_closed_project_the_sheets_are_only_read(): void
+    {
+        $this->mayAgree('customer');
+        $done = $this->changeForwarded($this->fortyMore(['files' => [$this->picture()]]));
+        $this->changeAnswered($agreed = $this->changeSent($done, [($file = $done->attachments()->sole())->id]));
+        $this->pressApprove($done)->assertSessionHas('success');
+        $change = $this->changeForwarded($this->changeDays($this->changeAsked(), 2));
+        $waits = $this->changeSent($change);
+        $this->assertNotEmpty($this->unread('customer'));
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->assertSame([], $this->unread('customer'));
+
+        $page = $this->openSheet($waits);
+        $this->assertStringContainsString('Şirkət bu dəyişikliyi geri götürüb', $this->said($page));
+        foreach ([$page, $this->openSheet($agreed)] as $page) {
+            $this->assertSame(0, preg_match_all('/<form[^>]*action="[^"]*deyisiklik/', $page));
+        }
+        $this->post(route('cabinet.change', [$this->project->id, $waits->id]), ['answer' => 'yes'])->assertRedirect(route('cabinet.show', $this->project->id))->assertSessionHas('warning', Project::CLOSED);
+        $this->get(route('files.show', $file->id))->assertOk();
+        $this->switchTo('director');
+        foreach ([$done, $change] as $one) {
+            $this->assertStringNotContainsString('gizlət', $this->get(route('changes.show', $one->id))->assertOk()->getContent());
+            $this->get(route('changes.print', $one->id))->assertOk();
+        }
+        $this->post(route('changes.file.hide', [$done->id, $file->id]))->assertRedirect(route('projects.show', $this->project->id))->assertSessionHas('warning', Project::CLOSED);
+        $this->assertTrue($file->refresh()->visible_to_customer);
+    }
+
     public function test_only_who_has_the_right_can_answer(): void
     {
         $leyla = $this->person('leyla', [Role::Customer]);
@@ -551,6 +581,32 @@ class ChangeCustomerTest extends TestCase
     }
 
     /** The section of the cabinet: nothing before the first sheet, then what waits for an answer, then the newest, five on a page. */
+    /** An address that somebody has typed is a page or none at all, and a text that fits into its box is never too long: the browser sends two letters for a line break. */
+    public function test_addresses_and_texts_of_any_kind(): void
+    {
+        $this->mayAgree('customer');
+        $sheet = $this->changeSent($change = $this->changeForwarded($this->fortyMore()));
+        $long = str_replace("\n", "\r\n", $text = rtrim(str_repeat(str_repeat('ə', 99)."\n", 10)));
+        $url = route('cabinet.change', [$this->project->id, $sheet->id]);
+        $this->switchTo('customer');
+        foreach (['x', '0', '-1', '1e9', '99999999999999999999'] as $typed) {
+            $this->get("{$url}?page={$typed}")->assertOk();
+            $this->get(route('cabinet.show', [$this->project->id, 'deyisiklik' => $typed]))->assertOk();
+            $this->get(route('changes.print', [$change->id, 'vereq' => $typed]))->assertForbidden();
+        }
+        $this->pressAnswer($sheet, 'no', $long.'ə')->assertSessionHas('success');
+        $this->assertSame("{$text}ə", $sheet->refresh()->comment);
+        $this->switchTo('manager');
+        foreach (['x', '-1', '1e9', '99999999999999999999'] as $typed) {
+            $this->get(route('changes.print', [$change->id, 'vereq' => $typed]))->assertNotFound();
+        }
+        $this->get(route('changes.print', [$change->id, 'vereq' => ['1']]))->assertStatus(400);
+        $this->pressPaper($change, ['answer' => 'no', 'comment' => "{$long}ə"])->assertSessionHas('success');
+        $this->assertSame("{$text}ə", $change->answers()->reorder()->latest('id')->first()->comment);
+        $this->pressPaper($change, ['answer' => 'no', 'comment' => "{$long}əə"])->assertSessionHasErrors('comment', null, 'kagiz');
+        $this->switchTo('director')->followingRedirects()->from(route('changes.send', $change->id))->post(route('changes.send', $change->id), ['form_key' => $this->key(), 'answer_by' => '2026-12-99', 'ticked' => ['x']])->assertOk()->assertSee('class="wrong"', false);
+    }
+
     public function test_the_cabinet_lists_all_that_was_sent(): void
     {
         $this->mayAgree('customer');
