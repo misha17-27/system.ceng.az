@@ -103,7 +103,12 @@ class Change extends Model
 
     public function title(): string
     {
-        return "Dəyişiklik № {$this->number}";
+        return self::called($this->number);
+    }
+
+    public static function called(int $number): string
+    {
+        return "Dəyişiklik № {$number}";
     }
 
     /** "+3 iş günü" */

@@ -105,6 +105,17 @@ class Changes
         })->all();
     }
 
+    /** @return list<string> what waiting() has found for one project, as this person may read it: the sum, the days and the number of the requests that wait for a decision. Those that are still counted have neither */
+    public static function inWords(object $waiting, User $user): array
+    {
+        $asked = $waiting->decided + $waiting->asked;
+
+        return $asked === 0 ? [] : array_values(array_filter([
+            $user->seesSale() && ! $waiting->sum->isZero() ? ($waiting->sum->isPositive() ? '+' : '').azn($waiting->sum).' AZN' : null,
+            $waiting->days ? Change::inDays($waiting->days) : null, "qərar gözləyən sorğu: {$asked}",
+        ]));
+    }
+
     /** What happens to a request that is there. Most of it changes no warning, and what does says so, see Project::mustWarn(). */
     private function step(Change $change, callable $work): mixed
     {

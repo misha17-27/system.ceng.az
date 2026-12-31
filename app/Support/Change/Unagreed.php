@@ -10,6 +10,7 @@ use App\Models\ExtraMaterial;
 use App\Models\Project;
 use App\Models\ReportWork;
 use App\Models\StockMovement;
+use App\Models\User;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Drawing\Gap;
 use App\Support\Report\Progress;
@@ -145,6 +146,16 @@ class Unagreed
     public function unpriced(): int
     {
         return $this->rows->filter(fn (object $row) => isset($row->line) && $row->sale === null)->count();
+    }
+
+    /** @return ?string "2 mövqe, 125,00 AZN", as far as this person may read it, where the page has counted the progress anyway. Null if nothing is done beyond the estimate */
+    public static function inWords(Progress $progress, User $user): ?string
+    {
+        return $progress->exceeded === 0 ? null : implode(', ', array_filter([
+            "{$progress->exceeded} mövqe",
+            $user->seesSale() && $progress->exceeded > $progress->unpriced ? azn($progress->beyond).' AZN' : null,
+            $user->seesSale() && $progress->unpriced ? "{$progress->unpriced} mövqenin qiyməti məlum deyil" : null,
+        ]));
     }
 
     /**

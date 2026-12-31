@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\Change;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Supplier;
@@ -12,12 +13,13 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
+use Tests\ChecksChanges;
 use Tests\TestCase;
 
 /** Step 7: one field for everything. */
 class SearchTest extends TestCase
 {
-    use BuildsProject, RefreshDatabase;
+    use BuildsProject, ChecksChanges, RefreshDatabase;
 
     private EstimateLine $roof;
 
@@ -171,6 +173,7 @@ class SearchTest extends TestCase
             [route('stock.item', [$this->project->id, $this->cement->id]), 'sement', 'qalıq qaliq qalığı qalıqlar qalıqları qalığını qalığından qalıqda'],
             [route('estimates.show', $this->roof->estimate_id), 'məktəb', 'smeta smetası smetalar smetaları smetanı smetasında smetadan'],
             [route('suppliers.show', $this->supplier->id), 'Metal', 'təchizatçı təchizatçılar təchizatçısı təchizatçının təchizatçıya təchizatçıları'],
+            [route('changes', $this->project->id), 'məktəb', 'dəyişiklik deyisiklik dəyişikliyi dəyişikliklər dəyişiklikləri dəyişikliklərin dəyişikliyə dəyişiklikdən dəyişikliklərini'],
         ] as [$page, $what, $words]) {
             foreach (explode(' ', $words) as $word) {
                 $this->find("{$word} {$what}", 'finance')->assertRedirect($page);
@@ -181,7 +184,7 @@ class SearchTest extends TestCase
     public function test_a_word_that_only_begins_like_a_pattern_is_a_name(): void
     {
         Supplier::create(['name' => 'Norm Sement']);
-        foreach (['Borçalı', 'Borcam', 'Borclu', 'Qalıqsız', 'Smetaçı', 'Təchizatçılıq'] as $index => $name) {
+        foreach (['Borçalı', 'Borcam', 'Borclu', 'Qalıqsız', 'Smetaçı', 'Təchizatçılıq', 'Dəyişikliksiz'] as $index => $name) {
             $this->line((string) (30 + $index), '10', more: ['name' => "{$name} sement", 'kind' => 'material']);
             foreach (["{$name} sement", mb_strtolower($name), "sement {$name}"] as $text) {
                 $this->find($text)->assertOk()->assertSee('B01-0'.(30 + $index)." {$name} sement")->assertDontSee('Norm Sement');
@@ -197,6 +200,44 @@ class SearchTest extends TestCase
         foreach (['təchizatçı metal', 'Techizatci: Metal MMC'] as $text) {
             $this->find($text, 'storekeeper')->assertRedirect(route('suppliers.show', $this->supplier->id));
         }
+    }
+
+    /** The list of a project says what waits and what the contract is now. One request is found by its number, by who has written it and by what it says. */
+    public function test_changes_of_the_contract_are_found(): void
+    {
+        $second = $this->makeProject('Məktəb 3');
+        $second->members()->syncWithoutDetaching(array_column($this->people, 'id'));
+        $this->signed(['amount' => '2700']);
+        $this->signed(['number' => 'M-16'], $second);
+        $this->changeDays($this->changeRow($first = $this->changeAsked(['what' => 'Zirzəmidə 2 pəncərə, 850 manat']), $this->roof, '7'), 3);
+        $this->changeForwarded($first);
+        $this->changeAsked(['what' => 'Həyətdə hasar']);
+        $this->changeAsked(['what' => 'Kafelin rəngi'], 'manager', $second);
+        foreach (['dəyişiklik L-001' => $this->project, 'Məktəb 3 dəyişiklikləri' => $second] as $text => $project) {
+            $this->find($text, 'foreman')->assertRedirect(route('changes', $project->id));
+        }
+        $this->find('dəyişiklik məktəb', 'finance')->assertOk()->assertSeeInOrder(['Lazım olanı seçin', 'Müqavilə dəyişiklikləri', 'L-002 Məktəb 3', 'L-001 Məktəb']);
+        // A number is the number of a request, and not a part of the name of a project. There is one of them in each project.
+        foreach (['dəyişiklik № 2', 'dəyişiklik 2'] as $text) {
+            $this->find($text)->assertRedirect(route('changes.show', Change::where('what', 'Həyətdə hasar')->sole()->id));
+        }
+        $this->find('Dəyişiklik № 1')->assertOk()->assertSeeInOrder(['Lazım olanı seçin', 'L-002 Məktəb 3, Manager', 'L-001 Məktəb, Foreman'])->assertDontSee('Dəyişiklik № 2');
+        foreach (['dəyişiklik 3', 'dəyişiklik '.str_repeat('9', 30)] as $text) {
+            $this->find($text)->assertOk()->assertDontSee(route('changes', $second->id));
+        }
+        foreach (['zirzəmidə' => ['№ 1', '№ 2'], 'hasar' => ['№ 2', '№ 1'], 'foreman hasar' => ['№ 2', '№ 1'], 'hasar L-001' => ['№ 2', '№ 1']] as $text => [$one, $other]) {
+            $this->find($text)->assertOk()->assertSee('<h2>Müqavilə dəyişiklikləri</h2>', false)->assertSee("Dəyişiklik {$one}")->assertDontSee("Dəyişiklik {$other}");
+        }
+        // Where it stands and who has written it, and no sum: 7 × 22.
+        $this->find('zirzemide')->assertSeeInOrder(['Dəyişiklik № 1', 'L-001 Məktəb, Foreman, ', 'Zirzəmidə 2 pəncərə', 'Şirkət rəhbərinin qərarı'])->assertDontSee('154,00');
+        foreach (['buyer', 'storekeeper'] as $who) {
+            foreach (['hasar', 'dəyişiklik məktəb', 'dəyişiklik 1'] as $text) {
+                $this->find($text, $who)->assertOk()->assertDontSee('Dəyişiklik №')->assertDontSee('/deyisiklik');
+            }
+        }
+        $second->members()->detach($this->people['foreman']);
+        $this->find('kafelin', 'foreman')->assertOk()->assertDontSee('Dəyişiklik №');
+        $this->find('dəyişiklik L-002', 'foreman')->assertOk()->assertDontSee('/deyisiklik');
     }
 
     public function test_several_matches_are_offered_to_choose_from(): void
@@ -333,6 +374,8 @@ class SearchTest extends TestCase
     public function test_an_empty_search_explains_how_to_search(): void
     {
         $this->find('', 'finance')->assertOk()->assertSee('Necə axtarmaq olar')->assertSee('borcu göstərir')->assertDontSee('tapılmadı');
+        $this->find('', 'foreman')->assertSee('müqavilənin necə dəyişdiyini');
+        $this->find('', 'buyer')->assertDontSee('müqavilənin necə dəyişdiyini');
         $this->find('', 'foreman')->assertSee('anbarda qalığı göstərir')->assertDontSee('borcu göstərir')->assertDontSee('təchizatçının səhifəsini');
     }
 }
