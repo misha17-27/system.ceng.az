@@ -204,6 +204,20 @@ class EstimateUpdateTest extends TestCase
         $this->assertStringContainsString('İlkin smetada yox idi Smeta üzrə 40 m²', $this->said($this->get($form($new))));
     }
 
+    /** Two lines are chosen at once, and both go by the present version. What was written down before may be older than it, so there no version is named. */
+    public function test_both_ends_of_a_transfer_name_the_version_while_they_are_chosen(): void
+    {
+        [$from, $to] = [$this->line('14', '500'), $this->line('14', '300', 'B02')];
+        $this->bring($from, '100');
+        $form = route('transfers.create', [$this->project->id, $from->ref(), 'hara' => 'B02', 'movqe' => $to->ref()]);
+        $ends = fn (string $url, string $estimate) => $this->assertMatchesRegularExpression("/Haradan Bina B01 B01-014 Dam örtüyü ?, {$estimate}, Dam işləri Haraya Bina B02 B02-014 Dam örtüyü ?, {$estimate}, Dam işləri/u", $this->said($this->switchTo('manager')->get($url)->assertOk()));
+        $ends($form, 'Smeta S-1');
+        $transfer = $this->give($from, $to, '10');
+        $this->renewed([$this->row('14', '450'), $this->row('14', '300', site: 'B02')]);
+        $ends($form, 'Smeta S-1, versiya 2');
+        $ends(route('transfers.show', $transfer->id), 'Smeta S-1');
+    }
+
     public function test_the_same_line_is_recognised_however_it_is_written(): void
     {
         [$roof, $tile, $far] = [$this->line('014', '10'), $this->line('15', '20', more: ['name' => 'Kirəmit', 'unit' => 'ədəd']), $this->line('14', '30', 'B02')];
