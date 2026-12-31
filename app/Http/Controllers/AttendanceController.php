@@ -12,6 +12,7 @@ use App\Support\Text;
 use Illuminate\Contracts\Validation\Validator;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Validation\Rule;
@@ -32,13 +33,16 @@ class AttendanceController extends Controller
         if ($check->fails()) {
             return view('attendance.show', ['project' => $project, 'typed' => $typed, 'sheet' => null])->withErrors($check);
         }
-        $sheet = Attendance::sheet($project, $day = Carbon::parse($typed));
+        $isAll = $this->word($request, 'hami') !== '';
+        $sheet = Attendance::sheet($project, $day = Carbon::parse($typed), $isAll);
         [$mine, $others] = $sheet->rows->partition(fn (object $row) => $row->terms->contains('responsible_id', $user->id));
 
         $page = view('attendance.show', [
-            'project' => $project, 'day' => $day, 'typed' => $typed, 'sheet' => $sheet, 'edits' => $user->marksWorkers() && ! $project->isClosed(), 'alike' => $this->alike($request),
+            'project' => $project, 'day' => $day, 'typed' => $typed, 'sheet' => $sheet, 'names' => Performers::apart($sheet->rows->pluck('performer')), 'edits' => $user->marksWorkers() && ! $project->isClosed(), 'alike' => $this->alike($request),
             // Whoever opens the page finds his own people first.
             'lists' => array_filter($mine->isEmpty() || $others->isEmpty() ? ['' => $sheet->rows] : ['Sizin adamlarınız' => $mine, 'Digər adamlar' => $others], fn (Collection $rows) => $rows->isNotEmpty()),
+            // On a day off nobody is expected, and all of them may have come: one press chooses it for everybody, and nothing is saved by it.
+            'isAll' => $isAll = $isAll && $sheet->rest !== null, 'offersAll' => ! $isAll && $sheet->rest !== null && $sheet->rows->contains(fn (object $row) => $row->mark === null && $row->closed === null && $row->off === null && $row->elsewhere === null),
             // The day is saved, and of these people nobody has said anything: they came later, or the number of a crew is missing.
             'unsaid' => $sheet->count === null || $sheet->rest !== null ? collect() : $sheet->rows->filter(fn (object $row) => $row->mark === null && $row->closed === null && $row->off === null && $row->elsewhere === null)->map(fn (object $row) => $row->performer->name),
         ]);
@@ -104,13 +108,13 @@ class AttendanceController extends Controller
     {
         $data = $request->validate(['left_id' => ['required', 'integer', 'digits_between:1,15', Rule::exists('deals', 'performer_id')->where('project_id', $project->id)], 'left_on' => 'required|'.self::DAY.'|before_or_equal:today'], [
             'left_id.required' => 'Kim çıxıb? Siyahıdan seçin.', 'left_on.required' => 'Son iş gününü yazın.', 'left_on.before_or_equal' => 'Bu gün hələ gəlməyib. Son iş gününü yazın.',
-        ]);
+        ]) + $request->validate(['taken' => 'nullable|string|max:100']);
         [$performer, $last] = [Performer::findOrFail($data['left_id']), Carbon::parse($data['left_on'])];
         $isFresh = Attendance::sheet($project, $day)->version === $request->input('version');
         try {
-            $isLeaving = $this->deals->leave($performer, $project, $last);
+            $isLeaving = $this->deals->leave($performer, $project, $last, $data['taken'] ?? null);
         } catch (ValidationException $refusal) {
-            throw isset($refusal->errors()['day']) ? ValidationException::withMessages(['left_on' => $refusal->errors()['day']]) : $refusal;
+            throw isset($refusal->errors()['day']) ? ValidationException::withMessages(['left_on' => $refusal->errors()['day'], ...Arr::only($refusal->errors(), 'taken')]) : $refusal;
         }
         $answer = redirect()->to($this->page($project, $day))->with(...$isLeaving ? ['success', "İşdən çıxıb: {$performer->name}, son iş günü {$last->format('d.m.Y')}."] : ['warning', "{$performer->name} artıq işdən çıxıb."]);
 

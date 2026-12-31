@@ -28,8 +28,8 @@ readonly class Undone
         'package' => 'Paket bölünməyib', 'montage' => 'Eyni işdir? Cavab yazılmayıb', 'wage_over' => 'Qəbul ediləndən çox hesablanıb',
     ];
 
-    /** What to do about it. */
-    public const ADVICE = [
+    /** What to do about it, see advice(). */
+    private const ADVICE = [
         'terms' => 'Haqqının necə hesablandığını və qiymətini yazın.',
         'wage_price' => 'Razılaşdığınız qiyməti yazın. O vaxta qədər məbləğ məlum deyil.',
         'accrual' => 'Yoxlayın və təsdiqləyin. Düz deyilsə, səbəbini yazıb rədd edin.',
@@ -53,7 +53,7 @@ readonly class Undone
      * @param  string  $name  who or what it is about. Neither here nor in the hint is there ever a sum
      * @param  string  $url  where it is put right
      * @param  string  $page  where everybody can read about it who sees the masters
-     * @param  string  $mark  whoever has read of it is told again when this changes
+     * @param  string  $mark  whoever has read of it is told again when this changes. Several things stand between "|", and then only a new one of them is told
      */
     private function __construct(
         public string $kind,
@@ -108,7 +108,8 @@ readonly class Undone
             if (isset($asked[$id])) {
                 $add('montage', $id, $deal->said(), implode(', ', $asked[$id]), "{$page}#montaj");
             }
-            foreach ($row->due as $month) {
+            // Without a price a month cannot be confirmed: that is said above, to whoever writes it.
+            foreach (Wages::lacksPrice($row) ? [] : $row->due as $month) {
                 $months[$month][] = $id;
             }
         }
@@ -123,14 +124,15 @@ readonly class Undone
         foreach ($months as $month => $ids) {
             // Somebody has left and is paid at once. When the month is over it is everybody's turn, and that has to be said again.
             $isOver = $month < today()->format('Y-m');
-            $add('salary', $month, self::monthName($month), count($who = $names($ids)).' nəfər: '.Text::some($who, 5), $to('salaries', [$project->id, 'ay' => $month], route('deals', $project->id)), mark: $isOver ? 'over' : 'left');
+            $left = array_unique(array_map(fn (int $id) => "left{$rows[$id]->performer_id}", $ids));
+            $add('salary', $month, self::monthName($month), count($who = $names($ids)).' nəfər: '.Text::some($who, 5), $to('salaries', [$project->id, 'ay' => $month], route('deals', $project->id)), mark: $isOver ? 'over' : implode('|', $left));
         }
         foreach ($jobs as $job) {
             $partners = $byJob[$job->id];
             $who = implode(', ', $names($partners->pluck('id')->all()));
             if ($job->left->isPositive()) {
-                // Whoever still works there is asked first, and otherwise the last one who did.
-                $deal = $partners->first(fn (Deal $deal) => ! $deal->hasEnded()) ?? $partners->sortBy('starts_on')->last();
+                // Whoever works there today is asked first, and otherwise the last one who did. For somebody who has not begun yet nothing can be written.
+                $deal = $partners->first(fn (Deal $deal) => $deal->isInForce(today())) ?? $partners->sortBy(fn (Deal $deal) => [! $deal->starts_on->isFuture(), $deal->starts_on])->last();
                 $add('left', $job->id, qty($job->left)." {$job->unit}, {$deal->work()}", $who, route('deals.show', $deal->id));
             }
             if ($job->over->isPositive()) {
@@ -146,6 +148,12 @@ readonly class Undone
         }
 
         return collect(array_keys(self::KINDS))->flatMap(fn (string $kind) => $found[$kind] ?? []);
+    }
+
+    /** What this person has to do about it: whoever has no box for a price is not asked for one. */
+    public static function advice(string $kind, User $user): string
+    {
+        return $kind === 'terms' && ! $user->editsPrices() ? 'Haqqının necə hesablandığını yazın.' : self::ADVICE[$kind];
     }
 
     /** Whether this very person can put it right. */

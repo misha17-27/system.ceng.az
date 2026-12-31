@@ -10,6 +10,7 @@ use App\Models\LogEntry;
 use App\Models\Performer;
 use App\Models\Project;
 use App\Support\Labour\Accruing;
+use App\Support\Labour\Attendance as Days;
 use App\Support\Labour\Salary;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
@@ -125,7 +126,7 @@ class SalariesTest extends TestCase
         $this->assertSame([1, [], '1300.00'], [$second->done, $second->left, Accrual::sole()->amount]);
     }
 
-    /** Holidays of the company are no working days. Leave and illness are no absence, but a mark says more than they do. */
+    /** Holidays of the company are no working days. Leave and illness are no absence, not even if the foreman has written that morning that he had not come. */
     public function test_holidays_leave_and_illness(): void
     {
         $this->travelTo('2027-03-31 18:00');
@@ -144,11 +145,13 @@ class SalariesTest extends TestCase
         $this->dayOff('illness', '2027-03-09', '2027-03-13', $this->performer('Rauf'));
         $this->mark($deal, '2027-03-09', share: '0');
         $this->assertSame(['1288.64', '21', 22, 0, true], $this->pay($deal, '2027-03-01'));
-        $this->mark($deal, '2027-03-02', share: '0');
-        $this->assertSame(['1227.27', '20', 22, 0, true], $this->pay($deal, '2027-03-01'));
+        foreach (['0', '0.5', '1'] as $share) {
+            $this->mark($deal, '2027-03-02', share: $share);
+            $this->assertSame(['1288.64', '21', 22, 0, true], $this->pay($deal, '2027-03-01'), $share);
+        }
         // The leave of somebody of the staff closes the place for nobody.
         DayOff::create(['kind' => 'leave', 'starts_on' => '2027-03-15', 'ends_on' => '2027-03-19', 'person_id' => $this->people['foreman']->id, 'user_id' => $this->people['manager']->id, 'form_key' => $this->key()]);
-        $this->assertSame(['1227.27', '20', 22, 0, true], $this->pay($deal, '2027-03-01'));
+        $this->assertSame(['1288.64', '21', 22, 0, true], $this->pay($deal, '2027-03-01'));
         // A month in which nobody works at all is paid like any other.
         $this->dayOff('holiday', '2027-03-01', '2027-03-31');
         $this->assertSame(['1350.00', '0', 0, 0, true], $this->pay($deal, '2027-03-01'));
@@ -594,9 +597,9 @@ class SalariesTest extends TestCase
         $this->mark($silent, '2026-12-19');
         $this->assertSame([['6', '35,00', '210,00', 'Təsdiq gözləyir'], ['3 gün cəmi 15 nəfər', '30,00 1 nəfər üçün', '450,00', 'Təsdiqlənib']], array_values(array_intersect_key($this->listed(), ['Elşən' => 1, 'Rəşadın dəstəsi' => 1])));
         $this->assertSame(['Günlük', '14.12.2026 – 19.12.2026', 'Təsdiqlənib: 01.12.2026 – 12.12.2026, 10,5 gün, 367,50 AZN'], $this->about($this->get($this->url()), 'Elşən'));
-        $this->assertSame(['Briqada', 'Günlük', '01.12.2026 – 03.12.2026'], $this->about($this->get($this->url()), 'Rəşadın dəstəsi'));
+        $this->assertSame(['Briqada', 'Günlük', '01.12.2026 – 03.12.2026', 'Qeyd olunmayıb: 4 – 19 dekabr'], $this->about($this->get($this->url()), 'Rəşadın dəstəsi'));
         // One day is one day, not a time that begins and ends with it.
-        $this->assertSame(['Günlük', '19.12.2026'], $this->about($this->get($this->url()), 'Tural'));
+        $this->assertSame(['Günlük', '19.12.2026', 'Qeyd olunmayıb: 1 – 18 dekabr'], $this->about($this->get($this->url()), 'Tural'));
         $this->assertSame(['Günlük', '14.12.2026 – 19.12.2026', 'Təsdiqlənib: 01.12.2026 – 12.12.2026, 10,5 gün'], $this->about($this->switchTo('manager')->get($this->url()), 'Elşən'));
         $this->confirm();
         $this->assertSame(['577.50', '30.00', '450.00'], array_map(fn (Deal $deal) => $this->owed($deal)[0], [$deal, $silent, $crew]));
@@ -791,5 +794,112 @@ class SalariesTest extends TestCase
         $this->assertSame($few, $count());
         $this->assertLessThan(30, $few);
         $this->assertCount(28, $this->listed());
+    }
+
+    /** Of two working days nobody has said anything. Whoever is paid by the day gets nothing for them, so they are named before and after the button is pressed, and hold nobody up. */
+    public function test_days_that_nobody_has_marked_of_a_wage_by_the_day(): void
+    {
+        $deal = $this->deal('Orxan', 'day', '40', more: ['starts_on' => '2026-12-01']);
+        $rauf = $this->deal('Rauf', 'day', '40', more: ['starts_on' => '2026-12-01']);
+        foreach ([$deal, $rauf] as $whose) {
+            $this->mark($whose, '2026-12-01', '2026-12-12');
+            $this->mark($whose, '2026-12-16', '2026-12-31');
+        }
+        // On these he was elsewhere and ill: nothing is left open.
+        $this->mark($rauf->performer, '2026-12-14', project: $this->bridge());
+        $this->dayOff('illness', '2026-12-15', '2026-12-15', $rauf->performer);
+        $this->assertSame([['1000.00', 2, true], ['1000.00', 0, true]], array_map(fn (Deal $deal) => [$this->pay($deal)[0], $this->pay($deal)[3], $this->pay($deal)[4]], [$deal, $rauf]));
+        $page = $this->switchTo('manager')->get($this->url())->assertOk()->assertDontSee('Qeyd olunmayan günləri işlənmiş say');
+        $this->assertContains('Qeyd olunmayıb: 14, 15 dekabr', $this->about($page, 'Orxan'));
+        $this->assertStringContainsString('Qeyd olunmayan günlər Qeyd olunmayan gün “gəlməyib” demək deyil. Günə basın və kimin gəldiyini qeyd edin. Günlük işləyənə qeyd olunmayan gün üçün haqq hesablanmır: işləyibsə, həmin gün mütləq qeyd olunmalıdır. 14.12.2026, bazar ertəsi Orxan 15.12.2026, çərşənbə axşamı Orxan', $this->said($page));
+        $this->assertStringContainsString('Dekabr 2026 üzrə 2 hesablama təsdiqləndi.', $this->confirm());
+        $this->assertStringNotContainsString('işlənmiş sayılıb', LogEntry::pluck('text')->implode(' '));
+        $page = $this->get($this->url())->assertSee('gun=2026-12-14', false);
+        $this->assertContains('Qeyd olunmayıb: 14, 15 dekabr', $this->about($page, 'Orxan'));
+        // Somebody presses the day, and he gets it.
+        $this->mark($deal, '2026-12-14', '2026-12-15');
+        $this->confirm();
+        $this->assertSame(['1080.00', '1000.00'], [$this->owed($deal)[0], $this->owed($rauf)[0]]);
+        $this->get($this->url())->assertDontSee('Qeyd olunmayan günlər');
+        // The tick is about salaries by the month and about nobody else.
+        $this->travelTo('2027-01-31 18:00');
+        $this->salary(more: ['starts_on' => '2027-01-01']);
+        $this->mark($deal, '2027-01-12');
+        $this->get($this->url('2027-01'))->assertSee('İşarə yalnız aylıq maaşlara aiddir. Qoymasanız, günü qeyd olunmayan aylıq maaşlar təsdiqlənmir, qalanları təsdiqlənir.');
+        $this->assertSame([1, ['Vaqif: 26 gün qeyd olunmayıb']], [($done = $this->confirmSalaries('2027-01'))->done, $done->left]);
+    }
+
+    /** Here until the 12th, there from the 14th: no day can be paid twice, so one tick is enough. */
+    public function test_moved_to_another_project_in_the_middle_of_a_month(): void
+    {
+        $here = $this->salary(more: ['ends_on' => '2026-12-12']);
+        $there = $this->salary(more: ['starts_on' => '2026-12-14'], project: $this->bridge());
+        $this->assertSame([['611.11', '11', 27, 11, true], ['888.89', '16', 27, 16, true]], [$this->pay($here), $this->pay($there)]);
+        $this->switchTo('manager')->get($this->url())->assertSee('Qeyd olunmayan günləri işlənmiş say')->assertDontSee('başqa layihədə də maaşı var');
+        $this->assertSame([1, 1], [$this->confirmSalaries('2026-12', true)->done, $this->confirmSalaries('2026-12', true, project: $this->bridge())->done]);
+        $this->assertSame(['611.11', '888.89'], [$this->owed($here)[0], $this->owed($there)[0]]);
+        // By the calendar the same: nobody asks whether he is paid in full twice.
+        $this->travelTo('2027-01-31 18:00');
+        $first = $this->deal('Rauf', 'month', '3100', more: ['starts_on' => '2027-01-01', 'ends_on' => '2027-01-10', 'month_rule' => 'calendar']);
+        $this->deal('Rauf', 'month', '3100', more: ['starts_on' => '2027-01-11', 'month_rule' => 'calendar'], project: $this->bridge());
+        $this->assertSame([false, '1000.00'], [($row = Salary::of($this->project->id, Carbon::parse('2027-01-01'))[$first->id])->asksTick, (string) $row->amount]);
+    }
+
+    /** The two salaries overlap on some days only: those have to be marked, and the tick is good for the others. */
+    public function test_two_salaries_for_a_part_of_a_month(): void
+    {
+        $here = $this->salary(more: ['ends_on' => '2026-12-12']);
+        $this->salary(more: ['starts_on' => '2026-12-11'], project: $this->bridge());
+        $this->assertSame(['Vaqif: başqa layihədə də maaşı var. Bu günlərdə harada işlədiyini qeyd edin: 11, 12 dekabr'], $this->confirmSalaries('2026-12', true)->left);
+        $this->mark($here, '2026-12-11', '2026-12-12');
+        $this->assertSame(['Vaqif: 9 gün qeyd olunmayıb'], $this->confirmSalaries('2026-12')->left);
+        $this->assertSame(1, $this->confirmSalaries('2026-12', true)->done);
+        $this->assertSame('611.11', $this->owed($here)[0]);
+    }
+
+    /** On the 9th he was at home, and the first project has said so and is confirmed. The other one is still asked about that day, so it can still answer. */
+    public function test_a_day_that_another_project_has_marked_and_paid(): void
+    {
+        $bridge = $this->bridge();
+        [$here, $there] = [$this->salary('1350'), $this->salary('1350', project: $bridge)];
+        $this->mark($here, '2026-12-01', '2026-12-08');
+        $this->mark($here, '2026-12-09', share: '0');
+        $this->mark($here, '2026-12-10', share: '0.5');
+        $this->mark($here, '2026-12-11', '2026-12-31');
+        $this->assertSame(1, $this->confirmSalaries('2026-12')->done);
+        $this->assertSame('1275.00', $this->owed($here)[0]);
+        $form = fn (string $day) => $this->switchTo('foreman')->from($url = route('attendance', [$bridge->id, 'gun' => $day]))->get($url)->assertOk();
+        $answer = fn (string $day, string $share) => $this->post(route('attendance', [$bridge->id, 'gun' => $day]), [...$this->formOn($form($day), route('attendance', [$bridge->id, 'gun' => $day])), 'rows' => [$there->performer_id => $share]]);
+        $this->assertSame('Vaqif: başqa layihədə də maaşı var. Bu günlərdə harada işlədiyini qeyd edin: 9, 10 dekabr', $this->confirmSalaries('2026-12', project: $bridge)->left[0]);
+        $answer('2026-12-09', '1')->assertSessionHasNoErrors();
+        // Half of the 10th is paid there, so only the other half is left, and of a whole day nothing.
+        $answer('2026-12-10', '1')->assertSessionHasErrors("rows.{$there->performer_id}");
+        $answer('2026-12-10', '0.5')->assertSessionHasNoErrors();
+        $answer('2026-12-11', '1')->assertSessionHasErrors("rows.{$there->performer_id}");
+        $this->assertSame(1, $this->confirmSalaries('2026-12', project: $bridge)->done);
+        $this->assertSame(['1275.00', '75.00'], [$this->owed($here)[0], $this->owed($there)[0]]);
+    }
+
+    /** What the other project has paid without a mark is closed here, too: a leave, and days that count as worked. */
+    public function test_a_day_that_another_project_has_paid_without_a_mark(): void
+    {
+        $this->salary('1350', ['ends_on' => '2026-12-20']);
+        $this->assertSame(1, $this->confirmSalaries('2026-12', true)->done);
+        $there = $this->salary('1350', project: $bridge = $this->bridge());
+        $row = fn (string $day) => Days::sheet($bridge, Carbon::parse($day))->rows[$there->performer_id]->closed;
+        $this->assertSame(['Bu gün üçün başqa layihədə maaşı təsdiqlənib, qeyd dəyişmir.', null], [$row('2026-12-09'), $row('2026-12-21')]);
+    }
+
+    /** The database has room for less than a trillion. */
+    public function test_a_salary_that_is_much_too_high_waits_alone(): void
+    {
+        $deal = $this->deal('Orxanın dəstəsi', 'day', '9999999999', more: ['performer_kind' => 'crew', 'starts_on' => '2026-12-01']);
+        $rauf = $this->deal('Rauf', 'day', '40', more: ['starts_on' => '2026-12-01']);
+        $this->mark($deal, '2026-12-01', '2026-12-31', people: 12);
+        $this->mark($rauf, '2026-12-01', '2026-12-31');
+        $done = $this->confirmSalaries('2026-12');
+        $this->assertSame([1, ['Orxanın dəstəsi: məbləğ həddən artıq böyük alınır, qiyməti yoxlamaq lazımdır']], [$done->done, $done->left]);
+        $this->assertSame(['0.00', '1080.00'], [$this->owed($deal)[0], $this->owed($rauf)[0]]);
+        $this->switchTo('director')->get($this->url())->assertOk();
     }
 }

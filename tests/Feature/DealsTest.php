@@ -18,12 +18,13 @@ use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use Tests\BuildsProject;
+use Tests\PressesButtons;
 use Tests\TestCase;
 
 /** On what terms masters, crews and contractors work in a project: how they are paid, how much, and from which day on. */
 class DealsTest extends TestCase
 {
-    use BuildsProject, RefreshDatabase;
+    use BuildsProject, PressesButtons, RefreshDatabase;
 
     private EstimateLine $plaster;
 
@@ -121,7 +122,7 @@ class DealsTest extends TestCase
         $this->get(route('deals.line', [$this->project->id, 'nov' => 'hecm', 'q' => 'suvaq']))->assertOk()->assertSee(e($create('hecm', "&movqe={$this->plaster->id}")), false)->assertSee('name="nov" value="hecm"', false);
         $this->get($create('hecm', '&movqe=999'))->assertRedirect()->assertSessionHas('warning', 'Bu mövqe smetada yoxdur və ya çıxarılıb. Başqa mövqe seçin.');
         // Whoever sees costs, but writes no wages, and the other way round.
-        $this->switchTo('manager')->get($create('hecm', "&movqe={$this->plaster->id}"))->assertOk()->assertDontSee('5,00')->assertDontSee('name="price"', false)->assertSee('Qiyməti maliyyəçi və ya şirkət rəhbəri yazacaq.');
+        $this->switchTo('manager')->get($create('hecm', "&movqe={$this->plaster->id}"))->assertOk()->assertDontSee('5,00')->assertDontSee('name="price"', false)->assertSee('Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazacaq.');
         $this->get($create('hecm', "&movqe[]={$this->plaster->id}"))->assertStatus(400);
     }
 
@@ -385,10 +386,12 @@ class DealsTest extends TestCase
         $this->mark($deal, '2026-12-05', '2026-12-10');
         $why = fn (string $day) => "Elşən {$day} tarixində ərazidə qeyd olunub. Bu gün razılaşmanın günləri arasında qalmalıdır.";
         $this->change($deal, ['starts_on' => '2026-12-06'])->assertSessionHasErrors(['starts_on' => $why('05.12.2026')]);
-        $this->change($deal, ['ends_on' => '2026-12-08'])->assertSessionHasErrors(['ends_on' => $why('09.12.2026')]);
-        $this->change($deal, ['performer_id' => $this->performer('Rauf')->id])->assertSessionHasErrors(['performer_id' => $why('05.12.2026')]);
+        // One refusal names all of them.
+        $all = fn (string $days) => "Elşən {$days} dekabr günlərində ərazidə qeyd olunub. Bu günlər razılaşmanın günləri arasında qalmalıdır.";
+        $this->change($deal, ['ends_on' => '2026-12-08'])->assertSessionHasErrors(['ends_on' => $all('9, 10')]);
+        $this->change($deal, ['performer_id' => $this->performer('Rauf')->id])->assertSessionHasErrors(['performer_id' => $all('5 – 10')]);
         $drop = fn () => $this->switchTo('director')->from(route('deals.show', $deal->id))->delete(route('deals.drop', [$this->project->id, $deal->id]), ['version' => Deals::version($deal->refresh())]);
-        $drop()->assertSessionHasErrors(['project' => 'Elşən 05.12.2026 tarixində ərazidə qeyd olunub. Əvvəlcə “Kim gəlib?” səhifəsində həmin günün qeydini dəyişin.']);
+        $drop()->assertSessionHasErrors(['project' => 'Elşən 5 – 10 dekabr günlərində ərazidə qeyd olunub. Razılaşma səhvən yazılıbsa, aşağıda silinmə sualında bu günlərə də işarə qoyun. İşləyibsə, razılaşmanı silməyin, düzəldin.']);
         // He works by the metre in the same days, so they belong to somebody.
         $this->deal('Elşən', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-01']);
         $drop()->assertSessionHasNoErrors();
@@ -600,14 +603,14 @@ class DealsTest extends TestCase
         $this->mark($salary, '2026-12-16');
         $this->mark($salary, '2026-12-17', share: '0');
         $refused = fn (string $day, string $why) => $this->leave($salary, $day)->assertRedirect(route('deals.show', $salary->id).'#getdi')->assertSessionHasErrorsIn('getdi', ['day' => $why]);
-        $refused('2026-12-15', 'Vaqif 16.12.2026 tarixində ərazidə qeyd olunub. Son gün bundan əvvəl ola bilməz.');
+        $refused('2026-12-15', 'Vaqif 16.12.2026 tarixində ərazidə qeyd olunub. İşləyibsə, son günü düzəldin. İşləməyibsə, aşağıda işarə qoyun.');
         $this->accepted($this->plaster, '10', [$volume->id => '10'], 2);
         $refused('2026-12-17', 'Vaqif 18.12.2026 tarixində hesabatda işi yazılıb. Son gün bundan əvvəl ola bilməz.');
         $refused('2026-12-21', 'Bu gün hələ gəlməyib. Son iş gününü yazın.');
         // A report that says that he did none of it does not hold him, nor does an accrual that was cancelled.
         $this->accepted($this->plaster, '10', [$volume->id => '0']);
         app(Accruing::class)->cancel($this->accrue($volume, '1'), $this->people['manager'], 'Səhv');
-        $this->leave($salary, '2026-12-19')->assertSessionHasNoErrors()->assertSessionHas('success', 'İşdən çıxıb: Vaqif. Qayıtsa, yeni razılaşma yazın.');
+        $this->leave($salary, '2026-12-19')->assertSessionHasNoErrors()->assertSessionHas('success', 'İşdən çıxıb: Vaqif. Qayıtsa, yeni razılaşma yazılır.');
         $this->assertSame(['2026-12-19', '2026-12-19'], Deal::orderBy('id')->get()->map(fn (Deal $deal) => $deal->ends_on->format('Y-m-d'))->all());
         $this->leave($salary, '2026-12-19')->assertSessionHas('warning', 'Vaqif artıq işdən çıxıb.');
         // On the list he stands among those who have left. He comes back with new terms.
@@ -664,6 +667,8 @@ class DealsTest extends TestCase
         $this->leave($gone, '2026-12-05')->assertSessionHasNoErrors();
         // His last day was agreed on beforehand, and the project is closed before it.
         $this->deal('Vaqif', 'day', '35', more: ['starts_on' => '2026-12-01', 'ends_on' => '2027-02-28']);
+        $asked = 'Davam edən razılaşmalara son gün kimi bu gün yazılacaq. Layihə yenidən açılsa, bu günü hər razılaşmada özünüz silməli olacaqsınız.';
+        $this->switchTo('director')->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertSee($asked);
         $this->closeProject()->assertSessionHasNoErrors();
         $this->assertSame(['2026-12-20', '2026-12-20', '2026-12-05', '2026-12-20'], Deal::orderBy('id')->get()->map(fn (Deal $deal) => $deal->ends_on->format('Y-m-d'))->all());
         $this->assertSame(['işə başlamayıb', true, false], [$later->refresh()->days(), $later->hasEnded(), $this->wages()->of($this->project->id)->isPart]);
@@ -674,8 +679,17 @@ class DealsTest extends TestCase
         foreach ([['get', route('deals.create', $this->project->id)], ['post', route('deals.create', $this->project->id)], ['get', route('deals.line', $this->project->id)], ['get', route('deals.edit', $now->id)], ['put', route('deals.edit', $now->id)], ['post', route('deals.price', $now->id)], ['post', route('deals.leave', $now->id)], ['delete', route('deals.drop', [$this->project->id, $now->id])]] as [$how, $url]) {
             $this->{$how}($url)->assertRedirect($home)->assertSessionHas('warning');
         }
-        $this->reopenProject()->assertSessionHasNoErrors();
+        $this->reopenProject()->assertSessionHasNoErrors()->assertSessionHas('success', 'Layihə yenidən açıldı. Layihə bağlananda bütün razılaşmalar bitib: kim hələ işləyirsə, onun razılaşmasını açın, “Düzəliş et” düyməsini basın və son günü silin.');
         $this->assertSame(0, Deal::whereNull('ends_on')->count());
+        $this->get(route('projects.show', [$this->project->id, 'bagla' => 1]))->assertDontSee($asked);
+        // Just that is done, for somebody at work and for somebody who was to begin later.
+        foreach ([$now, $later] as $deal) {
+            $this->switchTo('director')->get(route('deals.show', $deal->id))->assertSee('Düzəliş et');
+            $this->change($deal, ['ends_on' => ''])->assertSessionHasNoErrors();
+            $this->assertNull($deal->refresh()->ends_on);
+        }
+        $this->closeProject()->assertSessionHasNoErrors();
+        $this->reopenProject()->assertSessionHasNoErrors();
         // For whoever was at work this is the last day, and Rauf has none at all.
         $this->get(route('deals', $this->project->id))->assertSeeInOrder(['İşləyənlər', 'Elşən', 'Vaqif', 'İşi bitənlər', 'Rauf', 'Tural']);
         // Rauf never began, so his former terms have no day that new ones could meet.
@@ -785,5 +799,81 @@ class DealsTest extends TestCase
         $this->assertSame(['20.12 35,00'], $this->prices($deal));
         $this->mark($deal, '2026-12-20');
         $this->assertSame(1, Attendance::count());
+    }
+
+    /** One man was written down twice and marked twice. The needless terms go with their days, but only if somebody has seen the days and agreed. */
+    public function test_terms_that_were_marked_by_mistake_go_with_their_days(): void
+    {
+        $needless = $this->arrived('Vüqar', '2026-11-27');
+        $this->mark($needless, '2026-11-28', '2026-12-19');
+        $true = $this->deal('Vüqar Nəbiyev', 'day', '40', more: ['starts_on' => '2026-11-27']);
+        $this->mark($true, '2026-11-27', '2026-12-19');
+        $url = route('deals.show', $needless->id);
+        $label = 'Onun qeyd olunan günləri də silinsin: 27 – 30 noyabr; 1 – 19 dekabr';
+        $page = $this->switchTo('manager')->press($url, 'Bəli, sil', looks: true)->assertSee('Vüqar 27 – 30 noyabr; 1 – 19 dekabr günlərində ərazidə qeyd olunub. Razılaşma səhvən yazılıbsa, aşağıda silinmə sualında bu günlərə də işarə qoyun.')->assertSee($label);
+        $box = $this->pageOf($page)->query('//details[@id="sil" and @open]//input[@name="taken"]')->item(0);
+        $this->assertSame([false, 40], [$box->hasAttribute('checked'), Attendance::count()]);
+        // In the meantime the foreman has marked one day more: the tick was not about that one.
+        $this->mark($needless, '2026-12-20');
+        $drop = fn (string $taken) => $this->from($url)->delete(route('deals.drop', [$this->project->id, $needless->id]), ['version' => Deals::version($needless->refresh()), 'taken' => $taken]);
+        $drop($box->getAttribute('value'))->assertSessionHasErrors('project');
+        Attendance::where('work_date', '>=', '2026-12-20')->delete();
+        $drop($box->getAttribute('value'))->assertSessionHasNoErrors();
+        $this->assertSame([[$true->id], 20], [Deal::pluck('id')->all(), Attendance::where('performer_id', $true->performer_id)->count()]);
+        $this->assertSame([0, 1], [Attendance::where('performer_id', $needless->performer_id)->count(), LogEntry::where('text', 'like', 'Razılaşma silindi: Vüqar%Qeyd olunan günləri də silindi: 27 – 30 noyabr; 1 – 19 dekabr')->count()]);
+        // Nobody marked him, so nothing is asked.
+        $this->switchTo('manager')->get(route('deals.show', $this->deal('Rauf', 'day', '40')->id))->assertSee('Razılaşmanı sil')->assertDontSee('name="taken"', false);
+    }
+
+    /** Beside accepted work that nobody had terms for stands the link to the form, and the form begins with the first of those days. */
+    public function test_terms_for_work_that_was_accepted_before(): void
+    {
+        $this->deal('Samir', 'fixed', '100', more: ['title' => 'Darvaza', 'starts_on' => '2026-12-01']);
+        $this->accepted($this->plaster, '60', daysAgo: 5);
+        $this->accepted($this->plaster, '40', daysAgo: 3);
+        $page = $this->switchTo('director')->get(route('deals', $this->project->id));
+        $link = $this->pageOf($page)->query('//*[@id="sertsiz"]//a[.="Razılaşma yaz"]')->item(0)->getAttribute('href');
+        $this->press($link, 'Razılaşmanı yaz', ['name' => 'Elşən', 'price' => '8'])->assertSessionHasNoErrors();
+        $deal = Deal::latest('id')->first();
+        $this->assertSame(['2026-12-15', '100'], [$deal->starts_on->format('Y-m-d'), (string) $this->wages()->jobs[$deal->job_id]->left->strippedOfTrailingZeros()]);
+        // An address that somebody has broken proposes today.
+        foreach (['gun=2026-02-31', 'gun=abc', 'gun='] as $broken) {
+            $this->get(preg_replace('/gun=[^&]*/', $broken, $link))->assertOk()->assertSee('value="2026-12-20"', false);
+        }
+    }
+
+    /** Whether the installation in an invoice is the same work decides how much is left for him, so that is the one orange button. */
+    public function test_the_question_about_an_invoice_comes_before_the_pay(): void
+    {
+        $this->accepted($this->plaster, '60', daysAgo: 5);
+        $deal = $this->deal('Elşən', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-10']);
+        $url = route('deals.show', $deal->id);
+        $button = '<a class="btn" href="'.route('accruals.create', $deal->id).'">Hesabla</a>';
+        $quiet = str_replace('"btn"', '"btn quiet"', $button);
+        $this->switchTo('manager')->get($url)->assertSee($button, false);
+        $invoice = $this->invoice([[$this->line('2', '100', more: ['name' => 'Daş']), '10', '5']], ['total' => '250'], post: false);
+        $this->addMontage($invoice, $this->plaster, '20', '10');
+        $this->postInvoice($invoice)->assertSessionHasNoErrors();
+        $this->switchTo('manager')->get($url)->assertSee($quiet, false)->assertSee('<button class="btn ">Cavabı yaz</button>', false);
+        $this->press($url, 'Cavabı yaz', ['answer' => 'other'])->assertSessionHasNoErrors();
+        $this->get($url)->assertSee($button, false);
+    }
+
+    /** 500 are ahead, and nothing is accepted yet: "Qalır: 0" beside it would say that nothing is left. */
+    public function test_nothing_is_said_of_the_reports_before_there_are_any(): void
+    {
+        $deal = $this->deal('Elşən', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-01', 'quantity' => '500']);
+        $show = fn () => $this->said($this->switchTo('manager')->get(route('deals.show', $deal->id))->assertOk());
+        $this->assertStringContainsString('İşin qalan hissəsi 500 m²', $show());
+        $this->assertStringNotContainsString('Qalır', $show());
+        $this->accepted($this->plaster, '60');
+        $this->assertStringContainsString('Hesabatlarda qəbul edilib: 60 m². Qalır: 60 m².', $show());
+    }
+
+    /** The ordinary way to small letters breaks the Turkish İ. */
+    public function test_no_letter_is_broken_in_the_way_a_month_is_counted(): void
+    {
+        $deal = $this->deal('Vaqif', 'month', '1500', more: ['starts_on' => '2026-12-01']);
+        $this->assertStringContainsString('Aylıq maaş, iş günləri üzrə', $this->said($this->switchTo('manager')->get(route('deals.show', $deal->id))));
     }
 }

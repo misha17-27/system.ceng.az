@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\DayOff;
 use App\Models\LogEntry;
 use App\Models\Performer;
+use App\Support\Labour\Deals;
 use App\Support\Labour\Performers;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\BuildsProject;
@@ -95,7 +96,9 @@ class PerformersTest extends TestCase
 
     public function test_the_list_is_searched_without_prices(): void
     {
-        $this->switchTo('finance')->get(route('performers'))->assertOk()->assertSee('Hələ heç kim yoxdur. Layihədə “Razılaşma yaz” düyməsini basın.');
+        $this->switchTo('finance')->get(route('performers'))->assertOk()->assertSee('Hələ heç kim yoxdur. Razılaşmanı layihə rəhbəri yazır.')->assertDontSee('düyməsini basın');
+        $this->switchTo('manager')->get(route('performers'))->assertSee('Hələ heç kim yoxdur. Layihədə “Razılaşma yaz” düyməsini basın.');
+        $this->switchTo('finance');
         $this->deal('Elşən Məmmədov', 'day', '35.55', more: ['phone' => '050 123 45 67']);
         $crew = $this->performer('Rəşadın dəstəsi', 'crew', ['speciality' => 'suvaqçı']);
         $this->performer('Vaqif', more: ['speciality' => 'elektrik', 'crew_id' => $crew->id]);
@@ -194,5 +197,19 @@ class PerformersTest extends TestCase
         $company = $this->performer('Beton Servis', 'company');
         $this->switchTo('director')->get(route('performers.show', $company->id))->assertSee('Kim invoys göndərirsə, o təchizatçıdır')->assertSee(route('suppliers'));
         $this->get(route('deals.create', [$this->project->id, 'nov' => 'goture']))->assertSee('Kim invoys göndərirsə, o təchizatçıdır')->assertSee(route('suppliers'));
+    }
+
+    /** The terms are gone, and a payment that was taken back names him still: the page says why the card stays, and offers no button that is refused. */
+    public function test_a_card_that_cannot_go_says_why(): void
+    {
+        $deal = $this->deal('Elşən', 'day', '35', more: ['starts_on' => '2026-12-01']);
+        $this->reverse($this->payPerformer($deal, $this->account(), '50', isConfirmed: true))->assertSessionHasNoErrors();
+        $this->switchTo('director')->delete(route('deals.drop', [$this->project->id, $deal->id]), ['version' => Deals::version($deal->refresh())])->assertSessionHasNoErrors();
+        $why = 'Ona ödəniş yazılıb. Geri alınsa da, kassada adı qalır, ona görə kart silinmir.';
+        $url = route('performers.show', $deal->performer_id);
+        $this->get($url)->assertOk()->assertSee($why)->assertDontSee('Kartı sil');
+        // An old page still has the button, and its refusal is read.
+        $this->followingRedirects()->from($url)->delete(route('performers.drop', $deal->performer_id))->assertOk()->assertSee('<p class="note error" role="alert">'.$why.'</p>', false);
+        $this->assertSame(1, Performer::count());
     }
 }

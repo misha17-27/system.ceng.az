@@ -389,7 +389,7 @@ class Notices
             // Many works leave room for it.
             $site = implode('', array_map(fn (string $one) => '. '.Str::ucfirst($one), $shared));
             $wanted[$key] = self::row($type, $subject, $project->id, $user, Str::limit((count($texts) > 1 ? 'Cəmi '.count($texts).'. ' : '').implode('; ', $texts), max(150, 247 - mb_strlen($site))).$site, [
-                'day' => array_values(array_map(fn (Warning $warning) => "{$warning->key} {$warning->mark}", $warnings)),
+                'day' => array_merge(...array_values(array_map(fn (Warning $warning) => array_map(fn (string $mark) => "{$warning->key} {$mark}", explode('|', $warning->mark)), $warnings))),
             ]);
         }
 

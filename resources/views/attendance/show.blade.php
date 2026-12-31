@@ -11,9 +11,14 @@
 {{-- It asks for no more than can be done: some are on leave or elsewhere, of a crew a number is wanted, and a day that is paid for does not change. --}}
 @php([$open, $isChosen] = [$sheet->rows->whereNull('closed'), fn ($row) => ! $row->counts && $row->suggested !== null])
 @if ($sheet->rows->isNotEmpty())<p>{{ match (true) {
+    $isAll && $edits && $open->isNotEmpty() => implode(' ', array_filter([
+        $open->contains('counts', false) ? '“Gəlib” seçilib, amma hələ yadda saxlanılmayıb. Gəlməyəni və yarım gün işləyəni dəyişin.' : null,
+        $open->contains('counts', true) ? '“Neçə nəfər gəlib?” xanasındakı sayı yoxlayın, boşdursa, yazın.' : null,
+        'Sonra aşağıda “Günü yadda saxla” düyməsini basın.',
+    ])),
     $sheet->count !== null => "Yadda saxlanılıb: {$sheet->count} nəfər gəlib.".($edits && $open->isNotEmpty() ? ' Səhv varsa, dəyişin və yenidən yadda saxlayın.' : ''),
     ! $edits || $open->isEmpty() => trim("{$sheet->rest} Bu gün üçün hələ heç kim qeyd olunmayıb."),
-    $sheet->rest !== null => "{$sheet->rest} Kim işləyibsə, onu qeyd edin.",
+    $sheet->rest !== null => "{$sheet->rest} Kim işləyibsə, onu qeyd edin.".($offersAll ? ' Hamı işləyibsə, “Hamı gəlib” düyməsini basın.' : ''),
     $sheet->rows->every($isChosen) => 'Hamı üçün “Gəlib” seçilib. Gəlməyəni və yarım gün işləyəni dəyişin, sonra aşağıda “Günü yadda saxla” düyməsini basın.',
     default => implode(' ', array_filter([
         $open->contains($isChosen) ? '“Gəlib” seçilmiş adamları yoxlayın: gəlməyəni və yarım gün işləyəni dəyişin.' : ($open->contains('counts', false) ? 'Kim işləyibsə, onu qeyd edin.' : null),
@@ -21,10 +26,11 @@
         'Sonra aşağıda “Günü yadda saxla” düyməsini basın.',
     ])),
 } }}</p>@endif
+@if ($edits && $offersAll)<div class="actions" style="margin-bottom:14px"><a class="btn quiet" href="{{ route('attendance', [$project->id, 'gun' => $day->format('Y-m-d'), 'hami' => 1]) }}">Hamı gəlib</a></div>@endif
 @if ($edits)<form method="post" action="{{ route('attendance', [$project->id, 'gun' => $day->format('Y-m-d')]) }}">@csrf @include('partials.once') @include('partials.mark', ['version' => $sheet->version])@endif
-@if ($sheet->rows->isEmpty())<div class="empty"><h2>Siyahıda heç kim yoxdur</h2>{{ $edits ? 'Gələn adamı “Siyahıda yoxdur” düyməsi ilə yazın.' : ($project->isClosed() ? 'Layihə bağlıdır.' : 'Gələnləri prorab və ya layihə rəhbəri yazır.') }}</div>@endif
+@if ($sheet->rows->isEmpty())<div class="empty"><h2>Siyahıda heç kim yoxdur</h2>{{ $edits ? 'Gələn adamı “Siyahıda yoxdur” düyməsi ilə yazın.' : ($project->isClosed() ? 'Layihə bağlıdır.' : 'Gələnləri iş icraçısı və ya layihə rəhbəri yazır.') }}</div>@endif
 {{-- On a Sunday everybody has a fourth answer. Where there is room, all of them stand in one line, or the list would be twice as long. --}}
-@php($hasFourth = $edits && $sheet->rows->contains(fn ($row) => ! $row->counts && ! $row->closed && $row->suggested === null))
+@php($hasFourth = $edits && $sheet->rows->contains(fn ($row) => ! $row->counts && ! $row->closed && ($row->suggested === null || $sheet->rest !== null)))
 @foreach ($lists as $heading => $rows)@if ($heading !== '')<h2 style="margin-top:24px">{{ $heading }}</h2>@endif
 <table class="grid"><thead><tr><th style="width:32%">Kim</th><th>Nə iş görür?</th><th style="width:{{ $hasFourth ? 'clamp(346px,38.5vw,490px)' : '346px' }}">Gəlib?</th></tr></thead><tbody>
 @foreach ($rows as $id => $row)@include('attendance.row')@endforeach</tbody></table>@endforeach

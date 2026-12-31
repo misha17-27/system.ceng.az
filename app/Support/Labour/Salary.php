@@ -32,12 +32,12 @@ class Salary
 
     /**
      * One row for the terms of everybody who is paid by the month or by the day and was there in that month.
-     * days, of: how many days count, and out of how many; missed: the days that are taken off, with share and why; unmarked: working days up to today of which nobody has said anything;
-     * elsewhere: he has a salary in another project, too; price: null if nobody has written it, or if there were two; accrual: what was confirmed for this month already, only of a salary;
+     * days, of: how many days count, and out of how many; missed: the days that are taken off, with share and why; unmarked: working days up to today of which nobody has said anything; tied: those of them for which another project may pay him a salary as well;
+     * elsewhere: he has a salary in another project for some of the same days; price: null if nobody has written it, or if there were two; accrual: what was confirmed for this month already, only of a salary;
      * marks: the marks that a day wage would pay for; from, to: the days it is for; isReady: it may be confirmed today; asksTick: he is paid by the calendar here and has a salary elsewhere, so somebody has to say so for him alone.
      *
      * @param  Carbon  $month  any day of it
-     * @return array<int, object{deal: object, days: BigDecimal, of: int, missed: array<string, object{share: BigDecimal, why: string}>, unmarked: list<string>, elsewhere: bool, price: ?BigDecimal, amount: ?BigDecimal, accrual: ?int, marks: list<int>, from: string, to: string, isReady: bool, asksTick: bool}> by terms
+     * @return array<int, object{deal: object, days: BigDecimal, of: int, missed: array<string, object{share: BigDecimal, why: string}>, unmarked: list<string>, tied: list<string>, elsewhere: bool, price: ?BigDecimal, amount: ?BigDecimal, accrual: ?int, marks: list<int>, from: string, to: string, isReady: bool, asksTick: bool}> by terms
      */
     public static function of(int $projectId, Carbon $month): array
     {
@@ -62,14 +62,17 @@ class Salary
         $working = array_values(array_filter($days, fn (string $day) => Workdays::isWorkday($day) && ! isset($holidays[$day])));
 
         return $deals->map(function (object $deal) use ($projectId, $rates, $confirmed, $elsewhere, $marks, $leave, $days, $working, $from, $to) {
+            [$first, $last] = [max($from, substr($deal->starts_on, 0, 10)), $deal->ends_on === null ? $to : min($to, substr($deal->ends_on, 0, 10))];
+            // Whoever has moved from one project to another in the middle of the month is paid by nobody twice.
+            $others = $elsewhere->get($deal->performer_id, collect())->filter(fn (object $other) => substr($other->starts_on, 0, 10) <= $last && ($other->ends_on === null || substr($other->ends_on, 0, 10) >= $first));
             $row = (object) [
-                'deal' => $deal, 'days' => BigDecimal::zero(), 'of' => count($working), 'missed' => [], 'unmarked' => [], 'elsewhere' => isset($elsewhere[$deal->performer_id]), 'price' => null, 'amount' => null,
-                'accrual' => $confirmed[$deal->id] ?? null, 'marks' => [], 'from' => max($from, substr($deal->starts_on, 0, 10)), 'to' => $deal->ends_on === null ? $to : min($to, substr($deal->ends_on, 0, 10)), 'isReady' => false, 'asksTick' => false,
+                'deal' => $deal, 'days' => BigDecimal::zero(), 'of' => count($working), 'missed' => [], 'unmarked' => [], 'tied' => [], 'elsewhere' => $others->isNotEmpty(), 'price' => null, 'amount' => null,
+                'accrual' => $confirmed[$deal->id] ?? null, 'marks' => [], 'from' => $first, 'to' => $last, 'isReady' => false, 'asksTick' => false,
             ];
             $price = fn (string $day): ?string => $rates->get($deal->id)?->last(fn (object $rate) => substr($rate->starts_on, 0, 10) <= $day)?->price;
             $mine = $marks[$deal->performer_id] ?? [];
-            $deal->kind === 'day' ? self::byDays($row, $mine, $projectId, $price)
-                : self::byMonth($row, $mine, $projectId, $price($row->to), $leave[$deal->performer_id] ?? [], $elsewhere->get($deal->performer_id, collect()), $days, $working);
+            $deal->kind === 'day' ? self::byDays($row, $mine, $projectId, $price, $leave[$deal->performer_id] ?? [], $working)
+                : self::byMonth($row, $mine, $projectId, $price($row->to), $leave[$deal->performer_id] ?? [], $others, $days, $working);
 
             return $row;
         })->all();
@@ -175,10 +178,20 @@ class Salary
         return [$holidays, $leave];
     }
 
-    /** What he was there for and nobody has paid yet, every day at its own price. Of a crew the price is that of one person. */
-    private static function byDays(object $row, array $mine, int $projectId, callable $price): void
+    /** How much of the day he was marked for in other projects. @param array<int, object> $places his marks of the day by project */
+    private static function there(array $places, int $projectId): BigDecimal
+    {
+        return Debts::sum(array_map(fn (object $mark) => decimal($mark->share), array_diff_key($places, [$projectId => true])));
+    }
+
+    /**
+     * What he was there for and nobody has paid yet, every day at its own price. Of a crew the price is that of one person.
+     * A working day of which nobody has said anything is no reason to wait for the others, but he gets nothing for it, so somebody has to see it.
+     */
+    private static function byDays(object $row, array $mine, int $projectId, callable $price, array $leave, array $working): void
     {
         [$sum, $prices, $today] = [BigDecimal::zero(), [], today()->format('Y-m-d')];
+        $row->unmarked = array_values(array_filter($working, fn (string $day) => $day >= $row->from && $day <= min($row->to, $today) && ! isset($mine[$day][$projectId]) && ! isset($leave[$day]) && self::there($mine[$day] ?? [], $projectId)->isLessThan(1)));
         ksort($mine);
         foreach ($mine as $day => $places) {
             $mark = $places[$projectId] ?? null;
@@ -216,10 +229,12 @@ class Salary
         foreach ($row->deal->month_rule === 'calendar' ? [] : array_filter($working, $isHis) as $day) {
             $second = $others->filter(fn (object $other) => substr($other->starts_on, 0, 10) <= $day && ($other->ends_on === null || substr($other->ends_on, 0, 10) >= $day));
             $here = $mine[$day][$projectId] ?? null;
-            $there = Debts::sum(array_map(fn (object $mark) => decimal($mark->share), array_diff_key($mine[$day] ?? [], [$projectId => true])));
+            $there = self::there($mine[$day] ?? [], $projectId);
+            // The foreman does not know yet that somebody is ill: "Gəlməyib" says no more of such a day than the leave itself. Whoever has come is paid where he was, and the rest of the day is his leave.
+            $came = isset($leave[$day]) && $here !== null ? decimal($here->share) : null;
             [$missed, $why] = match (true) {
-                // A mark says more than a leave that was written before.
-                $here !== null => [BigDecimal::one()->minus(decimal($here->share)), $there->isPositive() ? self::ELSEWHERE : Attendance::SHARES[decimal($here->share)->isZero() ? '0' : '0.5']],
+                $came?->isPositive() => [BigDecimal::min(BigDecimal::one()->minus($came), $there), self::ELSEWHERE],
+                $here !== null && $came === null => [BigDecimal::one()->minus(decimal($here->share)), $there->isPositive() ? self::ELSEWHERE : Attendance::SHARES[decimal($here->share)->isZero() ? '0' : '0.5']],
                 $there->isPositive() => [$second->isNotEmpty() ? BigDecimal::one() : BigDecimal::min($there, 1), self::ELSEWHERE],
                 // Two salaries do not both pay for one leave: the project where he was written first does.
                 isset($leave[$day]) => $second->contains(fn (object $other) => $other->id < $row->deal->id) ? [BigDecimal::one(), self::LEAVE_ELSEWHERE] : [BigDecimal::zero(), ''],
@@ -228,6 +243,9 @@ class Salary
             };
             if ($here === null && ! isset($leave[$day]) && $there->isLessThan(1) && $day <= $today) {
                 $row->unmarked[] = $day;
+                if ($second->isNotEmpty()) {
+                    $row->tied[] = $day;
+                }
             }
             $row->days = $row->days->plus(BigDecimal::one()->minus($missed));
             if ($missed->isPositive()) {
@@ -281,7 +299,7 @@ class Salary
                 $this->write($project, $user, $ready);
                 $title = Accrual::monthName($month->month, $month->year);
                 $named = fn (array $rows, callable $text) => Text::some(array_values(array_map(fn (object $row) => $names[$row->deal->performer_id].$text($row), $rows)), 20);
-                $unmarked = array_filter($ready, fn (object $row) => $row->unmarked !== []);
+                $unmarked = array_filter($ready, fn (object $row) => $row->deal->kind === 'month' && $row->unmarked !== []);
                 journal("{$title} üzrə maaşlar təsdiqləndi: ".$named($ready, fn () => '').($unmarked ? '. Qeyd olunmayan günlər işlənmiş sayılıb: '.$named($unmarked, fn (object $row) => ', '.count($row->unmarked).' gün') : ''), $project);
                 Notices::wages($project, $title, count(array_unique(array_map(fn (object $row) => $row->deal->performer_id, $ready))));
             }
@@ -298,8 +316,9 @@ class Salary
         return match (true) {
             ! $isDue => null,
             $row->amount === null => 'qiymət yazılmayıb',
-            $row->unmarked !== [] && $row->elsewhere => 'başqa layihədə də maaşı var. Bu günlərdə harada işlədiyini qeyd edin: '.SalaryRows::named($row->unmarked),
-            $row->unmarked !== [] && ! $unmarkedWorked => count($row->unmarked).' gün qeyd olunmayıb',
+            $row->amount->isGreaterThanOrEqualTo(Accruing::MOST) => 'məbləğ həddən artıq böyük alınır, qiyməti yoxlamaq lazımdır',
+            $row->tied !== [] => 'başqa layihədə də maaşı var. Bu günlərdə harada işlədiyini qeyd edin: '.SalaryRows::named($row->tied),
+            $row->deal->kind === 'month' && $row->unmarked !== [] && ! $unmarkedWorked => count($row->unmarked).' gün qeyd olunmayıb',
             $row->asksTick && ! $isTicked => 'başqa layihədə də maaşı var. Onun sətrini ayrıca işarələyin',
             default => null,
         };

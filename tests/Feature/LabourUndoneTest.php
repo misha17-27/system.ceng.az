@@ -6,6 +6,7 @@ use App\Models\DailyReport;
 use App\Models\Deal;
 use App\Models\EstimateLine;
 use App\Models\Project;
+use App\Support\Control\Waiting;
 use App\Support\Labour\Accruing;
 use App\Support\Labour\Deals;
 use App\Support\Labour\Labour;
@@ -83,8 +84,9 @@ class LabourUndoneTest extends TestCase
         $this->assertSame([[], null, false], [$this->undone(), $this->toDo('director'), $this->isPart()]);
         $deal = $this->arrived('Elşən', '2026-12-18');
         $this->assertSame([['terms: Elşən | 18.12.2026 tarixindən'], true], [$this->undone(), $this->isPart()]);
-        foreach (['manager', 'director'] as $who) {
-            $this->assertSame('Nə etmək lazımdır Şərtlər yazılmayıb: 1 Haqqının necə hesablandığını və qiymətini yazın. Elşən 18.12.2026 tarixindən', $this->toDo($who));
+        // The manager has no box for the price, so he is not asked for it.
+        foreach (['manager' => '', 'director' => ' və qiymətini'] as $who => $price) {
+            $this->assertSame("Nə etmək lazımdır Şərtlər yazılmayıb: 1 Haqqının necə hesablandığını{$price} yazın. Elşən 18.12.2026 tarixindən", $this->toDo($who));
             $this->get(route('deals', $this->project->id))->assertSee('<a class="row" href="'.route('deals.edit', $deal->id).'">', false);
         }
         $this->assertSame([null, null, null], array_map($this->toDo(...), ['foreman', 'estimator', 'finance']));
@@ -409,5 +411,32 @@ class LabourUndoneTest extends TestCase
         $says();
         $this->travelTo('2027-02-01 10:00');
         $says();
+    }
+
+    /** Zaur shares the work, but begins only in January, and nothing can be written for him before that. */
+    public function test_unpaid_work_leads_to_somebody_who_has_begun(): void
+    {
+        $this->accepted($this->plaster, '60', daysAgo: 5);
+        $zaur = $this->deal('Zaur', 'volume', '8', $this->plaster, ['starts_on' => '2027-01-10']);
+        $share = ['job' => (string) $zaur->refresh()->job_id];
+        $former = $this->deal('Tural', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-01', 'ends_on' => '2026-12-17', ...$share]);
+        $url = fn () => Undone::of($this->project->fresh())->firstWhere('kind', 'left')->url($this->people['manager']);
+        $this->assertSame(route('deals.show', $former->id), $url());
+        $this->switchTo('manager')->get($url())->assertSee('>Hesabla</a>', false);
+        $now = $this->deal('Fərid', 'volume', '8', $this->plaster, ['starts_on' => '2026-12-10', ...$share]);
+        $this->assertSame(route('deals.show', $now->id), $url());
+    }
+
+    /** Only the price is missing: the manager can do nothing about the month, and finance is asked for the price. */
+    public function test_a_month_without_a_price_is_not_asked_for(): void
+    {
+        $deal = $this->deal('Vüqar', 'month', more: ['starts_on' => '2026-12-01']);
+        $this->mark($deal, '2026-12-01', '2026-12-31');
+        $this->travelTo('2027-01-04 10:00');
+        $this->assertSame(['wage_price: Vüqar, Aylıq maaş | 01.12.2026 tarixindən'], $this->undone());
+        $waits = fn () => str_contains(Waiting::of($this->people['manager'])->toJson(JSON_UNESCAPED_UNICODE), 'Dekabr 2026, 1 nəfər');
+        $this->assertSame([null, false], [$this->toDo('manager'), $waits()]);
+        $this->price($deal, '1500', '2026-12-01')->assertSessionHasNoErrors();
+        $this->assertSame([['salary: Dekabr 2026 | 1 nəfər: Vüqar'], true], [$this->undone(), $waits()]);
     }
 }

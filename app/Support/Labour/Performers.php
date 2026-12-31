@@ -34,6 +34,21 @@ class Performers
     }
 
     /**
+     * Two men may have one name, and whoever reads a list has to know which of them is meant: beside such a name stands his phone, or what he does if nobody knows his phone.
+     *
+     * @param  iterable<Performer>  $performers  all of the list
+     * @return array<int, string> the names by the card
+     */
+    public static function apart(iterable $performers): array
+    {
+        $names = collect($performers)->keyBy('id');
+        $same = $names->countBy(fn (Performer $performer) => Text::plain($performer->name));
+
+        return $names->map(fn (Performer $performer) => $same[Text::plain($performer->name)] === 1 ? $performer->name
+            : "{$performer->name}, ".($performer->phone ?? implode(', ', array_filter([Text::lower(Performer::KINDS[$performer->kind]), $performer->speciality]))))->all();
+    }
+
+    /**
      * Somebody out of the list, or a new one, inside the operation that needs him. The page can tell by wasRecentlyCreated which of the two it was.
      *
      * @param  array{performer_id?: ?int, kind?: ?string, name?: ?string, phone?: ?string, same?: ?string, form_key?: ?string}  $whom  same: the answer to "Bu həmin adamdır?", his number or "other"
@@ -111,14 +126,27 @@ class Performers
     public function drop(Performer $performer): void
     {
         $this->hold($performer, function () use ($performer) {
-            if (Deal::where('performer_id', $performer->id)->exists() || MoneyOperation::where('performer_id', $performer->id)->exists()) {
-                throw ValidationException::withMessages(['project' => 'Onunla razılaşma var, ona görə kart silinmir.']);
+            $why = Deal::where('performer_id', $performer->id)->exists() ? 'Onunla razılaşma var, ona görə kart silinmir.' : self::kept($performer);
+            if ($why !== null) {
+                throw ValidationException::withMessages(['project' => $why]);
             }
             $performer->people()->update(['crew_id' => null]);
             DB::table('days_off')->where('performer_id', $performer->id)->delete();
             $performer->delete();
             journal("Kart silindi: {$performer->name}");
         });
+    }
+
+    /** How somebody comes into the list, for whoever reads that there is nobody. */
+    public static function begin(User $user): string
+    {
+        return $user->editsTerms() ? 'Layihədə “Razılaşma yaz” düyməsini basın.' : 'Razılaşmanı layihə rəhbəri yazır.';
+    }
+
+    /** Why the card of somebody without terms stays all the same; null if it can go. */
+    public static function kept(Performer $performer): ?string
+    {
+        return MoneyOperation::where('performer_id', $performer->id)->exists() ? 'Ona ödəniş yazılıb. Geri alınsa da, kassada adı qalır, ona görə kart silinmir.' : null;
     }
 
     /**

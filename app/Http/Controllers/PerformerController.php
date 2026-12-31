@@ -31,14 +31,17 @@ class PerformerController extends Controller
         $deals = Deal::visibleTo($request->user())->with([...Deal::NAMED, 'project'])->where('performer_id', $id)->orderByDesc('starts_on')->orderByDesc('id')->get();
         $projects = $deals->pluck('project')->unique('id')->sortByDesc('id')->values();
         $all = Deal::where('performer_id', $id)->distinct()->pluck('project_id');
-        $isOpen = $request->user()->seesWages();
+        [$isOpen, $kept] = [$request->user()->seesWages(), $all->isEmpty() ? Performers::kept($performer) : null];
         $check = $this->checkPeriod($period = $this->period($request));
 
-        return view('performers.show', [
+        $page = view('performers.show', [
             'performer' => $performer, 'projects' => $projects, 'deals' => $deals->groupBy('project_id'), 'isElsewhere' => $all->diff($projects->pluck('id'))->isNotEmpty(),
-            'wages' => $isOpen ? new Wages($projects->pluck('id')->all()) : null, 'canDrop' => $all->isEmpty(),
+            'wages' => $isOpen ? new Wages($projects->pluck('id')->all()) : null, 'canDrop' => $all->isEmpty() && $kept === null, 'kept' => $kept,
             'period' => $period, 'payments' => null, ...$isOpen && ! $check->fails() ? $this->payments($request->user(), $id, $period) : [],
-        ])->withErrors($check);
+        ]);
+
+        // Otherwise it would take the place of what the last press was refused for.
+        return $check->fails() ? $page->withErrors($check) : $page;
     }
 
     /** What he was paid in the days that somebody asks about, in the projects of whoever looks. A payment that was taken back stands there, but it does not count. */

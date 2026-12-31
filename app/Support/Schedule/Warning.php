@@ -10,7 +10,7 @@ readonly class Warning
 {
     /**
      * @param  string  $key  the same for as long as it is about the same thing
-     * @param  string  $mark  whoever has read of it is told again when this changes, see Warnings::mark()
+     * @param  string  $mark  whoever has read of it is told again when this changes, see Warnings::mark(). Several of them stand between "|": then only a new one is told
      * @param  bool  $isProblem  false: it only comes near
      * @param  ?string  $shared  the part of the risk that may be the same for several works, see Notices::warnings()
      * @param  ?string  $short  the risk in fewer words, if a notification has no room for all of them
