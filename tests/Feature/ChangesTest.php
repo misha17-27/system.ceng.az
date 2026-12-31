@@ -260,6 +260,11 @@ class ChangesTest extends TestCase
                 preg_match_all('~<(?:a|button|summary) class="btn"[^>]*>([^<]+)<~', Str::between($page, '<main', '</main>'), $found);
                 $button = (new ChangeTurn(new ChangeCheck($change->fresh()), $this->people[$who]))->button();
                 $this->assertSame([$expected[$who] ?? null, array_filter([$names[$button] ?? null])], [$button, $found[1]], "{$step}: {$who}");
+                // It stands before all white ones. That of the manager has a form of its own above them.
+                if ($button !== null && $button !== 'forward') {
+                    preg_match('~<(?:a|button|summary) class="(btn[^"]*)"~', Str::after($page, '<div class="actions" style="margin-top:28px">'), $first);
+                    $this->assertSame('btn', $first[1], "{$step}: {$who}");
+                }
             }
         };
         $mains('nothing is counted yet', ['director' => 'line', 'manager' => 'line', 'estimator' => 'line']);
