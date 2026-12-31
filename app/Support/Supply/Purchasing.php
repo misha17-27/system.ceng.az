@@ -593,9 +593,15 @@ class Purchasing
         $requests = MaterialRequest::with('lines')->whereKey($requestIds)->where('status', '!=', 'draft')->get();
         $ids = $requests->pluck('lines')->flatten()->pluck('id')->all();
         [$provided, $elsewhere, $cut] = [$this->provided($ids), DirectUse::elsewhere($ids), $this->stillCut($requests->modelKeys())];
+        $undecided = $requests->pluck('lines')->flatten()->filter(fn (MaterialRequestLine $line) => $line->stock_quantity === null && $line->status !== 'cancelled')->pluck('id')->all();
+        $ordered = $undecided ? Supply::ordered($undecided, withDrafts: true) : [];
         foreach ($requests as $request) {
             $active = $request->lines->where('status', '!=', 'cancelled');
             foreach ($active as $line) {
+                // Another building had used up all of its order, so the decision could be taken back. That receipt was wrong, and the order is for this line again: this is the decision.
+                if (($ordered[$line->id] ?? null)?->isPositive()) {
+                    $line->stock_quantity = '0';
+                }
                 $have = BigDecimal::of($line->stock_quantity ?? 0)->plus($provided[$line->id] ?? 0)->minus($elsewhere[$line->id] ?? 0);
                 $line->status = match (true) {
                     $line->stock_quantity === null => 'waiting',
