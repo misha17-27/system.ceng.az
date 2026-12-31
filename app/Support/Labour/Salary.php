@@ -84,11 +84,12 @@ class Salary
         // The first day of all that is not over yet.
         $next = (today()->isLastOfMonth() ? $month->copy()->addMonth() : $month)->format('Y-m-d');
         $ofMonths = fn (Builder $query) => $query->whereNotNull('month_days')->whereIn('status', Accrual::LIVE);
-        $deals = DB::table('deals')->where('project_id', $projectId)->where('kind', 'month')->whereNotNull('performer_id')->where('starts_on', '<', day_after($today))
+        $deals = DB::table('deals')->where('project_id', $projectId)->whereIn('kind', Deal::TIME)->whereNotNull('performer_id')->where('starts_on', '<', day_after($today))
             ->where(fn (Builder $last) => $last->whereNull('ends_on')->orWhereColumn('ends_on', '>=', 'starts_on'))
-            ->select(['id', 'starts_on', 'ends_on'])->selectSub($ofMonths(DB::table('accruals')->whereColumn('deal_id', 'deals.id')->selectRaw('count(*)')), 'confirmed')->get();
+            ->select(['id', 'kind', 'starts_on', 'ends_on'])->selectSub($ofMonths(DB::table('accruals')->whereColumn('deal_id', 'deals.id')->selectRaw('count(*)')), 'confirmed')->get();
+        [$salaries, $wages] = $deals->partition(fn (object $deal) => $deal->kind === 'month');
         $due = [];
-        foreach ($deals as $deal) {
+        foreach ($salaries as $deal) {
             $end = $deal->ends_on !== null && $deal->ends_on < day_after($today) ? day_after(substr($deal->ends_on, 0, 10)) : $next;
             for ($at = Carbon::parse($deal->starts_on)->startOfMonth(), $months = []; $at->format('Y-m-d') < $end; $at->addMonth()) {
                 $months[$at->format('Y-m-d')] = true;
@@ -100,8 +101,9 @@ class Salary
         foreach ($due === [] ? [] : $ofMonths(DB::table('accruals')->whereIntegerInRaw('deal_id', array_keys($due)))->get(['deal_id', 'from_on']) as $accrual) {
             unset($due[$accrual->deal_id][substr($accrual->from_on, 0, 7).'-01']);
         }
-        $days = DB::table('attendances')->join('deals', fn ($join) => $join->on('deals.project_id', '=', 'attendances.project_id')->on('deals.performer_id', '=', 'attendances.performer_id')->on('deals.starts_on', '<=', 'attendances.work_date'))
-            ->where('deals.project_id', $projectId)->where('deals.kind', 'day')->whereNull('attendances.accrual_id')->where('attendances.share', '>', 0)
+        // By the numbers of the terms: otherwise SQLite goes through the marks of all projects.
+        $days = $wages->isEmpty() ? collect() : DB::table('deals')->join('attendances', fn ($join) => $join->on('attendances.project_id', '=', 'deals.project_id')->on('attendances.performer_id', '=', 'deals.performer_id')->on('attendances.work_date', '>=', 'deals.starts_on'))
+            ->whereIntegerInRaw('deals.id', $wages->pluck('id')->all())->whereNull('attendances.accrual_id')->where('attendances.share', '>', 0)
             ->where(fn (Builder $last) => $last->whereNull('deals.ends_on')->orWhereColumn('attendances.work_date', '<=', 'deals.ends_on'))
             ->where(fn (Builder $over) => $over->where('attendances.work_date', '<', $next)->orWhere('deals.ends_on', '<', day_after($today)))->distinct()->pluck('attendances.work_date');
         $open = $days->map(fn (string $day) => substr($day, 0, 7).'-01')->all();

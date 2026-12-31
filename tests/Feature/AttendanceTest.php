@@ -238,7 +238,8 @@ class AttendanceTest extends TestCase
         $this->save(['Elşən Məmmədov' => '0.5'], ['name' => 'Rəşadın dəstəsi', 'performer_kind' => 'crew'], who: 'manager')->assertSessionHasErrors(['came' => 'Rəşadın dəstəsi: neçə nəfər gəlib? Yazın.']);
         $this->save(['Elşən Məmmədov' => '0.5'], ['name' => 'Rəşadın dəstəsi', 'came' => '5'], who: 'manager')->assertSessionHasErrors(['came' => 'Rəşadın dəstəsi bir nəfərdir. Briqadadırsa, “Kimdir?” xanasında “Briqada” seçin.']);
         $this->assertSame([['Elşən Məmmədov' => '1'], 1, 1], [$this->marks(), Performer::count(), Deal::count()]);
-        $this->save(['Elşən Məmmədov' => '0.5'], ['name' => 'Rəşadın dəstəsi', 'performer_kind' => 'crew', 'came' => '5'], who: 'manager')->assertSessionHasNoErrors();
+        // An answer to a question that nobody has asked is no mistake: the page would have no place to show it.
+        $this->post($this->day('2026-12-28'), ['form_key' => $this->key(), 'version' => $this->versionOf($this->day()), 'rows' => [$deal->performer_id => '0.5'], 'name' => 'Rəşadın dəstəsi', 'performer_kind' => 'crew', 'came' => '5', 'same' => str_repeat('x', 40)])->assertSessionHasNoErrors();
         $this->assertSame([['Elşən Məmmədov' => '0.5', 'Rəşadın dəstəsi' => '5 nəfər'], null], [$this->marks(), Deal::latest('id')->value('responsible_id')]);
         $this->assertSame('Davamiyyət dəyişdirildi, 28.12.2026: Elşən Məmmədov: Gəlib → Yarım gün', LogEntry::latest('id')->value('text'));
         // Whoever writes his terms fills in these.
@@ -415,7 +416,7 @@ class AttendanceTest extends TestCase
         $this->switchTo('foreman')->get($this->day(project: $bridge))->assertNotFound();
         $this->post($this->day('2026-12-28', $bridge), $form())->assertNotFound();
         $this->closeProject()->assertSessionHasNoErrors();
-        $this->assertSame(['Elşən' => 'Yarım gün', 'Rauf' => 'Gəlib', 'Tural' => 'Qeyd olunmayıb'], $this->shown($this->switchTo('foreman')->get($this->day())->assertDontSee('Günü yadda saxla')));
+        $this->assertSame(['Elşən' => 'Yarım gün', 'Rauf' => 'Gəlib', 'Tural' => 'Qeyd olunmayıb'], $this->shown($this->switchTo('foreman')->get($this->day())->assertDontSee('Günü yadda saxla')->assertDontSee('Hələ qeyd olunmayıb:')));
         $this->post($this->day('2026-12-28'), ['form_key' => $this->key(), 'rows' => [$id => '1']])->assertRedirect(route('projects.show', $this->project->id))->assertSessionHas('warning', Project::CLOSED);
         $this->assertSame('0.5', $this->marks()['Elşən']);
     }

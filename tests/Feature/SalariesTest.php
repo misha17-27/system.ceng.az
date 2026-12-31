@@ -554,6 +554,20 @@ class SalariesTest extends TestCase
         $this->assertSame([], Salary::open($this->bridge()->id));
     }
 
+    /** After some years a project has tens of thousands of marks. Those that nobody has paid are looked for person by person: for each of them the days of everybody would take half a minute. */
+    public function test_open_days_are_looked_for_by_the_person(): void
+    {
+        $this->mark($this->deal('Elşən', 'day', '35', more: ['starts_on' => '2026-11-01']), '2026-11-02', '2026-11-05');
+        DB::enableQueryLog();
+        $this->assertSame(['2026-11-01'], Salary::open($this->project->id));
+        $asked = array_filter(DB::getQueryLog(), fn (array $query) => str_contains($query['query'], '"attendances"'));
+        $this->assertCount(1, $asked);
+        foreach (DB::getDriverName() === 'sqlite' ? $asked : [] as $query) {
+            $plan = implode('; ', array_column(DB::select("explain query plan {$query['query']}", $query['bindings']), 'detail'));
+            $this->assertMatchesRegularExpression('/SEARCH attendances [^;]*performer_id=\?/', $plan);
+        }
+    }
+
     public function test_wages_by_the_day_on_the_page(): void
     {
         $this->travelTo('2026-12-12 18:00');

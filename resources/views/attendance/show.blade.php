@@ -7,7 +7,7 @@
 @if ($sheet)<a class="btn quiet" href="#basqa-gun">Başqa gün</a>@endif</div>
 @if ($sheet)
 @unless ($day->isToday())<p class="note warning">Bu, keçmiş gündür. <a href="{{ route('attendance', $project->id) }}">Bu günə keç</a></p>@endunless
-@if ($unsaid->isNotEmpty())<p class="note warning">Hələ qeyd olunmayıb: {{ $unsaid->implode(', ') }}.@if ($edits) Onları da qeyd edin və günü yadda saxlayın.@endif</p>@endif
+@if ($unsaid->isNotEmpty() && ! $project->isClosed())<p class="note warning">Hələ qeyd olunmayıb: {{ $unsaid->implode(', ') }}.@if ($edits) Onları da qeyd edin və günü yadda saxlayın.@endif</p>@endif
 @if ($sheet->rows->isNotEmpty())<p>{{ match (true) {
     $sheet->count !== null => "Yadda saxlanılıb: {$sheet->count} nəfər gəlib.".($edits ? ' Səhv varsa, dəyişin və yenidən yadda saxlayın.' : ''),
     ! $edits => trim("{$sheet->rest} Bu gün üçün hələ heç kim qeyd olunmayıb."),

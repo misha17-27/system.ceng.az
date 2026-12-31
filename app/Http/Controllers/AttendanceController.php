@@ -72,7 +72,7 @@ class AttendanceController extends Controller
         [$number, $whole] = ['nullable|integer|max:'.self::MOST, 'Tam rəqəm yazın. Məsələn: 6'];
         $data = $request->validate([
             'rows' => 'nullable|array', 'rows.*' => ['nullable', 'regex:/^(?:1|0\.5|0)$/D'], 'people' => 'nullable|array', 'people.*' => "{$number}|min:0", 'version' => 'nullable|string', 'form_key' => 'required|uuid',
-            'name' => 'nullable|required_with:phone,came|string|max:150', 'phone' => 'nullable|string|max:40', 'performer_kind' => ['nullable', Rule::in(array_keys(Performer::KINDS))], 'came' => "{$number}|min:1", 'same' => 'nullable|string|max:20',
+            'name' => 'nullable|required_with:phone,came|string|max:150', 'phone' => 'nullable|string|max:40', 'performer_kind' => ['nullable', Rule::in(array_keys(Performer::KINDS))], 'came' => "{$number}|min:1", 'same' => 'nullable|string',
             // Somebody was chosen there, and then the other button was pressed: nobody would notice that he has not left.
             'left_id' => 'prohibited',
         ], [
