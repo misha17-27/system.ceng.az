@@ -28,6 +28,7 @@ class OldFormTest extends TestCase
     private const ELSEWHERE = [
         'approvals.rules' => 'has only ticks',
         'drawings.table' => 'takes a file, and in it stands what it was made from',
+        'expenses.index' => 'has only lists to choose from, see LabourExpensesTest',
         'preparations.pick' => 'see test_works_chosen_from_an_old_list',
     ];
 

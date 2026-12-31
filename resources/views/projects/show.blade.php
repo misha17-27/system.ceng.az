@@ -36,7 +36,7 @@
 @can('see-money')<section id="maliyye"><div class="head"><h2>Maliyyə</h2>@if (auth()->user()->editsMoney() && ! $project->isClosed())<a class="btn {{ $first === 'money' ? '' : 'quiet' }}" href="{{ route('expenses.create', ['layihe' => $project->id]) }}">Xərc yaz</a>@endif</div>
 @if ($money)@include('projects.money')@endif
 <a class="row" href="{{ route('invoices', ['q' => $project->code]) }}"><strong>İnvoyslar</strong><span class="hint">Təchizatçılardan gələn invoyslar və borclar</span></a>
-<a class="row" href="{{ route('expenses', ['q' => $project->code]) }}"><strong>Əlavə xərclər</strong><span class="hint">İş haqqı, nəqliyyat, icarə və başqaları</span></a></section>@endcan
+<a class="row" href="{{ route('expenses', ['q' => $project->code]) }}"><strong>Əlavə xərclər</strong><span class="hint">Nəqliyyat, rabitə, birdəfəlik iş və başqaları</span></a></section>@endcan
 @can('see-cabinet')<section><h2>Sifarişçi</h2>
 <a class="row" href="{{ route('cabinet.show', $project->id) }}"><strong>Sifarişçinin kabineti</strong><span class="hint">Sifarişçinin gördüyü faiz, fotolar və sənədlər</span></a></section>@endcan
 @can('see-contracts')@php($contract = $project->contract)<section><div class="head"><h2>Müqavilə</h2>@if (! $contract && $edits)<a class="btn quiet" href="{{ route('contracts.create', $project->id) }}">Müqavilə yaz</a>@endif</div>

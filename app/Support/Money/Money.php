@@ -12,6 +12,7 @@ use App\Models\Performer;
 use App\Models\Project;
 use App\Models\Supplier;
 use App\Models\User;
+use App\Support\Text;
 use App\Support\Notices;
 use Brick\Math\BigDecimal;
 use Illuminate\Database\Eloquent\Collection;
@@ -51,12 +52,32 @@ class Money
         });
     }
 
-    public function openCategory(string $name): void
+    /** @param ?string $covers  see ExpenseCategory::COVERS */
+    public function openCategory(string $name, ?string $covers = null): void
     {
-        self::exclusively(function () use ($name) {
+        self::exclusively(function () use ($name, $covers) {
             $this->mustBeFree(new ExpenseCategory, $name);
-            ExpenseCategory::create(['name' => $name]);
+            ExpenseCategory::create(['name' => $name, 'covers' => $covers]);
             journal("Xərc kateqoriyası əlavə edildi: {$name}");
+        });
+    }
+
+    /**
+     * What the expenses of each category are about.
+     *
+     * @param  array<int, ?string>  $covers  by category, see ExpenseCategory::COVERS. What is not there stays as it is
+     * @param  callable  $guard  refuses if somebody else has changed them since the page was opened
+     */
+    public function cover(array $covers, callable $guard): void
+    {
+        self::exclusively(function () use ($covers, $guard) {
+            $changed = ExpenseCategory::orderBy('id')->findMany(array_keys($covers))->filter(fn (ExpenseCategory $category) => $category->covers !== $covers[$category->id]);
+            if ($changed->isEmpty()) {
+                return;
+            }
+            $guard();
+            rewrite('expense_categories', $changed->map(fn (ExpenseCategory $category) => [...$category->getAttributes(), 'covers' => $covers[$category->id], 'updated_at' => now()->format('Y-m-d H:i:s')])->values()->all());
+            journal('Xərc kateqoriyaları nəyə aiddir: '.$changed->map(fn (ExpenseCategory $category) => "{$category->name} → ".Text::lower(ExpenseCategory::COVERS[$covers[$category->id]] ?? ExpenseCategory::ORDINARY))->implode(', '));
         });
     }
 

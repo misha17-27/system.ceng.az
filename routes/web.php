@@ -542,6 +542,7 @@ Route::middleware('auth')->group(function () {
         Route::get('layihe/{id}/odenis-siyahisi', [PayListController::class, 'show'])->name('payments.list');
         Route::post('layihe/{id}/odenis-siyahisi', [PayListController::class, 'store']);
     });
+    Route::put('xercler/kateqoriya/novu', [ExpenseController::class, 'coverCategories'])->middleware('can:direct')->name('expenses.covers');
     Route::middleware('can:direct')->group(function () {
         Route::post('xercler/kateqoriya', [ExpenseController::class, 'storeCategory'])->name('expenses.category');
         Route::put('xercler/kateqoriya', [ExpenseController::class, 'renameCategory']);

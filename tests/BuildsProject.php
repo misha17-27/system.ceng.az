@@ -443,9 +443,10 @@ trait BuildsProject
         return MoneyOperation::where('kind', 'supplier_payment')->latest('id')->first();
     }
 
+    /** Work that is done once: where masters have terms, the page asks whose the money is. */
     protected function expenseForm(string $amount, array $more = []): array
     {
-        return ['project_id' => $this->project->id, 'category_id' => 1, 'payee' => 'Usta Əli', 'amount' => $amount, 'spent_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
+        return ['project_id' => $this->project->id, 'category_id' => 1, 'whom' => 'none', 'payee' => 'Usta Əli', 'amount' => $amount, 'spent_on' => today()->format('Y-m-d'), 'form_key' => $this->key(), ...$more];
     }
 
     protected function spend(string $amount, array $more = []): Expense
