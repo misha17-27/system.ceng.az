@@ -5,6 +5,7 @@ namespace App\Support\Summary;
 use App\Models\Customer;
 use App\Models\Performer;
 use App\Models\Project;
+use App\Models\ScheduleTask;
 use App\Models\Site;
 use App\Models\Supplier;
 use App\Models\User;
@@ -111,7 +112,7 @@ class Choice
             'dovr' => match (true) {
                 $this->from === null && $this->until === null => 'Bütün dövr',
                 $this->from === null => "Başlanğıcdan {$day($this->until)} tarixinədək",
-                default => $day($this->from).' – '.$day($this->until ?? today()->format('Y-m-d')),
+                default => ScheduleTask::days($this->from, $this->until ?? today()),
             },
             'layihe' => $this->project?->title() ?? 'Bütün layihələr',
             'bina' => $this->site ? "Bina: {$this->site->code} {$this->site->name}" : null,

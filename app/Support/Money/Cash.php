@@ -4,6 +4,7 @@ namespace App\Support\Money;
 
 use App\Models\Account;
 use App\Models\MoneyOperation;
+use App\Models\ScheduleTask;
 use App\Support\Exact;
 use App\Support\Workbook;
 use Brick\Math\BigDecimal;
@@ -119,7 +120,7 @@ class Cash
         // A name typed by a person stays a text, even if it starts like a formula.
         $text = fn (string $cell, string $value) => $sheet->setCellValueExplicit($cell, $value, DataType::TYPE_STRING);
         $text('A1', 'Kassa və bank hesabatı');
-        $text('A2', "{$day($from)} – {$day($to)}, AZN");
+        $text('A2', ScheduleTask::days($from, $to).', AZN');
         foreach (['Hesab', ...array_values(self::COLUMNS)] as $index => $name) {
             $text(chr(65 + $index).'4', $name);
         }

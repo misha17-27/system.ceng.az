@@ -34,7 +34,7 @@
 @if ($edits)<form method="post" action="{{ route('schedule.unlink', [$task->id, $other->id]) }}">@csrf @method('delete')<button class="link">Asılılığı sil</button></form>@endif</div>
 @empty<p class="empty">Bu iş başqa işin bitməsini gözləmir.</p>@endforelse
 @if ($after->isNotEmpty())<h2 style="margin-top:28px">Bu işi gözləyən işlər</h2>
-@foreach ($after as $other)@php($its = $schedule->works->get($other->id))<a class="row" href="{{ route('schedule.show', $other->id) }}"><strong>{{ $other->titleBeside($line->site_id) }}</strong><span class="hint">plan: {{ $other::days($other->wanted('starts_on'), $other->wanted('ends_on')) }}@if ($its?->delay())<br><span class="loss">yeni tarix: {{ $its->beginsOn()->format('d.m.Y') }} – {{ $its->endsOn()->format('d.m.Y') }}</span>@endif</span>@include('schedule.state', ['state' => $its?->state() ?? 'draft'])</a>
+@foreach ($after as $other)@php($its = $schedule->works->get($other->id))<a class="row" href="{{ route('schedule.show', $other->id) }}"><strong>{{ $other->titleBeside($line->site_id) }}</strong><span class="hint">plan: {{ $other::days($other->wanted('starts_on'), $other->wanted('ends_on')) }}@if ($its?->delay())<br><span class="loss">yeni tarix: {{ $other::days($its->beginsOn(), $its->endsOn()) }}</span>@endif</span>@include('schedule.state', ['state' => $its?->state() ?? 'draft'])</a>
 @endforeach @endif</section>@endif
 
 @unless ($gone)<section id="materiallar"><div class="head"><h2>Lazım olan materiallar</h2>@if ($edits)<a class="btn quiet" href="{{ route('schedule.material', $task->id) }}">Material əlavə et</a>@endif</div>

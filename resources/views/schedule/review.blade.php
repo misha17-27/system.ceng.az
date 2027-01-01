@@ -1,7 +1,7 @@
 @extends('layout')
 @section('title', 'Qrafikin təsdiqi')
 @section('content')
-@php($said = fn ($quantity, $from, $to, $unit) => qty($quantity)." {$unit}, {$from->format('d.m.Y')} – {$to->format('d.m.Y')}")
+@php($said = fn ($quantity, $from, $to, $unit) => qty($quantity)." {$unit}, ".App\Models\ScheduleTask::days($from, $to))
 <p class="crumb"><a href="{{ route('schedule', $project->id) }}">İş qrafiki</a></p>
 <h1>{{ $isFirst ? 'Qrafikin ilk təsdiqi' : 'Yeni qrafikin təsdiqi' }}</h1><p class="hint">{{ $project->title() }}</p>
 <p>{{ $isFirst ? 'Təsdiqlədiyiniz tarixlər ilkin plan olacaq. Sonra dəyişsəniz də, ilkin plan saxlanılacaq.' : 'Dəyişikliklərə baxın. Təsdiqlədikdən sonra gecikmələr, alış günləri və xatırlatmalar yeni tarixlərə görə hesablanacaq. Verilmiş sifarişlər dəyişmir.' }}</p>

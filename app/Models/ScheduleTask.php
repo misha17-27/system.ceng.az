@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Carbon;
 
 /**
  * One work of the schedule: a line of the estimate or a part of it, with its days and the person who answers for it. The volume and the days count
@@ -142,9 +143,9 @@ class ScheduleTask extends Model
     }
 
     /** "10.03.2027 – 20.03.2027", and one day is said once. */
-    public static function days(CarbonInterface $from, CarbonInterface $to): string
+    public static function days(CarbonInterface|string $from, CarbonInterface|string $to): string
     {
-        return $from->format('d.m.Y').($from->isSameDay($to) ? '' : ' – '.$to->format('d.m.Y'));
+        return implode(' – ', array_unique(array_map(fn (CarbonInterface|string $day) => Carbon::parse($day)->format('d.m.Y'), [$from, $to])));
     }
 
     /** Beside something of its own building the title is enough. Beside what belongs to another one or to all of them it is said which of the equal works this is: "Bünövrə (B01-002)". */

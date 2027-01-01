@@ -45,6 +45,14 @@ class ScheduleTest extends TestCase
         $this->assertSame('approved', $report->refresh()->status);
     }
 
+    /** A work of one day has one date, on the page of all works and on its own. */
+    public function test_a_work_of_one_day_says_its_day_once(): void
+    {
+        $task = $this->inForce($this->work('5', '100'), '100', '2027-03-10', '2027-03-10');
+        $this->assertSays(['Dam örtüyü 10.03.2027, 100 m²'], $this->schedule());
+        $this->assertStringNotContainsString('10.03.2027 – 10.03.2027', $this->schedule().$this->page('schedule.show', $task->id));
+    }
+
     /** The first work ends later: whatever waits for it is seen with its new days, and the manager approves them. */
     public function test_a_late_work_moves_everything_that_waits_for_it(): void
     {

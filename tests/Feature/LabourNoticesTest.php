@@ -359,7 +359,7 @@ class LabourNoticesTest extends TestCase
         $this->closeProject()->assertSessionHasNoErrors();
         $this->assertSame([], $this->unread());
         $this->reopenProject()->assertSessionHasNoErrors();
-        $this->assertSame($said, array_map(fn (string $one) => str_replace('21.12.2026 – 21.12.2026', '21.12.2026 tarixindən', $one), $this->unread()));
+        $this->assertSame($said, array_map(fn (string $one) => str_replace('Elşən: 21.12.2026', 'Elşən: 21.12.2026 tarixindən', $one), $this->unread()));
     }
 
     /** After some years it takes longer to count the masters than to give out a sack of cement. So they are counted when something was done about them, and once with everything else on a new day. */

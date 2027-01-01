@@ -18,13 +18,14 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use PhpOffice\PhpSpreadsheet\IOFactory;
+use Tests\AsksAssistant;
 use Tests\BuildsProject;
 use Tests\TestCase;
 
 /** Step 16: the customer is asked about a material, answers in the cabinet or on paper, and what was sent and said stays as it was. */
 class ApprovalsTest extends TestCase
 {
-    use BuildsProject, RefreshDatabase;
+    use AsksAssistant, BuildsProject, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -54,6 +55,30 @@ class ApprovalsTest extends TestCase
     }
 
     // ---- from the buyer to the customer and back
+
+    /** The voice assistant says what the page shows, and to the foreman only what the customer has got. */
+    public function test_the_assistant_says_what_the_customer_was_asked(): void
+    {
+        $this->allow('foreman', 'buyer');
+        $this->represent('customer');
+        $page = "\n\nSəhifə: ".route('approvals', $this->project->id);
+        $this->assertSame("Sifarişçi üçün sorğu yazılmayıb.{$page}", $this->asks('buyer', 'approvals'));
+        $approval = $this->askCustomer($this->line('14', '100'), '100', ['decide_by' => '2027-01-12']);
+        $says = fn (string $facts) => "Sifarişçiyə göndərilən sorğular:\n- № 1. Kafel, Marazzi X-200, L-001 Məktəb: {$facts}, B01, 100 m²{$page}";
+        $this->assertSame($says('qaralama, hələ göndərilməyib'), $this->asks('buyer', 'approvals'));
+        $this->assertSame("Sifarişçiyə sorğu göndərilməyib.{$page}", $this->asks('foreman', 'approvals'));
+        $this->sendToCustomer($approval);
+        $this->assertSame($says('göndərilib, cavab 12.01.2027 tarixinə qədər lazımdır'), $this->asks('foreman', 'approvals', ['project' => 'L-001']));
+        $this->travelTo('2027-01-14 10:00');
+        $this->assertSame($says('göndərilib, cavab 12.01.2027 tarixinə qədər lazımdır, 2 gün gecikir'), $this->asks('director', 'approvals'));
+        $this->customerSays($approval, 'refused', ['comment' => 'Rəngi uyğun deyil'])->assertSessionHasNoErrors();
+        $this->assertSame($says('rədd edilib, 14.01.2027, sifarişçi yazıb: Rəngi uyğun deyil'), $this->asks('foreman', 'approvals'));
+        // The site has asked for something that the customer has to agree to, and nobody has asked the customer. The foreman cannot do anything about it.
+        $this->project->approvalRules()->forceCreate(['estimate_line_id' => ($line = $this->line('15', '40'))->id, 'user_id' => $this->people['manager']->id]);
+        $this->ask($line, '5', ['needed_on' => '2027-01-20']);
+        $this->assertStringContainsString("\n\nSorğu hazırlanmalıdır, təsdiqsiz almaq olmaz:\n- {$line->code()} {$line->name}: 20.01.2027 tarixinə lazımdır, sorğu yoxdur\n\n", $this->asks('buyer', 'approvals'));
+        $this->assertStringNotContainsString('hazırlanmalıdır', $this->asks('foreman', 'approvals'));
+    }
 
     public function test_a_question_goes_from_the_buyer_through_the_manager_to_the_customer(): void
     {

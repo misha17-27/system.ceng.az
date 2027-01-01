@@ -18,6 +18,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
+use Tests\AsksAssistant;
 use Tests\BuildsProject;
 use Tests\PressesButtons;
 use Tests\TestCase;
@@ -25,7 +26,7 @@ use Tests\TestCase;
 /** "Kim gəlib?": who was on the site on a day, on one page and with one button. */
 class AttendanceTest extends TestCase
 {
-    use BuildsProject, PressesButtons, RefreshDatabase;
+    use AsksAssistant, BuildsProject, PressesButtons, RefreshDatabase;
 
     protected function setUp(): void
     {
@@ -605,6 +606,23 @@ class AttendanceTest extends TestCase
         // Whoever was marked was there, whatever became of his terms.
         $this->mark($deal, '2026-12-28');
         $this->assertSame([true, true], $speaks());
+    }
+
+    /** The voice assistant says what the page shows: first of all who did not come. */
+    public function test_the_assistant_says_who_came(): void
+    {
+        $this->allow('manager', 'foreman');
+        $page = fn (string $day) => "\n\nSəhifə: ".route('attendance', [$this->project->id, 'gun' => $day]);
+        $this->assertSame("L-001 Məktəb, bu gün, 28.12.2026: siyahıda heç kim yoxdur.{$page('2026-12-28')}", $this->asks('foreman', 'attendance'));
+        foreach (['Elşən', 'Rauf', 'Tural'] as $name) {
+            $this->works($name);
+        }
+        $this->crew();
+        $this->assertSame("L-001 Məktəb, bu gün, 28.12.2026: Hələ heç kim qeyd olunmayıb.\n\nQeyd yoxdur: Elşən; Rauf; Rəşadın dəstəsi; Tural{$page('2026-12-28')}", $this->asks('director', 'attendance'));
+        $this->save(['Rauf' => '0', 'Tural' => '0.5', 'Rəşadın dəstəsi' => '6'])->assertSessionHasNoErrors();
+        $this->assertSame("L-001 Məktəb, bu gün, 28.12.2026: 8 nəfər gəlib.\n\nGəlməyib: Rauf\nYarım gün: Tural\nGəlib: Elşən; Rəşadın dəstəsi, 6 nəfər{$page('2026-12-28')}", $this->asks('manager', 'attendance', ['project' => 'L-001']));
+        $this->assertSame("L-001 Məktəb, 27.12.2026: Bazar günüdür. Hələ heç kim qeyd olunmayıb.\n\nQeyd yoxdur: Elşən; Rauf; Rəşadın dəstəsi; Tural{$page('2026-12-27')}", $this->asks('foreman', 'attendance', ['day' => '2026-12-27']));
+        $this->assertSame('Bu gün hələ gəlməyib.', $this->unclear('foreman', 'attendance', ['day' => '2026-12-29']));
     }
 
     private function performerId(string $name): int

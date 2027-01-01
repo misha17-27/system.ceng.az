@@ -3,8 +3,11 @@
 namespace App\Support\Assistant;
 
 use App\Models\Account;
+use App\Models\Approval;
+use App\Models\ApprovalItem;
 use App\Models\Change;
 use App\Models\DailyReport;
+use App\Models\DayOff;
 use App\Models\Deal;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
@@ -29,6 +32,7 @@ use App\Models\Supplier;
 use App\Models\Task;
 use App\Models\Tender;
 use App\Models\User;
+use App\Support\Approval\Clearance;
 use App\Support\Change\Changes;
 use App\Support\Change\ChangeSums;
 use App\Support\Change\Unagreed;
@@ -37,6 +41,7 @@ use App\Support\Control\Duties;
 use App\Support\Control\Tasks;
 use App\Support\Drawing\DrawingCheck;
 use App\Support\Estimate\Totals;
+use App\Support\Labour\Attendance;
 use App\Support\Labour\Machines;
 use App\Support\Money\Cash;
 use App\Support\Money\Debts;
@@ -387,6 +392,36 @@ class Answers
     private static function asked(MaterialRequestLine $line, BigDecimal|string $quantity): string
     {
         return "{$line->item()->name} ".qty($quantity)." {$line->item()->unit}";
+    }
+
+    /** What nobody has sent yet is told only to those who prepare it, as on the page. Without a name closed projects are left out: nobody waits there any more. */
+    public function approvals(string $project = ''): string
+    {
+        $projects = $project === '' ? $this->mine()->reject(fn (Project $one) => $one->isClosed()) : $this->among($project);
+        [$only, $edits] = [$projects->count() === 1 ? $projects->first() : null, $this->user->editsApprovals()];
+        $all = Approval::visibleTo($this->user)->whereIn('project_id', $projects->pluck('id'))->newest(sent: ! $edits);
+        $found = $all->clone()->with(['options', 'items.site', ...self::within('items', ApprovalItem::ITEM)])->inOrder()->limit(self::LINES)->get()->toBase();
+        $lacking = $only !== null && $edits && ! $only->isClosed() ? Clearance::lacking($only) : collect();
+
+        return self::answer($only === null ? route('home') : route('approvals', $only->id),
+            self::part('Sifarişçiyə göndərilən sorğular', $found, fn (Approval $approval) => self::row("№ {$approval->number}".($approval->version > 1 ? ", versiya {$approval->version}" : '').". {$approval->name()}, {$projects[$approval->project_id]->title()}", [
+                Text::lower(Approval::STATUSES[$approval->status]), ...$this->decided($approval, $projects[$approval->project_id]), $approval->places(), $approval->amount(),
+            ]), $edits ? 'Sifarişçi üçün sorğu yazılmayıb.' : 'Sifarişçiyə sorğu göndərilməyib.', $all->count()),
+            self::part('Sorğu hazırlanmalıdır, təsdiqsiz almaq olmaz', $lacking, fn (object $one) => self::row("{$one->line->item()->code()} {$one->line->item()->name}", [
+                self::day($one->line->needed_on).' tarixinə lazımdır', $one->state === 'cancelled' ? 'sorğu ləğv edilib' : 'sorğu yoxdur',
+            ])));
+    }
+
+    /** @return list<?string> until when the answer is needed, or when it came and what was written beside it */
+    private function decided(Approval $approval, Project $project): array
+    {
+        return match (true) {
+            $approval->isWaiting() && $project->isClosed() => ['layihə bağlanıb, cavab lazım deyil'],
+            $approval->isWaiting() => ['cavab '.self::day($approval->decide_by).' tarixinə qədər lazımdır', self::behind($approval->decide_by)],
+            $approval->status === 'cancelled' => [Str::limit((string) $approval->cancel_reason, self::WORDS)],
+            $approval->answer !== null => [self::day($approval->decided_on ?? $approval->decided_at), $approval->comment === null ? null : 'sifarişçi yazıb: '.Str::limit($approval->comment, self::WORDS)],
+            default => ['hələ göndərilməyib'],
+        };
     }
 
     public function purchases(string $project = ''): string
@@ -776,6 +811,32 @@ class Answers
 
         return $report->materials->map(fn (ReportMaterial $line) => "{$line->item()->name} ".qty($line->quantity)." {$line->item()->unit}"
             .($here !== null && ($here["{$line->ref()}.{$line->owner}"] ?? BigDecimal::zero())->isLessThan($line->quantity) ? ' (sahədə bu qədər yoxdur)' : ''))->all();
+    }
+
+    /** In the words of the page "Kim gəlib?". Whoever did not come is named first. */
+    public function attendance(string $project = '', string $day = ''): string
+    {
+        [$project, $day] = [$this->one($project), $day === '' ? today() : Carbon::parse($day)];
+        if ($day->isFuture()) {
+            throw new UnclearQuestion('Bu gün hələ gəlməyib.');
+        }
+        $sheet = Attendance::sheet($project, $day);
+        $groups = $sheet->rows->groupBy(fn (object $row) => match (true) {
+            $row->mark !== null && $row->counts => $row->mark->people > 0 ? 'Gəlib' : 'Gəlməyib',
+            $row->mark !== null => Attendance::said($row, Attendance::answer($row)),
+            $row->off !== null => DayOff::KINDS[$row->off->kind],
+            $row->elsewhere !== null => 'Başqa layihədə',
+            default => 'Qeyd yoxdur',
+        })->sortBy(fn (Collection $rows, string $said) => $said === 'Gəlib');
+        $who = fn (object $row) => $row->performer->name.($row->mark?->people > 0 ? ", {$row->mark->people} nəfər" : '');
+
+        return self::answer(route('attendance', [$project->id, 'gun' => $day->format('Y-m-d')]),
+            ["{$project->title()}, ".($day->isToday() ? 'bu gün, ' : '').self::day($day).': '.match (true) {
+                $sheet->rows->isEmpty() => 'siyahıda heç kim yoxdur.',
+                $sheet->count !== null => "{$sheet->count} nəfər gəlib.",
+                default => trim("{$sheet->rest} Hələ heç kim qeyd olunmayıb."),
+            }],
+            $groups->map(fn (Collection $rows, string $said) => "{$said}: ".Text::some($rows->map($who)->values()->all(), self::LINES))->values()->all());
     }
 
     public function control(): string

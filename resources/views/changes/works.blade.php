@@ -1,5 +1,5 @@
 {{-- The works of the schedule: those of the request and those that wait for them. As long as nothing is decided it is counted anew from the schedule of today, later it is what came into force with the request. --}}
-@if ($works->isNotEmpty())@php([$isOpen, $said] = [$change->isOpen(), fn (array $plan, string $unit) => qty($plan[0])." {$unit}, ".date('d.m.Y', strtotime($plan[1])).' – '.date('d.m.Y', strtotime($plan[2]))])
+@if ($works->isNotEmpty())@php([$isOpen, $said] = [$change->isOpen(), fn (array $plan, string $unit) => qty($plan[0])." {$unit}, ".App\Models\ScheduleTask::days($plan[1], $plan[2])])
 <section id="isler"><h2>İş qrafikində dəyişənlər</h2>
 @include('partials.said', ['at' => 'isler'])
 <table class="grid"><thead><tr><th>İş</th><th>{{ $isOpen ? 'İndi' : 'Əvvəl' }}</th><th>{{ $isOpen ? 'Olacaq' : 'Oldu' }}</th></tr></thead><tbody>

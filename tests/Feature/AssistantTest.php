@@ -548,9 +548,9 @@ class AssistantTest extends TestCase
     {
         $all = ['projects', 'project', 'stock', 'estimate', 'tasks', 'schedule', 'notifications', 'search'];
         $more = [
-            'director' => ['changes', 'requests', 'purchases', 'suppliers', 'debts', 'cash', 'reports', 'control', 'tenders'], 'manager' => ['changes', 'requests', 'purchases', 'suppliers', 'reports', 'control', 'tenders'],
-            'estimator' => ['changes', 'requests', 'reports', 'tenders'], 'foreman' => ['changes', 'requests', 'reports'], 'buyer' => ['requests', 'purchases', 'suppliers', 'debts', 'cash'],
-            'storekeeper' => ['requests', 'purchases', 'suppliers'], 'pricer' => ['requests', 'purchases', 'suppliers'], 'finance' => ['changes', 'purchases', 'suppliers', 'debts', 'cash'],
+            'director' => ['changes', 'requests', 'approvals', 'purchases', 'suppliers', 'debts', 'cash', 'reports', 'attendance', 'control', 'tenders'], 'manager' => ['attendance', 'approvals', 'changes', 'requests', 'purchases', 'suppliers', 'reports', 'control', 'tenders'],
+            'estimator' => ['attendance', 'approvals', 'changes', 'requests', 'reports', 'tenders'], 'foreman' => ['attendance', 'approvals', 'changes', 'requests', 'reports'], 'buyer' => ['approvals', 'requests', 'purchases', 'suppliers', 'debts', 'cash'],
+            'storekeeper' => ['approvals', 'requests', 'purchases', 'suppliers'], 'pricer' => ['approvals', 'requests', 'purchases', 'suppliers'], 'finance' => ['attendance', 'changes', 'purchases', 'suppliers', 'debts', 'cash'],
         ];
         foreach ($more as $who => $names) {
             $this->assertEqualsCanonicalizing([...$all, ...$names], $this->mayAsk($who), $who);
@@ -759,6 +759,7 @@ class AssistantTest extends TestCase
         $this->income($bank, '19', ['document' => 'Gizli sənəd']);
         $this->accrue($job = $this->deal('Gizli usta', 'fixed', '23'), who: 'director');
         $this->payPerformer($job, $bank, '11');
+        $this->sendToCustomer($this->askCustomer($line, '2', ['product' => 'Gizli kafel']));
         $theirs->members()->detach();
         $this->project = $mine;
         $this->travel(1)->days();

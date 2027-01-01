@@ -43,7 +43,7 @@
 @if ($followers->isNotEmpty())<section><h2>Bunları gözləyən işlər də sürüşür</h2><p class="hint">Bu tarixləri sistem özü hesablayır. Yuxarıda nəsə dəyişsəniz, yadda saxladıqdan sonra onlar da yenidən hesablanacaq.</p>
 <table class="grid"><thead><tr><th>İş</th><th>İndi</th><th>Olacaq</th></tr></thead><tbody>
 @foreach ($followers->take(50) as $task)@php([, $starts, $ends] = $days->shown($task))<tr><td class="what"><strong>{{ $task->title }}</strong><span class="hint"><span class="code">{{ $task->line->code() }}</span></span></td>
-<td data-l="İndi">{{ $task::days($task->starts_on, $task->ends_on) }}</td><td data-l="Olacaq"><strong>{{ date('d.m.Y', strtotime($starts)) }} – {{ date('d.m.Y', strtotime($ends)) }}</strong></td></tr>@endforeach</tbody></table>
+<td data-l="İndi">{{ $task::days($task->starts_on, $task->ends_on) }}</td><td data-l="Olacaq"><strong>{{ $task::days($starts, $ends) }}</strong></td></tr>@endforeach</tbody></table>
 @if ($followers->count() > 50)<p class="hint">Və daha {{ $followers->count() - 50 }} iş.</p>@endif</section>@endif
 @if ($isTyped || $works->isNotEmpty())<div class="actions" style="margin-top:28px"><button class="btn" name="action" value="keep">Yadda saxla</button><a class="btn quiet" href="{{ $page }}">Geri</a></div>@else<div class="actions" style="margin-top:28px"><a class="btn quiet" href="{{ $page }}">Geri</a></div>@endif</form>
 @endsection
