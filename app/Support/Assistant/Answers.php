@@ -43,6 +43,7 @@ use App\Support\Drawing\DrawingCheck;
 use App\Support\Estimate\Totals;
 use App\Support\Labour\Attendance;
 use App\Support\Labour\Machines;
+use App\Support\Labour\Performers;
 use App\Support\Money\Cash;
 use App\Support\Money\Debts;
 use App\Support\Money\PayList;
@@ -828,7 +829,8 @@ class Answers
             $row->elsewhere !== null => 'Başqa layihədə',
             default => 'Qeyd yoxdur',
         })->sortBy(fn (Collection $rows, string $said) => $said === 'Gəlib');
-        $who = fn (object $row) => $row->performer->name.($row->mark?->people > 0 ? ", {$row->mark->people} nəfər" : '');
+        $names = Performers::apart($sheet->rows->pluck('performer'));
+        $who = fn (object $row) => $names[$row->performer->id].($row->mark?->people > 0 ? ", {$row->mark->people} nəfər" : '');
 
         return self::answer(route('attendance', [$project->id, 'gun' => $day->format('Y-m-d')]),
             ["{$project->title()}, ".($day->isToday() ? 'bu gün, ' : '').self::day($day).': '.match (true) {

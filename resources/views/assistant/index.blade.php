@@ -3,7 +3,7 @@
 @section('content')
 <div class="narrow left"><h1>Səsli köməkçi</h1>
 <p>Claude proqramından səslə və ya yazı ilə soruşun, o, cavabı bu sistemdən götürəcək. Məsələn:</p>
-<ul><li>«Layihələr nə vəziyyətdədir?»</li><li>«Anbarda nə qədər suvaq qalıb?»</li><li>«Hansı tapşırıqların vaxtı keçib?»</li>@can('see-cash')<li>«Kimə nə qədər borcumuz var?»</li>@endcan</ul>
+<ul><li>«Layihələr nə vəziyyətdədir?»</li><li>«Anbarda nə qədər suvaq qalıb?»</li><li>«Hansı tapşırıqların vaxtı keçib?»</li>@can('see-workers')<li>«Bu gün kim işə gəlib?»</li>@endcan @can('see-approvals')<li>«Sifarişçidən hansı cavabı gözləyirik?»</li>@endcan @can('see-cash')<li>«Kimə nə qədər borcumuz var?»</li>@endcan</ul>
 <p class="note">Köməkçi yalnız oxuyur, heç nəyi dəyişmir və sizə bağlı olan məlumatı görmür. Sualınız və sistemin cavabı Claude xidmətinə, xaricdəki serverlərə göndərilir.</p>
 <h2>1. Açar yaradın</h2>
 <p>Claude bu açarla sizin adınızdan soruşur. Açarı heç kimə verməyin.</p>

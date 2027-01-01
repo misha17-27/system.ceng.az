@@ -29,14 +29,15 @@ class ReportRightsTest extends TestCase
         $this->accrue($this->deal('Rauf', 'fixed', '88.23', null, ['title' => 'Qarovul']), who: 'director');
     }
 
-    /** The page, the paper and Excel of a report. @return array<string, string> */
+    /** The page, the paper and Excel of a report. The mark of a form is left out: among forty chance letters and digits there may be any sum. @return array<string, string> */
     private function all(string $who, string $report, string $route, array $chosen): array
     {
         $page = $this->switchTo($who)->get(route("summary.{$route}", $chosen))->assertOk()->getContent();
         file_put_contents($path = $this->tempFile(), $this->get(route('summary.excel', [$report, ...$chosen]))->assertOk()->streamedContent());
         $cells = array_merge(...IOFactory::load($path)->getActiveSheet()->toArray(null, false, false));
+        $read = fn (string $html) => str_replace("\u{A0}", ' ', preg_replace('/(?<=name="_token" value=")\w+/', '', $html));
 
-        return ['page' => str_replace("\u{A0}", ' ', $page), 'paper' => str_replace("\u{A0}", ' ', $this->get(route('summary.print', [$report, ...$chosen]))->assertOk()->getContent()), 'Excel' => implode(' | ', array_filter($cells, filled(...)))];
+        return ['page' => $read($page), 'paper' => $read($this->get(route('summary.print', [$report, ...$chosen]))->assertOk()->getContent()), 'Excel' => implode(' | ', array_filter($cells, filled(...)))];
     }
 
     public function test_without_the_tick_there_is_no_cost(): void

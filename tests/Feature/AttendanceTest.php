@@ -623,6 +623,14 @@ class AttendanceTest extends TestCase
         $this->assertSame("L-001 Məktəb, bu gün, 28.12.2026: 8 nəfər gəlib.\n\nGəlməyib: Rauf\nYarım gün: Tural\nGəlib: Elşən; Rəşadın dəstəsi, 6 nəfər{$page('2026-12-28')}", $this->asks('manager', 'attendance', ['project' => 'L-001']));
         $this->assertSame("L-001 Məktəb, 27.12.2026: Bazar günüdür. Hələ heç kim qeyd olunmayıb.\n\nQeyd yoxdur: Elşən; Rauf; Rəşadın dəstəsi; Tural{$page('2026-12-27')}", $this->asks('foreman', 'attendance', ['day' => '2026-12-27']));
         $this->assertSame('Bu gün hələ gəlməyib.', $this->unclear('foreman', 'attendance', ['day' => '2026-12-29']));
+        // Two men may have one name.
+        foreach (['Elşən' => '050 111 22 33', 'Rauf' => '050 444 55 66'] as $name => $phone) {
+            Performer::firstWhere('name', $name)->forceFill(['name' => 'Elşən', 'phone' => $phone])->save();
+        }
+        $this->assertStringContainsString("\n\nGəlməyib: Elşən, 050 444 55 66\nYarım gün: Tural\nGəlib: Elşən, 050 111 22 33; Rəşadın dəstəsi, 6 nəfər\n\n", $this->asks('foreman', 'attendance'));
+        $this->allow('buyer');
+        $this->switchTo('foreman')->get(route('assistant'))->assertOk()->assertSee('«Bu gün kim işə gəlib?»')->assertSee('«Sifarişçidən hansı cavabı gözləyirik?»');
+        $this->switchTo('buyer')->get(route('assistant'))->assertOk()->assertDontSee('kim işə gəlib')->assertSee('«Sifarişçidən hansı cavabı gözləyirik?»');
     }
 
     private function performerId(string $name): int
