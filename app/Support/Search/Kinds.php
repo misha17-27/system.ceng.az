@@ -183,7 +183,7 @@ class Kinds
         $found = Machine::matching(implode(' ', $words))->limit(Search::SHOWN + 1)->get()->toBase();
         [$whose, $places] = [Machines::whose($found), Machine::places($found->pluck('id')->all(), $this->user)];
 
-        return $found->map(fn (Machine $machine) => ['url' => route('machines.show', $machine->id), 'title' => $machine->title(), 'hint' => $whose[$machine->id], 'value' => $places[$machine->id] ?? Machine::NOWHERE]);
+        return $found->map(fn (Machine $machine) => ['url' => route('machines.show', $machine->id), 'title' => $machine->title(), 'hint' => "{$whose[$machine->id]}, ".($places[$machine->id] ?? Machine::NOWHERE), 'value' => null]);
     }
 
     private function estimates(array $words): Collection
@@ -412,8 +412,9 @@ class Kinds
         $found = $this->narrow(ScheduleTask::visibleTo($this->user)->whereNull('removed_in')->with(['responsible', 'line.site']), $words, $orHas, $this->orOfProject('project_id'), $isNamed);
 
         return $found->orderByDesc('project_id')->orderBy('starts_on')->orderBy('id')->limit(Search::SHOWN + 1)->get()->toBase()->map(fn (ScheduleTask $task) => [
-            'url' => route('schedule.show', $task->id), 'title' => $task->title, 'hint' => collect([$this->titles[$task->project_id], $task->line->site->name, $task->responsible?->full_name])->filter()->implode(', '),
-            'value' => $task->starts_on && $task->ends_on ? ScheduleTask::days($task->starts_on, $task->ends_on) : null,
+            'url' => route('schedule.show', $task->id), 'title' => $task->title, 'hint' => collect([
+                $this->titles[$task->project_id], $task->line->site->name, $task->responsible?->full_name, $task->starts_on && $task->ends_on ? ScheduleTask::days($task->starts_on, $task->ends_on) : null,
+            ])->filter()->implode(', '), 'value' => null,
         ]);
     }
 
