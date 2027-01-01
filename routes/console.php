@@ -99,7 +99,7 @@ Artisan::command('move {file : database.sqlite of the computer}', function (stri
 
         return 1;
     }
-    $this->line('Brought: '.array_sum($rows).' rows of '.count(array_filter($rows)).' tables. Every row was read again, and nothing has changed on the way.');
+    $this->line('Brought: '.array_sum($rows).' rows of '.count(array_filter($rows)).' tables. Every row was read again on the server.');
     $this->line('Now copy the folder storage/app/private of the computer here and run: php artisan files:check');
 })->purpose('Bring the data of a computer to the empty database of a server');
 

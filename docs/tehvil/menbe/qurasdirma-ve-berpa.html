@@ -123,7 +123,8 @@
 <h2>10. Məlumatı kompüterdən serverə köçürmək</h2>
 <p class="why">Layihələr, sənədlər, əməkdaşlar və onların parolları serverə bir əmrlə keçir.</p>
 <ol>
-<li>Kompüterdə və serverdə sistemin eyni versiyası olsun. Kompüterdə qara pəncərəni bağlayın və orada daha işləməyin: iki sistemin yazılarını sonra birləşdirmək olmur.</li>
+<li>Kompüterdə və serverdə sistemin eyni versiyası olsun. Serverdəki PHP kompüterin bazasını oxuya bilməlidir. Ubuntu və Debian-da bunun üçün: <code>apt install php8.3-sqlite3</code></li>
+<li>Kompüterdə qara pəncərəni bağlayın, <b>start.bat</b> faylını bir dəfə də açın, ünvan görünəndə pəncərəni yenidən bağlayın: yarımçıq qalmış yazı varsa, sistem onu silir. Orada daha işləməyin: iki sistemin yazılarını sonra birləşdirmək olmur.</li>
 <li>Kompüterdən serverə bu faylı və qovluğu köçürün: <code>database\database.sqlite<br>storage\app\private</code></li>
 <li>Serverdə bu əmri yazın: <code>php artisan move /yol/database.sqlite</code> Əmr hər yazını köçürəndən sonra yenidən oxuyub tutuşdurur. Biri düz gəlməsə, heç nə köçürülmür və səbəbi yazılır.</li>
 <li><b>private</b> qovluğunu serverdə <b>storage/app/private</b> yerinə qoyun. Qovluq PHP-nin işlədiyi istifadəçiyə məxsus olsun, məsələn: <code>chown -R www-data storage</code></li>
@@ -131,6 +132,7 @@
 <li>Bazanın köçürdüyünüz surətini serverdən silin: orada qiymətlər və əməkdaşların məlumatı var.</li>
 <li>Sayta girib yoxlayın. Hamı əvvəlki istifadəçi adı və parolu ilə girir. Claude üçün faylı saytdan yenidən endirin: köhnə faylda kompüterin ünvanı yazılıb.</li>
 </ol>
+<p><b>Əvvəlcə sınamaq istəyirsinizsə.</b> Serverdə hələ heç kim işləmirsə, sınaqdan sonra bazanı boşaldın və 2-ci addımdan təkrar edin: <code>php artisan migrate:fresh --force</code> Bu əmr serverdə yazılanların hamısını silir.</p>
 </section>
 
 <section class="task plain">

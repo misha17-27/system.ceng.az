@@ -15,6 +15,7 @@ use RuntimeException;
 /**
  * Brings what was written on a computer to a server: from the file of SQLite to an empty PostgreSQL. All or nothing:
  * every row is read again before it counts, and if one value has changed on the way, the server stays as empty as it was.
+ * An amount is rounded to the digits of its column, as the pages show it.
  */
 class Moving
 {
@@ -37,8 +38,11 @@ class Moving
         if (DB::getDriverName() !== 'pgsql') {
             return 'This is for a server, where DB_CONNECTION in .env is pgsql. From one computer to another the file of the database is simply copied, see README.md.';
         }
-        if (! is_file($this->path)) {
-            return "There is no file {$this->path}.";
+        if (! is_file($this->path) || ! is_readable($this->path)) {
+            return "There is no file {$this->path}, or this user may not read it.";
+        }
+        if (! extension_loaded('pdo_sqlite')) {
+            return 'PHP on this server cannot read the file of the computer: it has no pdo_sqlite. In Ubuntu and Debian: apt install php'.PHP_MAJOR_VERSION.'.'.PHP_MINOR_VERSION.'-sqlite3';
         }
         if (! Schema::hasTable('migrations')) {
             return 'There are no tables on the server yet. First: php artisan migrate --force';
@@ -53,10 +57,11 @@ class Moving
         $here = $versions(DB::connection());
 
         return match (true) {
-            $there === [] => 'The file is damaged or is not the database of this system. Close the system on the computer and copy database\\database.sqlite once more.',
+            // A write that was cut off is undone when the system starts. Until then half of it stands in the file.
+            $there === [] => 'The file is damaged or is not the database of this system. Start the system on the computer once, close it and copy database\\database.sqlite once more.',
             array_diff($there, $here) !== [] => 'The server has an older version of the system than the computer. Put the new one on the server first.',
             array_diff($here, $there) !== [] => 'The computer has an older version of the system than the server. Put the new one there, start it once, close it and copy database\\database.sqlite once more.',
-            User::query()->exists() => 'There are accounts on the server already, and what is written there would be lost. The data can only be brought to an empty database.',
+            User::query()->exists() => 'There are accounts on the server already, and what is written there would be lost. The data can only be brought to an empty database. If it was only a trial and nobody works there yet: php artisan migrate:fresh --force deletes everything that is written on the server.',
             ! $this->file->table('users')->exists() => 'Nobody has an account in this file. Is it the right one?',
             default => null,
         };
@@ -84,8 +89,8 @@ class Moving
 
             return $rows;
         });
-        // Otherwise the database would not know for a while how large the tables are, and the first pages would wait.
-        DB::statement('analyze');
+        // Otherwise the database would not know for a while how large the tables are, and the first pages would wait. Everything is there already, whatever becomes of this.
+        rescue(fn () => DB::statement('analyze'));
 
         return $rows;
     }

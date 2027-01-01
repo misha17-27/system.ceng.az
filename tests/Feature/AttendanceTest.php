@@ -622,7 +622,7 @@ class AttendanceTest extends TestCase
         $this->save(['Rauf' => '0', 'Tural' => '0.5', 'Rəşadın dəstəsi' => '6'])->assertSessionHasNoErrors();
         $this->assertSame("L-001 Məktəb, bu gün, 28.12.2026: 8 nəfər gəlib.\n\nGəlməyib: Rauf\nYarım gün: Tural\nGəlib: Elşən; Rəşadın dəstəsi, 6 nəfər{$page('2026-12-28')}", $this->asks('manager', 'attendance', ['project' => 'L-001']));
         $this->assertSame("L-001 Məktəb, 27.12.2026: Bazar günüdür. Hələ heç kim qeyd olunmayıb.\n\nQeyd yoxdur: Elşən; Rauf; Rəşadın dəstəsi; Tural{$page('2026-12-27')}", $this->asks('foreman', 'attendance', ['day' => '2026-12-27']));
-        $this->assertSame('Bu gün hələ gəlməyib.', $this->unclear('foreman', 'attendance', ['day' => '2026-12-29']));
+        $this->assertSame('Bu tarix hələ gəlməyib.', $this->unclear('foreman', 'attendance', ['day' => '2026-12-29']));
         // Two men may have one name.
         foreach (['Elşən' => '050 111 22 33', 'Rauf' => '050 444 55 66'] as $name => $phone) {
             Performer::firstWhere('name', $name)->forceFill(['name' => 'Elşən', 'phone' => $phone])->save();
@@ -631,6 +631,45 @@ class AttendanceTest extends TestCase
         $this->allow('buyer');
         $this->switchTo('foreman')->get(route('assistant'))->assertOk()->assertSee('«Bu gün kim işə gəlib?»')->assertSee('«Sifarişçidən hansı cavabı gözləyirik?»');
         $this->switchTo('buyer')->get(route('assistant'))->assertOk()->assertDontSee('kim işə gəlib')->assertSee('«Sifarişçidən hansı cavabı gözləyirik?»');
+    }
+
+    /** A mark does not hide what the page shows beside it, and nobody seems to be forgotten whom nobody has to mark. */
+    public function test_the_assistant_says_what_stands_beside_a_mark(): void
+    {
+        $this->allow('foreman');
+        $bridge = $this->bridge();
+        $deals = collect(['Abbas', 'Elşən', 'Rauf', 'Tural', 'Vaqif', 'Vəli', 'Zaur'])->mapWithKeys(fn (string $name) => [$name => $this->works($name)]);
+        foreach (['Elşən' => ['illness', '2026-12-30'], 'Tural' => ['leave', '2027-01-08'], 'Vaqif' => ['leave', '2026-12-28']] as $name => [$kind, $last]) {
+            DayOff::create(['kind' => $kind, 'starts_on' => '2026-12-28', 'ends_on' => $last, 'performer_id' => $this->performerId($name), 'user_id' => $this->people['manager']->id, 'form_key' => $this->key()]);
+        }
+        $this->mark($this->works('Rauf', project: $bridge), '2026-12-28', share: '0.5');
+        $this->mark($this->works('Zaur', project: $bridge), '2026-12-28');
+        $this->mark($this->crew(), '2026-12-28', people: 6);
+        foreach (['Elşən' => '0', 'Vaqif' => '1', 'Vəli' => '0.5'] as $name => $share) {
+            $this->mark($deals[$name], '2026-12-28', share: $share);
+        }
+        $says = fn (string $words, array $asked = []) => $this->assertStringContainsString($words, $this->asks('foreman', 'attendance', ['project' => 'L-001', ...$asked]));
+        $says("8 nəfər gəlib.\n\nGəlməyib: Elşən (xəstəlik 28.12.2026 – 30.12.2026)\nYarım gün: Vəli\nMəzuniyyət: Tural (28.12.2026 – 08.01.2027)\nBaşqa layihədə: Rauf (yarım gün); Zaur\nQeyd yoxdur: Abbas\nGəlib: Rəşadın dəstəsi, 6 nəfər; Vaqif (məzuniyyət 28.12.2026)\n\n");
+        $this->mark($deals['Zaur'], '2026-12-28', share: '0');
+        $this->mark($deals['Rauf'], '2026-12-28', share: '0.5');
+        $says('; Zaur (başqa layihədə qeyd olunub)'."\nYarım gün: Rauf (başqa layihədə yarım gün qeyd olunub); Vəli\n");
+        // A Sunday says so, also when somebody came.
+        $this->mark($deals['Rauf'], '2026-12-27');
+        $says("27.12.2026: Bazar günüdür. 1 nəfər gəlib.\n\nQeyd yoxdur: Abbas; ", ['day' => '2026-12-27']);
+    }
+
+    /** Nobody can mark a day that was paid in another project, so the assistant says why there is no mark. */
+    public function test_the_assistant_says_that_a_day_was_paid_in_another_project(): void
+    {
+        $this->allow('foreman');
+        $this->travelTo('2026-12-31 18:00');
+        $vaqif = $this->works('Vaqif');
+        $this->deal('Vaqif', 'fixed', '900', more: ['starts_on' => '2026-12-01'], project: $bridge = $this->bridge());
+        $this->mark($vaqif, '2026-12-01', '2026-12-16');
+        $this->mark($vaqif, '2026-12-18', '2026-12-31');
+        $this->confirmSalaries('2026-12-01', true);
+        $this->mark($this->works('Rauf', project: $bridge), '2026-12-17');
+        $this->assertStringContainsString("1 nəfər gəlib.\n\nQeyd yoxdur: Vaqif (bu gün üçün başqa layihədə maaşı təsdiqlənib, qeyd dəyişmir)\nGəlib: Rauf\n", $this->asks('foreman', 'attendance', ['project' => 'Körpü', 'day' => '2026-12-17']));
     }
 
     private function performerId(string $name): int

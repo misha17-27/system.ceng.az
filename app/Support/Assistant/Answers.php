@@ -87,6 +87,9 @@ class Answers
     /** How many lines of one kind an answer has, and how many things are named within a line. */
     private const LINES = 25;
 
+    /** What is said about the people of a day, in this order. */
+    private const CAME = ['Gəlməyib', 'Yarım gün', 'Məzuniyyət', 'Xəstəlik', 'Başqa layihədə', 'Qeyd yoxdur', 'Gəlib'];
+
     private const THINGS = 6;
 
     /** What people have written may be long: so many letters of it are enough to know what is meant. */
@@ -403,11 +406,14 @@ class Answers
         $all = Approval::visibleTo($this->user)->whereIn('project_id', $projects->pluck('id'))->newest(sent: ! $edits);
         $found = $all->clone()->with(['options', 'items.site', ...self::within('items', ApprovalItem::ITEM)])->inOrder()->limit(self::LINES)->get()->toBase();
         $lacking = $only !== null && $edits && ! $only->isClosed() ? Clearance::lacking($only) : collect();
+        $isUnanswerable = $only !== null && ! $only->isClosed() && ($found->isNotEmpty() || $only->approvalRules()->exists()) && $only->representatives()->isEmpty();
+        $none = $edits ? 'sifarişçi üçün sorğu yazılmayıb.' : 'sifarişçiyə sorğu göndərilməyib.';
 
         return self::answer($only === null ? route('home') : route('approvals', $only->id),
-            self::part('Sifarişçiyə göndərilən sorğular', $found, fn (Approval $approval) => self::row("№ {$approval->number}".($approval->version > 1 ? ", versiya {$approval->version}" : '').". {$approval->name()}, {$projects[$approval->project_id]->title()}", [
+            $isUnanswerable ? ['Sifarişçi tərəfdən təsdiq edən şəxs seçilməyib. Cavabı yalnız kağız üzərində almaq olar.'] : [],
+            self::part($edits ? 'Sifarişçi üçün sorğular' : 'Sifarişçiyə göndərilən sorğular', $found, fn (Approval $approval) => self::row("№ {$approval->number}".($approval->version > 1 ? ", versiya {$approval->version}" : '').". {$approval->name()}, {$projects[$approval->project_id]->title()}", [
                 Text::lower(Approval::STATUSES[$approval->status]), ...$this->decided($approval, $projects[$approval->project_id]), $approval->places(), $approval->amount(),
-            ]), $edits ? 'Sifarişçi üçün sorğu yazılmayıb.' : 'Sifarişçiyə sorğu göndərilməyib.', $all->count()),
+            ]), $project === '' ? "Açıq layihələrdə {$none}" : Str::ucfirst($none), $all->count()),
             self::part('Sorğu hazırlanmalıdır, təsdiqsiz almaq olmaz', $lacking, fn (object $one) => self::row("{$one->line->item()->code()} {$one->line->item()->name}", [
                 self::day($one->line->needed_on).' tarixinə lazımdır', $one->state === 'cancelled' ? 'sorğu ləğv edilib' : 'sorğu yoxdur',
             ])));
@@ -814,12 +820,12 @@ class Answers
             .($here !== null && ($here["{$line->ref()}.{$line->owner}"] ?? BigDecimal::zero())->isLessThan($line->quantity) ? ' (sahədə bu qədər yoxdur)' : ''))->all();
     }
 
-    /** In the words of the page "Kim gəlib?". Whoever did not come is named first. */
+    /** In the words of the page "Kim gəlib?". Whoever did not come is named first, and beside a mark stands what the page shows there: leave, illness, another project. */
     public function attendance(string $project = '', string $day = ''): string
     {
         [$project, $day] = [$this->one($project), $day === '' ? today() : Carbon::parse($day)];
         if ($day->isFuture()) {
-            throw new UnclearQuestion('Bu gün hələ gəlməyib.');
+            throw new UnclearQuestion('Bu tarix hələ gəlməyib.');
         }
         $sheet = Attendance::sheet($project, $day);
         $groups = $sheet->rows->groupBy(fn (object $row) => match (true) {
@@ -828,16 +834,26 @@ class Answers
             $row->off !== null => DayOff::KINDS[$row->off->kind],
             $row->elsewhere !== null => 'Başqa layihədə',
             default => 'Qeyd yoxdur',
-        })->sortBy(fn (Collection $rows, string $said) => $said === 'Gəlib');
+        })->sortBy(fn (Collection $rows, string $said) => array_search($said, self::CAME, true));
         $names = Performers::apart($sheet->rows->pluck('performer'));
-        $who = fn (object $row) => $names[$row->performer->id].($row->mark?->people > 0 ? ", {$row->mark->people} nəfər" : '');
+        $who = function (object $row) use ($names): string {
+            $half = $row->elsewhere?->isLessThan(1) ? 'yarım gün' : '';
+            $beside = array_filter([
+                $row->off === null ? '' : trim(($row->mark === null ? '' : Text::lower(DayOff::KINDS[$row->off->kind])).' '.$row->off->period()),
+                match (true) {
+                    $row->elsewhere === null => '',
+                    $row->mark === null && $row->off === null => $half,
+                    default => Text::clean("başqa layihədə {$half} qeyd olunub"),
+                },
+                $row->mark === null ? rtrim(lcfirst((string) $row->closed), '.') : '',
+            ]);
+
+            return $names[$row->performer->id].($row->mark?->people > 0 ? ", {$row->mark->people} nəfər" : '').($beside === [] ? '' : ' ('.implode(', ', $beside).')');
+        };
 
         return self::answer(route('attendance', [$project->id, 'gun' => $day->format('Y-m-d')]),
-            ["{$project->title()}, ".($day->isToday() ? 'bu gün, ' : '').self::day($day).': '.match (true) {
-                $sheet->rows->isEmpty() => 'siyahıda heç kim yoxdur.',
-                $sheet->count !== null => "{$sheet->count} nəfər gəlib.",
-                default => trim("{$sheet->rest} Hələ heç kim qeyd olunmayıb."),
-            }],
+            ["{$project->title()}, ".($day->isToday() ? 'bu gün, ' : '').self::day($day).': '
+                .($sheet->rows->isEmpty() ? 'siyahıda heç kim yoxdur.' : trim("{$sheet->rest} ".($sheet->count === null ? 'Hələ heç kim qeyd olunmayıb.' : "{$sheet->count} nəfər gəlib.")))],
             $groups->map(fn (Collection $rows, string $said) => "{$said}: ".Text::some($rows->map($who)->values()->all(), self::LINES))->values()->all());
     }
 

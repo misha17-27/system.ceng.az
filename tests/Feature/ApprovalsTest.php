@@ -62,15 +62,22 @@ class ApprovalsTest extends TestCase
         $this->allow('foreman', 'buyer');
         $this->represent('customer');
         $page = "\n\nSəhifə: ".route('approvals', $this->project->id);
-        $this->assertSame("Sifarişçi üçün sorğu yazılmayıb.{$page}", $this->asks('buyer', 'approvals'));
+        $this->assertSame("Açıq layihələrdə sifarişçi üçün sorğu yazılmayıb.{$page}", $this->asks('buyer', 'approvals'));
+        $this->assertSame("Sifarişçi üçün sorğu yazılmayıb.{$page}", $this->asks('buyer', 'approvals', ['project' => 'L-001']));
         $approval = $this->askCustomer($this->line('14', '100'), '100', ['decide_by' => '2027-01-12']);
-        $says = fn (string $facts) => "Sifarişçiyə göndərilən sorğular:\n- № 1. Kafel, Marazzi X-200, L-001 Məktəb: {$facts}, B01, 100 m²{$page}";
-        $this->assertSame($says('qaralama, hələ göndərilməyib'), $this->asks('buyer', 'approvals'));
-        $this->assertSame("Sifarişçiyə sorğu göndərilməyib.{$page}", $this->asks('foreman', 'approvals'));
+        // "Sent to the customer" is said only to whoever does not hear of a draft.
+        $says = fn (string $facts, string $heading = 'Sifarişçiyə göndərilən sorğular') => "{$heading}:\n- № 1. Kafel, Marazzi X-200, L-001 Məktəb: {$facts}, B01, 100 m²{$page}";
+        $this->assertSame($says('qaralama, hələ göndərilməyib', 'Sifarişçi üçün sorğular'), $this->asks('buyer', 'approvals'));
+        $this->assertSame("Açıq layihələrdə sifarişçiyə sorğu göndərilməyib.{$page}", $this->asks('foreman', 'approvals'));
         $this->sendToCustomer($approval);
         $this->assertSame($says('göndərilib, cavab 12.01.2027 tarixinə qədər lazımdır'), $this->asks('foreman', 'approvals', ['project' => 'L-001']));
         $this->travelTo('2027-01-14 10:00');
-        $this->assertSame($says('göndərilib, cavab 12.01.2027 tarixinə qədər lazımdır, 2 gün gecikir'), $this->asks('director', 'approvals'));
+        $this->assertSame($says('göndərilib, cavab 12.01.2027 tarixinə qədər lazımdır, 2 gün gecikir', 'Sifarişçi üçün sorğular'), $this->asks('director', 'approvals'));
+        // Nobody of the customer can answer any more: the page warns of it, and so does the assistant.
+        $may = fn (bool $may) => $this->project->members()->updateExistingPivot($this->people['customer']->id, ['may_approve' => $may]);
+        $may(false);
+        $this->assertStringStartsWith("Sifarişçi tərəfdən təsdiq edən şəxs seçilməyib. Cavabı yalnız kağız üzərində almaq olar.\n\nSifarişçiyə göndərilən sorğular:\n", $this->asks('foreman', 'approvals'));
+        $may(true);
         $this->customerSays($approval, 'refused', ['comment' => 'Rəngi uyğun deyil'])->assertSessionHasNoErrors();
         $this->assertSame($says('rədd edilib, 14.01.2027, sifarişçi yazıb: Rəngi uyğun deyil'), $this->asks('foreman', 'approvals'));
         // The site has asked for something that the customer has to agree to, and nobody has asked the customer. The foreman cannot do anything about it.
@@ -78,6 +85,10 @@ class ApprovalsTest extends TestCase
         $this->ask($line, '5', ['needed_on' => '2027-01-20']);
         $this->assertStringContainsString("\n\nSorğu hazırlanmalıdır, təsdiqsiz almaq olmaz:\n- {$line->code()} {$line->name}: 20.01.2027 tarixinə lazımdır, sorğu yoxdur\n\n", $this->asks('buyer', 'approvals'));
         $this->assertStringNotContainsString('hazırlanmalıdır', $this->asks('foreman', 'approvals'));
+        // A closed project is told about only when it is named, and then the answer does not say that nobody was asked.
+        $this->project->forceFill(['status' => 'closed'])->save();
+        $this->assertStringStartsWith("Açıq layihələrdə sifarişçiyə sorğu göndərilməyib.\n", $this->asks('foreman', 'approvals'));
+        $this->assertSame($says('rədd edilib, 14.01.2027, sifarişçi yazıb: Rəngi uyğun deyil'), $this->asks('foreman', 'approvals', ['project' => 'L-001']));
     }
 
     public function test_a_question_goes_from_the_buyer_through_the_manager_to_the_customer(): void

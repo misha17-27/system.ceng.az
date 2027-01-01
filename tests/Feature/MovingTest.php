@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\File;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use PDO;
+use RuntimeException;
 use Tests\BuildsProject;
 use Tests\TestCase;
 
@@ -208,7 +209,9 @@ class MovingTest extends TestCase
         $long = str_repeat('a', 400);
         $this->assertNothingBrought('Table customers: SQLSTATE[22001]', $this->changed($file, "insert into customers (name, sector) values ('{$long}', 'private')"));
         $this->assertNothingBrought('user_roles', $this->changed($file, "pragma foreign_keys = off; insert into user_roles (user_id, role) values (99, 'admin')"));
-        $this->assertSame(0, Artisan::call('move', ['file' => $file]), Artisan::output());
+        // Everything is there already when the database counts its rows. If that fails, nobody may hear that nothing was brought.
+        DB::connection()->beforeExecuting(fn (string $query) => $query === 'analyze' ? throw new RuntimeException('canceling statement due to statement timeout') : null);
+        $this->assertSame([0, true], [Artisan::call('move', ['file' => $file]), str_starts_with($said = Artisan::output(), 'Brought: ')], $said);
         $this->assertTrue(User::firstWhere('username', 'rehber')->isDirector());
     }
 }
