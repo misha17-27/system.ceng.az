@@ -40,10 +40,10 @@ class ChangeMaterialTest extends TestCase
         return array_map(fn (EstimateLine|ExtraMaterial $item) => qty($this->need($item->fresh())->toBuy() ?? '-999'), $items);
     }
 
-    /** @return array<string, string> what one person has not read of that kind yet, by what it is about */
+    /** @return array<string, string> what one person has not read of that kind yet, by what it is about and in that order: the database has none of its own */
     private function told(string $type, string $who): array
     {
-        return Notice::where('type', $type)->where('notifiable_id', $this->people[$who]->id)->whereNull('read_at')->get()->mapWithKeys(fn (Notice $notice) => [$notice->subject => str_replace("\u{00A0}", ' ', $notice->data['text'])])->all();
+        return Notice::where('type', $type)->where('notifiable_id', $this->people[$who]->id)->whereNull('read_at')->get()->mapWithKeys(fn (Notice $notice) => [$notice->subject => str_replace("\u{00A0}", ' ', $notice->data['text'])])->sortKeys()->all();
     }
 
     // ---- bought outside the estimate
@@ -327,7 +327,7 @@ class ChangeMaterialTest extends TestCase
         $this->changeApproved($both);
         // The buyer has not read about the second one yet: it is still there beside the third.
         $all = "stock:{$this->project->id}//{$both->id}";
-        $this->assertSame([$page.$change->id => $text, $all => 'Dəyişiklik № 3: Kafel +10 m², Lampa +4 ədəd'], $this->told('change_stock', 'buyer'));
+        $this->assertSame([$all => 'Dəyişiklik № 3: Kafel +10 m², Lampa +4 ədəd', $page.$change->id => $text], $this->told('change_stock', 'buyer'));
         $this->assertSame(route('stock', $this->project->id), Notice::where('subject', $all)->first()->url());
         $this->switchTo('buyer')->get(route('stock', $this->project->id))->assertOk();
         $this->assertSame([$page.$change->id], array_keys($this->told('change_stock', 'buyer')));
