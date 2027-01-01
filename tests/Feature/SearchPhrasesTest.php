@@ -367,6 +367,15 @@ class SearchPhrasesTest extends TestCase
         $this->find('Zərər', 'foreman')->assertOk()->assertSee('Bu bölmə sizə açıq deyil.');
     }
 
+    public function test_of_a_section_without_anything_in_it_yet_it_is_said_so(): void
+    {
+        foreach (['Müqavilə nə vaxt bitir?', 'müqavilələr'] as $text) {
+            $this->find($text)->assertOk()->assertSee('heç nə tapılmadı. Bu bölmədə hələ heç nə yoxdur.')->assertDontSee('Sözü qısaldın');
+        }
+        $this->find('müqavilələr', 'storekeeper')->assertSee('Bu bölmə sizə açıq deyil.');
+        $this->find('zibil müqaviləsi')->assertSee('Sözü qısaldın');
+    }
+
     public function test_a_long_sentence_is_looked_for_to_its_end(): void
     {
         $cement = $this->line('1', '100', more: ['name' => 'Sement']);

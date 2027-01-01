@@ -899,7 +899,7 @@ class Answers
     {
         $search = new Search($this->user, $text);
         if ($search->groups === []) {
-            throw new UnclearQuestion("“{$text}” üzrə heç nə tapılmadı. ".($search->isClosed ? 'Bu bölmə bu əməkdaşa açıq deyil.' : 'Daha qısa söz yazın.'));
+            throw new UnclearQuestion("“{$text}” üzrə heç nə tapılmadı. ".($search->isClosed ? 'Bu bölmə bu əməkdaşa açıq deyil.' : ($search->isEmpty ? 'Bu bölmədə hələ heç nə yoxdur.' : 'Daha qısa söz yazın.')));
         }
         $row = fn (array $row) => self::row($row['title'], [$row['hint'], ($row['isPlan'] ?? false ? 'smetada ' : '').$row['value'], $row['kept'] ?? null, $row['url']]);
 

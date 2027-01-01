@@ -46,6 +46,9 @@ class Search
     /** Nothing was found because the section that was named is not for this person: then no other word helps. */
     public readonly bool $isClosed;
 
+    /** Only a section was named, and nothing has been written in it yet: to shorten the word would not help. */
+    public readonly bool $isEmpty;
+
     private const EMPTY_DAY = 'Bu tarix üzrə heç nə yoxdur.';
 
     /** The same of invoices. */
@@ -77,6 +80,7 @@ class Search
         $this->page = $isNamed && $notes === [] && collect($groups)->sum->count() === 1 ? collect($groups)->flatten(1)->first()['url'] : null;
         $named = $groups ? [] : $this->phrase->sections[0]['kinds'] ?? [];
         $this->isClosed = $named && ! array_filter($named, fn (string $kind) => $this->pages->isOpen($kind) || $this->kinds->may($kind));
+        $this->isEmpty = ! $this->groups && ! $this->isClosed && $this->phrase->sections && ! $this->phrase->rest;
     }
 
     /** @return array{Collection, list<string>} what is left of a material in every project, and what was looked for instead of what was said */
