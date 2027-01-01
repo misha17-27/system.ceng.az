@@ -322,6 +322,56 @@ class SearchPhrasesTest extends TestCase
     }
 
     /** Whoever can open a page finds it, and nobody else is told that it is there. */
+    /** Not everybody has Azerbaijani letters at hand, or uses only Azerbaijani words. */
+    public function test_words_are_read_as_people_type_them(): void
+    {
+        [$cement, $brick] = [$this->line('7', '100', more: ['name' => 'Sement']), $this->line('21', '100', more: ['name' => 'Kərpic'])];
+        $this->receive($this->buy([[$this->decided($cement, '40'), '40', '10']]), '30');
+        $elshan = $this->performer('Elşən Məmmədov');
+        $project = $this->project->id;
+        foreach ([
+            route('payments') => ['odenishler', 'оплата', 'oplata'], route('tasks') => ['tapshiriqlar'], route('drawings', $project) => ['chertyojlar', 'чертежи'], route('changes', $project) => ['muqavile deyishiklikleri'],
+            route('salaries', $project) => ['Maash', 'зарплата'], route('suppliers') => ['techizatchi', 'поставщик', 'postavshik', 'tədarükçü'], route('performers') => ['podratchi', 'рабочие'], route('summary.customers') => ['Mushteri borcu'],
+            route('transfers', $project) => ['kochurme', 'transfer'], route('schedule', $project) => ['İş-qrafiki', 'İş,qrafiki', 'график'], route('invoices') => ['fatura', 'Faturalar'], route('reports', $project) => ['rapor', 'отчет', 'отчёты', 'otchet'],
+            route('stock', $project) => ['ambar', 'depoda ne var', 'ostatki na sklade'], route('cash') => ['касса'], route('password') => ['пароль'], route('summary.statement') => ['долг'], route('performers.show', $elshan->id) => ['Elshen-ustaya borc'],
+            route('stock.item', [$project, $cement->ref()]) => ['Sement-qalığı', 'Anbarda-sement', 'Sement.Qalığı', 'sement/qalıq', 'остаток цемента', 'сколько цемента осталось на складе'],
+        ] as $url => $texts) {
+            foreach ($texts as $text) {
+                $this->assertSame($url, $this->leads($this->find($text)->assertDontSee('tapılmadı'))[0] ?? null, $text);
+            }
+        }
+        foreach (['material sifarish', 'sifarishler', 'sipariş', 'malzeme siparişi', 'заявка', 'talabname'] as $text) {
+            $this->assertSame([route('requests', $project)], $this->leads($this->find($text, 'foreman')), $text);
+        }
+        // Another word is another word, and the person is told which one was looked for, in his own letters.
+        $this->find('kirpich')->assertSee('“kirpich” tapılmadı, “Kərpic” üzrə axtarıldı.')->assertSee($brick->code());
+        $this->find('atchot', 'foreman')->assertSee('“atchot” tapılmadı, “Gündəlik hesabatlar” üzrə axtarıldı.');
+        $this->find('Nashir-usta', 'foreman')->assertSee('“Nashir-usta” üzrə heç nə tapılmadı.');
+        $this->makeProject('Xəstəxana');
+        $this->assertStringContainsString("{$cement->code()} Sement", $this->asks('director', 'stock', ['material' => 'цемент']));
+        // A name is looked for as it is written, whatever letters it has.
+        $russian = $this->line('22', '100', more: ['name' => 'КИРПИЧ М-150']);
+        $khan = Supplier::create(['name' => 'Əl-Xan MMC']);
+        $this->find('кирпич')->assertSee('КИРПИЧ М-150')->assertDontSee("{$brick->code()} Kərpic");
+        $this->assertContains(route('suppliers.show', $khan->id), $this->leads($this->find('Əl-Xan')));
+        $this->find('B01-022')->assertSee("{$russian->code()} КИРПИЧ")->assertDontSee('B01-021');
+    }
+
+    /** "Kər" is left of "Kərim" without its ending, and is the beginning of many words. */
+    public function test_a_name_cut_down_to_three_letters_is_not_taken_for_another(): void
+    {
+        $this->line('21', '100', more: ['name' => 'Kərpic hörgüsü']);
+        $this->line('3', '100', more: ['name' => 'Maşınla daşıma']);
+        foreach (['Kərim' => [], 'Masim' => [], 'Kərim ustaya borc' => [route('summary.statement')], 'Kərimə ödəniş' => [route('payments')], 'Masim usta' => [route('performers')]] as $text => $urls) {
+            $answer = $this->find($text)->assertOk()->assertSee('heç nə tapılmadı.')->assertDontSee('Kərpic hörgüsü')->assertDontSee('Maşınla daşıma');
+            $this->assertSame($urls, $this->leads($answer), $text);
+        }
+        // So much of a word that begins like this is enough, and so is a whole word of three letters.
+        $this->line('9', '100', more: ['name' => 'Qum']);
+        $this->find('hörgünün')->assertSee('Kərpic hörgüsü');
+        $this->find('qumun qalığı')->assertRedirect();
+    }
+
     public function test_each_finds_every_kind_of_things_that_opens_for_him_and_no_other(): void
     {
         [$pipe, $brick, $same] = [$this->line('1', '100', more: ['name' => 'Boru']), $this->line('2', '80', 'B02', ['name' => 'Kərpic']), $this->line('3', '20', 'B02', ['name' => 'Boru'])];

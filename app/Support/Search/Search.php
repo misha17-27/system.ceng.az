@@ -53,6 +53,9 @@ class Search
 
     private Phrase $phrase;
 
+    /** @var array<string, string> words that are read in another way than they are written */
+    private array $read = [];
+
     private Kinds $kinds;
 
     private Pages $pages;
@@ -86,6 +89,8 @@ class Search
             }
         }
         [$names, $notes] = [new Names($user, $kinds), []];
+        $phrase = new Phrase($text, $kinds, self::otherwise($phrase, $names));
+        $words = $phrase->rest;
         foreach ($phrase->rest as $index => $word) {
             $form = preg_match('/\d/', $word) ? $word : $names->form($word);
             [$words[$index], $written] = $form === null ? $names->guess($word) ?? [$word, null] : [$form, null];
@@ -93,6 +98,28 @@ class Search
         }
 
         return [$kinds->find('balances', $words), $notes];
+    }
+
+    /** @return array<string, string> the words that are in no name and can be read in another way: see Phrase::read() */
+    private static function otherwise(Phrase $phrase, Names $names): array
+    {
+        $read = [];
+        foreach (array_map(strtolower(...), preg_grep('/\d/', $phrase->rest, PREG_GREP_INVERT)) as $word) {
+            if (Phrase::read($word) !== $word && $names->form($word) === null) {
+                $read[$word] = Phrase::read($word);
+            }
+        }
+
+        return $read;
+    }
+
+    /** @param array<string, string> $read  from now on */
+    private function reread(array $read): void
+    {
+        foreach (Text::words($this->text) as $word) {
+            $this->read[$word] = implode(' ', array_map(fn (string $part) => $read[$part] ?? $part, explode(' ', $this->read[$word] ?? $word)));
+        }
+        $this->phrase = new Phrase($this->text, $this->kinds, $this->read);
     }
 
     /** What is said when something else was looked for. */
@@ -127,6 +154,14 @@ class Search
             return [$groups, $isNamed, []];
         }
         $this->kinds->isRepeated = true;
+        $read = self::otherwise($this->phrase, $this->names());
+        if ($read) {
+            $this->reread($read);
+            [$groups, $isNamed] = $this->look($this->forms());
+            if ($groups) {
+                return [$groups, $isNamed, []];
+            }
+        }
         $heard = $this->heard();
         [$guesses, $notes] = $this->guesses();
         [$forms, $notes] = [[...$this->forms(), ...$guesses], [...$heard, ...$notes]];
@@ -267,7 +302,7 @@ class Search
             }
         }
         if ($heard) {
-            $this->phrase = new Phrase(implode(' ', array_map(fn (string $word) => $heard[Text::words($word)[0] ?? ''] ?? $word, explode(' ', Text::clean(mb_scrub($this->text))))), $this->kinds);
+            $this->reread($heard);
         }
 
         return $notes;
