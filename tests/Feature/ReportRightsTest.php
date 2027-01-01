@@ -73,7 +73,7 @@ class ReportRightsTest extends TestCase
         foreach ($this->all('buyer', 'hesablasma', 'statement', []) as $where => $text) {
             $this->assertStringContainsString('Metal MMC', $text, $where);
             $this->assertStringContainsString('Bəzi məbləğlər sizə bağlıdır', $text, $where);
-            foreach (['Elşən', 'Rauf', '311', '400,00', '2 135,00', '2135', 'Cəmi'] as $secret) {
+            foreach (['Elşən', 'Rauf', '311,77', '311.77', '400,00', '2 135,00', '2135', 'Cəmi'] as $secret) {
                 $this->assertStringNotContainsString($secret, $text, "{$where}: {$secret}");
             }
         }
@@ -99,7 +99,8 @@ class ReportRightsTest extends TestCase
                 }
                 // Whose pay it is cannot be chosen: the address of one master shows what stands there without it.
                 if (isset($more['usta'])) {
-                    $this->assertStringNotContainsString('311', $text, $where);
+                    // With the kopecks: 311 alone is also a part of somebody's id.
+                    $this->assertDoesNotMatchRegularExpression('/311[.,]77/', $text, $where);
                     $this->assertMatchesRegularExpression('/400,00|\b400\b/', $text, $where);
                 }
             }

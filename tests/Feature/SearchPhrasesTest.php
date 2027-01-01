@@ -255,9 +255,9 @@ class SearchPhrasesTest extends TestCase
     {
         $house = $this->makeProject('1 nömrəli yaşayış binası');
         $school = $this->makeProject('12 saylı məktəb');
-        $request = $this->ask($this->line('1', '100'), '10')->request_id;
+        $request = $this->ask($this->line('1', '100'), '10')->request;
         foreach ([
-            "{$request} nömrəli sifarişim nə oldu" => route('requests.show', $request), 'bir nömrəli yaşayış binasının qrafiki' => route('schedule', $house->id), '1 nömrəli yaşayış binasının hesabatı' => route('reports', $house->id),
+            "{$request->number} nömrəli sifarişim nə oldu" => route('requests.show', $request->id), 'bir nömrəli yaşayış binasının qrafiki' => route('schedule', $house->id), '1 nömrəli yaşayış binasının hesabatı' => route('reports', $house->id),
             '12 saylı məktəbin qrafiki' => route('schedule', $school->id),
         ] as $text => $url) {
             $this->assertSame([$url], $this->leads($this->find($text)), $text);
