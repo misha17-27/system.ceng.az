@@ -340,17 +340,17 @@ class MachineMoneyTest extends TestCase
         $this->machine('Traktor', null, isOwn: true);
         $find = fn (string $text, string $who = 'foreman'): string => $this->seen(route('search', ['q' => $text]), $who);
         foreach (['ekskavator', '10ab123', 'EKSKAVATOR 10'] as $text) {
-            $this->assertStringContainsString('Texnika '.self::LABEL." Elçin Quliyev {$this->project->title()}, B01", $find($text), $text);
+            $this->assertStringContainsString('Texnika '.self::LABEL." Elçin Quliyev. {$this->project->title()}, B01", $find($text), $text);
         }
         $this->switchTo('foreman')->get(route('search', ['q' => 'ekskavator']))->assertSee(route('machines.show', $deal->machine_id));
         // His own card and his machine.
         $said = $find('quliyev');
         $this->assertStringContainsString('Ustalar və podratçılar Elçin Quliyev', $said);
         $this->assertStringContainsString(self::LABEL, $said);
-        $this->assertStringContainsString('Kran, KK-1 Murad Əliyev Başqa layihədədir', $find('kran'));
+        $this->assertStringContainsString('Kran, KK-1 Murad Əliyev. Başqa layihədədir', $find('kran'));
         $this->assertStringNotContainsString('Körpü', $find('kran'));
-        $this->assertStringContainsString("Kran, KK-1 Murad Əliyev {$bridge->title()}", $find('kran', 'director'));
-        $this->assertStringContainsString('Traktor Bizimdir İndi heç yerdə deyil', $find('traktor'));
+        $this->assertStringContainsString("Kran, KK-1 Murad Əliyev. {$bridge->title()}", $find('kran', 'director'));
+        $this->assertStringContainsString('Traktor Bizimdir. İndi heç yerdə deyil', $find('traktor'));
         // Whoever does not see the people does not see the machines either.
         foreach (['buyer', 'storekeeper'] as $who) {
             $this->assertStringContainsString('heç nə tapılmadı', $find('ekskavator', $who));

@@ -183,7 +183,7 @@ class Kinds
         $found = Machine::matching(implode(' ', $words))->limit(Search::SHOWN + 1)->get()->toBase();
         [$whose, $places] = [Machines::whose($found), Machine::places($found->pluck('id')->all(), $this->user)];
 
-        return $found->map(fn (Machine $machine) => ['url' => route('machines.show', $machine->id), 'title' => $machine->title(), 'hint' => "{$whose[$machine->id]}, ".($places[$machine->id] ?? Machine::NOWHERE), 'value' => null]);
+        return $found->map(fn (Machine $machine) => ['url' => route('machines.show', $machine->id), 'title' => $machine->title(), 'hint' => "{$whose[$machine->id]}. ".($places[$machine->id] ?? Machine::NOWHERE), 'value' => null]);
     }
 
     private function estimates(array $words): Collection
