@@ -16,7 +16,7 @@ class Supplier extends Model
     {
         $found = self::orderBy('name')->orderBy('id');
         foreach (array_filter(explode(' ', Text::fold($text))) as $word) {
-            $found->whereRaw(...Words::in("name || ' ' || coalesce(voen, '') || ' ' || coalesce(categories, '')", $word));
+            $found->whereRaw(...Words::in("name || ' ' || coalesce(voen, '') || ' ' || coalesce(categories, '')", $word, isPart: true));
         }
 
         return $found;

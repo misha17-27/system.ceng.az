@@ -56,11 +56,11 @@ class Search
 
     public function __construct(private User $user, private string $text)
     {
-        $this->phrase = new Phrase($text);
         $this->kinds = new Kinds($user);
+        $this->phrase = new Phrase($text, $this->kinds->isName(...));
         $this->pages = new Pages($user, $this->kinds->projects);
         [$groups, $isNamed, $notes] = $this->phrase->words === [] ? [[], false, []] : $this->found();
-        $notes = $groups && $this->isEmptyDay ? [...$notes, 'Bu tarix üzrə heç nə yoxdur.'] : $notes;
+        $notes = $groups ? [...array_map($this->unknown(...), $this->phrase->missed), ...$notes, ...$this->isEmptyDay ? ['Bu tarix üzrə heç nə yoxdur.'] : []] : $notes;
         $this->groups = array_replace(array_intersect_key(['pages' => 0] + Kinds::HEADINGS, $groups), $groups);
         [$this->isNamed, $this->notes] = [$isNamed, $notes];
         $this->page = $isNamed && $notes === [] && collect($groups)->sum->count() === 1 ? collect($groups)->flatten(1)->first()['url'] : null;
@@ -68,17 +68,38 @@ class Search
         $this->isClosed = $named && ! array_filter($named, fn (string $kind) => $this->pages->isOpen($kind) || $this->kinds->may($kind));
     }
 
-    /** What is left of a material in every project. */
-    public static function balances(User $user, string $text): Collection
+    /** @return array{Collection, list<string>} what is left of a material in every project, and what was looked for instead of what was said */
+    public static function balances(User $user, string $text): array
     {
-        [$kinds, $words] = [new Kinds($user), (new Phrase($text))->rest];
-        $found = $kinds->find('balances', $words);
-        if ($found->isNotEmpty()) {
-            return $found;
+        $kinds = new Kinds($user);
+        $phrase = new Phrase($text, $kinds->isName(...));
+        // The name of a section may be the name of a material: "panel".
+        foreach ([$phrase->words, $phrase->rest] as $words) {
+            $found = $kinds->find('balances', $words);
+            if ($found->isNotEmpty()) {
+                return [$found, []];
+            }
         }
-        $names = new Names($user, $kinds);
+        [$names, $notes] = [new Names($user, $kinds), []];
+        foreach ($phrase->rest as $index => $word) {
+            $form = preg_match('/\d/', $word) ? $word : $names->form($word);
+            [$words[$index], $written] = $form === null ? $names->guess($word) ?? [$word, null] : [$form, null];
+            $notes = $written === null ? $notes : [...$notes, self::instead($phrase->typed($word), $written)];
+        }
 
-        return $kinds->find('balances', array_map(fn (string $word) => preg_match('/\d/', $word) ? $word : $names->form($word) ?? $names->near($word)[0] ?? $names->alike($word)[0] ?? $word, $words));
+        return [$kinds->find('balances', $words), $notes];
+    }
+
+    /** What is said when something else was looked for. */
+    private static function instead(string $typed, string $meant): string
+    {
+        return "“{$typed}” tapılmadı, “{$meant}” üzrə axtarıldı.";
+    }
+
+    /** What is said when a word was left out. */
+    private function unknown(string $word): string
+    {
+        return "“{$this->phrase->typed($word)}” üzrə heç nə tapılmadı.";
     }
 
     public static function heading(string $kind): string
@@ -139,6 +160,10 @@ class Search
                 return [$groups, true];
             }
         }
+        // All that was written on a day has nothing to do with the section that was named.
+        if ($this->phrase->sections && $rest && array_filter($rest, Phrase::isDate(...)) === $rest) {
+            return [[], false];
+        }
         // Fewer words find more. Where even they find nothing, Kinds does not look for all of them.
         $fewer = $rest === $words ? [] : $this->kinds->among(Kinds::all(), $rest);
         $groups = $this->kinds->among(Kinds::all(), $words) ?: $fewer;
@@ -176,8 +201,8 @@ class Search
         $isOfProjects = $projects?->isNotEmpty() ?? $names === [];
         [$groups, $pages] = [[], collect()];
         foreach ($kinds as $kind) {
-            $isPage = $isOfProjects && ($rest === $names || $kind === 'attendance');
-            $open = $isPage ? $this->pages->of($kind, $projects, $this->phrase->day) : collect();
+            $isPage = $isOfProjects && ($rest === $names || ! in_array($kind, Kinds::DATED, true));
+            $open = $isPage ? $this->pages->of($kind, $projects, $this->phrase) : collect();
             $rows = $open->isEmpty() && isset(Kinds::HEADINGS[$kind === 'stock' ? 'balances' : $kind]) && ($rest || ! Pages::has($kind)) ? $this->kinds->find($kind === 'stock' ? 'balances' : $kind, $rest, true) : collect();
             // Nothing on that day: the page of the section shows what there is.
             if ($isOfProjects && ! $isPage && $rows->isEmpty()) {
@@ -219,11 +244,11 @@ class Search
             $meant = $this->names()->form($word) === null ? Phrase::heard($word) : null;
             if ($meant !== null) {
                 $heard[strtolower($word)] = $meant;
-                $notes[] = "“{$this->phrase->typed($word)}” tapılmadı, “".Pages::called((new Phrase($meant))->sections[0]['kinds'][0]).'” üzrə axtarıldı.';
+                $notes[] = self::instead($this->phrase->typed($word), Pages::called((new Phrase($meant))->sections[0]['kinds'][0]));
             }
         }
         if ($heard) {
-            $this->phrase = new Phrase(implode(' ', array_map(fn (string $word) => $heard[Text::words($word)[0] ?? ''] ?? $word, explode(' ', Text::clean(mb_scrub($this->text))))));
+            $this->phrase = new Phrase(implode(' ', array_map(fn (string $word) => $heard[Text::words($word)[0] ?? ''] ?? $word, explode(' ', Text::clean(mb_scrub($this->text))))), $this->kinds->isName(...));
         }
 
         return $notes;
@@ -235,8 +260,8 @@ class Search
         [$guesses, $notes] = [[], []];
         foreach (preg_grep('/\d/', $this->phrase->rest, PREG_GREP_INVERT) as $word) {
             if ($this->names()->form($word) === null) {
-                [$guesses[$word], $written] = $this->names()->near($word) ?? $this->names()->alike($word) ?? [null, null];
-                $notes[] = "“{$this->phrase->typed($word)}” ".($written === null ? 'üzrə heç nə tapılmadı.' : "tapılmadı, “{$written}” üzrə axtarıldı.");
+                [$guesses[$word], $written] = $this->names()->guess($word) ?? [null, null];
+                $notes[] = $written === null ? $this->unknown($word) : self::instead($this->phrase->typed($word), $written);
             }
         }
 
@@ -257,6 +282,10 @@ class Search
         }
         foreach (array_keys(preg_grep('/\d/', $words, PREG_GREP_INVERT)) as $index) {
             $others = array_values(array_diff_key($words, [$index => '']));
+            // A number says nothing without what it belongs to.
+            if (! preg_grep('/\p{L}/u', $others)) {
+                continue;
+            }
             $found = [];
             foreach ($this->phrase->sections as ['kinds' => $kinds]) {
                 $found = $found ?: $this->section($kinds, $others, $others);

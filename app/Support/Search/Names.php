@@ -66,20 +66,33 @@ class Names
     public function form(string $word): ?string
     {
         $forms = [$word, ...Phrase::stems($word)];
-        foreach ([' %s ', ' %s', '%s'] as $place) {
-            foreach ($forms as $index => $form) {
-                // Three letters are somewhere in the middle of almost everything.
-                if (($place !== '%s' || $index === 0 || strlen($form) > 4) && Words::has($this->all, sprintf($place, $form))) {
+        // "Məktəbin" stands in "12 saylı məktəbin təmiri", but "Məktəb binası" may be meant as well. The shortest form finds both.
+        foreach (array_reverse($forms) as $form) {
+            // So many words begin with three or four letters that only the word itself or its plural is the same one: "Kərim" is not "kərpic".
+            foreach (strlen($form) > 4 ? [' %s'] : [' %s ', ' %slar', ' %sler'] as $place) {
+                if (Words::has($this->all, sprintf($place, $form))) {
                     return $form;
                 }
+            }
+        }
+        foreach ($forms as $index => $form) {
+            // Three letters are somewhere in the middle of almost everything.
+            if (($index === 0 || strlen($form) > 4) && Words::has($this->all, $form)) {
+                return $form;
             }
         }
 
         return null;
     }
 
+    /** @return ?array{string, string} the name that may have been meant, and how it is written */
+    public function guess(string $word): ?array
+    {
+        return $this->near($word) ?? $this->alike($word);
+    }
+
     /** @return ?array{string, string} the name that is one letter away, or two in a long word, and how it is written: speech and hurried fingers miss some */
-    public function near(string $word): ?array
+    private function near(string $word): ?array
     {
         [$best, $least] = [null, PHP_INT_MAX];
         foreach ([strtolower($word), ...array_map(strtolower(...), Phrase::stems($word))] as $form) {
@@ -99,7 +112,7 @@ class Names
     }
 
     /** @return ?array{string, string} the name that sounds the same, and how it is written: see Phrase::sound() */
-    public function alike(string $word): ?array
+    private function alike(string $word): ?array
     {
         // Many short words sound the same.
         $this->sounds ??= preg_grep('/^a?[b-z]{3,}$/', array_map(fn (int|string $name) => Phrase::sound((string) $name), array_combine(array_keys($this->words), array_keys($this->words))));

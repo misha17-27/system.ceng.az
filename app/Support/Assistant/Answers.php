@@ -279,7 +279,7 @@ class Answers
     {
         $words = implode(' ', Text::words($material));
         if ($project === '' && $words !== '' && $this->mine()->count() > 1) {
-            return $this->everywhere($words, $material);
+            return $this->everywhere($material);
         }
         $found = $this->one($project);
         $items = Items::matching(Items::moved($found), $words);
@@ -328,14 +328,14 @@ class Answers
     }
 
     /** Nobody has said which project, so the balance is looked for in all of them, as in the search field. */
-    private function everywhere(string $words, string $material): string
+    private function everywhere(string $material): string
     {
-        $found = Search::balances($this->user, $words);
+        [$found, $notes] = Search::balances($this->user, $material);
         if ($found->isEmpty()) {
             throw new UnclearQuestion("“{$material}” heç bir layihədə tapılmadı. Daha qısa söz və ya materialın kodunu yazın.");
         }
 
-        return self::answer(route('home'), self::looked('Bütün layihələr üzrə qalıq', $found, fn (array $row) => self::row("{$row['title']}, {$row['hint']}", ["qalıq {$row['value']}", $row['here']->inWords($row['isShared']), 'sahədə '.qty($row['here']->stock->at('site'))]), Search::SHOWN), ['Yolda olan və alınmalı miqdarı bilmək üçün layihəni də göstərin.']);
+        return self::answer(route('home'), $notes, self::looked('Bütün layihələr üzrə qalıq', $found, fn (array $row) => self::row("{$row['title']}, {$row['hint']}", ["qalıq {$row['value']}", $row['here']->inWords($row['isShared']), 'sahədə '.qty($row['here']->stock->at('site'))]), Search::SHOWN), ['Yolda olan və alınmalı miqdarı bilmək üçün layihəni də göstərin.']);
     }
 
     public function estimate(string $project = '', string $text = ''): string

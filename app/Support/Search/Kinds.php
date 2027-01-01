@@ -73,6 +73,9 @@ class Kinds
     /** What has a name that people give it. The word of a section may be a part of it: "Smeta lövhəsi", "Yük maşını", "Anbar binası". */
     public const NAMES = ['projects', 'tenders', 'positions', 'suppliers', 'performers', 'machines', 'customers', 'cash', 'works', 'tasks', 'preparations', 'expenses'];
 
+    /** What has a day of its own. Of the others nobody can say that there is nothing on a day. */
+    public const DATED = ['contracts', 'works', 'tasks', 'preparations', 'reports', 'invoices', 'payments', 'expenses', 'requests', 'orders', 'receipts', 'transfers', 'changes', 'drawings', 'visits'];
+
     /** @var Eloquent<int, Project> the person's own, by id: open ones first, then the newest */
     public readonly Eloquent $projects;
 
@@ -168,6 +171,20 @@ class Kinds
 
         return $this->projects->only(array_values(array_unique(array_intersect_key($this->siteOf, $found))));
     }
+
+    /** Whether the two words stand side by side in a name that the person may see: "Yeni Yasamal", "Kiçik zal", "Xəzər Material". Only the last word of a name takes an ending. */
+    public function isName(string $first, string $second): bool
+    {
+        $this->beside ??= preg_replace('/[^\p{L}\p{N}|]+/u', ' ', Text::fold('| '.implode(' | ', [
+            ...$this->projects->map(fn (Project $project) => "{$project->title()} {$project->customer->name} {$project->address}"), ...$this->withTenders(), ...$this->buildings(),
+            ...$this->may('suppliers') ? $this->named('suppliers') : [], ...$this->may('performers') ? $this->named('performers') : [],
+        ])));
+
+        return collect([$second, ...Phrase::stems($second)])->contains(fn (string $form) => Words::has($this->beside, " {$first} {$form}"));
+    }
+
+    /** All names in one text, see isName(). */
+    private ?string $beside = null;
 
     /** For what there is little of. */
     private static function fits(array $words, string $text): bool
@@ -372,7 +389,7 @@ class Kinds
     private function requests(array $words, bool $isNamed = false): Collection
     {
         $asked = fn (string $word) => $this->having('material_request_lines', $word)->select('request_id')->where('status', '!=', 'cancelled');
-        $orHas = fn (Builder $query, string $word) => self::orNumber($query, $word)->orWhereIntegerInRaw('user_id', Words::named($this->people(), $word))->orWhereIn('id', $asked($word));
+        $orHas = fn (Builder $query, string $word) => self::orOnDay(self::orNumber($query, $word), $word, 'coalesce(sent_at, created_at)')->orWhereIntegerInRaw('user_id', Words::named($this->people(), $word))->orWhereIn('id', $asked($word));
         $found = $this->narrow(MaterialRequest::visibleTo($this->user)->with('user'), $words, $orHas, $this->orOfProject('project_id'), $isNamed, self::orNumber(...))->orderByDesc('id')->limit(Search::SHOWN + 1)->get();
         $materials = $this->materials('material_request_lines', 'request_id', $found->modelKeys(), fn (Builder $query) => $query->where('lines.status', '!=', 'cancelled'));
 
@@ -385,7 +402,7 @@ class Kinds
     /** What is to be changed in the contract: known by its number, by who has written it and by what it says. */
     private function changes(array $words, bool $isNamed = false): Collection
     {
-        $orHas = fn (Builder $query, string $word) => self::orNumber($query, $word)->orWhereRaw(...Words::in('what', $word))->orWhereIntegerInRaw('user_id', Words::named($this->people(), $word));
+        $orHas = fn (Builder $query, string $word) => self::orOnDay(self::orNumber($query, $word), $word, 'created_at')->orWhereRaw(...Words::in('what', $word))->orWhereIntegerInRaw('user_id', Words::named($this->people(), $word));
 
         return $this->narrow(Change::visibleTo($this->user), $words, $orHas, $this->orOfProject('project_id'), $isNamed, self::orNumber(...))->with('user')->orderByDesc('id')->limit(Search::SHOWN + 1)->get()->toBase()->map(fn (Change $change) => [
             'url' => route('changes.show', $change->id), 'title' => $change->title(), 'value' => Change::STATUSES[$change->status],
@@ -402,8 +419,13 @@ class Kinds
 
     private function contracts(array $words): Collection
     {
+        [$days, $names] = collect($words)->partition(Words::isOfDay(...))->map->values()->all();
+        // "Müqavilə 3" is the one with this number, and has nothing to do with the project "Məktəb 3".
+        $isNumber = count($words) === 1 && ctype_digit($words[0]);
+
         return Contract::whereIn('project_id', $this->projects->keys())->orderByDesc('id')->get()->toBase()
-            ->filter(fn (Contract $contract) => self::fits($words, "{$this->titles[$contract->project_id]} {$contract->number} {$contract->customer_name} ".$contract->dated_on?->format('d.m.Y')))->values()
+            ->filter(fn (Contract $contract) => self::fits($days->all(), "{$contract->number} ".$contract->dated_on?->format('d.m.Y'))
+                && self::fits($names->all(), $contract->number.($isNumber ? '' : " {$this->titles[$contract->project_id]} {$contract->customer_name}")))->values()
             ->map(fn (Contract $contract) => ['url' => route('contracts.show', $contract->project_id), 'title' => $contract->title(), 'hint' => "{$this->titles[$contract->project_id]}, {$contract->customer_name}", 'value' => $contract->dated_on?->format('d.m.Y')]);
     }
 
@@ -611,8 +633,7 @@ class Kinds
 
     private static function orOnDay(Builder $query, string $word, string ...$columns): Builder
     {
-        // "15.06", "25.12." and a year. A bare 12 would bring everything of December.
-        return array_reduce(preg_match('/^(?:\d*\.[\d.]*|20\d\d)$/', $word) ? $columns : [], fn (Builder $query, string $column) => $query->orWhereRaw(...Words::in(Words::day($column), $word)), $query);
+        return array_reduce(Words::isOfDay($word) ? $columns : [], fn (Builder $query, string $column) => $query->orWhereRaw(...Words::in(Words::day($column), $word)), $query);
     }
 
     /** Rows about a material that is called so, in the estimate or outside it. */

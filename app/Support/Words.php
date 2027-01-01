@@ -21,9 +21,10 @@ class Words
      * The simple pattern leaves out most of the rows in a third of the time, but in "su" it has nothing to hold on to: the exact one decides.
      *
      * @param  string  $text  SQL
+     * @param  bool  $isPart  a part of a number is enough, as in the lists of invoices and phones. Otherwise it is meant as a whole: 15 is not in "115", but 14 is in "B01-014"
      * @return array{string, list<string>} for whereRaw()
      */
-    public static function in(string $text, string $word): array
+    public static function in(string $text, string $word, bool $isPart = false): array
     {
         $lite = DB::getDriverName() === 'sqlite';
         $exact = implode('', array_map(fn (string $letter) => match (true) {
@@ -34,7 +35,15 @@ class Words
             default => preg_replace('/[[:punct:]]/', '\\\\$0', $letter),
         }, mb_str_split($word)));
 
-        return $lite ? ["({$text} like ? and {$text} glob ?)", [Text::pattern($word), "*{$exact}*"]] : ["({$text} ilike ? and {$text} ~ ?)", [Text::pattern($word), $exact]];
+        [$begins, $ends] = $isPart ? [false, false] : [preg_match('/^\d/', $word) === 1, preg_match('/\d$/', $word) === 1];
+        if (! $lite) {
+            return ["({$text} ilike ? and {$text} ~ ?)", [Text::pattern($word), ($begins ? '(^|[^0-9])0*' : '').$exact.($ends ? '([^0-9]|$)' : '')]];
+        }
+        // This pattern has no word for "nothing" and none for "some zeros", and no code begins with more than two.
+        $patterns = array_map(fn (string $zeros) => '*'.($begins ? "[^0-9]{$zeros}" : '').$exact.($ends ? '[^0-9]*' : '*'), $begins ? ['', '0', '00'] : ['']);
+        $whole = $begins || $ends ? "(' ' || {$text} || ' ')" : $text;
+
+        return ["({$text} like ? and (".implode(' or ', array_fill(0, count($patterns), "{$whole} glob ?")).'))', [Text::pattern($word), ...$patterns]];
     }
 
     /** A date as people see and type it: 24.12.2026. */
@@ -56,9 +65,19 @@ class Words
         return array_keys(array_filter($names, fn (string $name) => self::has(Text::fold($name), $word)));
     }
 
+    /** Whether the word can be a day, a month or a year as day() writes them: "15.06", "25.12." and 2026. A bare 12 would bring everything of December. */
+    public static function isOfDay(string $word): bool
+    {
+        return preg_match('/^(?:\d*\.[\d.]*|20\d\d)$/', $word) === 1;
+    }
+
     /** Whether a folded text has the word: the same as in(), for what is here already. */
     public static function has(string $text, string $word): bool
     {
+        if (preg_match('/^\d|\d$/', $word)) {
+            return preg_match('/'.(ctype_digit($word[0]) ? '(?<!\d)0*' : '').preg_quote(strtolower($word), '/').(ctype_digit($word[-1]) ? '(?!\d)' : '').'/', $text) === 1;
+        }
+
         return str_contains($text, strtolower($word)) || str_contains($text, strtr($word, ['Q' => 'g', 'K' => 'y']));
     }
 }

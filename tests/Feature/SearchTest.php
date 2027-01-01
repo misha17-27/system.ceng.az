@@ -59,7 +59,7 @@ class SearchTest extends TestCase
                 foreach (range(0, mb_strlen($name) - $length) as $from) {
                     $word = mb_substr(Text::fold($name), $from, $length);
                     $having = array_values(array_filter($names, fn (string $name) => str_contains(Text::fold($name), $word)));
-                    $this->assertSame($having, EstimateLine::where('seq', '>=', '200')->whereRaw(...Words::in('name', $word))->orderBy('id')->pluck('name')->all(), $word);
+                    $this->assertSame($having, EstimateLine::where('seq', '>=', '200')->whereRaw(...Words::in('name', $word, isPart: true))->orderBy('id')->pluck('name')->all(), $word);
                 }
             }
         }

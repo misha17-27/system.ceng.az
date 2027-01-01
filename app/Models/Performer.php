@@ -55,7 +55,7 @@ class Performer extends Model
         }
         $kind = 'case kind '.implode(' ', array_map(fn (string $kind, string $word) => "when '{$kind}' then '{$word}'", array_keys(self::KINDS), self::KINDS)).' end';
         foreach (Text::words($text) as $word) {
-            $found->whereRaw(...Words::in("{$kind} || ' ' || name || ' ' || coalesce(speciality, '') || ' ' || coalesce(phone, '')", $word));
+            $found->whereRaw(...Words::in("{$kind} || ' ' || name || ' ' || coalesce(speciality, '') || ' ' || coalesce(phone, '')", $word, isPart: true));
         }
 
         return $found;

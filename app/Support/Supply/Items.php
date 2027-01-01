@@ -108,27 +108,27 @@ class Items
         $lines = DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->join('sites', 'sites.id', '=', 'estimate_lines.site_id')->whereIntegerInRaw('estimates.project_id', $projectIds);
         $extras = ExtraMaterial::visibleTo($user)->whereIntegerInRaw('project_id', $projectIds);
         foreach (array_filter(explode(' ', Text::fold($text))) as $word) {
-            $lines->where(fn (Query $query) => self::orCalled($query, $word));
-            $extras->where(fn (Query $query) => self::orCalled($query, $word, isExtra: true));
+            $lines->where(fn (Query $query) => self::orCalled($query, $word, isPart: true));
+            $extras->where(fn (Query $query) => self::orCalled($query, $word, isExtra: true, isPart: true));
         }
 
         return ['lines' => $lines->pluck('estimate_lines.id')->all(), 'extras' => $extras->pluck('id')->all()];
     }
 
     /**
-     * Adds, with "or", where a position may have the word: its code, its name, its mark or its section. Finds what str_contains() finds in "{$line->code()} {$line->name} {$line->spec} {$line->section}".
+     * Adds, with "or", where a position may have the word: its code, its name, its mark or its section. With $isPart it finds what str_contains() finds in "{$line->code()} {$line->name} {$line->spec} {$line->section}".
      *
      * @param  Query  $query  of lines with their buildings joined, or of materials outside the estimate
      */
-    public static function orCalled(Query $query, string $word, bool $isExtra = false): Query
+    public static function orCalled(Query $query, string $word, bool $isExtra = false, bool $isPart = false): Query
     {
         if ($isExtra) {
-            return $query->orWhereRaw(...Words::in("((select code from sites where sites.id = extra_materials.site_id) || '-ƏM' || extra_materials.id || ' ' || name)", $word));
+            return $query->orWhereRaw(...Words::in("((select code from sites where sites.id = extra_materials.site_id) || '-ƏM' || extra_materials.id || ' ' || name)", $word, $isPart));
         }
         // As EstimateLine::codeOf() shows it: 14 in the building B01 is B01-014. The zeros matter only if a number is looked for.
         $shown = preg_match('/\d/', $word) ? "case when length(seq) < 3 and ltrim(seq, '0123456789') = '' then substr('00' || seq, length(seq)) else seq end" : 'seq';
 
-        return $query->orWhereRaw(...Words::in("(estimate_lines.name || ' ' || coalesce(spec, '') || ' ' || section)", $word))->orWhereRaw(...Words::in("(sites.code || '-' || {$shown})", $word));
+        return $query->orWhereRaw(...Words::in("(estimate_lines.name || ' ' || coalesce(spec, '') || ' ' || section)", $word, $isPart))->orWhereRaw(...Words::in("(sites.code || '-' || {$shown})", $word, $isPart));
     }
 
     /**

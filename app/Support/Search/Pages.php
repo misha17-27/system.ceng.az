@@ -4,7 +4,6 @@ namespace App\Support\Search;
 
 use App\Models\Project;
 use App\Models\User;
-use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Route;
@@ -53,9 +52,10 @@ class Pages
 
     /**
      * @param  ?Collection<int, Project>  $of  the projects that are named; if none is, the page for the whole company or that of every open project
+     * @param  ?Phrase  $said  with the day or the month that the page is to show
      * @return Collection<int, array{url: string, title: string, hint: string, value: ?string}>
      */
-    public function of(string $kind, ?Collection $of = null, ?Carbon $day = null): Collection
+    public function of(string $kind, ?Collection $of = null, ?Phrase $said = null): Collection
     {
         [$common, $own] = self::OF[$kind] ?? [[], []];
         if ($of === null && ($page = $this->open($common)) !== null) {
@@ -63,10 +63,14 @@ class Pages
         }
         $page = $this->open($own);
         $of ??= $this->projects->reject(fn (Project $project) => $project->isClosed());
+        [$days, $shown] = match ($page) {
+            'attendance' => [$said?->day ? ['gun' => $said->day->format('Y-m-d')] : [], $said?->day?->format('d.m.Y')],
+            'salaries' => [$said?->month ? ['ay' => $said->month->format('Y-m')] : [], $said?->month?->format('m.Y')],
+            default => [[], null],
+        };
 
         return $page === null ? collect() : $of->take(Search::SHOWN + 1)->values()->toBase()->map(fn (Project $project) => [
-            'url' => route($page, [$project->id, ...($page === 'attendance' && $day ? ['gun' => $day->format('Y-m-d')] : [])]), 'title' => self::TITLES[$page], 'hint' => $project->title(),
-            'value' => $page === 'attendance' ? $day?->format('d.m.Y') : null,
+            'url' => route($page, [$project->id, ...$days]), 'title' => self::TITLES[$page], 'hint' => $project->title(), 'value' => $shown,
         ]);
     }
 

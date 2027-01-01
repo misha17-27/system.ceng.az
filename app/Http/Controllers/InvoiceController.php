@@ -46,7 +46,7 @@ class InvoiceController extends Controller
             $list->whereIntegerInRaw('invoices.id', InvoiceRows::owed($debts))->when($state === 'gecikir', fn (Builder $query) => $query->pastDue());
         }
         foreach (array_filter(explode(' ', Text::fold($query))) as $word) {
-            $list->where(fn (Builder $query) => $rows->orOfProject($rows->orHas($query, $word), $word));
+            $list->where(fn (Builder $query) => $rows->orOfProject($rows->orHas($query, $word, isPart: true), $word));
         }
         $page = $list->simplePaginate(self::PAGE, pageName: 'sehife')->withQueryString();
 

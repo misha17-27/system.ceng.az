@@ -85,11 +85,12 @@ class InvoiceRows
     }
 
     /** Adds, with "or", where an invoice itself may have the word: its number, its date, its supplier. */
-    public function orHas(Builder $query, string $word): Builder
+    public function orHas(Builder $query, string $word, bool $isPart = false): Builder
     {
         $this->suppliers ??= DB::table('suppliers')->pluck('name', 'id')->all();
 
-        return $query->orWhereRaw(...Words::in('number', $word))->orWhereRaw(...Words::in(Words::day('dated_on'), $word))->orWhereIntegerInRaw('supplier_id', Words::named($this->suppliers, $word));
+        return $query->orWhereRaw(...Words::in('number', $word, $isPart))->orWhereIntegerInRaw('supplier_id', Words::named($this->suppliers, $word))
+            ->when($isPart || Words::isOfDay($word), fn (Builder $query) => $query->orWhereRaw(...Words::in(Words::day('dated_on'), $word)));
     }
 
     /** Adds the names of the person's projects in it. */

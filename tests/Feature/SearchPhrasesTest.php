@@ -3,12 +3,14 @@
 namespace Tests\Feature;
 
 use App\Models\MaterialRequest;
+use App\Models\Supplier;
 use App\Support\Search\Pages;
 use App\Support\Search\Phrase;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use ReflectionMethod;
+use Tests\AsksAssistant;
 use Tests\BuildsProject;
 use Tests\ChecksChanges;
 use Tests\TestCase;
@@ -16,7 +18,7 @@ use Tests\TestCase;
 /** Step 27: people ask in their own words, and each finds all that the site shows him and nothing else. */
 class SearchPhrasesTest extends TestCase
 {
-    use BuildsProject, ChecksChanges, RefreshDatabase;
+    use AsksAssistant, BuildsProject, ChecksChanges, RefreshDatabase;
 
     /** Those who have the field. */
     private const PEOPLE = ['director', 'manager', 'estimator', 'foreman', 'buyer', 'storekeeper', 'finance'];
@@ -65,10 +67,78 @@ class SearchPhrasesTest extends TestCase
             '25 dekabr hesabatı' => ['25.12.', '2026-12-25'], 'dekabrın 25-i' => ['25.12.', '2026-12-25'], 'iyirmi beş dekabr 2025' => ['25.12.2025', '2025-12-25'], '25.12.2026' => ['25.12.2026', '2026-12-25'],
             // The last such day that has been, a whole month, and a day that does not exist.
             '30 dekabr' => ['30.12.', '2025-12-30'], 'dekabr ödənişləri' => ['.12.', null], 'bu ayın xərcləri' => ['.12.2026', null], 'keçən ay' => ['.11.2026', null], '31 fevral' => ['31.02.', null],
+            // In figures people write a day in many ways.
+            '2.12.2026 hesabatı' => ['02.12.2026', '2026-12-02'], '8.12 hesabat' => ['08.12.', '2026-12-08'], '28/12/2026' => ['28.12.2026', '2026-12-28'], '2026-12-08 hesabat' => ['08.12.2026', '2026-12-08'],
+            '28.12.26' => ['28.12.2026', '2026-12-28'], '27.12.2026-cı il hesabatı' => ['27.12.2026', '2026-12-27'], '28.12-də' => ['28.12.', '2026-12-28'], '12.2026 xərcləri' => ['.12.2026', null], '2026-cı ilin hesabatları' => ['.2026', null],
+            // These are sizes and codes.
+            '3.5 mm' => ['3.5 mm', null], '12.50' => ['12.50', null], '1.2.15' => ['1.2.15', null], '1/2' => ['1/2', null], '40.12.2026' => ['40.12.2026', null],
         ] as $text => $day) {
             $phrase = new Phrase($text);
             $this->assertSame($day, [implode(' ', $phrase->rest), $phrase->day?->format('Y-m-d')], $text);
         }
+        $this->assertSame(['2026-11-01', '2025-12-01'], [(new Phrase('keçən ayın maaşları'))->month->format('Y-m-d'), (new Phrase('30 dekabr'))->month->format('Y-m-d')]);
+    }
+
+    /** The ending belongs to one name, and another one is meant as well. */
+    public function test_a_name_with_an_ending_does_not_hide_the_one_without_it(): void
+    {
+        $repair = $this->makeProject('12 saylı məktəbin təmiri');
+        foreach (['Məktəbin qrafiki', 'Məktəb qrafiki', 'məktəbə aid qrafik'] as $text) {
+            $this->assertEqualsCanonicalizing([route('schedule', $this->project->id), route('schedule', $repair->id)], $this->leads($this->find($text)), $text);
+        }
+        $this->assertCount(2, $this->leads($this->find('Məktəbin smetası')));
+        [$plaster, $front] = [$this->line('3', '10', more: ['name' => 'Divarların suvaqlanması']), $this->line('30', '10', more: ['name' => 'Fasad suvağı'])];
+        $this->find('suvağı')->assertSee("{$plaster->code()} Divarların suvaqlanması")->assertSee("{$front->code()} Fasad suvağı");
+    }
+
+    /** 15 is neither in 115 nor in 150. What is not there is not there, and nothing else opens in its place. */
+    public function test_a_number_is_meant_as_a_whole(): void
+    {
+        $school = $this->makeProject('Məktəb № 15');
+        [$steel, $brick] = [$this->line('14', '100', more: ['name' => 'Armatur', 'spec' => 'Ø18']), $this->line('120', '100', more: ['name' => 'Kərpic', 'spec' => 'M150'])];
+        $this->receive($this->buy([[$this->decided($steel, '40'), '40', '10'], [$this->decided($brick, '40'), '40', '10']]), '30', '30');
+        $invoice = $this->invoice([[$steel, '20', '10']], ['number' => 'KAP-2026/0015']);
+        $long = $this->invoice([[$steel, '5', '10']], ['number' => '14615']);
+        $this->offer($signed = $this->tender(['name' => 'Stadion']));
+        $this->contract($signed, ['number' => 'M-15', 'dated_on' => '2026-12-21']);
+        $pages = [
+            'schedule' => route('schedule', $school->id), 'steel' => route('stock.item', [$this->project->id, $steel->ref()]), 'brick' => route('stock.item', [$this->project->id, $brick->ref()]), 'contract' => route('contracts.show', $signed->id),
+            'invoice' => route('invoices.show', $invoice->id), 'long' => route('invoices.show', $long->id), 'line' => route('estimates.show', [$steel->estimate_id, 'q' => $steel->code()]),
+        ];
+        foreach (['Məktəb 5 qrafiki' => 'schedule', 'armatur 8 qalığı' => 'steel', 'kərpic 15 qalığı' => 'brick', 'müqavilə 12' => 'contract', 'müqavilə 20' => 'contract', 'müqavilə 1' => 'contract', 'invoys 5' => 'invoice', 'invoys 21' => 'long'] as $text => $page) {
+            $answer = $this->find($text);
+            $this->assertFalse($answer->isRedirect(), $text);
+            $this->assertNotContains($pages[$page], $this->leads($answer), $text);
+        }
+        foreach (['Məktəb 15 qrafiki' => 'schedule', 'armatur 18 qalığı' => 'steel', 'müqavilə 15' => 'contract', 'müqavilə 21.12.2026' => 'contract', 'invoys 15' => 'invoice', 'invoys 14615' => 'long', 'armatur 14' => 'line', 'B01-014' => 'line'] as $text => $page) {
+            $this->assertContains($pages[$page], $this->leads($this->find($text)), $text);
+        }
+        // In a list a part of a number is enough.
+        $this->switchTo('finance')->get(route('invoices', ['q' => '461']))->assertSee('14615')->assertDontSee('KAP-2026/0015');
+    }
+
+    /** "Yeni" only describes, unless something is called so. */
+    public function test_a_small_word_that_is_a_part_of_a_name_is_looked_for(): void
+    {
+        [$garden, $new] = [$this->makeProject('Yasamal bağçası'), $this->makeProject('Yeni Yasamal')];
+        $garden->sites()->create(['code' => 'B01', 'name' => 'Böyük zal']);
+        $new->sites()->create(['code' => 'B01', 'name' => 'Kiçik zal']);
+        $concrete = Supplier::create(['name' => 'Bakı Beton']);
+        $fresh = Supplier::create(['name' => 'Yeni Beton MMC']);
+        [$isa, $adila] = [$this->performer('İsa Quliyev'), $this->performer('Adilə Kərimova')];
+        foreach ([
+            'Yeni Yasamal qrafiki' => route('schedule', $new->id), 'yeni Yasamalın qrafiki' => route('schedule', $new->id), 'Kiçik zalın hesabatı' => route('reports', $new->id), 'böyük zalın hesabatı' => route('reports', $garden->id),
+            'Yeni Betonun borcu' => route('suppliers.show', $fresh->id).'#hesablasma', 'Bakı Beton borcu' => route('suppliers.show', $concrete->id).'#hesablasma',
+            'İsa ustaya borcumuz' => route('performers.show', $isa->id), 'İsa usta' => route('performers.show', $isa->id), 'Adiləyə borc' => route('performers.show', $adila->id),
+        ] as $text => $url) {
+            $this->find($text)->assertRedirect($url);
+        }
+        // Nothing is called "Yeni Metal": what is shown is not what was said, so the person is told.
+        $answer = $this->find('Yeni Metal borcu')->assertOk()->assertSee('“Yeni” üzrə heç nə tapılmadı.');
+        $this->assertSame([route('suppliers.show', $this->supplier->id)], $this->leads($answer));
+        // Without a name beside it the word describes the papers, and nobody who may not see the suppliers learns that there is one called so.
+        $this->find('yeni təchizatçılar')->assertRedirect(route('suppliers'));
+        $this->find('yeni beton', 'foreman')->assertDontSee('birlikdə');
     }
 
     /** A program that hears writes what it sounds like. What was really looked for is said, and nothing opens by itself. */
@@ -215,6 +285,41 @@ class SearchPhrasesTest extends TestCase
         $answer = $this->find('srağagünkü hesabat', 'foreman')->assertSee('Bu tarix üzrə heç nə yoxdur.');
         $this->assertSame([route('reports', $this->project->id)], $this->leads($answer));
         $this->find('bu gün kim işə gəlib', 'foreman')->assertRedirect(route('attendance', [$this->project->id, 'gun' => '2026-12-28']));
+        // "2.12" is not in "22.12", and the day before that is not there either.
+        $this->find('7.12.2026 hesabatı', 'foreman')->assertSee('Bu tarix üzrə heç nə yoxdur.');
+        $this->find('27.12 hesabatı', 'foreman')->assertRedirect(route('reports.show', $report->id));
+    }
+
+    /** That there is nothing on a day is said only of what has a day of its own. */
+    public function test_nobody_is_told_that_there_is_nothing_on_a_day_that_was_not_looked_for(): void
+    {
+        $request = $this->ask($this->line('1', '100'), '5')->request;
+        $this->offer($signed = $this->tender(['name' => 'Stadion']));
+        $this->contract($signed);
+        $change = $this->changeAsked(['what' => 'Həyətdə hasar'], 'manager', $signed->refresh());
+        $this->find('bu gün yazılan sifariş', 'foreman')->assertRedirect(route('requests.show', $request->id));
+        $this->find('bugünkü dəyişiklik', 'manager')->assertRedirect(route('changes.show', $change->id));
+        foreach (['dünənki sifariş', 'dünənki dəyişiklik'] as $text) {
+            $this->find($text, 'manager')->assertSee('Bu tarix üzrə heç nə yoxdur.');
+        }
+        // These pages show what there is, whatever the day; the salaries have their own page for each month.
+        foreach (['dünən kassada nə var' => route('cash'), 'dekabr borcları' => route('summary.statement'), 'Məktəbin dekabr ayı üzrə nəticəsi' => route('projects.result', $this->project->id), 'Məktəbin noyabr maaşları' => route('salaries', [$this->project->id, 'ay' => '2026-11'])] as $text => $url) {
+            $this->find($text)->assertRedirect($url);
+        }
+        // Whoever may not see the reports is told so, and not what else there is of that day.
+        $this->find('bugünkü hesabat', 'finance')->assertSee('Bu bölmə sizə açıq deyil.')->assertDontSee('Dəyişiklik №');
+    }
+
+    /** The assistant reads the balance out, so what was guessed has to be said, and no other number is offered. */
+    public function test_the_assistant_tells_which_material_it_has_looked_for(): void
+    {
+        [$panel, $steel] = [$this->line('1', '100', more: ['name' => 'Panel']), $this->line('2', '100', more: ['name' => 'Armatur', 'spec' => 'Ø18'])];
+        $this->receive($this->buy([[$this->decided($panel, '40'), '40', '10'], [$this->decided($steel, '40'), '40', '10']]), '30', '30');
+        // With one project alone the store of that one is meant.
+        $this->makeProject('Xəstəxana');
+        $this->assertStringStartsWith("Bütün layihələr üzrə qalıq:\n- {$panel->code()} Panel", $this->asks('director', 'stock', ['material' => 'panel']));
+        $this->assertStringStartsWith("“Panal” tapılmadı, “Panel” üzrə axtarıldı.\n\nBütün layihələr üzrə qalıq:\n- {$panel->code()} Panel", $this->asks('director', 'stock', ['material' => 'Panal']));
+        $this->assertStringContainsString('“armatur 8” heç bir layihədə tapılmadı', $this->unclear('director', 'stock', ['material' => 'armatur 8']));
     }
 
     public function test_a_section_that_is_closed_to_the_person_is_called_so(): void

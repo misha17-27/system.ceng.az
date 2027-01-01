@@ -49,8 +49,11 @@ class Phrase
         .'isteyirem|isteyirik|lazimdir|lazim|olar|olarmi|zehmet|olmasa|xahis|edirem|et|ele|elemek|etmek|olan|olub|edilen|edilib|yazilan|menim|mene|mende|bize|bizim|bizde|onun|ve|ile|ucun|uzre|haqqinda|haqda|barede|aid|'
         .'bu|hemin|indi|hele|en|son|sonuncu|axirinci|yeni|butun|hami|hamisi|hamisini|her|daha|cari|hefte|hefteki|getdi|oldu|deyis|deyismek|dusub|qeyd|boyuk|kicik|cox|az|isleyir|isleyen|edir|edib|etmeli|etmeliyem|gorum|gore|bilmek|bilerem';
 
-    /** The same, but with endings: "telefonu", "nömrəsi", "işləri". */
-    private const BESIDES = 'nomre|telefon|unvan|ad|is|qiymet|material|mehsul|miqdar|mebleg|sened|melumat|siyahi|sehife|bolme|gun|tarix|vaxt|veziyyet|il|eded';
+    /** The same, but with endings: "telefonu", "nömrəsi", "işləri". An ending has the sound of its word: "İsa" is not "işə", and "Adilə" has nothing to do with "ad". */
+    private const BESIDES = '(?:telefon|unvan|ad|material|mehsul|miqdar|melumat|siyahi|vaxt|ay)(?![a-z]*e)|(?:nomre|is|qiymet|mebleg|sened|sehife|bolme|gun|tarix|veziyyet|il|eded)(?![a-z]*a)';
+
+    /** Those of ASKING that are also parts of names. Beside the rest of such a name they are kept, and so are those of BESIDES: "Yeni Yasamal", "Kiçik zal", "Xəzər Material". */
+    private const SMALL = 'yeni|boyuk|kicik|son|az|et|bizim';
 
     private const DAYS = ['sragagun' => -2, 'dunen' => -1, 'bugun' => 0, 'sabah' => 1];
 
@@ -70,13 +73,20 @@ class Phrase
     /** @var list<array{kinds: list<string>, rest: list<string>}> the sections that are named, the strongest first, and the other words of each */
     public readonly array $sections;
 
+    /** @var list<string> small words before a name that is not called so: "Yeni Beton" where there is only "Bakı Beton" */
+    public readonly array $missed;
+
     /** The day that was named. */
     public readonly ?Carbon $day;
+
+    /** The first day of the month that was named, or of the one that the day is in. */
+    public readonly ?Carbon $month;
 
     /** @var array<string, string> a word as it was typed */
     private array $typed = [];
 
-    public function __construct(string $text)
+    /** @param ?callable(string, string): bool $isName  whether two words stand side by side in a name, see Kinds::isName() */
+    public function __construct(string $text, ?callable $isName = null)
     {
         foreach (explode(' ', Text::clean(mb_scrub($text))) as $word) {
             $this->typed[Text::words($word)[0] ?? ''] ??= preg_replace('/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/u', '', $word);
@@ -87,7 +97,10 @@ class Phrase
         }
         $said = preg_replace_callback('/(?<= )('.implode('|', array_keys(self::SAME)).')'.self::ENDINGS.'(?= )/', fn (array $word) => self::SAME[$word[1]], $said);
         $said = self::dates(array_values(array_filter(explode(' ', $said), fn (string $word) => $word !== '')));
-        $tells = array_values(array_filter($said, fn (string $word) => ! preg_match('/^(?:'.self::ASKING.'|(?:'.self::BESIDES.')'.self::ENDINGS.')$/', $word)));
+        $is = fn (string $words, string $word) => preg_match("/^(?:{$words}|(?:".self::BESIDES.')'.self::ENDINGS.')$/', $word) === 1;
+        // No name has a question mark.
+        $isOfName = fn (string $word, int $place) => $isName && $is(self::SMALL, $word) && ($isName($said[$place - 1] ?? '?', $word) || $isName($word, $said[$place + 1] ?? '?'));
+        $tells = array_values(array_filter($said, fn (string $word, int $place) => ! $is(self::ASKING, $word) || $isOfName($word, $place), ARRAY_FILTER_USE_BOTH));
         // One word alone is what is looked for, whatever it is. Of several that only ask nothing is left: "nə var, nə yox".
         $words = $tells !== [] || count($said) === 1 ? ($tells ?: $said) : array_values(preg_grep('/^(?:'.self::ASKING.')$/', $said, PREG_GREP_INVERT));
         $without = fn (string $names, array $words) => array_values(preg_grep("/^(?:{$names})".self::ENDINGS.'$/', $words, PREG_GREP_INVERT));
@@ -96,10 +109,13 @@ class Phrase
             $words = self::figures($words);
         }
         $this->words = array_map(self::soft(...), $words);
-        $this->rest = array_map(self::soft(...), $without(implode('|', array_keys(self::KINDS)), $words));
+        $this->rest = array_map(self::soft(...), $names = $without(implode('|', array_keys(self::KINDS)), $words));
+        $isCalled = fn (string $word) => in_array($word, $names, true) && preg_match('/^\D+$/', $word);
+        $this->missed = array_values(array_filter($said, fn (string $word, int $place) => preg_match('/^(?:yeni|boyuk|kicik)$/', $word) && ! $isCalled($word) && $isCalled($said[$place + 1] ?? ''), ARRAY_FILTER_USE_BOTH));
         $this->sections = array_map(fn (string $name, array $kinds) => ['kinds' => $kinds, 'rest' => array_map(self::soft(...), $without($name, $words))], array_keys($named), $named);
-        $dates = array_values(array_filter($this->rest, self::isDate(...)));
-        $this->day = $dates ? self::dayOf($dates[0]) : null;
+        $date = array_values(array_filter($this->rest, self::isDate(...)))[0] ?? '.';
+        $first = self::firstOf($date);
+        [$this->day, $this->month] = [$date[0] === '.' ? null : $first, $first?->copy()->startOfMonth()];
     }
 
     /** As it was typed, with its own letters. */
@@ -108,10 +124,10 @@ class Phrase
         return $this->typed[strtolower($word)] ?? strtolower($word);
     }
 
-    /** "25.12.2026", and also "25.12." and ".12.": a day without its year and a whole month. */
+    /** "25.12.2026", and also "25.12.", ".12." and ".2026": a day without its year, a whole month and a whole year. */
     public static function isDate(string $word): bool
     {
-        return preg_match('/^(\d{1,2})?\.\d{2}\.(\d{4})?$/', $word) === 1;
+        return preg_match('/^(\d{1,2})?\.\d{2}\.(\d{4})?$|^\.20\d{2}$/', $word) === 1;
     }
 
     /** @return list<string> what the word may be without its endings, the longest first: "sementin" is "sementi" or "sement" */
@@ -201,12 +217,28 @@ class Phrase
                 $year = preg_match('/^(20\d\d)(-?[a-z]{1,4})?$/', $words[$i + 1] ?? '', $year) ? $year[1] : '';
                 $i += $year === '' ? 0 : 1;
                 $dates[] = ($day === null ? '' : sprintf('%02d', $day)).sprintf('.%02d.', array_search($month[1], self::MONTHS, true) + 1).$year;
+            } elseif (preg_match('/^(20\d\d)(-?c[iu])?$/', $word, $year) && preg_match('/^il'.self::ENDINGS.'$/', $words[$i + 1] ?? '')) {
+                $dates[] = '.'.$year[1];
             } else {
-                $dates[] = $word;
+                $dates[] = self::written($word) ?? $word;
             }
         }
 
         return $dates;
+    }
+
+    /** A day in figures as it stands in documents: "2.12.2026", "28/12/26", "2026-12-28", "28.12" and "28.12.2026-cı" are written in many ways. Anything else may be a size or a code. */
+    private static function written(string $word): ?string
+    {
+        $word = preg_replace('/(?<=\d)-?[a-z]{1,4}$/', '', $word);
+        $isDay = preg_match('~^(?<day>\d\d?)[./-](?<month>\d\d?)[./-](?<year>20\d\d)$|^(?<day>\d\d?)[./-](?<month>\d\d)[./-](?<year>[23]\d)$|^(?<year>20\d\d)[./-](?<month>\d\d?)[./-](?<day>\d\d?)$'
+            .'|^(?<day>\d\d?)\.(?<month>\d\d)$|^(?<month>\d\d?)\.(?<year>20\d\d)$~J', $word, $found);
+        [$day, $month, $year] = [$found['day'] ?? '', $found['month'] ?? '', $found['year'] ?? ''];
+        if (! $isDay || $month < 1 || $month > 12 || $day !== '' && ! self::isDay($day)) {
+            return null;
+        }
+
+        return ($day === '' ? '' : sprintf('%02d', $day)).sprintf('.%02d.', $month).(strlen($year) === 2 ? "20{$year}" : $year);
     }
 
     private static function isDay(string $word): bool
@@ -214,14 +246,14 @@ class Phrase
         return preg_match('/^\d{1,2}$/', $word) === 1 && $word >= 1 && $word <= 31;
     }
 
-    /** The last such day that has been; nothing for a whole month. */
-    private static function dayOf(string $date): ?Carbon
+    /** The last such day that has been, or the first day of the last such month. */
+    private static function firstOf(string $date): ?Carbon
     {
-        [$day, $month, $year] = explode('.', $date);
-        if ($day === '' || ! checkdate((int) $month, (int) $day, (int) ($year ?: 2024))) {
+        [$day, $month, $year] = [...explode('.', $date), '', ''];
+        if (! checkdate((int) $month, (int) ($day ?: 1), (int) ($year ?: 2024))) {
             return null;
         }
-        $found = Carbon::createFromDate((int) ($year ?: today()->year), (int) $month, (int) $day)->startOfDay();
+        $found = Carbon::createFromDate((int) ($year ?: today()->year), (int) $month, (int) ($day ?: 1))->startOfDay();
 
         return $year === '' && $found->isFuture() ? $found->subYear() : $found;
     }
