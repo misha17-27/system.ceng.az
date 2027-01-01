@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Change;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
+use App\Models\MaterialRequest;
 use App\Models\Supplier;
 use App\Support\Search\Search;
 use App\Support\Text;
@@ -94,7 +95,7 @@ class SearchTest extends TestCase
             $this->find($text)->assertOk()->assertSee($found);
         }
         // A number that is named with its kind is that very one.
-        $this->find('sifarişi № 1')->assertRedirect(route('requests.show', 1));
+        $this->find('sifarişi № 1')->assertRedirect(route('requests.show', MaterialRequest::where('number', 1)->sole()->id));
         // The name of a project alone does not bring up everything there is in it.
         $this->find('mekteb')->assertDontSee('Sement')->assertDontSee('BTM-77')->assertDontSee('Material sifarişi');
     }
