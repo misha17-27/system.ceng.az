@@ -43,8 +43,13 @@ class Search
     /** Nothing was found because the section that was named is not for this person: then no other word helps. */
     public readonly bool $isClosed;
 
-    /** There is nothing on the day that was named, and the page of the section is offered instead. */
-    private bool $isEmptyDay = false;
+    private const EMPTY_DAY = 'Bu tarix üzrə heç nə yoxdur.';
+
+    /** The same of invoices. */
+    private const EMPTY_STATES = ['unpaid' => 'Ödənilməmiş belə invoys yoxdur.', 'overdue' => 'Vaxtı keçmiş belə invoys yoxdur.'];
+
+    /** What is not there on the day or in the state that was named. The others or the page of the section are offered instead. */
+    private ?string $empty = null;
 
     private Phrase $phrase;
 
@@ -60,7 +65,7 @@ class Search
         $this->phrase = new Phrase($text, $this->kinds);
         $this->pages = new Pages($user, $this->kinds->projects);
         [$groups, $isNamed, $notes] = $this->phrase->words === [] ? [[], false, []] : $this->found();
-        $notes = $groups ? [...array_map($this->unknown(...), $this->phrase->missed), ...$notes, ...$this->isEmptyDay ? ['Bu tarix üzrə heç nə yoxdur.'] : []] : $notes;
+        $notes = $groups ? [...array_map($this->unknown(...), $this->phrase->missed), ...$notes, ...array_filter([$this->empty])] : $notes;
         $this->groups = array_replace(array_intersect_key(['pages' => 0] + Kinds::HEADINGS, $groups), $groups);
         [$this->isNamed, $this->notes] = [$isNamed, $notes];
         $this->page = $isNamed && $notes === [] && collect($groups)->sum->count() === 1 ? collect($groups)->flatten(1)->first()['url'] : null;
@@ -176,7 +181,8 @@ class Search
     private function sections(): array
     {
         foreach ($this->phrase->sections as ['kinds' => $kinds]) {
-            $pages = collect($kinds)->flatMap(fn (string $kind) => $this->pages->of($kind))->unique('url')->values();
+            // Whoever was named is no customer if the settlements are only one of the kinds.
+            $pages = collect($kinds)->diff(count($kinds) > 1 ? ['settlements'] : [])->flatMap(fn (string $kind) => $this->pages->of($kind))->unique('url')->values();
             if ($pages->isNotEmpty()) {
                 return $pages->count() > self::FEW[0] ? [] : ['pages' => $pages];
             }
@@ -211,19 +217,21 @@ class Search
             // Nothing on that day: the page of the section shows what there is.
             if ($isOfProjects && ! $isPage && $rows->isEmpty()) {
                 $open = $this->pages->of($kind, $projects);
-                $this->isEmptyDay = $this->isEmptyDay || $open->isNotEmpty();
+                $this->empty = $open->isNotEmpty() ? self::EMPTY_DAY : $this->empty;
             }
             [$pages, $groups[$kind === 'stock' ? 'balances' : $kind]] = [$pages->concat($open), $rows];
         }
         $isNothing = $pages->isEmpty() && ! array_filter($groups, fn (Collection $rows) => $rows->isNotEmpty());
-        if ($isNothing && $names && $rest !== $names && array_intersect($kinds, Kinds::DATED)) {
-            // Nothing of that on that day, but there may be something on others.
-            $groups = $this->section($kinds, $names, array_values(array_filter($words, fn (string $word) => ! Phrase::isDate($word))));
-            $this->isEmptyDay = $groups !== [];
+        // Nothing of that on that day or in that state, but there may be something else.
+        $state = self::EMPTY_STATES[$kinds[0]] ?? null;
+        $isOnDay = $rest !== $names && array_intersect($kinds, Kinds::DATED);
+        if ($isNothing && $names && ($state || $isOnDay)) {
+            $groups = $state ? $this->section(['invoices'], $rest, $words) : $this->section($kinds, $names, array_values(array_filter($words, fn (string $word) => ! Phrase::isDate($word))));
+            $this->empty = $groups ? $state ?? self::EMPTY_DAY : null;
 
             return $groups;
         }
-        $this->isEmptyDay = $this->isEmptyDay && ! array_filter($groups, fn (Collection $rows) => $rows->isNotEmpty());
+        $this->empty = array_filter($groups, fn (Collection $rows) => $rows->isNotEmpty()) ? null : $this->empty;
         if ($isNothing && $projects !== null && $rest === $names) {
             // People name a building and mean the project it is in.
             $pages = collect($kinds)->flatMap(fn (string $kind) => $this->pages->of($kind, $this->kinds->withBuilding($names)));

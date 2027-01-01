@@ -2,6 +2,7 @@
 
 namespace App\Support\Search;
 
+use App\Http\Controllers\InvoiceController;
 use App\Models\Project;
 use App\Models\User;
 use Illuminate\Support\Collection;
@@ -15,7 +16,7 @@ class Pages
     /** What is named => its page for the whole company and its page in a project. Of several the first that is open to the person. What is not here has no page of its own and is listed. */
     private const OF = [
         'debts' => [['summary.statement'], []], 'balances' => [[], ['stock']], 'stock' => [[], ['stock']], 'changes' => [[], ['changes']],
-        'invoices' => [['invoices'], []], 'payments' => [['payments'], []], 'expenses' => [['expenses', 'summary.costs'], []], 'requests' => [[], ['requests']], 'orders' => [['purchases'], []],
+        'invoices' => [['invoices'], []], 'unpaid' => [['invoices'], []], 'overdue' => [['invoices'], []], 'payments' => [['payments'], []], 'expenses' => [['expenses', 'summary.costs'], []], 'requests' => [[], ['requests']], 'orders' => [['purchases'], []],
         'receipts' => [[], ['stock']], 'transfers' => [[], ['transfers']], 'reports' => [[], ['reports']], 'works' => [[], ['schedule']], 'tasks' => [['tasks'], []], 'preparations' => [[], ['preparations']],
         'drawings' => [[], ['drawings']], 'offers' => [['tenders'], []], 'visits' => [[], ['preparations']], 'attendance' => [[], ['attendance']], 'salaries' => [[], ['salaries']], 'deals' => [[], ['deals']],
         'waiting' => [['tasks'], []], 'approvals' => [[], ['approvals']], 'control' => [['control', 'tasks'], []], 'summary' => [['summary'], []], 'costs' => [['summary.costs', 'expenses'], []], 'planfact' => [['summary.plan'], []],
@@ -35,6 +36,9 @@ class Pages
         'projects.show' => 'Layihə', 'home' => 'Layihələr', 'days-off' => 'İstirahət günləri', 'notices' => 'Bildirişlər', 'guide' => 'Təlimat', 'assistant' => 'Səsli köməkçi', 'tasks.score' => 'Balım', 'password' => 'Parolu dəyişmək',
         'journal' => 'Jurnal', 'panel' => 'Panel',
     ];
+
+    /** What is asked of the page => its filter. */
+    private const FILTERS = ['unpaid' => 'borc', 'overdue' => 'gecikir'];
 
     /** @param Collection<int, Project> $projects the person's own, open ones first */
     public function __construct(private User $user, private Collection $projects) {}
@@ -59,7 +63,9 @@ class Pages
     {
         [$common, $own] = self::OF[$kind] ?? [[], []];
         if ($of === null && ($page = $this->open($common)) !== null) {
-            return collect([['url' => route($page), 'title' => self::TITLES[$page], 'hint' => '', 'value' => null]]);
+            $filter = self::FILTERS[$kind] ?? null;
+
+            return collect([['url' => route($page, $filter ? ['hal' => $filter] : []), 'title' => self::TITLES[$page], 'hint' => '', 'value' => $filter ? InvoiceController::FILTERS[$filter] : null]]);
         }
         $page = $this->open($own);
         $of ??= $this->projects->reject(fn (Project $project) => $project->isClosed());

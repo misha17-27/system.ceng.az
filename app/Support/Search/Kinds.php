@@ -55,10 +55,10 @@ class Kinds
 {
     /** In the order in which they are shown: first what has a name, then the papers. */
     public const HEADINGS = [
-        'debts' => 'Borc', 'balances' => 'Qalıq', 'estimates' => 'Smetalar',
+        'debts' => 'Borc', 'settlements' => 'Sifarişçilərlə hesablaşma', 'balances' => 'Qalıq', 'estimates' => 'Smetalar',
         'projects' => 'Layihələr', 'tenders' => 'Tenderlər', 'sites' => 'Binalar', 'contracts' => 'Müqavilələr', 'offers' => 'Qiymət təklifləri', 'positions' => 'Smeta mövqeləri',
         'suppliers' => 'Təchizatçılar', 'performers' => 'Ustalar və podratçılar', 'machines' => 'Texnika', 'customers' => 'Sifarişçilər', 'staff' => 'Əməkdaşlar', 'cash' => 'Kassa və bank',
-        'works' => 'İş qrafiki', 'tasks' => 'Tapşırıqlar', 'preparations' => 'Hazırlıq işləri', 'reports' => 'Gündəlik hesabatlar', 'invoices' => 'İnvoyslar', 'payments' => 'Ödənişlər', 'expenses' => 'Əlavə xərclər',
+        'works' => 'İş qrafiki', 'tasks' => 'Tapşırıqlar', 'preparations' => 'Hazırlıq işləri', 'reports' => 'Gündəlik hesabatlar', 'invoices' => 'İnvoyslar', 'unpaid' => 'Ödənilməmiş invoyslar', 'overdue' => 'Vaxtı keçmiş invoyslar', 'payments' => 'Ödənişlər', 'expenses' => 'Əlavə xərclər',
         'requests' => 'Material sifarişləri', 'orders' => 'Təchizatçıya sifarişlər', 'receipts' => 'Qəbullar', 'transfers' => 'Binalar arası köçürmə', 'changes' => 'Müqavilə dəyişiklikləri',
         'approvals' => 'Sifarişçinin təsdiqi', 'drawings' => 'Cizgilər', 'visits' => 'Əraziyə baxış',
     ];
@@ -66,7 +66,7 @@ class Kinds
     /** Who may see them: the same rights that open their pages. Whoever searches sees the projects, the estimates and the store. Debts are of several kinds, and each of those asks for itself. */
     private const RIGHTS = [
         'tenders' => 'see-tenders', 'offers' => 'see-tenders', 'contracts' => 'see-contracts', 'suppliers' => 'see-purchases', 'performers' => 'see-workers', 'machines' => 'see-workers', 'customers' => 'edit-projects',
-        'cash' => 'see-cash', 'works' => 'see-schedule', 'tasks' => 'see-tasks', 'preparations' => 'see-preparations', 'reports' => 'see-reports', 'invoices' => 'see-money', 'payments' => 'see-money', 'expenses' => 'see-money',
+        'cash' => 'see-cash', 'settlements' => 'see-settlements', 'works' => 'see-schedule', 'tasks' => 'see-tasks', 'preparations' => 'see-preparations', 'reports' => 'see-reports', 'invoices' => 'see-money', 'unpaid' => 'see-money', 'overdue' => 'see-money', 'payments' => 'see-money', 'expenses' => 'see-money',
         'requests' => 'see-requests', 'orders' => 'see-purchases', 'receipts' => 'see-stock', 'transfers' => 'see-stock', 'changes' => 'see-changes', 'approvals' => 'see-approvals', 'drawings' => 'check-drawings',
         'visits' => 'see-preparations', 'balances' => 'see-stock', 'estimates' => 'see-estimates',
     ];
@@ -75,7 +75,7 @@ class Kinds
     public const NAMES = ['projects', 'tenders', 'positions', 'suppliers', 'performers', 'machines', 'customers', 'cash', 'works', 'tasks', 'preparations', 'expenses'];
 
     /** What has a day of its own. Of the others nobody can say that there is nothing on a day. */
-    public const DATED = ['contracts', 'works', 'tasks', 'preparations', 'reports', 'invoices', 'payments', 'expenses', 'requests', 'orders', 'receipts', 'transfers', 'changes', 'drawings', 'visits'];
+    public const DATED = ['contracts', 'works', 'tasks', 'preparations', 'reports', 'invoices', 'unpaid', 'overdue', 'payments', 'expenses', 'requests', 'orders', 'receipts', 'transfers', 'changes', 'drawings', 'visits'];
 
     /** @var Eloquent<int, Project> the person's own, by id: open ones first, then the newest */
     public readonly Eloquent $projects;
@@ -156,7 +156,7 @@ class Kinds
     /** @return list<string> what is looked through if nobody has said what kind of thing is meant */
     public static function all(): array
     {
-        return array_values(array_diff(array_keys(self::HEADINGS), ['debts', 'balances', 'estimates', 'offers']));
+        return array_values(array_diff(array_keys(self::HEADINGS), ['debts', 'settlements', 'balances', 'estimates', 'offers', 'unpaid', 'overdue']));
     }
 
     /** @return Eloquent<int, Project> those that the words name */
@@ -209,6 +209,13 @@ class Kinds
     }
 
     /** To each those debts that the page shows him: the estimator who sees prices has nothing but the masters. */
+    /** What a customer owes and has paid, for all his projects that the person sees. */
+    private function settlements(array $words): Collection
+    {
+        return $this->projects->toBase()->pluck('customer')->unique('id')->filter(fn (Customer $customer) => self::fits($words, $customer->name))->values()
+            ->map(fn (Customer $customer) => ['url' => route('summary.customers', ['sifarisci' => $customer->id]), 'title' => $customer->name, 'hint' => '', 'value' => null]);
+    }
+
     private function debts(array $words): Collection
     {
         $isCash = $this->user->seesCash();
@@ -397,10 +404,21 @@ class Kinds
         ];
     }
 
-    private function invoices(array $words, bool $isNamed = false): Collection
+    private function unpaid(array $words): Collection
+    {
+        return $this->invoices($words, true, isOwed: true);
+    }
+
+    private function overdue(array $words): Collection
+    {
+        return $this->invoices($words, true, isOwed: true, isLate: true);
+    }
+
+    private function invoices(array $words, bool $isNamed = false, bool $isOwed = false, bool $isLate = false): Collection
     {
         $rows = new InvoiceRows($this->user);
-        $found = $this->narrow($rows->query()->with('supplier'), $words, $rows->orHas(...), $rows->orOfProject(...), $isNamed)->limit(Search::SHOWN + 1)->get();
+        $query = $rows->query()->with('supplier')->when($isOwed, fn (Builder $query) => $query->whereIntegerInRaw('invoices.id', InvoiceRows::owed($rows->debts())))->when($isLate, fn (Builder $query) => $query->pastDue());
+        $found = $this->narrow($query, $words, $rows->orHas(...), $rows->orOfProject(...), $isNamed)->limit(Search::SHOWN + 1)->get();
         $projects = $rows->projects($found->modelKeys());
 
         return $found->toBase()->map(fn (Invoice $invoice) => [

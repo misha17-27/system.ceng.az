@@ -176,6 +176,75 @@ class SearchPhrasesTest extends TestCase
         }
     }
 
+    /** A debt has two sides. */
+    public function test_who_owes_us_is_told_from_whom_we_owe(): void
+    {
+        $this->project->customer->update(['name' => 'Təhsil Tikinti MMC']);
+        $elshan = $this->performer('Elşən Məmmədov');
+        $customer = route('summary.customers', ['sifarisci' => $this->project->customer_id]);
+        foreach ([
+            route('summary.customers') => ['Bizə borcu olanlar', 'Bizə borc', 'Bizə kim borcludur?', 'Sifarişçi bizə nə qədər borcludur', 'borclu sifarişçilər', 'Sifarişçidən ödəniş', 'Sifarişçi nə qədər ödəyib', 'müştərinin avansı'],
+            $customer => ['Təhsil Tikintinin borcu', 'Təhsil Tikinti bizə borcludur', 'Təhsil Tikinti hesablaşma', 'Sifarişçi Təhsil Tikintinin borcu', 'Təhsil Tikintidən ödəniş'],
+            route('summary.statement') => ['Borcluyuq', 'Kimə borcluyuq', 'nə qədər ödəməliyik', 'borclu təchizatçılar', 'gecikmiş borclar'],
+            route('suppliers.show', $this->supplier->id).'#hesablasma' => ['Metal bizə borcludur', 'Metala borcluyuq', 'Metal hesablaşma'], route('performers.show', $elshan->id) => ['Elşənə borcluyuq'],
+        ] as $url => $texts) {
+            foreach ($texts as $text) {
+                $this->find($text, 'finance')->assertRedirect($url);
+            }
+        }
+        // Whoever is not shown who owes us learns nothing about it.
+        $this->assertSame([], $this->leads($this->find('Bizə kim borcludur', 'storekeeper')->assertSee('Bu bölmə sizə açıq deyil.')));
+        $this->assertNotContains($customer, $this->leads($this->find('Təhsil Tikintinin borcu', 'foreman')));
+    }
+
+    /** People ask about money with verbs, and a verb says less than the name of a paper. */
+    public function test_verbs_name_a_section_only_if_nothing_else_does(): void
+    {
+        $cement = $this->line('1', '100', more: ['name' => 'Sement']);
+        $this->receive($order = $this->buy([[$this->decided($cement, '40'), '40', '10']]), '30');
+        $this->invoice([[$cement, '10', '10']]);
+        $paid = $this->paid($this->account(), '50');
+        $spent = $this->spend('20');
+        $this->offer($signed = $this->tender(['name' => 'Stadion']));
+        $this->contract($signed, ['number' => 'M-15', 'dated_on' => '2026-12-21']);
+        foreach ([
+            'Nə qədər xərclədik' => route('expenses'), 'bu ay nə qədər xərcləmişik' => route('expenses.show', $spent->id), 'Ödədik' => route('payments'), 'Metala nə qədər ödəmişik' => route('payments.show', $paid->id),
+            'Məktəb üzrə nə qədər qazanmışıq?' => route('projects.result', $this->project->id), 'Məktəbin gəliri' => route('projects.result', $this->project->id), 'Məktəb gəlir və xərc' => route('projects.result', $this->project->id),
+            'Stadionun müqaviləsi nə vaxt bitir' => route('contracts.show', $signed->id), 'M-15 müqaviləsi bitib' => route('contracts.show', $signed->id),
+            'Məktəb smetasının yekunu' => route('estimates.show', $cement->estimate_id), 'Jurnalda kim nə dəyişib' => route('journal'), 'Təklifimiz qəbul olunub' => route('tenders'),
+        ] as $text => $url) {
+            $this->assertSame([$url], $this->leads($this->find($text)), $text);
+        }
+        // Without a material "gəlir" is the income, and with one it is on its way.
+        $this->assertEqualsCanonicalizing([route('stock.item', [$this->project->id, $cement->ref()]), route('orders.show', $order->id)], $this->leads($this->find('Məktəbə sement gəlir')));
+        // The journal is closed to him, and nothing else opens in its place.
+        $this->assertSame([], $this->leads($this->find('Jurnalda kim nə dəyişib', 'manager')->assertSee('Bu bölmə sizə açıq deyil.')));
+    }
+
+    public function test_invoices_that_are_not_paid_or_late_are_found(): void
+    {
+        $steel = $this->line('1', '100', more: ['name' => 'Armatur']);
+        $other = Supplier::create(['name' => 'Bakı Beton']);
+        $this->receive($this->buy([[$this->decided($steel, '90'), '90', '10']]), '90');
+        $late = $this->invoice([[$steel, '10', '10']], ['number' => 'A-1', 'dated_on' => '2026-12-01', 'due_on' => '2026-12-10']);
+        $open = $this->invoice([[$steel, '20', '10']], ['number' => 'A-2', 'due_on' => '2027-01-20']);
+        $paid = $this->invoice([[$steel, '30', '10']], ['number' => 'A-3', 'due_on' => '2026-12-28']);
+        $this->paid($this->account(), '300', ["{$paid->id}-{$this->project->id}" => '300']);
+        foreach ([
+            route('invoices', ['hal' => 'borc']) => ['Ödənilməmiş invoyslar', 'Ödənilməyib', 'invoyslar ödənilməyib'], route('invoices', ['hal' => 'gecikir']) => ['Hansı invoysların vaxtı keçib', 'Gecikmiş invoyslar', 'gecikən ödənişlər', 'Gecikmiş ödənişlər'],
+            route('tasks') => ['Gecikmiş tapşırıqlar', 'Vaxtı keçmiş tapşırıqlar'], route('invoices.show', $late->id) => ['Metalın gecikmiş invoysları', 'Məktəbin vaxtı keçmiş invoysu'],
+        ] as $url => $texts) {
+            foreach ($texts as $text) {
+                $this->assertSame([$url], $this->leads($this->find($text, 'finance')), $text);
+            }
+        }
+        $this->assertEqualsCanonicalizing([route('invoices.show', $late->id), route('invoices.show', $open->id)], $this->leads($this->find('Metalın ödənilməmiş invoysları', 'finance')));
+        // Of those with the number of the paid one none is late: it is shown, and the person is told.
+        $answer = $this->find('gecikmiş invoys A-3', 'finance')->assertOk()->assertSee('Vaxtı keçmiş belə invoys yoxdur.');
+        $this->assertSame([route('invoices.show', $paid->id)], $this->leads($answer));
+        $this->find("{$other->name} ödənilməmiş invoyslar", 'finance')->assertDontSee('A-1');
+    }
+
     /** "3 nömrəli sifariş" is the third one, and "1 nömrəli yaşayış binası" is a name. */
     public function test_the_word_for_a_number_says_nothing_by_itself(): void
     {
