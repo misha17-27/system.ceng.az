@@ -105,12 +105,13 @@ class AuthController extends Controller
             'password' => ['required', 'confirmed', 'different:current_password', Password::defaults()],
         ]);
         $user = $request->user();
+        $isNew = $user->must_change_password;
         $user->password = $data['password'];
         $user->must_change_password = false;
         $user->save();
         $dropped = $user->dropAssistantKeys();
         $request->session()->regenerate();
 
-        return redirect()->route('home')->with('success', 'Parol dəyişdirildi.'.($dropped ? ' Səsli köməkçinin açarları söndürüldü: onun üçün yeni açar yaradın.' : ''));
+        return redirect()->route('home')->with('success', 'Parol dəyişdirildi.'.($isNew ? ' Nəyi necə etmək «Təlimat» səhifəsində yazılıb.' : '').($dropped ? ' Səsli köməkçinin açarları söndürüldü: onun üçün yeni açar yaradın.' : ''));
     }
 }

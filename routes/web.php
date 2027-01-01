@@ -30,6 +30,7 @@ use App\Http\Controllers\EstimateLineController;
 use App\Http\Controllers\EstimateUpdateController;
 use App\Http\Controllers\ExpenseController;
 use App\Http\Controllers\GapController;
+use App\Http\Controllers\GuideController;
 use App\Http\Controllers\InvoiceController;
 use App\Http\Controllers\MachineController;
 use App\Http\Controllers\MontageController;
@@ -88,6 +89,9 @@ Route::middleware('auth')->group(function () {
     Route::post('cixis', [AuthController::class, 'logout'])->name('logout');
     Route::get('parol', [AuthController::class, 'password'])->name('password');
     Route::post('parol', [AuthController::class, 'savePassword'])->name('password.save');
+    Route::get('telimat/{name?}', [GuideController::class, 'show'])->name('guide');
+    Route::get('telimat/{name}/pdf', [GuideController::class, 'pdf'])->name('guide.pdf');
+    Route::get('telimat/{name}/sekil/{number}', [GuideController::class, 'picture'])->where('number', '[1-9][0-9]?')->name('guide.picture');
 
     Route::get('/', [ProjectController::class, 'index'])->name('home');
     Route::get('layihe/{id}', [ProjectController::class, 'show'])->name('projects.show');

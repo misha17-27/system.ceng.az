@@ -210,7 +210,7 @@ class Project extends Model
     {
         $manager = $this->contract?->manager;
 
-        return $manager?->is_active ? $manager : $this->members()->where('is_active', true)->whereHas('roles', fn (Builder $query) => $query->where('role', Role::Manager->value))->orderBy('users.id')->first();
+        return $manager?->is_active ? $manager : $this->loadMissing('members.roles')->members->sortBy('id')->first(fn (User $person) => $person->is_active && $person->hasRole(Role::Manager));
     }
 
     public function isClosed(): bool

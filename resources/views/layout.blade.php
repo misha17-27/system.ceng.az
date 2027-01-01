@@ -17,12 +17,14 @@
   <nav aria-label="Bölmələr">@include('partials.nav')</nav>
   @can('see-notices')@include('partials.bell')@endcan
   <div class="me">
+    <a href="{{ route('guide') }}" @if (request()->routeIs('guide')) aria-current="page" @endif>Təlimat</a>
     <a href="{{ route('password') }}" title="Parolu dəyiş">{{ auth()->user()->full_name }}</a>
     <form method="post" action="{{ route('logout') }}">@csrf<button class="link">Çıxış</button></form>
   </div>
   <details class="menu"><summary>Menyu</summary><nav aria-label="Menyu">@include('partials.nav')
     @can('use-assistant')<a href="{{ route('assistant') }}" @if (request()->routeIs('assistant*')) aria-current="page" @endif>Səsli köməkçi</a>@endcan
 
+    <a href="{{ route('guide') }}" @if (request()->routeIs('guide')) aria-current="page" @endif>Təlimat</a>
     <a href="{{ route('password') }}">Parolu dəyiş ({{ auth()->user()->full_name }})</a>
     <form method="post" action="{{ route('logout') }}">@csrf<button class="link">Çıxış</button></form></nav></details>
   @can('search')@include('partials.find')@endcan

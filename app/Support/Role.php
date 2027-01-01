@@ -28,4 +28,20 @@ enum Role: string
             self::Customer => 'Sifarişçi',
         };
     }
+
+    /** What the instruction of this role is called in docs/tehvil and in its address, see Guide. */
+    public function guide(): string
+    {
+        return match ($this) {
+            self::Director => 'rehber',
+            self::Admin => 'administrator',
+            self::Manager => 'layihe-rehberi',
+            self::Estimator => 'smeta-muhendisi',
+            self::Foreman => 'is-icracisi',
+            self::Buyer => 'satinalma',
+            self::Storekeeper => 'anbardar',
+            self::Finance => 'maliyye',
+            self::Customer => 'sifarisci',
+        };
+    }
 }
