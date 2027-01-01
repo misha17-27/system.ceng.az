@@ -10,6 +10,7 @@ use App\Support\Control\Duties;
 use App\Support\Money\Money;
 use App\Support\Notices;
 use App\Support\Role;
+use App\Support\Text;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
@@ -43,7 +44,16 @@ class UserController extends Controller
 
     private function form(Request $request, User $person)
     {
-        return view('users.form', ['person' => $person, 'ticks' => implode(',', $this->ticks($person, $request->user())), 'roles' => $this->assignableRoles($request->user()), 'projects' => Project::orderByDesc('id')->get()]);
+        return view('users.form', ['person' => $person, 'ticks' => implode(',', $this->ticks($person, $request->user())), 'roles' => $this->assignableRoles($request->user()), 'projects' => $this->projects()]);
+    }
+
+    /** @return array<int, string> what can be ticked, by id. Those that are over stand last and say so: with the years there are more and more of them. */
+    private function projects(): array
+    {
+        $over = ['closed' => Project::STATUSES['closed'], ...Project::TENDERS];
+
+        return Project::orderByRaw("case when status in ('closed', 'lost') then 1 else 0 end")->orderByDesc('id')->get(['id', 'code', 'name', 'status'])
+            ->mapWithKeys(fn (Project $project) => [$project->id => $project->title().(isset($over[$project->status]) ? ' ('.Text::lower($over[$project->status]).')' : '')])->all();
     }
 
     /** Only the director hands out the director role. */

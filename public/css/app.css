@@ -44,6 +44,11 @@ main{max-width:1180px;margin:0 auto;padding:28px 20px 64px}section{margin-top:40
 .field{margin-bottom:18px}.field>label:not(.check),legend{display:block;font-weight:600;margin-bottom:5px}fieldset{border:0;padding:0;margin:0;min-width:0}
 input:not([type=checkbox]),select,textarea{width:100%;min-height:48px;padding:9px 12px;border:1px solid #838da1;border-radius:4px;background:#fff;font:inherit;color:inherit}.bad input,.bad select,.bad textarea{border-color:var(--red);border-width:2px}
 .check{display:flex;align-items:center;gap:12px;min-height:48px;cursor:pointer;overflow-wrap:anywhere}.check input{width:24px;height:24px;min-height:0;padding:0;flex:none;accent-color:var(--navy)}
+/* Many ticks in a field that opens like a list. Closed, it says what is ticked. */
+.pick summary{display:flex;align-items:center;justify-content:space-between;gap:14px;min-height:48px;padding:9px 16px 9px 12px;border:1px solid #838da1;border-radius:4px;background:#fff;cursor:pointer;list-style:none}.pick summary::-webkit-details-marker{display:none}
+.pick summary span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}.pick summary::after{content:"";flex:none;width:10px;height:10px;margin-top:-5px;border:solid var(--navy);border-width:0 2px 2px 0;transform:rotate(45deg)}
+.pick[open] summary{border-radius:4px 4px 0 0}.pick[open] summary::after{margin-top:5px;transform:rotate(225deg)}.pick [hidden]{display:none}
+.pick>div{padding:4px 0;border:1px solid #838da1;border-top:0;border-radius:0 0 4px 4px;background:#fff}.pick>div>div{max-height:min(360px,50vh);overflow-y:auto;padding:0 12px}.pick .check{padding:8px 2px}.pick .check+.check{border-top:1px solid var(--line)}.pick input[type=search],.pick>div>.hint{width:calc(100% - 24px);margin:8px 12px}
 /* A few short answers beside each other. */
 .choices{display:flex;flex-wrap:wrap;gap:0 14px}.choices .check{gap:6px}.choices .check input{margin:0}
 td .fits{margin:12px 0 0}.fits .misfit{margin:0 0 4px 36px}@supports selector(:has(*)){.fits:not(:has(input[value="0"]:checked)) .misfit{display:none}}

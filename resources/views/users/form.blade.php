@@ -13,7 +13,8 @@
 @foreach ($roles as $role)<label class="check"><input type="checkbox" name="roles[]" value="{{ $role->value }}" @checked(in_array($role->value, $chosenRoles, true))> <span>{{ $role->label() }}</span></label>@endforeach
 </fieldset>@error('roles')<p class="wrong" role="alert">{{ $message }}</p>@enderror</div>
 <div class="field"><fieldset><legend>Layihələr</legend><input type="hidden" name="had" value="{{ $had }}">
-@forelse ($projects as $project)<label class="check"><input type="checkbox" name="projects[]" value="{{ $project->id }}" @checked(in_array($project->id, $chosenProjects, true))> <span>{{ $project->title() }}{{ $project->isTender() ? ' (tender)' : '' }}</span></label>@empty<p class="hint">Hələ layihə yoxdur.</p>@endforelse
+@if ($projects)@include('partials.choose', ['name' => 'projects', 'options' => $projects, 'chosen' => $chosenProjects, 'none' => 'Layihə seçilməyib', 'some' => 'layihə', 'find' => 'Layihənin kodu və ya adı', 'nothing' => 'Belə layihə yoxdur.'])
+@else<p class="hint">Hələ layihə yoxdur.</p>@endif
 </fieldset><div class="hint">Şirkət rəhbəri bütün layihələri görür.</div></div>
 @can('direct')<div class="field"><label class="check"><input type="checkbox" name="can_view_costs" value="1" @checked(old('_token') ? old('can_view_costs') : $person->can_view_costs)> <span>Alış qiymətlərini və mənfəəti görür</span></label><div class="hint">Smeta mühəndisi smeta yükləmək və qiymət təklifi hazırlamaq üçün bu icazəni almalıdır.</div></div>
 <div class="field"><label class="check"><input type="checkbox" name="can_use_assistant" value="1" @checked(old('_token') ? old('can_use_assistant') : $person->can_use_assistant)> <span>Səsli köməkçidən istifadə edir</span></label><div class="hint">Soruşduğu məlumat süni intellekt xidmətinə, xaricə göndərilir. Söndürsəniz, onun açarları dərhal dayanır.</div></div>@endcan
