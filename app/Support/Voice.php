@@ -21,6 +21,9 @@ class Voice
     /** How long a person will wait for an answer. */
     private const PATIENCE = 30;
 
+    /** Whisper has learned from films with subtitles. Out of silence and noise it hears their last words: thanks for watching. */
+    private const MADE_UP = '/\b(tesekkur|izledi[yg]iniz|m(ez)?elediy|thank you|altyazi)/';
+
     public static function ready(): bool
     {
         return trim((string) config('services.whisper.command')) !== '';
@@ -48,7 +51,7 @@ class Voice
         // Left behind only if the server was stopped in the middle.
         Storage::delete(array_filter(Storage::files('ses'), fn (string $old) => Storage::lastModified($old) < time() - self::PATIENCE * 2));
         try {
-            $answer = Process::timeout(self::PATIENCE)->run(self::command(Storage::path($path)));
+            $answer = Process::path(base_path())->timeout(self::PATIENCE)->run(self::command(Storage::path($path)));
         } catch (ProcessTimedOutException) {
             logger()->error('Voice search: the program from WHISPER_COMMAND took too long.');
 
@@ -79,6 +82,6 @@ class Voice
         $text = Text::clean(preg_replace('/\[[^\]]*\]|\([^)]*\)/u', ' ', mb_scrub($output)));
         $text = preg_replace('/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/u', '', mb_substr($text, 0, 100));
 
-        return $text === '' ? null : $text;
+        return $text === '' || preg_match(self::MADE_UP, Text::fold($text)) ? null : $text;
     }
 }

@@ -82,6 +82,34 @@ class VoiceTest extends TestCase
         }
     }
 
+    /** Heard by the real program on silence, a fan, a hammer, a keyboard, an engine and a beep. Nobody has said it, so nobody is led to a search for it. */
+    public function test_what_the_program_makes_up_out_of_noise_is_not_looked_for(): void
+    {
+        foreach (['İzlədiyiniz üçün təşəkkürlər.', 'Mələdiyiniz üçün xoğlar,', 'Məzələdiyiniz üçün təşəkkürlər, bu təşəkkürlər.', 'Mələdiyə', 'Mələdiyətlər.', 'Thank you.', 'Altyazı M.K.'] as $noise) {
+            Process::fake(['*' => $noise]);
+            $this->say()->assertStatus(422)->assertJson(['message' => 'Səs başa düşülmədi.']);
+        }
+        // Words that only look like it.
+        foreach (['Bələdiyyə binası', 'möhkəmlədiyimiz divar', 'izolyasiya'] as $said) {
+            Process::fake(['*' => $said]);
+            $this->say()->assertOk()->assertExactJson(['text' => $said]);
+        }
+    }
+
+    /** The program lies in the folder of the system, and its line in .env stays right wherever this folder is. */
+    public function test_the_program_may_be_named_from_the_folder_of_the_system(): void
+    {
+        $folder = null;
+        Process::fake(function ($process) use (&$folder): ProcessResult {
+            $folder = $process->path;
+
+            return Process::result('dam');
+        });
+        config(['services.whisper.command' => 'storage\\app\\whisper\\whisper-cli.exe -m storage\\app\\whisper\\model.bin -f {file}']);
+        $this->say()->assertOk();
+        $this->assertSame(base_path(), $folder);
+    }
+
     public function test_a_recording_that_was_left_behind_is_deleted_by_the_next_one(): void
     {
         Process::fake(['*' => 'dam']);

@@ -2,12 +2,14 @@
 // if it was heard wrong, it is corrected there.
 // First the browser is asked to understand Azerbaijani itself. If it cannot, the recording goes to our own server,
 // and where that is not set up either, the page says which browser can do it.
+// Brave has the means to ask and nobody who answers: it is not asked at all, or the first words would be lost in the meantime.
 (() => {
   const form = document.querySelector('.find');
   const mic = form.querySelector('.mic');
   const field = form.elements.q;
   const note = form.querySelector('[role=status]');
   const LIMIT = 10;
+  const PAUSE = 1.5;
   const RATE = 16000;
   const Ear = window.SpeechRecognition || window.webkitSpeechRecognition;
   // Browsers give the microphone only to HTTPS and to this computer itself.
@@ -17,7 +19,8 @@
   const CANNOT = isApple ? 'Bu telefon danışığı yazıya çevirə bilmir. Mətnlə axtarın.' : 'Bu brauzer danışığı yazıya çevirə bilmir. Saytı Chrome və ya Edge ilə açın, ya da mətnlə axtarın.';
   const REFUSED = `Mikrofona icazə verilməyib. ${isApple ? 'Mətnlə axtarın.' : 'Ünvanın solundakı işarəni basıb icazə verin. Belə işarə yoxdursa, saytı Chrome və ya Edge ilə açın.'}`;
   const MISSING = 'Mikrofon tapılmadı. Mətnlə axtarın.';
-  let understands = Boolean(Ear && window.isSecureContext);
+  const SILENCE = 'Səs eşidilmədi. Düyməni basın və yenidən deyin.';
+  let understands = Boolean(Ear && window.isSecureContext && !navigator.brave);
   let stop = null;
 
   const say = (text) => { note.textContent = text; };
@@ -53,24 +56,45 @@
       if (result) { heard(result); return; }
       if (problem === 'not-allowed') { type(REFUSED); return; }
       if (problem === 'audio-capture') { type(MISSING); return; }
-      // Brave has the microphone and nobody who understands it, and says “network”. So does Chrome without the internet, which can do it again later.
+      // A browser with nobody who understands says “network”. So does Chrome without the internet, which can do it again later.
       if (['language-not-supported', 'service-not-allowed', 'network'].includes(problem)) {
         const isOffline = problem === 'network' && !navigator.onLine;
         understands = isOffline && !records;
         if (records) { record(); } else { type(isOffline ? 'Səslə axtarış üçün internet lazımdır. Mətnlə axtarın.' : ''); }
         return;
       }
-      say('Səs eşidilmədi. Düyməni basın və yenidən deyin.');
+      say(SILENCE);
     };
     ear.start();
     listening(() => ear.stop());
     say('Danışın…');
   };
 
-  // One channel, 16 000 samples a second, 16 bits: speech programs read it without converting.
+  // Whoever has said something and then is silent for a while has finished. Where it is too loud to tell, the button and the ten seconds remain.
+  const onceSilent = (stream, finish) => {
+    const sound = new AudioContext();
+    const meter = sound.createAnalyser();
+    const wave = new Float32Array(meter.fftSize);
+    sound.createMediaStreamSource(stream).connect(meter);
+    let quietest = 0.02;
+    let spoken = 0;
+    let last = 0;
+    const timer = setInterval(() => {
+      meter.getFloatTimeDomainData(wave);
+      const level = Math.sqrt(wave.reduce((sum, sample) => sum + sample * sample, 0) / wave.length);
+      if (level) { quietest = Math.min(quietest, level); }
+      if (level > Math.max(0.01, quietest * 3)) { spoken += 1; last = performance.now(); }
+      // The press of the button itself is heard as well, but it is short.
+      if (spoken > 3 && performance.now() - last > PAUSE * 1000) { finish(); }
+    }, 100);
+    return () => { clearInterval(timer); sound.close(); };
+  };
+
+  // One channel, 16 000 samples a second, 16 bits: speech programs read it without converting. Nothing if the microphone has heard nothing at all.
   const wav = async (blob) => {
     const sound = await new OfflineAudioContext(1, 1, RATE).decodeAudioData(await blob.arrayBuffer());
     const samples = sound.getChannelData(0).subarray(0, LIMIT * RATE);
+    if (!samples.some((sample) => Math.abs(sample) > 0.003)) { return null; }
     const view = new DataView(new ArrayBuffer(44 + samples.length * 2));
     const text = (at, letters) => { [...letters].forEach((letter, i) => view.setUint8(at + i, letter.charCodeAt(0))); };
     text(0, 'RIFF'); view.setUint32(4, 36 + samples.length * 2, true); text(8, 'WAVEfmt ');
@@ -99,20 +123,26 @@
     }
     const recorder = new MediaRecorder(stream);
     const parts = [];
-    const timer = setTimeout(() => recorder.stop(), LIMIT * 1000);
+    const finish = () => { if (recorder.state === 'recording') { recorder.stop(); } };
+    const timer = setTimeout(finish, LIMIT * 1000);
+    const forget = onceSilent(stream, finish);
     recorder.ondataavailable = (event) => { parts.push(event.data); };
     recorder.onstop = async () => {
       clearTimeout(timer);
+      forget();
       stream.getTracks().forEach((track) => track.stop());
       listening(null);
       mic.disabled = true;
-      say('Səs yazıya çevrilir…');
-      try { await send(await wav(new Blob(parts))); } catch { type(); }
+      say('Səs yazıya çevrilir. Bir neçə saniyə gözləyin…');
+      try {
+        const sound = await wav(new Blob(parts));
+        if (sound) { await send(sound); } else { say(SILENCE); }
+      } catch { type(); }
       mic.disabled = false;
     };
     recorder.start();
-    listening(() => recorder.stop());
-    say('Danışın. Bitirəndə düyməni yenidən basın.');
+    listening(finish);
+    say('Danışın. Bitirəndə bir az gözləyin və ya düyməni yenidən basın.');
   };
 
   mic.addEventListener('click', () => {
