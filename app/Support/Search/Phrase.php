@@ -1,0 +1,210 @@
+<?php
+
+namespace App\Support\Search;
+
+use App\Support\Text;
+use Illuminate\Support\Carbon;
+
+/**
+ * What somebody has typed or said, taken apart. "Metal Servisə nə qədər borcumuz var" asks for a debt and names "Metal Servis".
+ * People speak in sentences, so the words that only ask are told from those that name something, days from names, and endings from words.
+ */
+class Phrase
+{
+    /** What may follow a word: people also say "borcu", "qalığından", "dəyişiklikləri" and "smetaları", but "Borçalı" is a name. */
+    private const ENDINGS = '(l[ae]r)?([iu]|s[iu]|[iu]?[mn]|[iu]?[mn][iu]z)?(n?[iuae]|y[iuae]|l[ae]|[ny]?[iu]n|n?d[ae](n|k[iu])?)?(d[iu]r)?(m[iu])?';
+
+    /** What is one thing in two words. An ending may follow. */
+    private const PAIRS = [
+        'bu gun(ku)?(?= )' => 'bugun', 'bu ay(ki|in|da)?(?= )' => 'ay0', 'kecen ay(ki|in|da)?(?= )' => 'ay1', '(emek|is) haqq[iu]?' => 'maas', 'hesab faktura' => 'faktura',
+        'geri qal(ir|an|ib)(?= )' => 'gecikir', '(sifarisci|musteri)(n?in|ler|lerin)? borc[a-z]*' => 'musteriborcu', 'smetadan kenar' => 'kenar', 'plan( ve)? fakt' => 'fakt',
+    ];
+
+    /** The words that name a section of the site, the strongest first: "Metal Servis təchizatçısının borcu" is about the debt. Some name two. */
+    private const KINDS = [
+        'musteriborcu' => ['settlements'], 'borc|dolq' => ['debts'], 'kassa|bank|pul|hesab' => ['cash'], 'qali[qgb]|qal(?:ir|di|an)' => ['balances'], 'deyisikli[kgy]|deyis(?:di|ib|ir)|razilasdirilmamis' => ['changes'], 'smeta' => ['estimates'],
+        'invoys|faktura|hesab-faktura' => ['invoices'], 'odenis|odeme|avans' => ['payments'], 'xerc' => ['expenses'], 'sifaris|teleb|zayavka' => ['requests', 'orders'], 'satinalma|alis' => ['orders'],
+        'gelecek|gelir|yolda|catismir|catmir|catismayan' => ['orders', 'balances'], 'qebul|qaime|nakladnoy' => ['receipts'], 'kocurme' => ['transfers'], 'hesabat|gorul(?:ub|en|ur|mus)' => ['reports'],
+        'qrafi[kgy]|bitir|bitecek|bitib|baslayir|baslayacaq|baslayib|qurtarir|qurtaracaq' => ['works'], 'tapsiri[qg]' => ['tasks'], 'hazirli[qg]' => ['preparations'],
+        'cizgi|certyoj' => ['drawings'], 'muqavile' => ['contracts'], 'teklif' => ['offers'], 'baxis' => ['visits'], 'davamiyyet|gel(?:ib|en|meyib|meyen)' => ['attendance'], 'maas|zarplata' => ['salaries'],
+        'razilasma' => ['deals'], 'gozle(?:yir|yen)' => ['waiting'], 'tesdi[qg]' => ['approvals'], 'nezaret|gecik(?:ir|en|ib|me)' => ['control'], 'yekun' => ['summary'], '(?:plan-)?fakt' => ['planfact'],
+        'hesablasma' => ['statement'], 'netice|menfeet|qazanc' => ['results'], 'yoxlama|ferq' => ['check'], 'kenar' => ['extras'],
+        'techizatci' => ['suppliers'], 'sifarisci|musteri' => ['customers'], 'usta|briqada|briqadir|podratci|isci|fehle' => ['performers'], 'texnika|masin' => ['machines'], 'emekdas|komanda' => ['staff'],
+        'tender' => ['tenders'], 'layihe|obyekt' => ['projects'], 'anbar|sklad' => ['stock'], 'istirahet|bayram|mezuniyyet|xesteli[kgy]' => ['daysoff'], 'bildiris' => ['notices'],
+        'telimat' => ['guide'], 'komekci' => ['assistant'], 'bal' => ['score'], 'parol|sifre' => ['password'], 'jurnal' => ['journal'], 'panel' => ['panel'],
+    ];
+
+    /** What is known by its number. Only there "beş" is 5: elsewhere "İki mərtəbəli" is a name. */
+    private const NUMBERED = ['changes', 'invoices', 'payments', 'expenses', 'requests', 'orders', 'receipts', 'transfers', 'approvals'];
+
+    /** Questions, requests and small words. They say nothing about what is looked for. */
+    private const ASKING = 'ne|nece|neceye|neceyedir|qeder|qederdir|hansi|hansidir|hansilar|hara|haraya|harada|haradadir|hardadir|hardadi|haradan|hardan|kim|kime|kimin|kimde|kimdir|kimdedir|kimler|nedir|niye|hacan|'
+        .'var|varmi|vardir|varimi|yox|yoxdur|yoxsa|goster|gosterin|gostersin|tap|tapin|tapmaq|ac|acin|acmaq|axtar|axtarin|axtarmaq|de|deyin|deyersen|soyle|soyleyin|bax|baxaq|baxmaq|ver|verin|getir|getirin|'
+        .'isteyirem|isteyirik|lazimdir|lazim|olar|olarmi|zehmet|olmasa|xahis|edirem|et|ele|elemek|etmek|olan|olub|edilen|edilib|yazilan|menim|mene|mende|bize|bizim|bizde|onun|ve|ile|ucun|uzre|haqqinda|haqda|barede|aid|'
+        .'bu|hemin|indi|hele|en|son|sonuncu|axirinci|yeni|butun|hami|hamisi|hamisini|her|daha|cari|hefte|hefteki|getdi|oldu|deyis|deyismek|dusub|qeyd|boyuk|kicik|cox|az|isleyir|isleyen|edir|edib|etmeli|etmeliyem|gorum|gore|bilmek|bilerem';
+
+    /** The same, but with endings: "telefonu", "nömrəsi", "işləri". */
+    private const BESIDES = 'nomre|telefon|unvan|ad|is|qiymet|material|mehsul|miqdar|mebleg|sened|melumat|siyahi|sehife|bolme|gun|tarix|vaxt|veziyyet|il|eded';
+
+    private const DAYS = ['sragagun' => -2, 'dunen' => -1, 'bugun' => 0, 'sabah' => 1];
+
+    private const MONTHS = ['yanvar', 'fevral', 'mart', 'aprel', 'may', 'iyun', 'iyul', 'avqust', 'sentyabr', 'oktyabr', 'noyabr', 'dekabr'];
+
+    private const NUMERALS = [
+        'sifir' => 0, 'bir' => 1, 'iki' => 2, 'uc' => 3, 'dord' => 4, 'bes' => 5, 'alti' => 6, 'yeddi' => 7, 'sekkiz' => 8, 'doqquz' => 9, 'on' => 10, 'iyirmi' => 20, 'otuz' => 30, 'qirx' => 40,
+        'elli' => 50, 'altmis' => 60, 'yetmis' => 70, 'seksen' => 80, 'doxsan' => 90, 'yuz' => 100, 'min' => 1000,
+    ];
+
+    /** @var list<string> all but the words that only ask */
+    public readonly array $words;
+
+    /** @var list<string> the same without those that name a section */
+    public readonly array $rest;
+
+    /** @var list<array{kinds: list<string>, rest: list<string>}> the sections that are named, the strongest first, and the other words of each */
+    public readonly array $sections;
+
+    /** The day that was named. */
+    public readonly ?Carbon $day;
+
+    /** @var array<string, string> a word as it was typed */
+    private array $typed = [];
+
+    public function __construct(string $text)
+    {
+        foreach (explode(' ', Text::clean(mb_scrub($text))) as $word) {
+            $this->typed[Text::words($word)[0] ?? ''] ??= preg_replace('/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/u', '', $word);
+        }
+        $said = ' '.implode(' ', Text::words($text)).' ';
+        foreach (self::PAIRS as $pair => $one) {
+            $said = preg_replace("/(?<= ){$pair}/", $one, $said);
+        }
+        $said = self::dates(array_values(array_filter(explode(' ', $said), fn (string $word) => $word !== '')));
+        $tells = array_values(array_filter($said, fn (string $word) => ! preg_match('/^(?:'.self::ASKING.'|(?:'.self::BESIDES.')'.self::ENDINGS.')$/', $word)));
+        // One word alone is what is looked for, whatever it is. Of several that only ask nothing is left: "nə var, nə yox".
+        $words = $tells !== [] || count($said) === 1 ? ($tells ?: $said) : array_values(preg_grep('/^(?:'.self::ASKING.')$/', $said, PREG_GREP_INVERT));
+        $without = fn (string $names, array $words) => array_values(preg_grep("/^(?:{$names})".self::ENDINGS.'$/', $words, PREG_GREP_INVERT));
+        $named = array_filter(self::KINDS, fn (string $name) => $without($name, $words) !== $words, ARRAY_FILTER_USE_KEY);
+        if (array_intersect(array_merge(...array_values($named)), self::NUMBERED)) {
+            $words = self::figures($words);
+        }
+        $this->words = array_map(self::soft(...), $words);
+        $this->rest = array_map(self::soft(...), $without(implode('|', array_keys(self::KINDS)), $words));
+        $this->sections = array_map(fn (string $name, array $kinds) => ['kinds' => $kinds, 'rest' => array_map(self::soft(...), $without($name, $words))], array_keys($named), $named);
+        $dates = array_values(array_filter($this->rest, self::isDate(...)));
+        $this->day = $dates ? self::dayOf($dates[0]) : null;
+    }
+
+    /** As it was typed, with its own letters. */
+    public function typed(string $word): string
+    {
+        return $this->typed[strtolower($word)] ?? strtolower($word);
+    }
+
+    /** "25.12.2026", and also "25.12." and ".12.": a day without its year and a whole month. */
+    public static function isDate(string $word): bool
+    {
+        return preg_match('/^(\d{1,2})?\.\d{2}\.(\d{4})?$/', $word) === 1;
+    }
+
+    /** @return list<string> what the word may be without its endings, the longest first: "sementin" is "sementi" or "sement" */
+    public static function stems(string $word): array
+    {
+        [$word, $stems] = [strtolower($word), []];
+        for ($length = mb_strlen($word) - 1; $length >= 3; $length--) {
+            if (preg_match('/^'.self::ENDINGS.'$/', mb_substr($word, $length))) {
+                $stems[] = self::soft(mb_substr($word, 0, $length));
+            }
+        }
+
+        return $stems;
+    }
+
+    /** The last letter of a word changes before an ending: "torpaq" and "torpağı", "dirək" and "dirəyi". See Words. */
+    private static function soft(string $word): string
+    {
+        return preg_match('/^[a-z]{3,}[qgky]$/', $word) ? substr($word, 0, -1).(in_array($word[-1], ['q', 'g'], true) ? 'Q' : 'K') : $word;
+    }
+
+    /**
+     * Days as they stand in documents: "dünənki" is 31.12.2026, "25 dekabr" is 25.12., "dekabrın 25-i" too.
+     *
+     * @param  list<string>  $words
+     * @return list<string>
+     */
+    private static function dates(array $words): array
+    {
+        $dates = [];
+        for ($i = 0; $i < count($words); $i++) {
+            $word = $words[$i];
+            if (preg_match('/^('.implode('|', array_keys(self::DAYS)).')(k[iu])?'.self::ENDINGS.'$/', $word, $day)) {
+                $dates[] = today()->addDays(self::DAYS[$day[1]])->format('d.m.Y');
+            } elseif (preg_match('/^ay([01])$/', $word, $ago)) {
+                $dates[] = today()->startOfMonth()->subMonths((int) $ago[1])->format('.m.Y');
+            } elseif (preg_match('/^('.implode('|', self::MONTHS).')([iu]n|[iu]|d[ae](k[iu])?)?$/', $word, $month)) {
+                $before = self::figures($dates);
+                $day = $before !== [] && self::isDay(end($before)) ? array_pop($before) : null;
+                $dates = $day === null ? $dates : $before;
+                if ($day === null && self::isDay(self::figures(array_slice($words, $i + 1))[0] ?? '')) {
+                    $after = self::figures(array_slice($words, $i + 1));
+                    [$day, $words, $i] = [$after[0], $after, 0];
+                }
+                $year = preg_match('/^(20\d\d)(-?[a-z]{1,4})?$/', $words[$i + 1] ?? '', $year) ? $year[1] : '';
+                $i += $year === '' ? 0 : 1;
+                $dates[] = ($day === null ? '' : sprintf('%02d', $day)).sprintf('.%02d.', array_search($month[1], self::MONTHS, true) + 1).$year;
+            } else {
+                $dates[] = $word;
+            }
+        }
+
+        return $dates;
+    }
+
+    private static function isDay(string $word): bool
+    {
+        return preg_match('/^\d{1,2}$/', $word) === 1 && $word >= 1 && $word <= 31;
+    }
+
+    /** The last such day that has been; nothing for a whole month. */
+    private static function dayOf(string $date): ?Carbon
+    {
+        [$day, $month, $year] = explode('.', $date);
+        if ($day === '' || ! checkdate((int) $month, (int) $day, (int) ($year ?: 2024))) {
+            return null;
+        }
+        $found = Carbon::createFromDate((int) ($year ?: today()->year), (int) $month, (int) $day)->startOfDay();
+
+        return $year === '' && $found->isFuture() ? $found->subYear() : $found;
+    }
+
+    /**
+     * Numbers that were said in words, and "25-ci": a program that hears writes them as it likes.
+     *
+     * @param  list<string>  $words
+     * @return list<string>
+     */
+    private static function figures(array $words): array
+    {
+        [$figures, $sum, $part] = [[], null, 0];
+        foreach ([...$words, null] as $word) {
+            $number = $word === null ? null : self::NUMERALS[preg_replace('/(?<=.)[iu]?nc[iu]$/', '', $word)] ?? null;
+            if ($number !== null) {
+                [$sum, $part] = match ($number) {
+                    1000 => [($sum ?? 0) + max(1, $part) * 1000, 0],
+                    100 => [$sum ?? 0, max(1, $part) * 100],
+                    default => [$sum ?? 0, $part + $number],
+                };
+
+                continue;
+            }
+            if ($sum !== null) {
+                [$figures[], $sum, $part] = [(string) ($sum + $part), null, 0];
+            }
+            if ($word !== null) {
+                $figures[] = preg_replace('/^(\d{1,9})-?(?:[iu]?nc[iu]|c[iu]|[iu]|n[iuae]|y[ae]|d[ae]n?)$/', '$1', $word);
+            }
+        }
+
+        return $figures;
+    }
+}

@@ -60,7 +60,7 @@ use App\Support\Schedule\Schedule;
 use App\Support\Schedule\Warning;
 use App\Support\Schedule\Warnings;
 use App\Support\Schedule\WorkMaterial;
-use App\Support\Search;
+use App\Support\Search\Search;
 use App\Support\Summary\Expected;
 use App\Support\Supply\DirectUse;
 use App\Support\Supply\Items;
@@ -330,7 +330,7 @@ class Answers
     /** Nobody has said which project, so the balance is looked for in all of them, as in the search field. */
     private function everywhere(string $words, string $material): string
     {
-        $found = (new Search($this->user, $words))->balances();
+        $found = Search::balances($this->user, $words);
         if ($found->isEmpty()) {
             throw new UnclearQuestion("“{$material}” heç bir layihədə tapılmadı. Daha qısa söz və ya materialın kodunu yazın.");
         }
@@ -898,14 +898,12 @@ class Answers
     public function search(string $text): string
     {
         $search = new Search($this->user, $text);
-        $pages = $search->pages();
-        $groups = $pages->isNotEmpty() ? [$search->heading() => $pages] : $search->everything();
-        if ($groups === []) {
+        if ($search->groups === []) {
             throw new UnclearQuestion("“{$text}” üzrə heç nə tapılmadı. Daha qısa söz yazın.");
         }
         $row = fn (array $row) => self::row($row['title'], [$row['hint'], ($row['isPlan'] ?? false ? 'smetada ' : '').$row['value'], $row['kept'] ?? null, $row['url']]);
 
-        return self::answer(route('search', ['q' => $text]), ...array_map(fn (string $name, Collection $rows) => self::looked($name, $rows, $row, self::THINGS), array_keys($groups), $groups));
+        return self::answer(route('search', ['q' => $text]), $search->notes, ...array_map(fn (string $kind, Collection $rows) => self::looked(Search::heading($kind), $rows, $row, self::THINGS), array_keys($search->groups), $search->groups));
     }
 
     /** @return Collection<int, Project> by id: open ones first, then the newest */

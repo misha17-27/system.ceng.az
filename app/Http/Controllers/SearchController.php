@@ -2,7 +2,7 @@
 
 namespace App\Http\Controllers;
 
-use App\Support\Search;
+use App\Support\Search\Search;
 use App\Support\Voice;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -13,12 +13,13 @@ class SearchController extends Controller
     {
         $query = $this->word($request, 'q');
         $search = new Search($request->user(), $query);
-        $pages = $search->pages();
-        if ($pages->count() === 1) {
-            return redirect()->to($pages[0]['url']);
+        if ($search->page !== null) {
+            // What was said stays in the field of the page that opens: if it was heard wrong, it can be corrected there.
+            return redirect()->to($search->page)->with('asked', $query);
         }
+        $only = $this->word($request, 'bolme');
 
-        return view('search', ['query' => $query, 'choose' => $pages->isNotEmpty(), 'groups' => $pages->isNotEmpty() ? [$search->heading() => $pages] : $search->everything()]);
+        return view('search', ['query' => $query, 'search' => $search, 'only' => isset($search->groups[$only]) ? $only : null]);
     }
 
     /** The page puts the text into the field, where it can be corrected. */

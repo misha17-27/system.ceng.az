@@ -13,6 +13,8 @@ class Words
     /** The signs of the kelvin, the ohm and the angstrom look like letters and are none: they come with what is copied from data sheets. */
     private const WRITTEN = [
         'c' => 'cCçÇ', 'e' => 'eEəƏ', 'g' => 'gGğĞ', 'i' => 'iIıİ', 'k' => "kK\u{212A}", 'o' => 'oOöÖ', 's' => 'sSşŞ', 'u' => 'uUüÜ', 'å' => "åÅ\u{212B}", 'ω' => "ωΩ\u{2126}",
+        // A word may end in a letter that changes before an ending: "torpaq" and "torpağı", "dirək" and "dirəyi". Folded words have small letters only, so a capital one stands for both.
+        'Q' => 'qQgGğĞ', 'K' => "kKyY\u{212A}",
     ];
 
     /**
@@ -51,6 +53,12 @@ class Words
      */
     public static function named(array $names, string $word): array
     {
-        return array_keys(array_filter($names, fn (string $name) => str_contains(Text::fold($name), $word)));
+        return array_keys(array_filter($names, fn (string $name) => self::has(Text::fold($name), $word)));
+    }
+
+    /** Whether a folded text has the word: the same as in(), for what is here already. */
+    public static function has(string $text, string $word): bool
+    {
+        return str_contains($text, strtolower($word)) || str_contains($text, strtr($word, ['Q' => 'g', 'K' => 'y']));
     }
 }

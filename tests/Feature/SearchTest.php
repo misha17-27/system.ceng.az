@@ -6,7 +6,7 @@ use App\Models\Change;
 use App\Models\Estimate;
 use App\Models\EstimateLine;
 use App\Models\Supplier;
-use App\Support\Search;
+use App\Support\Search\Search;
 use App\Support\Text;
 use App\Support\Words;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -43,7 +43,8 @@ class SearchTest extends TestCase
         foreach (['dam ortuyu', 'DAM ÖRTÜYÜ', 'Dam örtüyü', 'DAM ORTUYU', 'örtüyü dam', '  Dam   örtüyü. ', '“dam örtüyü”?', 'ORTUY'] as $text) {
             $this->find($text)->assertOk()->assertSee('B01-014 Dam örtüyü')->assertDontSee('Sement');
         }
-        $this->find('dam sement')->assertSee('heç nə tapılmadı')->assertDontSee('B01-014');
+        // No line has both words. Then each of them is shown, and the page says so.
+        $this->find('dam sement')->assertSee('Bütün sözlər birlikdə heç yerdə yoxdur')->assertSee('B01-014 Dam örtüyü')->assertSee('B01-103 Sement');
     }
 
     public function test_the_database_finds_a_word_however_it_is_written(): void
@@ -86,12 +87,14 @@ class SearchTest extends TestCase
         $this->ask($this->cement, '10');
         foreach ([
             'mekteb' => 'L-001 Məktəb', 'l-001' => 'L-001 Məktəb', 'b01-014' => 'B01-014 Dam örtüyü', 'ruflon' => 'B01-014 Dam örtüyü', 'm400' => 'B01-103 Sement', 'dam isleri' => 'B01-014 Dam örtüyü',
-            'metal' => 'Metal MMC', 'btm-77' => 'İnvoys № BTM-77', '№ BTM-77' => 'İnvoys № BTM-77', 'sifarişi № 1' => 'Material sifarişi № 1', 'foreman' => 'Material sifarişi № 1',
+            'metal' => 'Metal MMC', 'btm-77' => 'İnvoys № BTM-77', '№ BTM-77' => 'İnvoys № BTM-77', 'foreman' => 'Material sifarişi № 1',
             // A request is found by what it asks for, and a project narrows the search down.
             'sement' => 'Material sifarişi № 1', 'sement məktəb' => 'B01-103 Sement',
         ] as $text => $found) {
             $this->find($text)->assertOk()->assertSee($found);
         }
+        // A number that is named with its kind is that very one.
+        $this->find('sifarişi № 1')->assertRedirect(route('requests.show', 1));
         // The name of a project alone does not bring up everything there is in it.
         $this->find('mekteb')->assertDontSee('Sement')->assertDontSee('BTM-77')->assertDontSee('Material sifarişi');
     }
@@ -124,11 +127,14 @@ class SearchTest extends TestCase
         $rauf = $this->performer('Rauf Həsənov', more: ['phone' => '050 123 45 67', 'speciality' => 'suvaqçı']);
         $crew = $this->performer('Rəşadın dəstəsi', 'crew');
         $page = fn (string $text, string $who) => $this->said($this->find($text, $who)->assertOk());
-        foreach (['rauf', 'HƏSƏNOV', 'rauf usta', 'usta rauf suvaqçı', '0501234567', '+994 50 123-45-67', '123 45 67'] as $text) {
+        foreach (['rauf usta', 'usta rauf suvaqçı', 'Rauf ustanın telefonu'] as $text) {
+            $this->find($text, 'foreman')->assertRedirect(route('performers.show', $rauf->id));
+        }
+        foreach (['rauf', 'HƏSƏNOV', 'Raufun telefonu', '0501234567', '+994 50 123-45-67', '123 45 67'] as $text) {
             $this->assertStringContainsString('Ustalar və podratçılar Rauf Həsənov Usta, suvaqçı 050 123 45 67', $page($text, 'foreman'), $text);
         }
         $this->find('rauf', 'foreman')->assertSee(route('performers.show', $rauf->id))->assertDontSee('Rəşadın');
-        $this->find('briqada rəşad', 'estimator')->assertSee(route('performers.show', $crew->id))->assertDontSee('Rauf');
+        $this->find('briqada rəşad', 'estimator')->assertRedirect(route('performers.show', $crew->id));
         foreach (['buyer', 'storekeeper'] as $who) {
             $this->find('rauf', $who)->assertOk()->assertSee('heç nə tapılmadı')->assertDontSee('Həsənov');
         }
@@ -301,11 +307,6 @@ class SearchTest extends TestCase
         $this->find('smeta dam örtüyü')->assertOk()->assertSee('B01-014 Dam örtüyü');
         $this->find('borc sement')->assertOk()->assertSee('B01-103 Sement');
         $this->find('təchizatçı sement')->assertOk()->assertSee('B01-103 Sement');
-        $this->find('borc')->assertOk()->assertSee('heç nə tapılmadı');
-        // Whoever types a whole question here reads where it is answered, if they may ask there.
-        $question = 'Anbarda nə qədər suvaq qalıb?';
-        $this->find($question, 'director')->assertSee('heç nə tapılmadı')->assertSee('Axtarış bütöv sualları başa düşmür')->assertSee(route('assistant'), false);
-        $this->find($question, 'foreman')->assertSee('heç nə tapılmadı')->assertDontSee('bütöv sualları');
         // A word that names a page may be a part of a name.
         $this->line('30', '1', more: ['name' => 'Smeta lövhəsi']);
         $this->find('smeta lövhəsi')->assertOk()->assertSee('B01-030 Smeta lövhəsi');

@@ -299,7 +299,7 @@ class LongListsTest extends TestCase
         $this->get(route('search', ['q' => 'kerpic']))->assertSee('Hamısı göstərilmir');
         $this->assertSame(['2'], $numbers('boru'));
         $this->assertSame(['2'], $numbers('məktəb boru foreman'));
-        $this->assertSame(['23', '13', '3'], $numbers('sifarişi № 3'));
+        $this->get(route('search', ['q' => 'sifarişi № 3']))->assertRedirect(route('requests.show', MaterialRequest::where('number', 3)->sole()->id));
         MaterialRequest::where('number', 2)->sole()->lines()->update(['status' => 'cancelled']);
         $this->assertSame([], $numbers('boru'));
     }

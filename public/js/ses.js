@@ -1,6 +1,6 @@
 // The microphone next to the search field. What was said goes into the field, where it can be corrected; the person searches.
 // First the browser is asked to understand Azerbaijani itself. If it cannot, the recording goes to our own server,
-// and where that is not set up either, the button says to type.
+// and where that is not set up either, the page says which browser can do it.
 (() => {
   const form = document.querySelector('.find');
   const mic = form.querySelector('.mic');
@@ -11,6 +11,11 @@
   const Ear = window.SpeechRecognition || window.webkitSpeechRecognition;
   // Browsers give the microphone only to HTTPS and to this computer itself.
   const records = Boolean(form.dataset.voice && navigator.mediaDevices?.getUserMedia && window.MediaRecorder && window.OfflineAudioContext);
+  // No browser of an iPhone understands Azerbaijani, and another one would not help.
+  const isApple = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const CANNOT = isApple ? 'Bu telefon danışığı yazıya çevirə bilmir. Mətnlə axtarın.' : 'Bu brauzer danışığı yazıya çevirə bilmir. Saytı Chrome və ya Edge ilə açın, ya da mətnlə axtarın.';
+  const REFUSED = `Mikrofona icazə verilməyib. ${isApple ? 'Mətnlə axtarın.' : 'Ünvanın solundakı işarəni basıb icazə verin. Belə işarə yoxdursa, saytı Chrome və ya Edge ilə açın.'}`;
+  const MISSING = 'Mikrofon tapılmadı. Mətnlə axtarın.';
   let understands = Boolean(Ear && window.isSecureContext);
   let stop = null;
 
@@ -21,9 +26,10 @@
     mic.classList.toggle('on', Boolean(how));
     name(how ? 'Dayandır' : 'Səslə axtar');
   };
-  const type = (why = '') => {
-    if (!understands && !records) { name('Mətnlə axtarın'); }
-    say(`${why} Mətnlə axtarın.`.trim());
+  const type = (why) => {
+    const cannot = !understands && !records;
+    if (cannot) { name('Mətnlə axtarın'); }
+    say(why || (cannot ? CANNOT : 'Mətnlə axtarın.'));
     field.focus();
   };
   const heard = (text) => {
@@ -44,11 +50,13 @@
       clearTimeout(timer);
       listening(null);
       if (result) { heard(result); return; }
-      if (problem === 'not-allowed') { type('Mikrofona icazə verilməyib.'); return; }
-      if (problem === 'audio-capture') { type('Mikrofon tapılmadı.'); return; }
+      if (problem === 'not-allowed') { type(REFUSED); return; }
+      if (problem === 'audio-capture') { type(MISSING); return; }
+      // Brave has the microphone and nobody who understands it, and says “network”. So does Chrome without the internet, which can do it again later.
       if (['language-not-supported', 'service-not-allowed', 'network'].includes(problem)) {
-        understands = false;
-        if (records) { record(); } else { type(); }
+        const isOffline = problem === 'network' && !navigator.onLine;
+        understands = isOffline && !records;
+        if (records) { record(); } else { type(isOffline ? 'Səslə axtarış üçün internet lazımdır. Mətnlə axtarın.' : ''); }
         return;
       }
       say('Səs eşidilmədi. Düyməni basın və yenidən deyin.');
@@ -77,7 +85,7 @@
     body.append('sound', sound, 'ses.wav');
     const answer = await fetch(form.dataset.voice, { method: 'POST', body, headers: { 'X-CSRF-TOKEN': form.dataset.token, Accept: 'application/json' } });
     const told = await answer.json();
-    if (answer.ok) { heard(told.text); } else { type(answer.status === 422 ? told.message : ''); }
+    if (answer.ok) { heard(told.text); } else { type(answer.status === 422 ? `${told.message} Mətnlə axtarın.` : ''); }
   };
 
   const record = async () => {
@@ -85,7 +93,7 @@
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (refusal) {
-      type(refusal.name === 'NotAllowedError' ? 'Mikrofona icazə verilməyib.' : 'Mikrofon tapılmadı.');
+      type(refusal.name === 'NotAllowedError' ? REFUSED : MISSING);
       return;
     }
     const recorder = new MediaRecorder(stream);
