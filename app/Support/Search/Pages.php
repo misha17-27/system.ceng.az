@@ -45,6 +45,12 @@ class Pages
         return isset(self::OF[$kind]);
     }
 
+    /** How the site calls the section. */
+    public static function called(string $kind): string
+    {
+        return Kinds::HEADINGS[$kind] ?? self::TITLES[array_merge(...self::OF[$kind])[0]];
+    }
+
     /**
      * @param  ?Collection<int, Project>  $of  the projects that are named; if none is, the page for the whole company or that of every open project
      * @return Collection<int, array{url: string, title: string, hint: string, value: ?string}>

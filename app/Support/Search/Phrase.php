@@ -127,6 +127,49 @@ class Phrase
         return $stems;
     }
 
+    /** How a word sounds: whoever hears mixes up voiced and voiceless sounds and writes vowels as he likes. "Simənd" and "cement" are "sement". */
+    public static function sound(string $word): string
+    {
+        $sound = strtr(strtolower($word), ['p' => 'b', 't' => 'd', 'q' => 'k', 'g' => 'k', 'x' => 'h', 'z' => 's', 'c' => 's', 'j' => 's', 'f' => 'v', 'w' => 'v']);
+
+        return preg_replace(['/^[aeiouy]+/', '/(?<=.)[aeiouy]+/', '/(.)\1+/'], ['a', '', '$1'], $sound);
+    }
+
+    /** @return ?string the word of the site that sounds like this one: "grafiki" is "qrafik". Empty for a word that only asks: "gədər" is "qədər" */
+    public static function heard(string $word): ?string
+    {
+        static $named, $sounds;
+        $named ??= self::named();
+        $sounds ??= array_map(self::sound(...), array_combine($all = [...$named, ...explode('|', self::ASKING)], $all));
+        [$best, $least] = [null, PHP_INT_MAX];
+        foreach ([strtolower($word), ...array_map(strtolower(...), self::stems($word))] as $form) {
+            $sound = self::sound($form);
+            // Many short words sound the same.
+            foreach (strlen($form) > 4 || preg_match('/[b-z]{3}/', $sound) ? array_keys($sounds, $sound, true) : [] as $name) {
+                $far = levenshtein($form, $name);
+                if ($far < $least && $far <= (strlen($form) < 7 ? 1 : 2)) {
+                    [$best, $least] = [in_array($name, $named, true) ? $name : '', $far];
+                }
+            }
+        }
+
+        return $best;
+    }
+
+    /** @return list<string> the names of the sections as plain words: "qali[qgb]" is "qaliq", "qalig" and "qalib", and "qal(?:ir|di)" is "qalir" and "qaldi" */
+    private static function named(): array
+    {
+        preg_match_all('/(?:[^|(\[]|\([^)]*\)|\[[^\]]*\])+/', implode('|', array_keys(self::KINDS)), $names);
+        $words = [];
+        foreach ($names[0] as $name) {
+            preg_match('/^([^(\[]*)(?:\[(.*)\]|\(\?:(.*)\)(.*))?$/', $name, $parts);
+            $ends = ($parts[2] ?? '') !== '' ? str_split($parts[2]) : explode('|', $parts[3] ?? '');
+            array_push($words, ...array_map(fn (string $end) => $parts[1].$end.ltrim($parts[4] ?? '', '?'), $ends));
+        }
+
+        return $words;
+    }
+
     /** The last letter of a word changes before an ending: "torpaq" and "torpağı", "dirək" and "dirəyi". See Words. */
     private static function soft(string $word): string
     {

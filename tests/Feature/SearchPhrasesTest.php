@@ -69,6 +69,35 @@ class SearchPhrasesTest extends TestCase
         }
     }
 
+    /** A program that hears writes what it sounds like. What was really looked for is said, and nothing opens by itself. */
+    public function test_what_was_heard_a_little_wrong_is_found_by_its_sound(): void
+    {
+        foreach (['grafiki' => 'qrafik', 'hizabat' => 'hesabat', 'tapsirik' => 'tapsiriq', 'galib' => 'qalib', 'gelip' => 'gelib', 'gaime' => 'qaime', 'borj' => 'borc', 'geder' => '', 'harata' => '', 'kala' => null, 'beton' => null, 'kamran' => null, 'gulab' => null] as $word => $meant) {
+            $this->assertSame($meant, Phrase::heard($word), $word);
+        }
+        $cement = $this->line('1', '100', more: ['name' => 'Sement']);
+        $this->receive($this->ordered($cement, '40'), '30');
+        foreach ([
+            'Anbarda nə gədər simənd galıb?' => [route('stock.item', [$this->project->id, $cement->ref()]), '“simənd” tapılmadı, “Sement” üzrə axtarıldı.'],
+            'Məktəbin grafiki' => [route('schedule', $this->project->id), '“grafiki” tapılmadı, “İş qrafiki” üzrə axtarıldı.'],
+            'Məktəbin tapşırıkları' => [route('tasks'), '“tapşırıkları” tapılmadı, “Tapşırıqlar” üzrə axtarıldı.'],
+        ] as $text => [$url, $said]) {
+            $answer = $this->find($text)->assertOk()->assertSee($said);
+            $this->assertContains($url, $this->leads($answer), $text);
+            // Words that only ask are understood without a word about it.
+            $answer->assertDontSee('“gədər”');
+        }
+        $this->find('ciment')->assertSeeInOrder(['“ciment” tapılmadı, “Sement” üzrə axtarıldı.', 'Smeta mövqeləri', 'B01-001 Sement']);
+        // As it is written in a document: no sound is needed, and the page opens at once.
+        $this->find('Anbarda nə qədər sement qalıb?')->assertRedirect(route('stock.item', [$this->project->id, $cement->ref()]));
+        // Numbers and codes are exact, and a name of another project is no help.
+        $this->find('B77-999')->assertDontSee('üzrə axtarıldı');
+        $other = $this->makeProject('Körpü');
+        $this->find('körbuu', 'foreman')->assertDontSee('Körpü');
+        $answer = $this->find('körbuu')->assertSee('“körbuu” tapılmadı, “Körpü” üzrə axtarıldı.');
+        $this->assertContains(route('projects.show', $other->id), $this->leads($answer));
+    }
+
     /** Whoever can open a page finds it, and nobody else is told that it is there. */
     public function test_each_finds_every_kind_of_things_that_opens_for_him_and_no_other(): void
     {

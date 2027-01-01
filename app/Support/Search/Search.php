@@ -3,11 +3,12 @@
 namespace App\Support\Search;
 
 use App\Models\User;
+use App\Support\Text;
 use Illuminate\Support\Collection;
 
 /**
  * What was typed or said in the search field, or asked of the assistant. "borc Metal", "Məktəbin qrafiki" and "dünənki hesabat" name a section of the site and what is looked for in it;
- * anything else is looked for in all that the person may see. What is not found as it was said is looked for once more: without endings, with a mistake put right, without the words that nobody knows.
+ * anything else is looked for in all that the person may see. What is not found as it was said is looked for once more: without endings, with a mistake put right, by its sound, without the words that nobody knows.
  * Then the person is told what has really been looked for.
  */
 class Search
@@ -53,7 +54,7 @@ class Search
 
     private ?Names $names = null;
 
-    public function __construct(private User $user, string $text)
+    public function __construct(private User $user, private string $text)
     {
         $this->phrase = new Phrase($text);
         $this->kinds = new Kinds($user);
@@ -77,7 +78,7 @@ class Search
         }
         $names = new Names($user, $kinds->projects);
 
-        return $kinds->find('balances', array_map(fn (string $word) => preg_match('/\d/', $word) ? $word : $names->form($word) ?? $names->near($word)[0] ?? $word, $words));
+        return $kinds->find('balances', array_map(fn (string $word) => preg_match('/\d/', $word) ? $word : $names->form($word) ?? $names->near($word)[0] ?? $names->alike($word)[0] ?? $word, $words));
     }
 
     public static function heading(string $kind): string
@@ -99,8 +100,16 @@ class Search
         if ($groups) {
             return [$groups, $isNamed, []];
         }
+        $heard = $this->heard();
+        if ($heard !== null) {
+            $forms = $this->forms();
+            [$groups, $isNamed] = $this->look($forms);
+            if ($groups) {
+                return [$groups, $isNamed, $heard];
+            }
+        }
         [$guesses, $notes] = $this->guesses();
-        $forms = [...$forms, ...$guesses];
+        [$forms, $notes] = [[...$forms, ...$guesses], [...$heard ?? [], ...$notes]];
         [$groups, $isNamed] = $guesses ? $this->look($forms) : [[], false];
         if ($groups) {
             return [$groups, $isNamed, $notes];
@@ -206,13 +215,33 @@ class Search
         return array_filter($forms, is_string(...));
     }
 
+    /** @return ?list<string> The words that are in no name and sound like a word of the site are taken for it, and this is what is to be said about that. Nothing if there are none */
+    private function heard(): ?array
+    {
+        [$heard, $notes] = [[], []];
+        foreach (preg_grep('/\d/', $this->phrase->rest, PREG_GREP_INVERT) as $word) {
+            $meant = $this->names()->form($word) ?? $this->names()->near($word) ? null : Phrase::heard($word);
+            if ($meant !== null) {
+                $heard[strtolower($word)] = $meant;
+                $kind = (new Phrase($meant))->sections[0]['kinds'][0] ?? null;
+                $notes = $kind === null ? $notes : [...$notes, "“{$this->phrase->typed($word)}” tapılmadı, “".Pages::called($kind).'” üzrə axtarıldı.'];
+            }
+        }
+        if ($heard === []) {
+            return null;
+        }
+        $this->phrase = new Phrase(implode(' ', array_map(fn (string $word) => $heard[Text::words($word)[0] ?? ''] ?? $word, explode(' ', Text::clean(mb_scrub($this->text))))));
+
+        return $notes;
+    }
+
     /** @return array{array<string, ?string>, list<string>} what may have been meant by the words that are in no name, and what is to be said about that. Numbers and codes are exact: if such a one is not found, there is none */
     private function guesses(): array
     {
         [$guesses, $notes] = [[], []];
         foreach (preg_grep('/\d/', $this->phrase->rest, PREG_GREP_INVERT) as $word) {
             if ($this->names()->form($word) === null) {
-                [$guesses[$word], $written] = $this->names()->near($word) ?? [null, null];
+                [$guesses[$word], $written] = $this->names()->near($word) ?? $this->names()->alike($word) ?? [null, null];
                 $notes[] = "“{$this->phrase->typed($word)}” ".($written === null ? 'üzrə heç nə tapılmadı.' : "tapılmadı, “{$written}” üzrə axtarıldı.");
             }
         }

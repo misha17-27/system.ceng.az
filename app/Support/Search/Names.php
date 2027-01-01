@@ -29,6 +29,9 @@ class Names
 
     private string $all;
 
+    /** @var ?array<string, string> a word of more than two consonants => how it sounds */
+    private ?array $sounds = null;
+
     /** @param Collection<int, Project> $projects the person's own, by id, with their customers */
     public function __construct(User $user, Collection $projects)
     {
@@ -92,6 +95,22 @@ class Names
                 // The first letter is heard best.
                 $cost = $far * 4 + ($name[0] === $form[0] ? 0 : 3) + abs(strlen($name) - strlen($form));
                 [$best, $least] = $cost < $least ? [[$name, $written], $cost] : [$best, $least];
+            }
+        }
+
+        return $best;
+    }
+
+    /** @return ?array{string, string} the name that sounds the same, and how it is written: see Phrase::sound() */
+    public function alike(string $word): ?array
+    {
+        // Many short words sound the same.
+        $this->sounds ??= preg_grep('/^a?[b-z]{3,}$/', array_map(fn (int|string $name) => Phrase::sound((string) $name), array_combine(array_keys($this->words), array_keys($this->words))));
+        [$best, $least] = [null, PHP_INT_MAX];
+        foreach ([strtolower($word), ...array_map(strtolower(...), Phrase::stems($word))] as $form) {
+            foreach (array_keys($this->sounds, Phrase::sound($form), true) as $name) {
+                $far = levenshtein($form, (string) $name);
+                [$best, $least] = $far < $least && $far <= intdiv(strlen($form), 2) ? [[(string) $name, $this->words[$name]], $far] : [$best, $least];
             }
         }
 
