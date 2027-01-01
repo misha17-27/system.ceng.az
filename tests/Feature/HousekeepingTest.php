@@ -238,4 +238,16 @@ class HousekeepingTest extends TestCase
             config(['database.default' => $usual]);
         }
     }
+
+    /** The other way round: what is done on a server is not done here, see MovingTest. */
+    public function test_from_one_computer_to_another_the_file_is_simply_copied(): void
+    {
+        $usual = config('database.default');
+        config(['database.default' => 'sqlite']);
+        try {
+            $this->assertSame([1, true], [Artisan::call('move', ['file' => 'database.sqlite']), str_contains(Artisan::output(), 'the file of the database is simply copied')]);
+        } finally {
+            config(['database.default' => $usual]);
+        }
+    }
 }

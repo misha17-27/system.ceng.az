@@ -96,7 +96,7 @@
 
 <section class="task plain server">
 <h2>8. Server: nə lazımdır</h2>
-<p class="why">Serveri bu işi bilən mütəxəssis qurur. 8–10-cu bölmələrin addımları PostgreSQL 16 ilə sınaq nüsxəsində yoxlanılıb. Əsl server, HTTPS, gecə cədvəli və <b>rsync</b> əmri hələ yoxlanılmayıb.</p>
+<p class="why">Serveri bu işi bilən mütəxəssis qurur. 8–11-ci bölmələrin addımları PostgreSQL 16 ilə sınaq nüsxəsində yoxlanılıb. Əsl server, HTTPS, gecə cədvəli və <b>rsync</b> əmri hələ yoxlanılmayıb.</p>
 <ul>
 <li>PHP 8.3 və ya daha yeni, PostgreSQL 16, Nginx və HTTPS. Nginx üçün hazır tənzimləmə <b>README.md</b> faylındadır.</li>
 <li>PHP tənzimləmələri: <code>memory_limit=512M<br>upload_max_filesize=50M<br>post_max_size=210M<br>max_file_uploads=60<br>max_input_vars=20000<br>opcache.memory_consumption=128<br>opcache.interned_strings_buffer=16<br>expose_php=Off</code></li>
@@ -112,7 +112,7 @@
 <li>Sistemin açarını yaradın: <code>php artisan key:generate</code></li>
 <li>Cədvəlləri yaradın: <code>php artisan migrate --force</code></li>
 <li>Saytı sürətləndirin: <code>php artisan optimize</code></li>
-<li>İlk şirkət rəhbərini yaradın: <code>php artisan director rehber "Ad Soyad"</code> Əmr ilk giriş üçün parolu göstərir. Rəhbər girəndə öz parolunu yazır. Yeganə rəhbər parolunu unutsa, yenisi belə yaradılır: <code>php artisan director:password rehber</code> Qalan əməkdaşları o, saytda əlavə edir.</li>
+<li>Kompüterdə artıq işləmisinizsə, bu addımı buraxın və 10-cu bölməyə keçin. İlk şirkət rəhbərini yaradın: <code>php artisan director rehber "Ad Soyad"</code> Əmr ilk giriş üçün parolu göstərir. Rəhbər girəndə öz parolunu yazır. Yeganə rəhbər parolunu unutsa, yenisi belə yaradılır: <code>php artisan director:password rehber</code> Qalan əməkdaşları o, saytda əlavə edir.</li>
 </ol>
 <p><b>Yeni versiya.</b> Əvvəlcə saytı dayandırın: <code>php artisan down<br>php artisan optimize:clear</code></p>
 <p>Kodu dəyişin, <b>storage</b> qovluğu və <b>.env</b> faylı yerində qalsın. 1, 4 və 5-ci addımları təkrar edin, sonra saytı açın: <code>php artisan up</code></p>
@@ -120,7 +120,21 @@
 </section>
 
 <section class="task plain">
-<h2>10. Serverdə nüsxə və bərpa</h2>
+<h2>10. Məlumatı kompüterdən serverə köçürmək</h2>
+<p class="why">Layihələr, sənədlər, əməkdaşlar və onların parolları serverə bir əmrlə keçir.</p>
+<ol>
+<li>Kompüterdə və serverdə sistemin eyni versiyası olsun. Kompüterdə qara pəncərəni bağlayın və orada daha işləməyin: iki sistemin yazılarını sonra birləşdirmək olmur.</li>
+<li>Kompüterdən serverə bu faylı və qovluğu köçürün: <code>database\database.sqlite<br>storage\app\private</code></li>
+<li>Serverdə bu əmri yazın: <code>php artisan move /yol/database.sqlite</code> Əmr hər yazını köçürəndən sonra yenidən oxuyub tutuşdurur. Biri düz gəlməsə, heç nə köçürülmür və səbəbi yazılır.</li>
+<li><b>private</b> qovluğunu serverdə <b>storage/app/private</b> yerinə qoyun. Qovluq PHP-nin işlədiyi istifadəçiyə məxsus olsun, məsələn: <code>chown -R www-data storage</code></li>
+<li>Faylları yoxlayın: <code>php artisan files:check</code> <b>Missing: 0</b> yazılmalıdır.</li>
+<li>Bazanın köçürdüyünüz surətini serverdən silin: orada qiymətlər və əməkdaşların məlumatı var.</li>
+<li>Sayta girib yoxlayın. Hamı əvvəlki istifadəçi adı və parolu ilə girir. Claude üçün faylı saytdan yenidən endirin: köhnə faylda kompüterin ünvanı yazılıb.</li>
+</ol>
+</section>
+
+<section class="task plain">
+<h2>11. Serverdə nüsxə və bərpa</h2>
 <p class="why">Nüsxə hər gecə cədvəl üzrə (cron) yazılır: əvvəl baza, sonra fayllar. Onda bazanın tanıdığı hər fayl nüsxəyə düşür.</p>
 <code>pg_dump -Fc -f tikinti.dump tikinti<br>rsync -a --exclude=tiles --exclude=ses storage/app/private/ /nusxe/private/</code>
 <p>Hər iki nüsxəni şifrələyib başqa yerə göndərin. Bərpa:</p>

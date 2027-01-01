@@ -1,6 +1,7 @@
 <?php
 
 use App\Models\User;
+use App\Support\Moving;
 use App\Support\Role;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Artisan;
@@ -81,6 +82,26 @@ Artisan::command('backup {--days=14 : how many days with a copy are kept}', func
     $remove($old->all());
     $this->line("Copy of the database: {$file}, ".round(filesize("{$folder}/{$file}") / 1048576, 1).' MB, in database/copies. Old copies removed: '.$old->count().'.');
 })->purpose('Copy the database of this computer into database/copies');
+
+/** The system has got a server, and what was written on the computer goes there, see README.md. */
+Artisan::command('move {file : database.sqlite of the computer}', function (string $file) {
+    $moving = new Moving($file);
+    if ($problem = $moving->problem()) {
+        $this->error($problem);
+
+        return 1;
+    }
+    try {
+        $rows = $moving->run();
+    } catch (RuntimeException $problem) {
+        // Without the statement: it holds hundreds of rows.
+        $this->error("Nothing has been brought, the server is as empty as before. Table {$moving->table}: ".($problem->getPrevious() ?? $problem)->getMessage());
+
+        return 1;
+    }
+    $this->line('Brought: '.array_sum($rows).' rows of '.count(array_filter($rows)).' tables. Every row was read again, and nothing has changed on the way.');
+    $this->line('Now copy the folder storage/app/private of the computer here and run: php artisan files:check');
+})->purpose('Bring the data of a computer to the empty database of a server');
 
 /** After a copy has been restored, and once in a while: is every file in its place? It only tells and deletes nothing. */
 Artisan::command('files:check', function () {

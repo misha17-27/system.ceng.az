@@ -141,10 +141,10 @@ class ScheduleTask extends Model
         return Workdays::between($this->wanted('starts_on'), $this->wanted('ends_on'));
     }
 
-    /** "10.03.2027 – 20.03.2027" */
+    /** "10.03.2027 – 20.03.2027", and one day is said once. */
     public static function days(CarbonInterface $from, CarbonInterface $to): string
     {
-        return $from->format('d.m.Y').' – '.$to->format('d.m.Y');
+        return $from->format('d.m.Y').($from->isSameDay($to) ? '' : ' – '.$to->format('d.m.Y'));
     }
 
     /** Beside something of its own building the title is enough. Beside what belongs to another one or to all of them it is said which of the equal works this is: "Bünövrə (B01-002)". */

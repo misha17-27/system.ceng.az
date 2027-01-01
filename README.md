@@ -45,7 +45,16 @@
 1. `composer install --no-dev --optimize-autoloader`
 2. Файл `.env` из `.env.example`: `APP_ENV=production`, `APP_DEBUG=false`, `APP_URL=https://…`, `SESSION_SECURE_COOKIE=true`, `DB_CONNECTION=pgsql` и доступ к базе. Потом `php artisan key:generate`.
 3. `php artisan migrate --force`, потом `php artisan optimize`
-4. Первый руководитель: `php artisan director логин "Имя Фамилия"`. Команда покажет пароль для первого входа. Если он забудет пароль: `php artisan director:password логин`.
+4. Первый руководитель: `php artisan director логин "Имя Фамилия"`. Команда покажет пароль для первого входа. Если он забудет пароль: `php artisan director:password логин`. Если на компьютере уже работали, этот пункт пропустите: люди придут вместе с данными.
+
+**Данные с компьютера на сервер.** Сначала пункты 1–3, база на сервере должна быть пустой.
+
+1. На компьютере и на сервере стоит одна версия системы. На компьютере закройте чёрное окно и больше там не работайте: записи двух систем потом не соединить.
+2. Скопируйте на сервер файл `database/database.sqlite` и папку `storage/app/private`, без `tiles` и `ses`.
+3. На сервере: `php artisan move /путь/database.sqlite`. Команда переносит всё сразу и перечитывает каждую строку. Если хоть одна не подошла, сервер остаётся пустым, а команда говорит, в какой таблице дело.
+4. Папку `private` положите на её место в `storage/app`. Она должна принадлежать пользователю, от которого работает PHP. Потом `php artisan files:check`: должно быть `Missing: 0`.
+5. Скопированный `database.sqlite` с сервера удалите: в нём цены и данные сотрудников.
+6. Все входят с прежними логинами и паролями. Файл для программы Claude скачайте с сайта заново: в старом записан адрес компьютера.
 
 - PHP: `memory_limit=512M` (смета на 5 000 строк не помещается в обычные 128M), `upload_max_filesize=50M`, `post_max_size=210M`, `max_file_uploads=60` (двадцать фото сразу и большие чертежи), `max_input_vars=20000`, `opcache.memory_consumption=128`, `opcache.interned_strings_buffer=16`, `expose_php=Off`. В `start.bat` нужное уже задано.
 - `.env`: `LOG_LEVEL=warning`, порт PostgreSQL 5432.
