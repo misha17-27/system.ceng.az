@@ -179,7 +179,7 @@ class SummaryMistakesTest extends TestCase
         };
         // From the beginning until the 23rd: 107,00. It must not read like the costs of the 23rd, which are 7,00.
         $this->assertStringContainsString('Bütün xərclər Başlanğıcdan 23.12.2026', $top(['son' => '2026-12-23']));
-        $this->assertStringContainsString('Bütün xərclər 23.12.2026 – 23.12.2026', $top(['bas' => '2026-12-23', 'son' => '2026-12-23']));
+        $this->assertStringContainsString('Bütün xərclər 23.12.2026. L-001', $top(['bas' => '2026-12-23', 'son' => '2026-12-23']));
     }
 
     /** Two masters on one line, for an invoice with installation. @return array{Deal, Deal, EstimateLine} */
