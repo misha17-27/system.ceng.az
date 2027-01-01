@@ -101,16 +101,9 @@ class Search
             return [$groups, $isNamed, []];
         }
         $heard = $this->heard();
-        if ($heard !== null) {
-            $forms = $this->forms();
-            [$groups, $isNamed] = $this->look($forms);
-            if ($groups) {
-                return [$groups, $isNamed, $heard];
-            }
-        }
         [$guesses, $notes] = $this->guesses();
-        [$forms, $notes] = [[...$forms, ...$guesses], [...$heard ?? [], ...$notes]];
-        [$groups, $isNamed] = $guesses ? $this->look($forms) : [[], false];
+        [$forms, $notes] = [[...$this->forms(), ...$guesses], [...$heard, ...$notes]];
+        [$groups, $isNamed] = $notes ? $this->look($forms) : [[], false];
         if ($groups) {
             return [$groups, $isNamed, $notes];
         }
@@ -215,21 +208,20 @@ class Search
         return array_filter($forms, is_string(...));
     }
 
-    /** @return ?list<string> The words that are in no name and sound like the name of a section are taken for it, and this is what is to be said about that. Nothing if there are none */
-    private function heard(): ?array
+    /** @return list<string> Words that are in no name and sound like the name of a section are taken for it from now on. This is what is to be said about that */
+    private function heard(): array
     {
         [$heard, $notes] = [[], []];
         foreach (preg_grep('/\d/', $this->phrase->rest, PREG_GREP_INVERT) as $word) {
-            $meant = $this->names()->form($word) ?? $this->names()->near($word) ? null : Phrase::heard($word);
+            $meant = $this->names()->form($word) === null ? Phrase::heard($word) : null;
             if ($meant !== null) {
                 $heard[strtolower($word)] = $meant;
                 $notes[] = "“{$this->phrase->typed($word)}” tapılmadı, “".Pages::called((new Phrase($meant))->sections[0]['kinds'][0]).'” üzrə axtarıldı.';
             }
         }
-        if ($heard === []) {
-            return null;
+        if ($heard) {
+            $this->phrase = new Phrase(implode(' ', array_map(fn (string $word) => $heard[Text::words($word)[0] ?? ''] ?? $word, explode(' ', Text::clean(mb_scrub($this->text))))));
         }
-        $this->phrase = new Phrase(implode(' ', array_map(fn (string $word) => $heard[Text::words($word)[0] ?? ''] ?? $word, explode(' ', Text::clean(mb_scrub($this->text))))));
 
         return $notes;
     }

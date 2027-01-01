@@ -82,6 +82,8 @@ class SearchPhrasesTest extends TestCase
         }
         $cement = $this->line('1', '100', more: ['name' => 'Sement']);
         $this->receive($this->ordered($cement, '40'), '30');
+        // The name of a section is meant, and not a word that is nearly the same in the name of something.
+        $this->line('2', '5', more: ['name' => 'Ev tapşırığı lövhəsi']);
         foreach ([
             'Anbarda nə gədər simənd galıb?' => [route('stock.item', [$this->project->id, $cement->ref()]), '“simənd” tapılmadı, “Sement” üzrə axtarıldı.'],
             'Məktəbin grafiki' => [route('schedule', $this->project->id), '“grafiki” tapılmadı, “İş qrafiki” üzrə axtarıldı.'],

@@ -158,7 +158,7 @@ class MachineTimeTest extends TestCase
         $this->assertSame(['3', '0,5'], array_values($this->formOn($this->get($url), $url)['rows']));
         $this->post(route('reports.send', $report->id))->assertSessionHasNoErrors();
         $this->approve($report)->assertSessionHasNoErrors();
-        $this->assertSame([$truck->id => '120.00', $roller->id => '100.00'], Accrual::pluck('amount', 'deal_id')->all());
+        $this->assertSame([$truck->id => '120.00', $roller->id => '100.00'], Accrual::orderBy('deal_id')->pluck('amount', 'deal_id')->all());
         // Both of them belong to one owner, and he is paid for both together.
         $this->assertSame('220.00', $this->owed($truck)[0]);
     }
