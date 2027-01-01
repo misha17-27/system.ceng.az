@@ -99,7 +99,7 @@ location ~ \.php$ { return 404; }
 
 ## Поиск голосом
 
-Микрофон работает на этом компьютере и на сайте с HTTPS. Chrome и Edge распознают азербайджанский сами. Для остальных браузеров на сервере нужен Whisper: его команда пишется в `.env` в строке `WHISPER_COMMAND`, пример есть в `.env.example`. Без неё кнопка предлагает искать текстом.
+Микрофон работает на этом компьютере и на сайте с HTTPS. Сказанное ищется сразу. Chrome и Edge распознают азербайджанский сами. Brave и Firefox этого не умеют: откройте сайт в Chrome или Edge. Для остальных браузеров на сервере нужен Whisper: его команда пишется в `.env` в строке `WHISPER_COMMAND`, пример есть в `.env.example`. Без неё кнопка предлагает искать текстом.
 
 ## Голосовой помощник
 
@@ -123,6 +123,6 @@ location ~ \.php$ { return 404; }
 - Ежедневный отчёт: `app/Support/Report/Reporting.php`, процент выполнения: `app/Support/Report/Progress.php`
 - Инвойсы: `app/Support/Money/Billing.php`, оплаты, расходы и касса: `app/Support/Money/Money.php`, долги: `app/Support/Money/Debts.php`
 - Задачи: `app/Support/Control/Tasks.php`, контроль: `app/Support/Control/Control.php`, панель: `app/Support/Control/Panel.php`, кабинет заказчика: `app/Support/Control/Cabinet.php`, уведомления: `app/Support/Notices.php`
-- Поиск: `app/Support/Search.php`, слово в самой базе: `app/Support/Words.php`, речь в текст: `app/Support/Voice.php`, микрофон: `public/js/ses.js`
+- Поиск: папка `app/Support/Search`, что в ней лежит, написано в шаге 27 в `docs/STEPS.md`; слово в самой базе: `app/Support/Words.php`, речь в текст: `app/Support/Voice.php`, микрофон: `public/js/ses.js`
 - Голосовой помощник: вопросы и права `app/Support/Assistant/Assistant.php`, ответы `app/Support/Assistant/Answers.php`, протокол `app/Support/Assistant/Mcp.php`, файл для Claude `app/Support/Assistant/AssistantProgram.php`
 - Тесты: `composer install`, затем `vendor/bin/phpunit`

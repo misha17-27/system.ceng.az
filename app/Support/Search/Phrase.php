@@ -28,12 +28,12 @@ class Phrase
 
     /** The words that name a section of the site, the strongest first: "Metal Servis təchizatçısının borcu" is about the debt. Some name two. */
     private const KINDS = [
-        'musteriborcu' => ['settlements'], 'borc|dolq' => ['debts'], 'kassa|bank|pul|hesab' => ['cash'], 'qali[qgb]|qal(?:ir|di|an)' => ['balances'], 'deyisikli[kgy]|deyis(?:di|ib|ir)|razilasdirilmamis' => ['changes'], 'smeta' => ['estimates'],
+        'musteriborcu' => ['settlements'], 'yekun' => ['summary'], 'borc|dolq' => ['debts'], 'kassa|bank|pul|hesab' => ['cash'], 'qali[qgb]|qal(?:ir|di|an)' => ['balances'], 'deyisikli[kgy]|deyis(?:di|ib|ir)|razilasdirilmamis' => ['changes'], 'smeta' => ['estimates'],
         'invoys|faktura|hesab-faktura' => ['invoices'], 'odenis|odeme|avans' => ['payments'], 'xerc' => ['expenses'], 'sifaris|teleb|zayavka' => ['requests', 'orders'], 'satinalma|alis' => ['orders'],
         'gelecek|gelir|yolda|catismir|catmir|catismayan' => ['orders', 'balances'], 'qebul|qaime|nakladnoy' => ['receipts'], 'kocurme' => ['transfers'], 'hesabat|gorul(?:ub|en|ur|mus)' => ['reports'],
         'qrafi[kgy]|bitir|bitecek|bitib|baslayir|baslayacaq|baslayib|qurtarir|qurtaracaq' => ['works'], 'tapsiri[qg]' => ['tasks'], 'hazirli[qg]' => ['preparations'],
         'cizgi|certyoj' => ['drawings'], 'muqavile' => ['contracts'], 'teklif' => ['offers'], 'baxis' => ['visits'], 'davamiyyet|gel(?:ib|en|meyib|meyen)' => ['attendance'], 'maas|zarplata' => ['salaries'],
-        'razilasma' => ['deals'], 'gozle(?:yir|yen)' => ['waiting'], 'tesdi[qg]' => ['approvals'], 'nezaret|gecik(?:ir|en|ib|me)' => ['control'], 'yekun' => ['summary'], '(?:plan-)?fakt' => ['planfact'],
+        'razilasma' => ['deals'], 'gozle(?:yir|yen)' => ['waiting'], 'tesdi[qg]' => ['approvals'], 'nezaret|gecik(?:ir|en|ib|me)' => ['control'], '(?:plan-)?fakt' => ['planfact'],
         'hesablasma' => ['statement'], 'netice|menfeet|qazanc' => ['results'], 'yoxlama|ferq' => ['check'], 'kenar' => ['extras'],
         'techizatci' => ['suppliers'], 'sifarisci|musteri' => ['customers'], 'usta|briqada|briqadir|podratci|isci|fehle' => ['performers'], 'texnika|masin' => ['machines'], 'emekdas|komanda' => ['staff'],
         'tender' => ['tenders'], 'layihe|obyekt' => ['projects'], 'anbar|sklad' => ['stock'], 'istirahet|bayram|mezuniyyet|xesteli[kgy]' => ['daysoff'], 'bildiris' => ['notices'],
@@ -194,7 +194,8 @@ class Phrase
     {
         [$figures, $sum, $part] = [[], null, 0];
         foreach ([...$words, null] as $word) {
-            $number = $word === null ? null : self::NUMERALS[preg_replace('/(?<=.)[iu]?nc[iu]$/', '', $word)] ?? null;
+            // "Onuncu" is ten, "ikinci" two.
+            $number = $word === null ? null : self::NUMERALS[preg_replace('/(?<=.)[iu]nc[iu]$/', '', $word)] ?? self::NUMERALS[preg_replace('/(?<=.)nc[iu]$/', '', $word)] ?? null;
             if ($number !== null) {
                 [$sum, $part] = match ($number) {
                     1000 => [($sum ?? 0) + max(1, $part) * 1000, 0],
@@ -208,7 +209,7 @@ class Phrase
                 [$figures[], $sum, $part] = [(string) ($sum + $part), null, 0];
             }
             if ($word !== null) {
-                $figures[] = preg_replace('/^(\d{1,9})-?(?:[iu]?nc[iu]|c[iu]|[iu]|n[iuae]|y[ae]|d[ae]n?)$/', '$1', $word);
+                $figures[] = preg_replace('/^(\d{1,9})-?(?:[iu]?nc[iu]|c[iu])?'.self::ENDINGS.'$/', '$1', $word);
             }
         }
 

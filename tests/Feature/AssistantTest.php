@@ -541,6 +541,10 @@ class AssistantTest extends TestCase
         // The foreman does not see suppliers.
         $this->assertStringContainsString('heç nə tapılmadı', $this->unclear('foreman', 'search', ['text' => 'metal mmc']));
         $this->assertStringContainsString('heç nə tapılmadı', $this->unclear('director', 'search', ['text' => 'kərpic']));
+        // Whole phrases are understood, and the answer says what has really been looked for.
+        $this->assertStringContainsString('“sment” tapılmadı, “Sement” üzrə axtarıldı.', $this->asks('director', 'search', ['text' => 'sment']));
+        $this->assertStringContainsString("Səhifələr:\n- İş qrafiki: L-001 Məktəb, ".route('schedule', $this->project->id), $this->asks('foreman', 'search', ['text' => 'Məktəbin qrafikini göstər']));
+        $this->assertStringContainsString('Bu bölmə bu əməkdaşa açıq deyil.', $this->unclear('foreman', 'search', ['text' => 'kassada nə qədər pul var']));
     }
 
     /** The table of rights from docs/TZ.md. */
