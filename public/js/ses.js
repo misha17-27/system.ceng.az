@@ -1,4 +1,5 @@
-// The microphone next to the search field. What was said goes into the field, where it can be corrected; the person searches.
+// The microphone next to the search field. What was said goes into the field and is looked for at once. The field keeps it on the page that opens:
+// if it was heard wrong, it is corrected there.
 // First the browser is asked to understand Azerbaijani itself. If it cannot, the recording goes to our own server,
 // and where that is not set up either, the page says which browser can do it.
 (() => {
@@ -34,8 +35,8 @@
   };
   const heard = (text) => {
     field.value = text.replace(/[.,!?…\s]+$/u, '');
-    say('Yazılan düzdürsə, “Axtar” düyməsini basın. Səhvdirsə, düzəldin.');
-    form.querySelector('.btn').focus();
+    say('Axtarılır…');
+    form.submit();
   };
 
   const listen = () => {
@@ -117,6 +118,8 @@
   mic.addEventListener('click', () => {
     if (stop) { stop(); } else if (understands) { listen(); } else if (records) { record(); } else { type(); }
   });
+  // Back from what was found, the page is as it was left.
+  window.addEventListener('pageshow', (event) => { if (event.persisted) { say(''); } });
   if (!understands && !records) { name('Mətnlə axtarın'); }
   mic.hidden = false;
 })();

@@ -6,7 +6,7 @@
 @foreach ($search->notes as $note)<p class="note warning" role="status">{{ $note }}</p>@endforeach
 @if ($search->isNamed)<p class="hint">{{ $search->notes ? 'Bunlara baxın:' : 'Bir neçə uyğunluq tapıldı. Lazım olanı seçin.' }}</p>
 @elseif ($search->groups)<p class="hint">“{{ $query }}” üzrə tapılanlar</p>
-@elseif ($query !== '')<p class="note warning" role="status">“{{ $query }}” üzrə heç nə tapılmadı. Sözü qısaldın və ya başqa cür yazın.</p>@endif
+@elseif ($query !== '')<p class="note warning" role="status">“{{ $query }}” üzrə heç nə tapılmadı. {{ $search->isClosed ? 'Bu bölmə sizə açıq deyil.' : 'Sözü qısaldın və ya başqa cür yazın.' }}</p>@endif
 @foreach ($only ? [$only => $search->groups[$only]] : $search->groups as $kind => $rows)<section><h2>{{ App\Support\Search\Search::heading($kind) }}</h2>
 @foreach ($rows->take($most) as $row)
 @if (isset($row['stock']))<div class="row"><strong><a href="{{ $row['url'] }}">{{ $row['title'] }}</a></strong><span class="hint">{{ $row['hint'] }}, {{ $row['value'] }}</span><a class="btn quiet" href="{{ $row['stock'] }}">Qalıq</a></div>

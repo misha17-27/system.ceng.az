@@ -95,9 +95,15 @@ class Kinds
      */
     public function find(string $kind, array $words, bool $isNamed = false): Collection
     {
-        $right = self::RIGHTS[$kind] ?? null;
+        return $this->may($kind) ? $this->{$kind}($words, $isNamed) : collect();
+    }
 
-        return $right === null || Gate::forUser($this->user)->allows($right) ? $this->{$kind}($words, $isNamed) : collect();
+    /** Whether anything of this kind is open to the person. */
+    public function may(string $kind): bool
+    {
+        $rights = $kind === 'debts' ? ['see-cash', 'see-wages'] : (array) (self::RIGHTS[$kind] ?? []);
+
+        return isset(self::HEADINGS[$kind]) && ($rights === [] || Gate::forUser($this->user)->any($rights));
     }
 
     /**
@@ -262,9 +268,18 @@ class Kinds
      */
     private function narrow(Builder $query, array $words, callable $orHas, callable $orOfProject, bool $isNamed = false, ?callable $orIs = null): Builder
     {
-        // "Sifariş 3" is the third one, and not everything of the project "Məktəb 3".
-        if (count($words) === 1 && (! $isNamed || ctype_digit($words[0]))) {
-            return $query->where(fn (Builder $query) => ($isNamed && $orIs ? $orIs : $orHas)($query, $words[0]));
+        if (count($words) === 1 && ctype_digit($words[0]) && $isNamed) {
+            // "Sifariş 3" is the third one, and not everything of the project "Məktəb 3".
+            return $query->where(fn (Builder $query) => ($orIs ?? $orHas)($query, $words[0]));
+        }
+        if ($isNamed) {
+            // What is called so itself comes before everything that there is in a project with such a name.
+            $own = $this->narrow(clone $query, $words, $orHas, $orOfProject);
+            if ((clone $own)->reorder()->exists()) {
+                return $own;
+            }
+        } elseif (count($words) === 1) {
+            return $query->where(fn (Builder $query) => $orHas($query, $words[0]));
         }
         foreach ($words as $word) {
             $query->where(fn (Builder $query) => $orOfProject($orHas($query, $word), $word));
@@ -558,8 +573,8 @@ class Kinds
 
     private static function orOnDay(Builder $query, string $word, string ...$columns): Builder
     {
-        // Only figures and dots can be in a date.
-        return array_reduce(preg_match('/^[\d.]+$/', $word) ? $columns : [], fn (Builder $query, string $column) => $query->orWhereRaw(...Words::in(Words::day($column), $word)), $query);
+        // "15.06", "25.12." and a year. A bare 12 would bring everything of December.
+        return array_reduce(preg_match('/^(?:\d*\.[\d.]*|20\d\d)$/', $word) ? $columns : [], fn (Builder $query, string $column) => $query->orWhereRaw(...Words::in(Words::day($column), $word)), $query);
     }
 
     /** Rows about a material that is called so, in the estimate or outside it. */

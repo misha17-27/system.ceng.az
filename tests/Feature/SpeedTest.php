@@ -327,6 +327,10 @@ class SpeedTest extends TestCase
             }
             $this->fail("Nobody can open {$name}: {$url}");
         }
+        foreach (['boru', 'usta', 'kərpic sifarişi', 'dünənki hesabat', 'laminatt'] as $text) {
+            $this->switchTo('director')->withSession($isNoNewDay)->get(route('search', ['q' => $text]));
+            $counts["search {$text}"] = ['director', end($this->asked)[1]];
+        }
 
         return $counts;
     }

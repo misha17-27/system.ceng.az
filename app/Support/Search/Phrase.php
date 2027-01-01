@@ -20,6 +20,12 @@ class Phrase
         'geri qal(ir|an|ib)(?= )' => 'gecikir', '(sifarisci|musteri)(n?in|ler|lerin)? borc[a-z]*' => 'musteriborcu', 'smetadan kenar' => 'kenar', 'plan( ve)? fakt' => 'fakt',
     ];
 
+    /** What people call each other, and how the site calls them. */
+    private const SAME = ['prorab' => 'icraci', 'muhasib' => 'maliyye', 'direktor' => 'rehber', 'mudir' => 'rehber'];
+
+    /** What kind of company it is says nothing without its name. */
+    public const COMPANY = ['mmc', 'asc', 'qsc', 'llc', 'ltd', 'ooo'];
+
     /** The words that name a section of the site, the strongest first: "Metal Servis təchizatçısının borcu" is about the debt. Some name two. */
     private const KINDS = [
         'musteriborcu' => ['settlements'], 'borc|dolq' => ['debts'], 'kassa|bank|pul|hesab' => ['cash'], 'qali[qgb]|qal(?:ir|di|an)' => ['balances'], 'deyisikli[kgy]|deyis(?:di|ib|ir)|razilasdirilmamis' => ['changes'], 'smeta' => ['estimates'],
@@ -79,6 +85,7 @@ class Phrase
         foreach (self::PAIRS as $pair => $one) {
             $said = preg_replace("/(?<= ){$pair}/", $one, $said);
         }
+        $said = preg_replace_callback('/(?<= )('.implode('|', array_keys(self::SAME)).')'.self::ENDINGS.'(?= )/', fn (array $word) => self::SAME[$word[1]], $said);
         $said = self::dates(array_values(array_filter(explode(' ', $said), fn (string $word) => $word !== '')));
         $tells = array_values(array_filter($said, fn (string $word) => ! preg_match('/^(?:'.self::ASKING.'|(?:'.self::BESIDES.')'.self::ENDINGS.')$/', $word)));
         // One word alone is what is looked for, whatever it is. Of several that only ask nothing is left: "nə var, nə yox".

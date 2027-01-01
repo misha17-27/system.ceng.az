@@ -64,6 +64,12 @@ class Pages
         ]);
     }
 
+    /** Whether there is a page about it that the person may open. */
+    public function isOpen(string $kind): bool
+    {
+        return $this->open(array_merge(...self::OF[$kind] ?? [[]])) !== null;
+    }
+
     /** @param list<string> $pages */
     private function open(array $pages): ?string
     {

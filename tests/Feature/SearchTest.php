@@ -394,8 +394,8 @@ class SearchTest extends TestCase
         DB::enableQueryLog();
         $this->get(route('search', ['q' => 'boru']))->assertSee('B01-201 Boru')->assertSee('Hamısı göstərilmir')->assertDontSee('B01-221 Boru');
         [$log] = [DB::getQueryLog(), DB::disableQueryLog()];
-        // What is not shown is not read either, but for one: it tells that there is more.
-        $read = array_map(fn (array $one) => str_starts_with($one['query'], 'select') ? count(DB::select($one['query'], $one['bindings'])) : 0, $log);
+        // What is not shown is not read either, but for one: it tells that there is more. The names of things are read apart, each of them once: see Names.
+        $read = array_map(fn (array $one) => str_starts_with($one['query'], 'select') && ! str_starts_with($one['query'], 'select distinct') ? count(DB::select($one['query'], $one['bindings'])) : 0, $log);
         $this->assertSame(Search::SHOWN + 1, max($read));
         $this->find('boru 25-lik')->assertSee('B01-225 Boru')->assertDontSee('Hamısı göstərilmir');
         $this->find('dam ortuyu')->assertDontSee('Hamısı göstərilmir');

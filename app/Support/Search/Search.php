@@ -39,6 +39,9 @@ class Search
     /** The only page that can be meant. */
     public readonly ?string $page;
 
+    /** Nothing was found because the section that was named is not for this person: then no other word helps. */
+    public readonly bool $isClosed;
+
     /** There is nothing on the day that was named, and the page of the section is offered instead. */
     private bool $isEmptyDay = false;
 
@@ -60,12 +63,21 @@ class Search
         $this->groups = array_replace(array_intersect_key(['pages' => 0] + Kinds::HEADINGS, $groups), $groups);
         [$this->isNamed, $this->notes] = [$isNamed, $notes];
         $this->page = $isNamed && $notes === [] && collect($groups)->sum->count() === 1 ? collect($groups)->flatten(1)->first()['url'] : null;
+        $named = $groups ? [] : $this->phrase->sections[0]['kinds'] ?? [];
+        $this->isClosed = $named && ! array_filter($named, fn (string $kind) => $this->pages->isOpen($kind) || $this->kinds->may($kind));
     }
 
     /** What is left of a material in every project. */
     public static function balances(User $user, string $text): Collection
     {
-        return (new Kinds($user))->find('balances', (new Phrase($text))->rest);
+        [$kinds, $words] = [new Kinds($user), (new Phrase($text))->rest];
+        $found = $kinds->find('balances', $words);
+        if ($found->isNotEmpty()) {
+            return $found;
+        }
+        $names = new Names($user, $kinds->projects);
+
+        return $kinds->find('balances', array_map(fn (string $word) => preg_match('/\d/', $word) ? $word : $names->form($word) ?? $names->near($word)[0] ?? $word, $words));
     }
 
     public static function heading(string $kind): string
@@ -126,7 +138,8 @@ class Search
         }
         $groups = $this->kinds->among(Kinds::all(), $words) ?: ($rest === $words ? [] : $this->kinds->among(Kinds::all(), $rest));
 
-        return [$groups ? $this->sections() + $groups : [], false];
+        // With a number alone that very paper is meant, and not the section.
+        return [$groups && preg_grep('/^\d+$/', $rest, PREG_GREP_INVERT) ? $this->sections() + $groups : $groups, false];
     }
 
     /** @return array{pages?: Collection} the pages of the section that was named, unless there is one in too many projects */
@@ -204,7 +217,7 @@ class Search
             }
         }
 
-        return [$guesses, $notes];
+        return [in_array(null, $guesses, true) ? $guesses + array_fill_keys(Phrase::COMPANY, null) : $guesses, $notes];
     }
 
     private function names(): Names
