@@ -215,7 +215,7 @@ class Search
         return array_filter($forms, is_string(...));
     }
 
-    /** @return ?list<string> The words that are in no name and sound like a word of the site are taken for it, and this is what is to be said about that. Nothing if there are none */
+    /** @return ?list<string> The words that are in no name and sound like the name of a section are taken for it, and this is what is to be said about that. Nothing if there are none */
     private function heard(): ?array
     {
         [$heard, $notes] = [[], []];
@@ -223,8 +223,7 @@ class Search
             $meant = $this->names()->form($word) ?? $this->names()->near($word) ? null : Phrase::heard($word);
             if ($meant !== null) {
                 $heard[strtolower($word)] = $meant;
-                $kind = (new Phrase($meant))->sections[0]['kinds'][0] ?? null;
-                $notes = $kind === null ? $notes : [...$notes, "“{$this->phrase->typed($word)}” tapılmadı, “".Pages::called($kind).'” üzrə axtarıldı.'];
+                $notes[] = "“{$this->phrase->typed($word)}” tapılmadı, “".Pages::called((new Phrase($meant))->sections[0]['kinds'][0]).'” üzrə axtarıldı.';
             }
         }
         if ($heard === []) {

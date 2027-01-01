@@ -17,7 +17,7 @@ class Phrase
     /** What is one thing in two words. An ending may follow. */
     private const PAIRS = [
         'bu gun(ku)?(?= )' => 'bugun', 'bu ay(ki|in|da)?(?= )' => 'ay0', 'kecen ay(ki|in|da)?(?= )' => 'ay1', '(emek|is) haqq[iu]?' => 'maas', 'hesab faktura' => 'faktura',
-        'geri qal(ir|an|ib)(?= )' => 'gecikir', '(sifarisci|musteri)(n?in|ler|lerin)? borc[a-z]*' => 'musteriborcu', 'smetadan kenar' => 'kenar', 'plan( ve)? fakt' => 'fakt',
+        'ne [gk][ea][dt][aei]r(d[iu]r)?(?= )' => 'ne', 'geri qal(ir|an|ib)(?= )' => 'gecikir', '(sifarisci|musteri)(n?in|ler|lerin)? borc[a-z]*' => 'musteriborcu', 'smetadan kenar' => 'kenar', 'plan( ve)? fakt' => 'fakt',
     ];
 
     /** What people call each other, and how the site calls them. */
@@ -135,12 +135,11 @@ class Phrase
         return preg_replace(['/^[aeiouy]+/', '/(?<=.)[aeiouy]+/', '/(.)\1+/'], ['a', '', '$1'], $sound);
     }
 
-    /** @return ?string the word of the site that sounds like this one: "grafiki" is "qrafik". Empty for a word that only asks: "gədər" is "qədər" */
+    /** @return ?string the name of a section that sounds like this word: "grafiki" is "qrafik". Words that only ask are not guessed: "Qədir" is a name and not "qədər" */
     public static function heard(string $word): ?string
     {
-        static $named, $sounds;
-        $named ??= self::named();
-        $sounds ??= array_map(self::sound(...), array_combine($all = [...$named, ...explode('|', self::ASKING)], $all));
+        static $sounds;
+        $sounds ??= array_map(self::sound(...), array_combine($named = self::named(), $named));
         [$best, $least] = [null, PHP_INT_MAX];
         foreach ([strtolower($word), ...array_map(strtolower(...), self::stems($word))] as $form) {
             $sound = self::sound($form);
@@ -148,7 +147,7 @@ class Phrase
             foreach (strlen($form) > 4 || preg_match('/[b-z]{3}/', $sound) ? array_keys($sounds, $sound, true) : [] as $name) {
                 $far = levenshtein($form, $name);
                 if ($far < $least && $far <= (strlen($form) < 7 ? 1 : 2)) {
-                    [$best, $least] = [in_array($name, $named, true) ? $name : '', $far];
+                    [$best, $least] = [$name, $far];
                 }
             }
         }

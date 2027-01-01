@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\MaterialRequest;
+use App\Support\Search\Pages;
 use App\Support\Search\Phrase;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use ReflectionMethod;
 use Tests\BuildsProject;
 use Tests\ChecksChanges;
 use Tests\TestCase;
@@ -72,8 +74,11 @@ class SearchPhrasesTest extends TestCase
     /** A program that hears writes what it sounds like. What was really looked for is said, and nothing opens by itself. */
     public function test_what_was_heard_a_little_wrong_is_found_by_its_sound(): void
     {
-        foreach (['grafiki' => 'qrafik', 'hizabat' => 'hesabat', 'tapsirik' => 'tapsiriq', 'galib' => 'qalib', 'gelip' => 'gelib', 'gaime' => 'qaime', 'borj' => 'borc', 'geder' => '', 'harata' => '', 'kala' => null, 'beton' => null, 'kamran' => null, 'gulab' => null] as $word => $meant) {
+        foreach (['grafiki' => 'qrafik', 'hizabat' => 'hesabat', 'tapsirik' => 'tapsiriq', 'galib' => 'qalib', 'gelip' => 'gelib', 'gaime' => 'qaime', 'borj' => 'borc', 'geder' => null, 'kala' => null, 'beton' => null, 'kamran' => null, 'gulab' => null] as $word => $meant) {
             $this->assertSame($meant, Phrase::heard($word), $word);
+        }
+        foreach ((new ReflectionMethod(Phrase::class, 'named'))->invoke(null) as $name) {
+            $this->assertNotSame('', Pages::called((new Phrase($name))->sections[0]['kinds'][0] ?? ''), $name);
         }
         $cement = $this->line('1', '100', more: ['name' => 'Sement']);
         $this->receive($this->ordered($cement, '40'), '30');
@@ -84,12 +89,16 @@ class SearchPhrasesTest extends TestCase
         ] as $text => [$url, $said]) {
             $answer = $this->find($text)->assertOk()->assertSee($said);
             $this->assertContains($url, $this->leads($answer), $text);
-            // Words that only ask are understood without a word about it.
+            // "Nə gədər" only asks.
             $answer->assertDontSee('“gədər”');
         }
         $this->find('ciment')->assertSeeInOrder(['“ciment” tapılmadı, “Sement” üzrə axtarıldı.', 'Smeta mövqeləri', 'B01-001 Sement']);
         // As it is written in a document: no sound is needed, and the page opens at once.
         $this->find('Anbarda nə qədər sement qalıb?')->assertRedirect(route('stock.item', [$this->project->id, $cement->ref()]));
+        // What only sounds like a question is a name, and whoever asks for his debt is told that there is no such man.
+        foreach (['Qədir', 'Qədirin borcu'] as $text) {
+            $this->find($text)->assertOk()->assertSee('“'.explode(' ', $text)[0].'” üzrə heç nə tapılmadı.');
+        }
         // Numbers and codes are exact, and a name of another project is no help.
         $this->find('B77-999')->assertDontSee('üzrə axtarıldı');
         $other = $this->makeProject('Körpü');
