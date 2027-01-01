@@ -15,7 +15,6 @@ use App\Models\User;
 use App\Support\Text;
 use App\Support\Words;
 use Illuminate\Contracts\Database\Query\Builder;
-use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -32,15 +31,13 @@ class Names
     /** @var ?array<string, string> a word of more than two consonants => how it sounds */
     private ?array $sounds = null;
 
-    /** @param Collection<int, Project> $projects the person's own, by id, with their customers */
-    public function __construct(User $user, Collection $projects)
+    public function __construct(User $user, Kinds $kinds)
     {
-        $ids = $projects->keys()->all();
-        $lines = fn (string $column) => DB::table('estimate_lines')->whereNull('removed_in')->whereNotNull($column)
-            ->whereIn('estimate_id', fn (Builder $query) => $query->select('id')->from('estimates')->whereIntegerInRaw('project_id', $ids))->distinct()->pluck($column);
+        $ids = $kinds->projects->keys()->all();
+        $lines = $kinds->lineNames()->where('is_here', 1);
         $called = fn (Project $project) => "{$project->title()} {$project->customer->name} {$project->address}";
         $texts = collect([
-            $projects->map($called), DB::table('sites')->whereIntegerInRaw('project_id', $ids)->distinct()->pluck('name'), $lines('name'), $lines('spec'), $lines('section'),
+            $kinds->projects->map($called), DB::table('sites')->whereIntegerInRaw('project_id', $ids)->distinct()->pluck('name'), $lines->pluck('name'), $lines->pluck('spec'), $lines->pluck('section'),
             ExtraMaterial::visibleTo($user)->whereIntegerInRaw('project_id', $ids)->distinct()->pluck('name'),
             DB::table('users')->whereIn('id', fn (Builder $query) => $query->select('user_id')->from('project_user')->whereIntegerInRaw('project_id', $ids))->pluck('full_name'),
             ...$user->seesPurchases() ? [DB::table('suppliers')->pluck('name'), DB::table('suppliers')->whereNotNull('categories')->distinct()->pluck('categories')] : [],

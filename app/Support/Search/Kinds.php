@@ -82,6 +82,15 @@ class Kinds
     /** @var array<string, array<int, string>> names that several kinds need, by id */
     private array $names = [];
 
+    /** @var array<string, list<array{list<string>, Collection}>> by kind: the words that were looked for already, and what was found */
+    private array $asked = [];
+
+    /** @var array<string, bool> see tells() */
+    private array $tells = [];
+
+    /** Nothing was found with all the words, so other sets of them follow. From now on each word of a set is looked for alone first: most words are nowhere, and then no set with them is anywhere. */
+    public bool $isRepeated = false;
+
     public function __construct(private User $user)
     {
         $this->projects = $user->visibleProjects()->with('customer')->orderByRaw("case when projects.status = 'closed' then 1 else 0 end")->orderByDesc('projects.id')->get()->keyBy('id');
@@ -95,7 +104,31 @@ class Kinds
      */
     public function find(string $kind, array $words, bool $isNamed = false): Collection
     {
-        return $this->may($kind) ? $this->{$kind}($words, $isNamed) : collect();
+        if (! $this->may($kind)) {
+            return collect();
+        }
+        $key = $kind.($isNamed ? ' by name' : '');
+        foreach ($this->asked[$key] ?? [] as [$asked, $found]) {
+            // The same words, or some more: what has all of them has also some of them.
+            if ($asked === $words || $found->isEmpty() && array_diff($asked, $words) === [] && array_filter($asked, $this->tells(...))) {
+                return $found;
+            }
+        }
+        foreach ($this->isRepeated && count($words) > 1 ? array_filter($words, $this->tells(...)) : [] as $word) {
+            if ($this->find($kind, [$word], $isNamed)->isEmpty()) {
+                return collect();
+            }
+        }
+        $found = $this->{$kind}($words, $isNamed);
+        $this->asked[$key][] = [$words, $found];
+
+        return $found;
+    }
+
+    /** Whether the word alone finds all that it finds together with others. A number alone is only the number of a paper, and the name of a project alone finds none of its papers. */
+    private function tells(string $word): bool
+    {
+        return $this->tells[$word] ??= preg_match('/\p{L}/u', $word) && Words::named($this->withTenders(), $word) === [];
     }
 
     /** Whether anything of this kind is open to the person. */
@@ -237,8 +270,10 @@ class Kinds
     {
         $inStore = fn (string $column, string $id) => StockMovement::selectRaw('1')->whereColumn($column, $id);
         $found = collect();
+        // What is neither in the name of the project nor in the code has to be in the line itself.
+        $isNowhere = fn (string $word) => ! $this->isCalled($word) && preg_match('/^\p{L}+$/u', $word) && ! Words::named([...$this->titles, ...$this->buildings()], $word);
         // The open projects stand first, so the closed ones are looked through only if those have too little.
-        foreach ($this->projects->groupBy(fn (Project $project) => $project->isClosed(), preserveKeys: true) as $projects) {
+        foreach (collect($words)->contains($isNowhere) ? [] : $this->projects->groupBy(fn (Project $project) => $project->isClosed(), preserveKeys: true) as $projects) {
             $query = DB::table('estimate_lines')->join('estimates', 'estimates.id', '=', 'estimate_lines.estimate_id')->join('sites', 'sites.id', '=', 'estimate_lines.site_id')
                 ->whereIn('estimates.project_id', $projects->keys())
                 ->when(! $moved, fn (Builder $query) => $query->whereNull('removed_in'))
@@ -281,6 +316,8 @@ class Kinds
         } elseif (count($words) === 1) {
             return $query->where(fn (Builder $query) => $orHas($query, $words[0]));
         }
+        // The longest word is the rarest. Where it is not, the database does not look for the others.
+        usort($words, fn (string $one, string $other) => strlen($other) <=> strlen($one));
         foreach ($words as $word) {
             $query->where(fn (Builder $query) => $orOfProject($orHas($query, $word), $word));
         }
@@ -591,7 +628,31 @@ class Kinds
 
     private function linesCalled(string $word): Builder
     {
-        return DB::table('estimate_lines')->select('id')->whereRaw(...Words::in("(name || ' ' || coalesce(spec, ''))", $word));
+        return DB::table('estimate_lines')->select('id')->whereRaw(...$this->isCalled($word) ? Words::in("(name || ' ' || coalesce(spec, ''))", $word) : ['1 = 0']);
+    }
+
+    /** What the lines of the estimates are called, once Names has asked for it. */
+    private ?string $called = null;
+
+    /**
+     * The different names, marks and sections of the lines: thousands of lines have a few hundred. From now on a word that none of them has is not looked for among the lines.
+     *
+     * @return Collection<int, object{name: string, spec: ?string, section: string, is_here: int}> also of those that are not in the estimate any more: there are papers about them
+     */
+    public function lineNames(): Collection
+    {
+        // The number of a line may have letters too: "14a".
+        $names = DB::table('estimate_lines')->whereIn('estimate_id', fn (Builder $query) => $query->select('id')->from('estimates')->whereIntegerInRaw('project_id', $this->projects->keys()))
+            ->distinct()->selectRaw("name, spec, section, ltrim(seq, '0123456789') as letters, case when removed_in is null then 1 else 0 end as is_here")->get();
+        $this->called = $names->map(fn (object $line) => Text::fold("{$line->name} {$line->spec} {$line->section} {$line->letters}"))->implode("\n");
+
+        return $names;
+    }
+
+    /** Whether a line may be called so. Before the names are here, only the database can tell. */
+    private function isCalled(string $word): bool
+    {
+        return $this->called === null || Words::has($this->called, $word);
     }
 
     /** @return Collection<int, list<string>> the first names in each of the papers, by its id */

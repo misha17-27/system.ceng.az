@@ -42,6 +42,8 @@ return [
             'journal_mode' => null,
             'synchronous' => null,
             'transaction_mode' => 'DEFERRED',
+            // A search goes through the same tables several times. In the 2 MB that SQLite keeps by itself the largest have no room, so each time they come from the disk again.
+            'pragmas' => ['cache_size' => -65536],
         ],
 
         'mysql' => [

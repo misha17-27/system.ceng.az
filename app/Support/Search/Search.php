@@ -76,7 +76,7 @@ class Search
         if ($found->isNotEmpty()) {
             return $found;
         }
-        $names = new Names($user, $kinds->projects);
+        $names = new Names($user, $kinds);
 
         return $kinds->find('balances', array_map(fn (string $word) => preg_match('/\d/', $word) ? $word : $names->form($word) ?? $names->near($word)[0] ?? $names->alike($word)[0] ?? $word, $words));
     }
@@ -100,6 +100,7 @@ class Search
         if ($groups) {
             return [$groups, $isNamed, []];
         }
+        $this->kinds->isRepeated = true;
         $heard = $this->heard();
         [$guesses, $notes] = $this->guesses();
         [$forms, $notes] = [[...$this->forms(), ...$guesses], [...$heard, ...$notes]];
@@ -138,7 +139,9 @@ class Search
                 return [$groups, true];
             }
         }
-        $groups = $this->kinds->among(Kinds::all(), $words) ?: ($rest === $words ? [] : $this->kinds->among(Kinds::all(), $rest));
+        // Fewer words find more. Where even they find nothing, Kinds does not look for all of them.
+        $fewer = $rest === $words ? [] : $this->kinds->among(Kinds::all(), $rest);
+        $groups = $this->kinds->among(Kinds::all(), $words) ?: $fewer;
 
         // With a number alone that very paper is meant, and not the section.
         return [$groups && preg_grep('/^\d+$/', $rest, PREG_GREP_INVERT) ? $this->sections() + $groups : $groups, false];
@@ -242,7 +245,7 @@ class Search
 
     private function names(): Names
     {
-        return $this->names ??= new Names($this->user, $this->kinds->projects);
+        return $this->names ??= new Names($this->user, $this->kinds);
     }
 
     /** Each of the words is somewhere, but there is no place with all of them: then without one of them. */
