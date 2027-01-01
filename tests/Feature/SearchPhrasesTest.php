@@ -7,8 +7,10 @@ use App\Models\Supplier;
 use App\Support\Search\Pages;
 use App\Support\Search\Phrase;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Route;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
+use ReflectionClassConstant;
 use ReflectionMethod;
 use Tests\AsksAssistant;
 use Tests\BuildsProject;
@@ -115,6 +117,77 @@ class SearchPhrasesTest extends TestCase
         }
         // In a list a part of a number is enough.
         $this->switchTo('finance')->get(route('invoices', ['q' => '461']))->assertSee('14615')->assertDontSee('KAP-2026/0015');
+    }
+
+    /** "Gəlib" is said of goods and of people. */
+    public function test_what_has_come_is_told_from_who_has_come(): void
+    {
+        $cement = $this->line('7', '100', 'UM', ['name' => 'Sement']);
+        $receipt = $this->receive($this->buy([[$this->decided($cement, '40'), '40', '10']]), '30');
+        $this->performer('Elşən Məmmədov');
+        $attendance = route('attendance', $this->project->id);
+        foreach (['bu gün nə gəlib', 'bu gün gələn material', 'bu gün gələn mallar', 'Sement nə vaxt gəlib', 'bu gün sement gəldi'] as $text) {
+            $this->assertSame([route('receipts.show', $receipt->id)], $this->leads($this->find($text, 'foreman')), $text);
+        }
+        foreach (['kim gəlib', 'ustalar gəlib', 'işə kim gəlmədi', 'Elşən gəlib', 'Elşən usta işə gəlməyib'] as $text) {
+            $this->assertSame([$attendance], $this->leads($this->find($text, 'foreman')), $text);
+        }
+        $this->assertSame(["{$attendance}?gun=2026-12-27"], $this->leads($this->find('dünən Elşən gəlib', 'foreman')));
+        // Nothing came the day before: what there is of it is shown, and the person is told.
+        foreach (['dünən sement gəlib' => route('receipts.show', $receipt->id), 'dünən nə gəlib' => route('stock', $this->project->id)] as $text => $url) {
+            $this->assertSame([$url], $this->leads($this->find($text, 'storekeeper')->assertOk()->assertSee('Bu tarix üzrə heç nə yoxdur.')), $text);
+        }
+    }
+
+    /** What has to be bought, what has run out, and a material together with the building that it is for. */
+    public function test_a_material_is_found_however_its_balance_is_asked_for(): void
+    {
+        $building = $this->project->sites()->create(['code' => 'B01', 'name' => 'Əsas korpus'])->id;
+        $this->project->sites()->create(['code' => 'B02', 'name' => 'İdman zalı']);
+        [$cement, $brick] = [$this->line('7', '100', 'UM', ['name' => 'Sement']), $this->line('21', '100', 'B02', ['name' => 'Kərpic'])];
+        $this->receive($this->buy([[$this->decided($cement, '40', ['for_site_id' => $building]), '40', '10'], [$this->decided($brick, '40'), '40', '10']]), '30', '30');
+        $work = $this->planned($this->line('3', '100', more: ['name' => 'Suvaq', 'kind' => 'work']), '100', '2026-12-21', '2027-01-15');
+        $pages = [
+            'store' => route('stock', $this->project->id), 'cement' => route('stock.item', [$this->project->id, $cement->ref()]), 'brick' => route('stock.item', [$this->project->id, $brick->ref()]), 'work' => route('schedule.show', $work->id),
+        ];
+        foreach ([
+            'store' => ['nə almaq lazımdır', 'bu gün nə almalıyam', 'alınacaq materiallar', 'material almaq', 'ehtiyat', 'mal qalmayıb'],
+            'cement' => ['sement almaq', 'sement bitib', 'sement bitdi', 'sement qalmayıb', 'sement azalıb', 'sement qurtarıb', 'sement ehtiyatı', 'Əsas korpusda sement qalığı', 'sement nə qədər qalıb Əsas korpusda', 'idman zalında sement qalığı'],
+            'brick' => ['idman zalında nə qədər kərpic qalıb'], 'work' => ['suvaq nə vaxt bitib'],
+        ] as $page => $texts) {
+            foreach ($texts as $text) {
+                $this->assertSame([$pages[$page]], $this->leads($this->find($text, 'foreman')), $text);
+            }
+        }
+        // Bricks are only for the other building.
+        $this->find('Əsas korpusda kərpic qalığı', 'foreman')->assertOk()->assertSee('Bütün sözlər birlikdə heç yerdə yoxdur.');
+    }
+
+    public function test_every_page_is_found_by_the_name_that_stands_on_it(): void
+    {
+        $this->line('1', '100');
+        // His trade is called like a page, and who keeps the store like another.
+        $this->performer('Texnika ustası');
+        // The page of one project is called like the project.
+        foreach (array_diff_key((new ReflectionClassConstant(Pages::class, 'TITLES'))->getValue(), ['projects.show' => '']) as $page => $title) {
+            $ofProject = str_contains(Route::getRoutes()->getByName($page)->uri(), '{id}');
+            $answer = $this->find($title)->assertDontSee('tapılmadı');
+            $this->assertSame(route($page, $ofProject ? $this->project->id : []), $this->leads($answer)[0] ?? null, $title);
+        }
+    }
+
+    /** "3 nömrəli sifariş" is the third one, and "1 nömrəli yaşayış binası" is a name. */
+    public function test_the_word_for_a_number_says_nothing_by_itself(): void
+    {
+        $house = $this->makeProject('1 nömrəli yaşayış binası');
+        $school = $this->makeProject('12 saylı məktəb');
+        $request = $this->ask($this->line('1', '100'), '10')->request_id;
+        foreach ([
+            "{$request} nömrəli sifarişim nə oldu" => route('requests.show', $request), 'bir nömrəli yaşayış binasının qrafiki' => route('schedule', $house->id), '1 nömrəli yaşayış binasının hesabatı' => route('reports', $house->id),
+            '12 saylı məktəbin qrafiki' => route('schedule', $school->id),
+        ] as $text => $url) {
+            $this->assertSame([$url], $this->leads($this->find($text)), $text);
+        }
     }
 
     /** "Yeni" only describes, unless something is called so. */

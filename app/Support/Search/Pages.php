@@ -18,7 +18,7 @@ class Pages
         'invoices' => [['invoices'], []], 'payments' => [['payments'], []], 'expenses' => [['expenses', 'summary.costs'], []], 'requests' => [[], ['requests']], 'orders' => [['purchases'], []],
         'receipts' => [[], ['stock']], 'transfers' => [[], ['transfers']], 'reports' => [[], ['reports']], 'works' => [[], ['schedule']], 'tasks' => [['tasks'], []], 'preparations' => [[], ['preparations']],
         'drawings' => [[], ['drawings']], 'offers' => [['tenders'], []], 'visits' => [[], ['preparations']], 'attendance' => [[], ['attendance']], 'salaries' => [[], ['salaries']], 'deals' => [[], ['deals']],
-        'waiting' => [['tasks'], []], 'approvals' => [[], ['approvals']], 'control' => [['control', 'tasks'], []], 'summary' => [['summary'], []], 'planfact' => [['summary.plan'], []],
+        'waiting' => [['tasks'], []], 'approvals' => [[], ['approvals']], 'control' => [['control', 'tasks'], []], 'summary' => [['summary'], []], 'costs' => [['summary.costs', 'expenses'], []], 'planfact' => [['summary.plan'], []],
         'statement' => [['summary.statement'], []], 'results' => [[], ['projects.result']], 'cash' => [['cash'], []], 'check' => [[], ['check']], 'extras' => [[], ['extras']],
         'settlements' => [['summary.customers'], []], 'suppliers' => [['suppliers'], []], 'customers' => [['customers', 'summary.customers'], []], 'performers' => [['performers'], ['deals']], 'machines' => [['machines'], ['deals']], 'staff' => [['users'], ['projects.show']],
         'tenders' => [['tenders'], []], 'projects' => [['home'], ['projects.show']], 'daysoff' => [['days-off'], []], 'notices' => [['notices'], []], 'guide' => [['guide'], []], 'assistant' => [['assistant'], []],

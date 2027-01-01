@@ -17,7 +17,12 @@ class Phrase
     /** What is one thing in two words. An ending may follow. */
     private const PAIRS = [
         'bu gun(ku)?(?= )' => 'bugun', 'bu ay(ki|in|da)?(?= )' => 'ay0', 'kecen ay(ki|in|da)?(?= )' => 'ay1', '(emek|is) haqq[iu]?' => 'maas', 'hesab faktura' => 'faktura',
-        'ne [gk][ea][dt][aei]r(d[iu]r)?(?= )' => 'ne', 'geri qal(ir|an|ib)(?= )' => 'gecikir', '(sifarisci|musteri)(n?in|ler|lerin)? borc[a-z]*' => 'musteriborcu', 'smetadan kenar' => 'kenar', 'plan( ve)? fakt' => 'fakt',
+        'ne [gk][ea][dt][aei]r(d[iu]r)?(?= )' => 'ne', 'geri qal(ir|an|ib)(?= )' => 'gecikir', '(sifarisci|musteri)(n?in|ler|lerin)? borc[a-z]*' => 'musteriborcu', 'smetadan kenar' => 'kenar', 'plan( ve)? fakt' => 'fakt', 'yekun hesabat' => 'yekunhesabat',
+        // The pages that the site itself calls by several words.
+        'butun xerc' => 'butunxerc', 'elave xerc' => 'xerc', 'gundelik hesabat' => 'hesabat', 'binalar ?arasi kocurme' => 'kocurme', 'ustalar ve texnika' => 'razilasma', 'cizgiler(le| ile) yoxlama' => 'yoxlama', 'sesli komekci' => 'komekci',
+        'eraziye baxis' => 'baxis', '(sifarisci|musteri)[a-z]* hesablasma' => 'musteriborcu', 'hesablasma cixaris' => 'hesablasma', 'material sifaris(?!c)' => 'materialsifaris', 'muqavile[a-z]* ([^ ]+ )?deyis(di|ib|ir)' => 'deyisiklik', 'techizatci[a-z]* sifaris(?!c)' => 'satinalma',
+        // Goods come and people come. Without any of these words it may be either.
+        '((kim|usta|isci|fehle|adam|podratci|briqada|nefer)(l[ae]r)? ([^ ]+ )*?|ise )gel(ib|en|di|meyib|meyen|medi)' => '$1davamiyyet', '(ne|mal|material|yuk)(l[ae]r)? gel(ib|di|meyib|medi)' => 'qebul', 'gelen (?=mal|material|yuk)' => 'qebul ',
     ];
 
     /** What people call each other, and how the site calls them. */
@@ -26,18 +31,27 @@ class Phrase
     /** What kind of company it is says nothing without its name. */
     public const COMPANY = ['mmc', 'asc', 'qsc', 'llc', 'ltd', 'ooo'];
 
-    /** The words that name a section of the site, the strongest first: "Metal Servis təchizatçısının borcu" is about the debt. Some name two. */
+    /**
+     * The words that name a section of the site, the strongest first: "Metal Servis təchizatçısının borcu" is about the debt, and some name two.
+     * What something is says more than what has become of it, and that more than who or where: "Jurnalda kim nə dəyişib" asks for the journal, "Ustalara nə qədər qalıb" for the balance.
+     */
     private const KINDS = [
-        'musteriborcu' => ['settlements'], 'yekun' => ['summary'], 'borc|dolq' => ['debts'], 'kassa|bank|pul|hesab' => ['cash'], 'qali[qgb]|qal(?:ir|di|an)' => ['balances'], 'deyisikli[kgy]|deyis(?:di|ib|ir)|razilasdirilmamis' => ['changes'], 'smeta' => ['estimates'],
+        'musteriborcu' => ['settlements'], 'yekunhesabat' => ['summary'], 'butunxerc' => ['costs'], 'materialsifaris' => ['requests'],
+
+        'borc|dolq' => ['debts'], 'kassa|bank|pul|hesab' => ['cash'], 'qali[qg]|ehtiyat' => ['balances'], 'deyisikli[kgy]' => ['changes'], 'smeta' => ['estimates'],
         'invoys|faktura|hesab-faktura' => ['invoices'], 'odenis|odeme|avans' => ['payments'], 'xerc' => ['expenses'], 'sifaris|teleb|zayavka' => ['requests', 'orders'], 'satinalma|alis' => ['orders'],
-        'gelecek|gelir|yolda|catismir|catmir|catismayan' => ['orders', 'balances'], 'qebul|qaime|nakladnoy' => ['receipts'], 'kocurme' => ['transfers'], 'hesabat|gorul(?:ub|en|ur|mus)' => ['reports'],
-        'qrafi[kgy]|bitir|bitecek|bitib|baslayir|baslayacaq|baslayib|qurtarir|qurtaracaq' => ['works'], 'tapsiri[qg]' => ['tasks'], 'hazirli[qg]' => ['preparations'],
-        'cizgi|certyoj' => ['drawings'], 'muqavile' => ['contracts'], 'teklif' => ['offers'], 'baxis' => ['visits'], 'davamiyyet|gel(?:ib|en|meyib|meyen)' => ['attendance'], 'maas|zarplata' => ['salaries'],
-        'razilasma' => ['deals'], 'gozle(?:yir|yen)' => ['waiting'], 'tesdi[qg]' => ['approvals'], 'nezaret|gecik(?:ir|en|ib|me)' => ['control'], '(?:plan-)?fakt' => ['planfact'],
-        'hesablasma' => ['statement'], 'netice|menfeet|qazanc' => ['results'], 'yoxlama|ferq' => ['check'], 'kenar' => ['extras'],
-        'techizatci' => ['suppliers'], 'sifarisci|musteri' => ['customers'], 'usta|briqada|briqadir|podratci|isci|fehle' => ['performers'], 'texnika|masin' => ['machines'], 'emekdas|komanda' => ['staff'],
-        'tender' => ['tenders'], 'layihe|obyekt' => ['projects'], 'anbar|sklad' => ['stock'], 'istirahet|bayram|mezuniyyet|xesteli[kgy]' => ['daysoff'], 'bildiris' => ['notices'],
+        'qebul|qaime|nakladnoy' => ['receipts'], 'kocurme' => ['transfers'], 'hesabat' => ['reports'], 'qrafi[kgy]' => ['works'], 'tapsiri[qg]' => ['tasks'], 'hazirli[qg]' => ['preparations'],
+        'cizgi|certyoj' => ['drawings'], 'muqavile' => ['contracts'], 'teklif' => ['offers'], 'baxis' => ['visits'], 'davamiyyet' => ['attendance'], 'maas|zarplata' => ['salaries'],
+        'razilasma' => ['deals'], 'gozle(?:yir|yen)' => ['waiting'], 'tesdi[qg]' => ['approvals'], 'nezaret' => ['control'], '(?:plan-)?fakt' => ['planfact'], 'hesablasma' => ['statement'], 'netice|menfeet|qazanc' => ['results'],
+        'yoxlama|ferq' => ['check'], 'kenar' => ['extras'], 'tender' => ['tenders'], 'texnika|masin' => ['machines'], 'istirahet|bayram|mezuniyyet|xesteli[kgy]' => ['daysoff'], 'bildiris' => ['notices'],
         'telimat' => ['guide'], 'komekci' => ['assistant'], 'bal' => ['score'], 'parol|sifre' => ['password'], 'jurnal' => ['journal'], 'panel' => ['panel'],
+
+        'yekun' => ['summary'], 'qal(?:ir|di|an|ib|mayib|madi|mir)|azal(?:ib|ir)|tuken(?:ib|ir|di)' => ['balances'], 'deyis(?:di|ib|ir)|razilasdirilmamis' => ['changes'],
+        'gelecek|gelir|gelmeli|yolda|catismir|catmir|catismayan|alma(?:q|li|liyam|liyiq)|alin(?:acaq|mali|ib|mayib)' => ['orders', 'balances'], 'gorul(?:ub|en|ur|mus)' => ['reports'],
+        'bitir|bitecek|baslayir|baslayacaq|baslayib|qurtarir|qurtaracaq' => ['works'], 'bit(?:ib|di)|qurtar(?:ib|di)' => ['balances', 'works'], 'gel(?:ib|en|di|meyib|meyen|medi)' => ['receipts', 'attendance'],
+        'gecik(?:ir|en|ib|me)' => ['control'],
+
+        'techizatci' => ['suppliers'], 'sifarisci|musteri' => ['customers'], 'usta|briqada|briqadir|podratci|isci|fehle' => ['performers'], 'emekdas|komanda' => ['staff'], 'layihe|obyekt' => ['projects'], 'anbar|sklad' => ['stock'],
     ];
 
     /** What is known by its number. Only there "beş" is 5: elsewhere "İki mərtəbəli" is a name. */
@@ -46,11 +60,11 @@ class Phrase
     /** Questions, requests and small words. They say nothing about what is looked for. */
     private const ASKING = 'ne|nece|neceye|neceyedir|qeder|qederdir|hansi|hansidir|hansilar|hara|haraya|harada|haradadir|hardadir|hardadi|haradan|hardan|kim|kime|kimin|kimde|kimdir|kimdedir|kimler|nedir|niye|hacan|'
         .'var|varmi|vardir|varimi|yox|yoxdur|yoxsa|goster|gosterin|gostersin|tap|tapin|tapmaq|ac|acin|acmaq|axtar|axtarin|axtarmaq|de|deyin|deyersen|soyle|soyleyin|bax|baxaq|baxmaq|ver|verin|getir|getirin|'
-        .'isteyirem|isteyirik|lazimdir|lazim|olar|olarmi|zehmet|olmasa|xahis|edirem|et|ele|elemek|etmek|olan|olub|edilen|edilib|yazilan|menim|mene|mende|bize|bizim|bizde|onun|ve|ile|ucun|uzre|haqqinda|haqda|barede|aid|'
+        .'isteyirem|isteyirik|lazimdir|lazim|olar|olarmi|zehmet|olmasa|xahis|edirem|et|ele|elemek|etmek|olan|olub|edilen|edilib|yazilan|menim|mene|mende|bize|bizim|bizde|onun|ve|ile|ucun|uzre|haqqinda|haqda|barede|aid|nomreli|sayli|'
         .'bu|hemin|indi|hele|en|son|sonuncu|axirinci|yeni|butun|hami|hamisi|hamisini|her|daha|cari|hefte|hefteki|getdi|oldu|deyis|deyismek|dusub|qeyd|boyuk|kicik|cox|az|isleyir|isleyen|edir|edib|etmeli|etmeliyem|gorum|gore|bilmek|bilerem';
 
     /** The same, but with endings: "telefonu", "nömrəsi", "işləri". An ending has the sound of its word: "İsa" is not "işə", and "Adilə" has nothing to do with "ad". */
-    private const BESIDES = '(?:telefon|unvan|ad|material|mehsul|miqdar|melumat|siyahi|vaxt|ay)(?![a-z]*e)|(?:nomre|is|qiymet|mebleg|sened|sehife|bolme|gun|tarix|veziyyet|il|eded)(?![a-z]*a)';
+    private const BESIDES = '(?:telefon|unvan|ad|mal|material|mehsul|miqdar|melumat|siyahi|vaxt|ay)(?![a-z]*e)|(?:nomre|is|qiymet|mebleg|sened|sehife|bolme|movqe|gun|tarix|veziyyet|il|eded)(?![a-z]*a)';
 
     /** Those of ASKING that are also parts of names. Beside the rest of such a name they are kept, and so are those of BESIDES: "Yeni Yasamal", "Kiçik zal", "Xəzər Material". */
     private const SMALL = 'yeni|boyuk|kicik|son|az|et|bizim';
@@ -85,8 +99,8 @@ class Phrase
     /** @var array<string, string> a word as it was typed */
     private array $typed = [];
 
-    /** @param ?callable(string, string): bool $isName  whether two words stand side by side in a name, see Kinds::isName() */
-    public function __construct(string $text, ?callable $isName = null)
+    /** @param ?Kinds $kinds  knows the names that the person may see */
+    public function __construct(string $text, ?Kinds $kinds = null)
     {
         foreach (explode(' ', Text::clean(mb_scrub($text))) as $word) {
             $this->typed[Text::words($word)[0] ?? ''] ??= preg_replace('/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/u', '', $word);
@@ -99,7 +113,7 @@ class Phrase
         $said = self::dates(array_values(array_filter(explode(' ', $said), fn (string $word) => $word !== '')));
         $is = fn (string $words, string $word) => preg_match("/^(?:{$words}|(?:".self::BESIDES.')'.self::ENDINGS.')$/', $word) === 1;
         // No name has a question mark.
-        $isOfName = fn (string $word, int $place) => $isName && $is(self::SMALL, $word) && ($isName($said[$place - 1] ?? '?', $word) || $isName($word, $said[$place + 1] ?? '?'));
+        $isOfName = fn (string $word, int $place) => $kinds && $is(self::SMALL, $word) && ($kinds->isName($said[$place - 1] ?? '?', $word) || $kinds->isName($word, $said[$place + 1] ?? '?'));
         $tells = array_values(array_filter($said, fn (string $word, int $place) => ! $is(self::ASKING, $word) || $isOfName($word, $place), ARRAY_FILTER_USE_BOTH));
         // One word alone is what is looked for, whatever it is. Of several that only ask nothing is left: "nə var, nə yox".
         $words = $tells !== [] || count($said) === 1 ? ($tells ?: $said) : array_values(preg_grep('/^(?:'.self::ASKING.')$/', $said, PREG_GREP_INVERT));
@@ -112,7 +126,10 @@ class Phrase
         $this->rest = array_map(self::soft(...), $names = $without(implode('|', array_keys(self::KINDS)), $words));
         $isCalled = fn (string $word) => in_array($word, $names, true) && preg_match('/^\D+$/', $word);
         $this->missed = array_values(array_filter($said, fn (string $word, int $place) => preg_match('/^(?:yeni|boyuk|kicik)$/', $word) && ! $isCalled($word) && $isCalled($said[$place + 1] ?? ''), ARRAY_FILTER_USE_BOTH));
-        $this->sections = array_map(fn (string $name, array $kinds) => ['kinds' => $kinds, 'rest' => array_map(self::soft(...), $without($name, $words))], array_keys($named), $named);
+        $about = array_values(array_filter($this->rest, fn (string $word) => ! self::isDate($word)));
+        // "Kərpic gəlib" is about goods, "Elşən gəlib" about a master.
+        $named = array_map(fn (array $of) => $of === ['receipts', 'attendance'] && $about && $kinds ? [$kinds->isMaster($about) ? 'attendance' : 'receipts'] : $of, $named);
+        $this->sections = array_map(fn (string $name, array $of) => ['kinds' => $of, 'rest' => array_map(self::soft(...), $without($name, $words))], array_keys($named), $named);
         $date = array_values(array_filter($this->rest, self::isDate(...)))[0] ?? '.';
         $first = self::firstOf($date);
         [$this->day, $this->month] = [$date[0] === '.' ? null : $first, $first?->copy()->startOfMonth()];

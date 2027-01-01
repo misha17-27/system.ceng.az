@@ -24,6 +24,7 @@ use App\Models\Project;
 use App\Models\PurchaseOrder;
 use App\Models\Receipt;
 use App\Models\ScheduleTask;
+use App\Models\Site;
 use App\Models\SiteVisit;
 use App\Models\StockMovement;
 use App\Models\Supplier;
@@ -131,7 +132,7 @@ class Kinds
     /** Whether the word alone finds all that it finds together with others. A number alone is only the number of a paper, and the name of a project alone finds none of its papers. */
     private function tells(string $word): bool
     {
-        return $this->tells[$word] ??= preg_match('/\p{L}/u', $word) && Words::named($this->withTenders(), $word) === [];
+        return $this->tells[$word] ??= preg_match('/\p{L}/u', $word) && Words::named([...$this->withTenders(), ...$this->buildings()], $word) === [];
     }
 
     /** Whether anything of this kind is open to the person. */
@@ -181,6 +182,14 @@ class Kinds
         ])));
 
         return collect([$second, ...Phrase::stems($second)])->contains(fn (string $form) => Words::has($this->beside, " {$first} {$form}"));
+    }
+
+    /** @param list<string> $words  whether they are the name of a master, and not what he does */
+    public function isMaster(array $words): bool
+    {
+        $has = fn (string $name) => collect($words)->every(fn (string $word) => collect([$word, ...Phrase::stems($word)])->contains(fn (string $form) => Words::has(' '.Text::fold($name), " {$form}")));
+
+        return $words !== [] && $this->may('performers') && collect($this->named('performers'))->contains($has);
     }
 
     /** All names in one text, see isName(). */
@@ -281,9 +290,10 @@ class Kinds
      *
      * @param  bool  $materials  without work, which is never stored
      * @param  bool  $moved  only what has been in the store, even if it is not in the estimate any more
+     * @param  list<int>  $sites  only what lies in these places
      * @return Collection<int, EstimateLine|ExtraMaterial> with project_id
      */
-    private function lines(array $words, bool $materials = false, bool $moved = false): Collection
+    private function lines(array $words, bool $materials = false, bool $moved = false, array $sites = []): Collection
     {
         $inStore = fn (string $column, string $id) => StockMovement::selectRaw('1')->whereColumn($column, $id);
         $found = collect();
@@ -296,6 +306,7 @@ class Kinds
                 ->when(! $moved, fn (Builder $query) => $query->whereNull('removed_in'))
                 ->when($materials, fn (Builder $query) => $query->where('kind', '!=', 'work'))
                 ->when($moved, fn (Builder $query) => $query->whereExists($inStore('estimate_line_id', 'estimate_lines.id')))
+                ->when($sites, fn (Builder $query) => $query->whereIntegerInRaw('estimate_lines.site_id', $sites))
                 ->orderByDesc('estimates.project_id')->orderBy('estimate_lines.estimate_id')->orderBy('estimate_lines.position')->orderBy('estimate_lines.id')->limit(Search::SHOWN + 1 - $found->count());
             $this->narrow($query, $words, Items::orCalled(...), $this->orOfProject('estimates.project_id'));
             $found = $found->union($query->pluck('estimates.project_id', 'estimate_lines.id'));
@@ -305,9 +316,22 @@ class Kinds
         }
         $lines = EstimateLine::with(['site', 'estimate'])->findMany($found->keys())->keyBy('id');
         $extras = $this->narrow(ExtraMaterial::visibleTo($this->user)->with('site'), $words, fn (Builder $query, string $word) => Items::orCalled($query, $word, isExtra: true), $this->orOfProject('project_id'))
-            ->whereIn('project_id', $this->projects->keys())->when($moved, fn (Builder $query) => $query->whereExists($inStore('extra_material_id', 'extra_materials.id')))->orderByDesc('id')->limit(Search::SHOWN + 1 - $found->count())->get();
+            ->whereIn('project_id', $this->projects->keys())->when($moved, fn (Builder $query) => $query->whereExists($inStore('extra_material_id', 'extra_materials.id')))
+            ->when($sites, fn (Builder $query) => $query->whereIntegerInRaw('site_id', $sites))->orderByDesc('id')->limit(Search::SHOWN + 1 - $found->count())->get();
 
-        return $found->map(fn (int $project, int $id) => $lines[$id]->setAttribute('project_id', $project))->values()->concat($extras);
+        $found = $found->map(fn (int $project, int $id) => $lines[$id]->setAttribute('project_id', $project))->values()->concat($extras);
+        [$places, $others] = $sites || $found->isNotEmpty() ? [[], []] : $this->withoutBuilding($words);
+
+        return $places && $others ? $this->lines($others, $materials, $moved, $places) : $found;
+    }
+
+    /** "Əsas korpusda sement": no line has the name of its building, and what several buildings need lies in the common place of their project. @return array{list<int>, list<string>} both places, and the words that do not name the building */
+    private function withoutBuilding(array $words): array
+    {
+        $called = array_filter(array_map(fn (string $word) => array_keys(array_filter($this->buildings(), fn (string $name) => Words::has(' '.Text::fold($name), " {$word}"))), array_combine($words, $words)));
+        $projects = array_intersect_key($this->siteOf, array_flip($called ? array_intersect(...array_values($called)) : []));
+
+        return [array_keys($projects + array_intersect($this->common, $projects)), array_values(array_filter($words, fn (string $word) => ! isset($called[$word])))];
     }
 
     /**
@@ -699,12 +723,16 @@ class Kinds
     /** @var array<int, int> the project of a building */
     private array $siteOf = [];
 
+    /** @var array<int, int> the same of the places that are common to all buildings of a project */
+    private array $common = [];
+
     /** @return array<int, string> "B02 İdman zalı" */
     private function buildings(): array
     {
         if (! isset($this->names['sites'])) {
             $sites = DB::table('sites')->whereIntegerInRaw('project_id', $this->projects->keys())->orderByDesc('project_id')->orderBy('code')->get(['id', 'project_id', 'code', 'name']);
             [$this->names['sites'], $this->siteOf] = [$sites->mapWithKeys(fn (object $site) => [$site->id => "{$site->code} {$site->name}"])->all(), $sites->pluck('project_id', 'id')->all()];
+            $this->common = $sites->where('code', Site::GENERAL)->pluck('project_id', 'id')->all();
         }
 
         return $this->names['sites'];

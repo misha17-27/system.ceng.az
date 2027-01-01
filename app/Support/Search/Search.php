@@ -57,7 +57,7 @@ class Search
     public function __construct(private User $user, private string $text)
     {
         $this->kinds = new Kinds($user);
-        $this->phrase = new Phrase($text, $this->kinds->isName(...));
+        $this->phrase = new Phrase($text, $this->kinds);
         $this->pages = new Pages($user, $this->kinds->projects);
         [$groups, $isNamed, $notes] = $this->phrase->words === [] ? [[], false, []] : $this->found();
         $notes = $groups ? [...array_map($this->unknown(...), $this->phrase->missed), ...$notes, ...$this->isEmptyDay ? ['Bu tarix üzrə heç nə yoxdur.'] : []] : $notes;
@@ -72,7 +72,7 @@ class Search
     public static function balances(User $user, string $text): array
     {
         $kinds = new Kinds($user);
-        $phrase = new Phrase($text, $kinds->isName(...));
+        $phrase = new Phrase($text, $kinds);
         // The name of a section may be the name of a material: "panel".
         foreach ([$phrase->words, $phrase->rest] as $words) {
             $found = $kinds->find('balances', $words);
@@ -196,6 +196,10 @@ class Search
     private function section(array $kinds, array $rest, array $words): array
     {
         $names = array_values(array_filter($rest, fn (string $word) => ! Phrase::isDate($word)));
+        if ($kinds === ['attendance'] && $this->kinds->isMaster($names)) {
+            // Who has come on a day stands on one page for everybody.
+            [$rest, $names] = [array_values(array_diff($rest, $names)), []];
+        }
         // "Dəyişiklik 3" is the third one, and has nothing to do with the project "Məktəb 3".
         $projects = preg_grep('/\D/', $names) ? $this->kinds->called($names) : null;
         $isOfProjects = $projects?->isNotEmpty() ?? $names === [];
@@ -212,6 +216,13 @@ class Search
             [$pages, $groups[$kind === 'stock' ? 'balances' : $kind]] = [$pages->concat($open), $rows];
         }
         $isNothing = $pages->isEmpty() && ! array_filter($groups, fn (Collection $rows) => $rows->isNotEmpty());
+        if ($isNothing && $names && $rest !== $names && array_intersect($kinds, Kinds::DATED)) {
+            // Nothing of that on that day, but there may be something on others.
+            $groups = $this->section($kinds, $names, array_values(array_filter($words, fn (string $word) => ! Phrase::isDate($word))));
+            $this->isEmptyDay = $groups !== [];
+
+            return $groups;
+        }
         $this->isEmptyDay = $this->isEmptyDay && ! array_filter($groups, fn (Collection $rows) => $rows->isNotEmpty());
         if ($isNothing && $projects !== null && $rest === $names) {
             // People name a building and mean the project it is in.
@@ -248,7 +259,7 @@ class Search
             }
         }
         if ($heard) {
-            $this->phrase = new Phrase(implode(' ', array_map(fn (string $word) => $heard[Text::words($word)[0] ?? ''] ?? $word, explode(' ', Text::clean(mb_scrub($this->text))))), $this->kinds->isName(...));
+            $this->phrase = new Phrase(implode(' ', array_map(fn (string $word) => $heard[Text::words($word)[0] ?? ''] ?? $word, explode(' ', Text::clean(mb_scrub($this->text))))), $this->kinds);
         }
 
         return $notes;
