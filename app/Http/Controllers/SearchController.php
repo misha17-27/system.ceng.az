@@ -11,7 +11,7 @@ class SearchController extends Controller
 {
     public function index(Request $request)
     {
-        $query = $this->word($request, 'q');
+        $query = $this->word($request, 'q', Search::LENGTH);
         $search = new Search($request->user(), $query);
         if ($search->page !== null) {
             // What was said stays in the field of the page that opens: if it was heard wrong, it can be corrected there.

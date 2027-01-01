@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Support\Search\Search;
 use Illuminate\Contracts\Process\ProcessResult;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Process\Exceptions\ProcessTimedOutException;
@@ -54,6 +56,23 @@ class VoiceTest extends TestCase
         });
         $this->say()->assertOk()->assertExactJson(['text' => 'Dam örtüyü']);
         $this->assertSame([['/opt/my whisper/run', '-l', 'az', '-f'], true], $given);
+        $this->assertNothingIsKept();
+    }
+
+    public function test_two_people_may_speak_at_once(): void
+    {
+        Process::fake(['*' => Process::result('Dam örtüyü, '.str_repeat('a', 300))]);
+        // The recording of the other one is deleted between the list of the folder and the question how old it is.
+        $disk = Storage::disk('local');
+        Storage::set('local', new class($disk->getDriver(), $disk->getAdapter(), $disk->getConfig()) extends FilesystemAdapter
+        {
+            public function files($directory = null, $recursive = false): array
+            {
+                return [...parent::files($directory, $recursive), ...$recursive ? [] : ['ses/getdi.wav']];
+            }
+        });
+        $text = $this->say()->assertOk()->json('text');
+        $this->assertSame(Search::LENGTH, mb_strlen($text));
         $this->assertNothingIsKept();
     }
 

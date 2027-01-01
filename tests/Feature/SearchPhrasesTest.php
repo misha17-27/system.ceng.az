@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\MaterialRequest;
+use App\Models\Receipt;
 use App\Models\Supplier;
 use App\Support\Search\Pages;
 use App\Support\Search\Phrase;
@@ -291,7 +292,7 @@ class SearchPhrasesTest extends TestCase
     /** A program that hears writes what it sounds like. What was really looked for is said, and nothing opens by itself. */
     public function test_what_was_heard_a_little_wrong_is_found_by_its_sound(): void
     {
-        foreach (['grafiki' => 'qrafik', 'hizabat' => 'hesabat', 'tapsirik' => 'tapsiriq', 'galib' => 'qalib', 'gelip' => 'gelib', 'gaime' => 'qaime', 'borj' => 'borc', 'geder' => null, 'kala' => null, 'beton' => null, 'kamran' => null, 'gulab' => null] as $word => $meant) {
+        foreach (['grafiki' => 'qrafik', 'hizabat' => 'hesabat', 'tapsirik' => 'tapsiriq', 'galib' => 'qalib', 'gelip' => 'gelib', 'gaime' => 'qaime', 'borj' => 'borc', 'barj' => 'borc', 'barjlar' => 'borc', 'dolg' => 'dolq', 'geder' => null, 'kala' => null, 'beton' => null, 'kamran' => null, 'gulab' => null] as $word => $meant) {
             $this->assertSame($meant, Phrase::heard($word), $word);
         }
         foreach ((new ReflectionMethod(Phrase::class, 'named'))->invoke(null) as $name) {
@@ -328,6 +329,54 @@ class SearchPhrasesTest extends TestCase
 
     /** Whoever can open a page finds it, and nobody else is told that it is there. */
     /** Not everybody has Azerbaijani letters at hand, or uses only Azerbaijani words. */
+    public function test_short_words_and_those_that_end_in_a_soft_letter_are_heard_too(): void
+    {
+        $sand = $this->line('1', '100', more: ['name' => 'Qum']);
+        $this->receive($this->ordered($sand, '40'), '30');
+        $stock = route('stock.item', [$this->project->id, $sand->ref()]);
+        foreach ([
+            'Nə qədər kum qalıb' => [$stock, '“kum” tapılmadı, “Qum” üzrə axtarıldı.'], 'gum' => [null, '“gum” tapılmadı, “Qum” üzrə axtarıldı.'],
+            // The note has the word as it was typed, and the section is not lost.
+            'Qum galıg' => [$stock, '“galıg” tapılmadı, “Qalıq” üzrə axtarıldı.'], 'Barjlar' => [route('summary.statement'), '“Barjlar” tapılmadı, “Borc” üzrə axtarıldı.'],
+        ] as $text => [$url, $said]) {
+            $answer = $this->find($text)->assertOk()->assertSee($said);
+            $this->assertSame([], array_diff([$url ?? $this->leads($answer)[0]], $this->leads($answer)), $text);
+        }
+        // Three letters are not enough for anything that is only alike.
+        $this->find('qaz')->assertSee('“qaz” üzrə heç nə tapılmadı');
+        // A supplier is closed to the foreman. Nothing that has the same consonants is offered in his place.
+        Supplier::create(['name' => 'Xəzər Material']);
+        $this->line('2', '5', more: ['name' => 'Hazır beton']);
+        $this->find('Xəzər Materiala nə qədər borcumuz var', 'foreman')->assertSee('Bu bölmə sizə açıq deyil.')->assertDontSee('Hazır');
+    }
+
+    public function test_what_was_brought_moved_or_not_reported_is_found_by_the_verb(): void
+    {
+        $cement = $this->line('1', '100', more: ['name' => 'Sement']);
+        $this->receive($this->ordered($cement, '40'), '30');
+        foreach ([
+            'Nə gətirilib?' => route('stock', $this->project->id), 'Sementi kim gətirib?' => route('receipts.show', Receipt::sole()->id),
+            'Kim hesabat göndərməyib?' => route('control'), 'Hesabatı kim göndərməyib' => route('control'), 'Hesabat verməyənlər' => route('control'),
+            'Bu gün neçə nəfər işləyir' => route('attendance', [$this->project->id, 'gun' => today()->format('Y-m-d')]), 'Hesabat yaz' => route('reports', $this->project->id),
+            'Gələn həftə nə işlər var' => route('schedule', $this->project->id), 'Bu həftənin hesabatları' => route('reports', $this->project->id),
+            'Büdcə' => route('summary.plan'), 'Zərər' => route('projects.result', $this->project->id), 'İstifadəçilər' => route('users'),
+        ] as $text => $url) {
+            $this->find($text)->assertRedirect($url);
+        }
+        // Whoever may not see the money is told so, and no more.
+        $this->find('Zərər', 'foreman')->assertOk()->assertSee('Bu bölmə sizə açıq deyil.');
+    }
+
+    public function test_a_long_sentence_is_looked_for_to_its_end(): void
+    {
+        $cement = $this->line('1', '100', more: ['name' => 'Sement']);
+        $this->receive($this->ordered($cement, '40'), '30');
+        $text = 'Mənə zəhmət olmasa indi deyin görüm bizim bu məktəbin anbarında hələ də işlətmək üçün nə qədər yaxşı sement qalıb';
+        $this->assertGreaterThan(100, mb_strlen($text));
+        $answer = $this->find($text)->assertOk()->assertSee($text);
+        $this->assertContains(route('stock.item', [$this->project->id, $cement->ref()]), $this->leads($answer));
+    }
+
     public function test_words_are_read_as_people_type_them(): void
     {
         [$cement, $brick] = [$this->line('7', '100', more: ['name' => 'Sement']), $this->line('21', '100', more: ['name' => 'Kərpic'])];

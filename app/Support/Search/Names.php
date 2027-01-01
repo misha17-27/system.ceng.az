@@ -124,6 +124,13 @@ class Names
             }
         }
 
+        // Of a short one each letter has to be heard: "kum" and "gum" are "qum".
+        foreach ($best === null && strlen($word) === 3 ? preg_grep('/^[a-z]{3}$/', array_keys($this->words)) : [] as $name) {
+            if (Phrase::far($word, $name) === 0) {
+                return [$name, $this->words[$name]];
+            }
+        }
+
         return $best;
     }
 }

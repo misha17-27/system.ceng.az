@@ -19,7 +19,9 @@
   const CANNOT = isApple ? 'Bu telefon danışığı yazıya çevirə bilmir. Mətnlə axtarın.' : 'Bu brauzer danışığı yazıya çevirə bilmir. Saytı Chrome və ya Edge ilə açın, ya da mətnlə axtarın.';
   const REFUSED = `Mikrofona icazə verilməyib. ${isApple ? 'Mətnlə axtarın.' : 'Ünvanın solundakı işarəni basıb icazə verin. Belə işarə yoxdursa, saytı Chrome və ya Edge ilə açın.'}`;
   const MISSING = 'Mikrofon tapılmadı. Mətnlə axtarın.';
+  const BUSY = 'Mikrofonu başqa proqram işlədir. Onu bağlayın və düyməni yenidən basın.';
   const SILENCE = 'Səs eşidilmədi. Düyməni basın və yenidən deyin.';
+  const STALE = 'Bu səhifə köhnəlib. Onu yeniləyin və yenidən deyin.';
   let understands = Boolean(Ear && window.isSecureContext && !navigator.brave);
   let stop = null;
 
@@ -109,16 +111,21 @@
     const body = new FormData();
     body.append('sound', sound, 'ses.wav');
     const answer = await fetch(form.dataset.voice, { method: 'POST', body, headers: { 'X-CSRF-TOKEN': form.dataset.token, Accept: 'application/json' } });
+    // Signed out in the meantime, or the page was open for too long.
+    if ([401, 419].includes(answer.status)) { say(STALE); return; }
     const told = await answer.json();
     if (answer.ok) { heard(told.text); } else { type(answer.status === 422 ? `${told.message} Mətnlə axtarın.` : ''); }
   };
 
   const record = async () => {
     let stream;
+    // While the browser asks for the microphone, another press changes nothing.
+    stop = () => {};
     try {
       stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     } catch (refusal) {
-      type(refusal.name === 'NotAllowedError' ? REFUSED : MISSING);
+      stop = null;
+      type({ NotAllowedError: REFUSED, NotReadableError: BUSY }[refusal.name] || MISSING);
       return;
     }
     const recorder = new MediaRecorder(stream);
@@ -145,7 +152,9 @@
     say('Danışın. Bitirəndə bir az gözləyin və ya düyməni yenidən basın.');
   };
 
-  mic.addEventListener('click', () => {
+  mic.addEventListener('click', (event) => {
+    // The second press of a double click.
+    if (event.detail > 1) { return; }
     if (stop) { stop(); } else if (understands) { listen(); } else if (records) { record(); } else { type(); }
   });
   // Back from what was found, the page is as it was left.

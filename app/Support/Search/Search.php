@@ -14,6 +14,9 @@ use Illuminate\Support\Collection;
 class Search
 {
     /** So many of one kind are shown. One more is read: it tells that there are more. */
+    /** Letters. In Azerbaijani the word that matters stands at the end, so nothing that people say at once is cut. */
+    public const LENGTH = 200;
+
     public const SHOWN = 20;
 
     /** If there are more than three kinds, the first few of each are enough to see where to go on. */
@@ -117,7 +120,7 @@ class Search
     private function reread(array $read): void
     {
         foreach (Text::words($this->text) as $word) {
-            $this->read[$word] = implode(' ', array_map(fn (string $part) => $read[$part] ?? $part, explode(' ', $this->read[$word] ?? $word)));
+            $this->read[$word] = implode(' ', array_map(fn (string $part) => $read[$part] ?? $read[strtolower(Phrase::soft($part))] ?? $part, explode(' ', $this->read[$word] ?? $word)));
         }
         $this->phrase = new Phrase($this->text, $this->kinds, $this->read);
     }

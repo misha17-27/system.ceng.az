@@ -117,11 +117,11 @@ abstract class Controller
     }
 
     /** A short text from the address line; anything that is not text counts as empty. */
-    protected function word(Request $request, string $key): string
+    protected function word(Request $request, string $key, int $most = 100): string
     {
         $value = $request->query($key);
 
-        return is_string($value) ? trim(mb_substr($value, 0, 100)) : '';
+        return is_string($value) ? trim(mb_substr($value, 0, $most)) : '';
     }
 
     /** From the address line. The month so far, unless other days were asked for. */

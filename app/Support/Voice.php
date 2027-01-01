@@ -2,6 +2,7 @@
 
 namespace App\Support;
 
+use App\Support\Search\Search;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Process\Exceptions\ProcessTimedOutException;
 use Illuminate\Support\Facades\Process;
@@ -48,9 +49,9 @@ class Voice
         $path = $file->storeAs('ses', Str::uuid().'.wav');
         @unlink($file->getRealPath());
         set_time_limit(self::PATIENCE * 2);
-        // Left behind only if the server was stopped in the middle.
-        Storage::delete(array_filter(Storage::files('ses'), fn (string $old) => Storage::lastModified($old) < time() - self::PATIENCE * 2));
         try {
+            // Left behind only if the server was stopped in the middle. Another person's recording may be deleted while we look.
+            Storage::delete(array_filter(Storage::files('ses'), fn (string $old) => rescue(fn () => Storage::lastModified($old), PHP_INT_MAX, report: false) < time() - self::PATIENCE * 2));
             $answer = Process::path(base_path())->timeout(self::PATIENCE)->run(self::command(Storage::path($path)));
         } catch (ProcessTimedOutException) {
             logger()->error('Voice search: the program from WHISPER_COMMAND took too long.');
@@ -80,7 +81,7 @@ class Voice
     private static function spoken(string $output): ?string
     {
         $text = Text::clean(preg_replace('/\[[^\]]*\]|\([^)]*\)/u', ' ', mb_scrub($output)));
-        $text = preg_replace('/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/u', '', mb_substr($text, 0, 100));
+        $text = preg_replace('/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/u', '', mb_substr($text, 0, Search::LENGTH));
 
         return $text === '' || preg_match(self::MADE_UP, Text::fold($text)) ? null : $text;
     }
