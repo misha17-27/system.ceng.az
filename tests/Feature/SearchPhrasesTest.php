@@ -68,7 +68,7 @@ class SearchPhrasesTest extends TestCase
             'dünənki hesabat' => ['27.12.2026', '2026-12-27'], 'bu günkü hesabat' => ['28.12.2026', '2026-12-28'], 'srağagün' => ['26.12.2026', '2026-12-26'], 'sabah nə bitir' => ['29.12.2026', '2026-12-29'],
             '25 dekabr hesabatı' => ['25.12.', '2026-12-25'], 'dekabrın 25-i' => ['25.12.', '2026-12-25'], 'iyirmi beş dekabr 2025' => ['25.12.2025', '2025-12-25'], '25.12.2026' => ['25.12.2026', '2026-12-25'],
             // The last such day that has been, a whole month, and a day that does not exist.
-            '30 dekabr' => ['30.12.', '2025-12-30'], 'dekabr ödənişləri' => ['.12.', null], 'bu ayın xərcləri' => ['.12.2026', null], 'keçən ay' => ['.11.2026', null], '31 fevral' => ['31.02.', null],
+            '30 dekabr' => ['30.12.', '2025-12-30'], 'dekabr ödənişləri' => ['.12.', null], 'bu ayın xərcləri' => ['.12.2026', null], 'keçən ay' => ['.11.2026', null], 'gələn ayın ödənişləri' => ['.01.2027', null], '31 fevral' => ['31.02.', null],
             // In figures people write a day in many ways.
             '2.12.2026 hesabatı' => ['02.12.2026', '2026-12-02'], '8.12 hesabat' => ['08.12.', '2026-12-08'], '28/12/2026' => ['28.12.2026', '2026-12-28'], '2026-12-08 hesabat' => ['08.12.2026', '2026-12-08'],
             '28.12.26' => ['28.12.2026', '2026-12-28'], '27.12.2026-cı il hesabatı' => ['27.12.2026', '2026-12-27'], '28.12-də' => ['28.12.', '2026-12-28'], '12.2026 xərcləri' => ['.12.2026', null], '2026-cı ilin hesabatları' => ['.2026', null],
@@ -159,6 +159,11 @@ class SearchPhrasesTest extends TestCase
                 $this->assertSame([$pages[$page]], $this->leads($this->find($text, 'foreman')), $text);
             }
         }
+        // "Mala" is a tool and no ending of "mal", and "Almalı" is a village and not what has to be bought.
+        $trowel = $this->line('22', '100', more: ['name' => 'Mala']);
+        $village = $this->makeProject('Almalı kənd məktəbi');
+        $this->find('mala qalığı')->assertRedirect(route('stock.item', [$this->project->id, $trowel->ref()]));
+        $this->assertSame([route('projects.show', $village->id)], $this->leads($this->find('Almalı kəndi')));
         // Bricks are only for the other building.
         $this->find('Əsas korpusda kərpic qalığı', 'foreman')->assertOk()->assertSee('Bütün sözlər birlikdə heç yerdə yoxdur.');
     }
@@ -333,7 +338,7 @@ class SearchPhrasesTest extends TestCase
             route('payments') => ['odenishler', 'оплата', 'oplata'], route('tasks') => ['tapshiriqlar'], route('drawings', $project) => ['chertyojlar', 'чертежи'], route('changes', $project) => ['muqavile deyishiklikleri'],
             route('salaries', $project) => ['Maash', 'зарплата'], route('suppliers') => ['techizatchi', 'поставщик', 'postavshik', 'tədarükçü'], route('performers') => ['podratchi', 'рабочие'], route('summary.customers') => ['Mushteri borcu'],
             route('transfers', $project) => ['kochurme', 'transfer'], route('schedule', $project) => ['İş-qrafiki', 'İş,qrafiki', 'график'], route('invoices') => ['fatura', 'Faturalar'], route('reports', $project) => ['rapor', 'отчет', 'отчёты', 'otchet'],
-            route('stock', $project) => ['ambar', 'depoda ne var', 'ostatki na sklade'], route('cash') => ['касса'], route('password') => ['пароль'], route('summary.statement') => ['долг'], route('performers.show', $elshan->id) => ['Elshen-ustaya borc'],
+            route('stock', $project) => ['ambar', 'depoda ne var', 'ostatki na sklade'], route('cash') => ['касса'], route('password') => ['пароль'], route('summary.statement') => ['долг'], route('suppliers.show', $this->supplier->id) => ["Metal'ın borcu", 'Metal’a borcluyuq'], route('performers.show', $elshan->id) => ['Elshen-ustaya borc'],
             route('stock.item', [$project, $cement->ref()]) => ['Sement-qalığı', 'Anbarda-sement', 'Sement.Qalığı', 'sement/qalıq', 'остаток цемента', 'сколько цемента осталось на складе'],
         ] as $url => $texts) {
             foreach ($texts as $text) {

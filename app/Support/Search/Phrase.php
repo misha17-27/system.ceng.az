@@ -16,7 +16,7 @@ class Phrase
 
     /** What is said in several words or by a verb, and the one word that stands for it here. An ending may follow. */
     private const PAIRS = [
-        'bu gun(ku)?(?= )|seqodnya(?= )' => 'bugun', '(vcera|dun)(?= )' => 'dunen', 'zavtra(?= )' => 'sabah', 'bu ay(ki|in|da)?(?= )' => 'ay0', 'kecen ay(ki|in|da)?(?= )' => 'ay1', '(emek|is) haqq[iu]?' => 'maas', 'hesab faktura' => 'faktura',
+        'bu gun(ku)?(?= )|seqodnya(?= )' => 'bugun', '(vcera|dun)(?= )' => 'dunen', 'zavtra(?= )' => 'sabah', 'bu ay(ki|in|da)?(?= )' => 'ay0', 'kecen ay(ki|in|da)?(?= )' => 'ay-1', 'gelen ay(ki|in|da)?(?= )' => 'ay1', 'gelen hefte(ki|nin|de)?(?= )' => 'hefte', '(emek|is) haqq[iu]?' => 'maas', 'hesab faktura' => 'faktura',
         'ne [gk][ea][dt][aei]r(d[iu]r)?(?= )' => 'ne', 'geri qal(ir|an|ib)(?= )' => 'gecikir', 'smetadan kenar' => 'kenar', 'plan( ve)? fakt' => 'fakt', 'yekun hesabat' => 'yekunhesabat',
         // The pages that the site itself calls by several words.
         'butun xerc' => 'butunxerc', 'elave xerc' => 'xerc', 'gundelik hesabat' => 'hesabat', 'binalar ?arasi kocurme' => 'kocurme', 'ustalar ve texnika' => 'razilasma', 'cizgiler(le| ile) yoxlama' => 'yoxlama', 'sesli komekci' => 'komekci',
@@ -54,7 +54,7 @@ class Phrase
     /** What has become of something. It names a section only if nothing of KINDS does: "Jurnalda kim nə dəyişib" is about the journal. */
     private const VERBS = [
         'yekun' => ['summary'], 'qal(?:ir|di|an|ib|mayib|madi|mir)|azal(?:ib|ir)|tuken(?:ib|ir|di)|ostalos' => ['balances'], 'deyis(?:di|ib|ir)|razilasdirilmamis' => ['changes'],
-        'gelir' => ['results', 'orders', 'balances'], 'gelecek|gelmeli|yolda|catismir|catmir|catismayan|alma(?:q|li|liyam|liyiq)|alin(?:acaq|mali|ib|mayib)' => ['orders', 'balances'], 'gorul(?:ub|en|ur|mus)' => ['reports'],
+        'gelir' => ['results', 'orders', 'balances'], 'gelecek|gelmeli|yolda|catismir|catmir|catismayan|alma(?:q|liyam|liyiq)|alin(?:acaq|mali|ib|mayib)' => ['orders', 'balances'], 'gorul(?:ub|en|ur|mus)' => ['reports'],
         'bitir|bitecek|bitme|baslayir|baslayacaq|baslayib|baslama|qurtarir|qurtaracaq' => ['works'], 'bit(?:ib|di)|qurtar(?:ib|di)' => ['balances', 'works'], 'gel(?:ib|en|di|meyib|meyen|medi)' => ['receipts', 'attendance'],
         'odenilmeyib' => ['unpaid'], 'gecik(?:ir|en|ib|me)' => ['control'],
     ];
@@ -82,7 +82,7 @@ class Phrase
         .'bu|hemin|indi|hele|en|son|sonuncu|axirinci|yeni|butun|hami|hamisi|hamisini|her|daha|cari|hefte|hefteki|getdi|oldu|deyis|deyismek|dusub|qeyd|boyuk|kicik|cox|az|isleyir|isleyen|edir|edib|etmeli|etmeliyem|gorum|gore|bilmek|bilerem';
 
     /** The same, but with endings: "telefonu", "nömrəsi", "işləri". An ending has the sound of its word: "İsa" is not "işə", and "Adilə" has nothing to do with "ad". */
-    private const BESIDES = '(?:telefon|unvan|ad|mal|material|mehsul|miqdar|melumat|siyahi|vaxt|ay)(?![a-z]*e)|(?:nomre|is|qiymet|mebleg|sened|sehife|bolme|movqe|malzeme|gun|tarix|veziyyet|il|eded)(?![a-z]*a)';
+    private const BESIDES = '(?:telefon|unvan|ad|mal(?!a$)|material|mehsul|miqdar|melumat|siyahi|vaxt|ay)(?![a-z]*e)|(?:nomre|is|qiymet|mebleg|sened|sehife|bolme|movqe|malzeme|gun|tarix|veziyyet|il|eded)(?![a-z]*a)';
 
     /** Those of ASKING that are also parts of names. Beside the rest of such a name they are kept, and so are those of BESIDES: "Yeni Yasamal", "Kiçik zal", "Xəzər Material". */
     private const SMALL = 'yeni|boyuk|kicik|son|az|et|bizim';
@@ -223,7 +223,10 @@ class Phrase
     /** The same in the letters of the site: "смета" is "smeta", "sifarish" is "sifariş" and "iş-qrafiki" is two words. Only for a word that is in no name: "İshaq" and "Əl-Xan" are names. */
     public static function read(string $word): string
     {
-        return strtr(preg_replace('~(?<=\p{L})[^\p{L}\p{N} ]+(?=\p{L})~u', ' ', strtr($word, self::CYRILLIC)), ['sh' => 's', 'ch' => 'c']);
+        // An ending follows an apostrophe: "Metal'ın".
+        $word = preg_replace('/[\'`’‘ʼ]/u', '', strtr($word, self::CYRILLIC));
+
+        return strtr(preg_replace('/(?<=\p{L})[^\p{L}\p{N} ]+(?=\p{L})/u', ' ', $word), ['sh' => 's', 'ch' => 'c']);
     }
 
     /** @return ?string the name of a section that sounds like this word: "grafiki" is "qrafik". Words that only ask are not guessed: "Qədir" is a name and not "qədər" */
@@ -279,8 +282,8 @@ class Phrase
             $word = $words[$i];
             if (preg_match('/^('.implode('|', array_keys(self::DAYS)).')(k[iu])?'.self::ENDINGS.'$/', $word, $day)) {
                 $dates[] = today()->addDays(self::DAYS[$day[1]])->format('d.m.Y');
-            } elseif (preg_match('/^ay([01])$/', $word, $ago)) {
-                $dates[] = today()->startOfMonth()->subMonths((int) $ago[1])->format('.m.Y');
+            } elseif (preg_match('/^ay(-?[01])$/', $word, $month)) {
+                $dates[] = today()->startOfMonth()->addMonths((int) $month[1])->format('.m.Y');
             } elseif (preg_match('/^('.implode('|', self::MONTHS).')([iu]n|[iu]|d[ae](k[iu])?)?$/', $word, $month)) {
                 $before = self::figures($dates);
                 $day = $before !== [] && self::isDay(end($before)) ? array_pop($before) : null;
