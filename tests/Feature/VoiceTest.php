@@ -116,6 +116,15 @@ class VoiceTest extends TestCase
         $this->assertNothingIsKept();
     }
 
+    /** Tried by hand in Chrome, Edge and Brave. This only keeps the words and the immediate search from getting lost. */
+    public function test_the_page_names_a_browser_that_understands_speech_and_looks_at_once_for_what_was_said(): void
+    {
+        $script = file_get_contents(public_path('js/ses.js'));
+        foreach (["'network'", 'Bu brauzer danışığı yazıya çevirə bilmir. Saytı Chrome və ya Edge ilə açın', 'Mikrofona icazə verilməyib.', 'Mikrofon tapılmadı.', 'Səslə axtarış üçün internet lazımdır.', 'form.submit();'] as $text) {
+            $this->assertStringContainsString($text, $script);
+        }
+    }
+
     public function test_only_those_who_search_may_send_recordings_and_not_too_many(): void
     {
         Process::fake(['*' => 'dam']);

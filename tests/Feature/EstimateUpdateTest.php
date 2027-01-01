@@ -399,6 +399,22 @@ class EstimateUpdateTest extends TestCase
         $this->assertStringContainsString('yeni: 0, çıxarılan: 0, qayıdan: 2', LogEntry::where('text', 'like', '%versiya 3%')->sole()->text);
     }
 
+    /** Two lines say the same and went at different times. The one whose number the file has comes back, although the other one went later. */
+    public function test_of_two_equal_lines_the_one_with_the_number_of_the_file_comes_back(): void
+    {
+        $cement = ['name' => 'Sement', 'unit' => 'kisə'];
+        [$roof, $first, $second] = [$this->line('1', '100'), $this->line('2', '50', more: $cement), $this->line('3', '50', more: $cement)];
+        $this->bring($second, '40');
+        $this->renewed([$this->row('1', '100'), $this->row('2', '50', $cement)]);
+        $this->renewed([$this->row('1', '100')]);
+        $this->renewed([$this->row('1', '100'), $this->row('3', '50', $cement)]);
+        $this->assertSame([[$roof->id, $second->id], [$first->id]], [$this->estimate->lines()->pluck('id')->all(), $this->estimate->removedLines()->pluck('id')->all()]);
+        // With a number that neither of them had, the last one that went is offered, as before.
+        $this->renewed([$this->row('1', '100')]);
+        $this->renewed([$this->row('1', '100'), $this->row('9', '50', $cement)]);
+        $this->assertSame([$roof->id, $second->id], $this->estimate->lines()->pluck('id')->all());
+    }
+
     public function test_a_line_that_seems_to_be_back_can_be_a_new_one_or_another_one(): void
     {
         [$pipe, $thick] = [$this->line('1', '10', more: ['name' => 'Boru']), $this->line('2', '20', more: ['name' => 'Boru 20 mm'])];

@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Collection as Records;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Ramsey\Uuid\Uuid;
@@ -328,17 +329,19 @@ class Planning
             }
             self::saveAll($known->map(fn (PlannedRow $row) => $row->task));
             (new Records(array_map(fn (PlannedRow $row) => $row->task, $works)))->load('materials');
+            $links = [];
             foreach ($works as $row) {
                 $before = $row->task->wasRecentlyCreated ? [] : $row->task->previous->modelKeys();
                 $after = [...array_map(fn (PlannedRow $previous) => $previous->task->id, $row->previous), ...$before ? $sheet->beside($row->task) : []];
                 if (array_diff($before, $after) || array_diff($after, $before)) {
-                    $row->task->previous()->sync($after);
+                    $links[$row->task->id] = array_unique($after);
                 }
                 $terms = array_map(fn (string $term) => $row->said[$term], array_combine(ScheduleMaterial::TERMS, ScheduleMaterial::TERMS));
                 if ($row->line->kind !== 'work' && ($own = $this->own($row->task, $row->line, $terms))) {
                     $own->fill(['delivery_days' => $terms['delivery_days'], ...array_map(intval(...), array_diff_key($terms, ['delivery_days' => 0]))])->save();
                 }
             }
+            self::writeLinks($links);
             $moved = $this->arrange($schedule = new Schedule($project))->count();
             $known->each(fn (PlannedRow $row) => self::watch($row->task));
             $said = implode(', ', array_filter([$new->isEmpty() ? '' : "{$new->count()} yeni iş", $known->isEmpty() ? '' : "{$known->count()} dəyişiklik", $moved ? "{$moved} asılı işin tarixi dəyişdi" : '']));
@@ -347,6 +350,18 @@ class Planning
 
             return (object) ['problems' => [], 'said' => $said, 'left' => $left];
         }, warns: false);
+    }
+
+    /**
+     * Thousands at once: a long schedule has several for every work.
+     *
+     * @param  array<int, list<int>>  $links  work => all that it waits for from now on
+     */
+    private static function writeLinks(array $links): void
+    {
+        DB::table('schedule_links')->whereIntegerInRaw('task_id', array_keys($links))->delete();
+        $rows = collect($links)->flatMap(fn (array $previous, int $id) => array_map(fn (int $other) => ['task_id' => $id, 'previous_id' => $other], array_values($previous)));
+        $rows->chunk(1000)->each(fn (Collection $some) => DB::table('schedule_links')->insert($some->values()->all()));
     }
 
     /** The material that is the line of the work itself. If somebody has taken it away, it comes back only when there is something to say about it. */

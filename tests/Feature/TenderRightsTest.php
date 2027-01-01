@@ -138,7 +138,7 @@ class TenderRightsTest extends TestCase
         ] as [$method, $url]) {
             $this->assertSame(404, $this->{$method}($url)->getStatusCode(), "{$method} {$url}");
         }
-        foreach ([route('tenders'), route('tenders', ['hal' => 'arxiv']), route('home'), route('search', ['q' => 'Anbar']), route('search', ['q' => 'Rauf'])] as $url) {
+        foreach ([route('tenders'), route('tenders', ['hal' => 'arxiv']), route('home'), route('search', ['q' => 'Anbar bina']), route('search', ['q' => 'Rauf'])] as $url) {
             $this->get($url)->assertOk()->assertDontSee('Anbar binası')->assertDontSee('Məktəb təmiri');
         }
         $this->assertSame([1, 1, 'open'], [$this->typed->lines()->count(), Contract::count(), $this->tender->tender->fresh()->outcome ?? 'open']);

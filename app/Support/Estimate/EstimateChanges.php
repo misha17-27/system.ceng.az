@@ -178,16 +178,20 @@ class EstimateChanges
         $rows = array_diff_key($rows, $found);
 
         // What is still new may have been here before: after a wrong file somebody loads the right one, and the lines are themselves again.
+        // Of several that said the same and went at different times, the one with the number of the row goes first. Then those that went last.
         $alike = self::often($gone);
-        foreach ($this->gone->groupBy('removed_in') as $version) {
-            $found = array_filter(
-                self::match($rows, array_intersect_key($gone, array_flip($version->modelKeys()))),
-                fn (int $id, int $index) => $rows[$index]->spec === $gone[$id]->spec || $this->isAlone($rows[$index]->place), ARRAY_FILTER_USE_BOTH,
-            );
-            $this->pairs += $found;
-            $sure = array_filter($found, fn (int $id, int $index) => $alike[$gone[$id]->place] === 1 && $this->isSure($id, $index), ARRAY_FILTER_USE_BOTH);
-            $this->certain += array_fill_keys(array_keys($sure), true);
-            $rows = array_diff_key($rows, $found);
+        $isItself = fn (object $row, object $former) => $row->number === $former->number && $row->what === $former->what;
+        foreach ([$isItself, fn () => true] as $fits) {
+            foreach ($this->gone->groupBy('removed_in') as $version) {
+                $found = array_filter(
+                    self::match($rows, array_intersect_key($gone, array_flip($version->modelKeys()))),
+                    fn (int $id, int $index) => $fits($rows[$index], $gone[$id]) && ($rows[$index]->spec === $gone[$id]->spec || $this->isAlone($rows[$index]->place)), ARRAY_FILTER_USE_BOTH,
+                );
+                $this->pairs += $found;
+                $sure = array_filter($found, fn (int $id, int $index) => $alike[$gone[$id]->place] === 1 && $this->isSure($id, $index), ARRAY_FILTER_USE_BOTH);
+                $this->certain += array_fill_keys(array_keys($sure), true);
+                [$rows, $gone] = [array_diff_key($rows, $found), array_diff_key($gone, array_flip($found))];
+            }
         }
     }
 

@@ -6,8 +6,10 @@ use App\Models\LogEntry;
 use App\Models\ScheduleMaterial;
 use App\Models\ScheduleTask;
 use App\Support\Role;
+use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Testing\TestResponse;
 use PhpOffice\PhpSpreadsheet\Cell\DataType;
 use PhpOffice\PhpSpreadsheet\IOFactory;
@@ -395,7 +397,13 @@ class ScheduleTableTest extends TestCase
     public function test_links_to_works_that_are_not_in_the_table_stay(): void
     {
         $lines = array_map(fn (int $number) => $this->work((string) $number, '100', more: ['name' => "İş {$number}"]), range(1, 4));
+        // A long schedule has thousands of links: they are not written one by one.
+        $written = 0;
+        DB::listen(function (QueryExecuted $query) use (&$written): void {
+            $written += (int) str_contains($query->sql, 'insert into "schedule_links"');
+        });
         $this->load($this->type($this->book(), [2 => self::WEEK, 3 => self::WEEK, 4 => self::WEEK, 5 => [...self::NEXT, 'previous' => '1; 2; 3']]))->assertSessionHas('success');
+        $this->assertSame(1, $written);
         [$first, $second, $third, $last] = ScheduleTask::orderBy('id')->get()->all();
         $this->approveSchedule()->assertSessionHasNoErrors();
         $this->leave($first);
