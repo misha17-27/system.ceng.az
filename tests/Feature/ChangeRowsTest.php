@@ -156,7 +156,7 @@ class ChangeRowsTest extends TestCase
         $this->assertCount(3, $change->lines()->get());
         app(Changes::class)->drop($change, $this->people['estimator'], $change->lines()->firstWhere('what', 'price'));
         $this->assertSame(['volume 5 at 22'], $this->written($change));
-        app(Changes::class)->drop($change, $this->people['estimator'], (new ChangeLine)->forceFill(['id' => 999]));
+        app(Changes::class)->drop($change, $this->people['estimator'], (new ChangeLine)->forceFill(['id' => 999999999]));
         $this->assertSame(['volume 5 at 22'], $this->written($change));
     }
 

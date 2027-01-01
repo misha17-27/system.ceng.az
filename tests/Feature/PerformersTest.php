@@ -77,10 +77,10 @@ class PerformersTest extends TestCase
         $this->post($create, [...$this->dealForm('Kimsə', 'day', '40'), 'name' => 'Elşən'])->assertSessionHasNoErrors();
         $this->assertSame(3, Performer::count());
         // A number that is none of them is no answer.
-        $this->post($create, [...$this->dealForm('Kimsə', 'day', '40'), 'name' => 'Elşən Məmmədov', 'same' => '999'])->assertSessionHasErrors('same');
+        $this->post($create, [...$this->dealForm('Kimsə', 'day', '40'), 'name' => 'Elşən Məmmədov', 'same' => '999999999'])->assertSessionHasErrors('same');
         $this->post($create, [...$this->dealForm($elshan, 'fixed', '40'), 'name' => 'Rauf', 'nov' => 'goture'])->assertSessionHasErrors(['performer_id' => 'Həm siyahıdan seçmisiniz, həm də ad yazmısınız. Birini saxlayın.']);
         $this->post($create, [...$this->dealForm('Rauf', 'day', '40'), 'name' => ''])->assertSessionHasErrors(['name' => 'Siyahıdan seçin və ya adını yazın.']);
-        $this->post($create, [...$this->dealForm('Rauf', 'day', '40'), 'name' => null, 'performer_id' => '999'])->assertSessionHasErrors(['performer_id' => 'Siyahıdan seçin.']);
+        $this->post($create, [...$this->dealForm('Rauf', 'day', '40'), 'name' => null, 'performer_id' => '999999999'])->assertSessionHasErrors(['performer_id' => 'Siyahıdan seçin.']);
     }
 
     /** At the gate somebody is written down in another form than that of the terms. Pressed twice he has one card, and whoever has been taken off the list in the meantime is chosen anew. */
@@ -91,7 +91,7 @@ class PerformersTest extends TestCase
         $new = ['name' => 'Rauf', 'same' => 'other', 'form_key' => $this->key()];
         $this->assertTrue($write($new)->is($write($new)));
         $this->assertSame([1, 1], [Performer::count(), LogEntry::where('text', 'like', 'Siyahıya yazıldı:%')->count()]);
-        $this->assertRefused('performer_id', 'Bu adam artıq siyahıda yoxdur. Yenidən seçin.', fn () => $write(['performer_id' => 999]));
+        $this->assertRefused('performer_id', 'Bu adam artıq siyahıda yoxdur. Yenidən seçin.', fn () => $write(['performer_id' => 999999999]));
     }
 
     public function test_the_list_is_searched_without_prices(): void

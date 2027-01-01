@@ -511,7 +511,7 @@ class ChangeLinesTest extends TestCase
         $other = $this->makeProject('Bağça');
         $foreign = $this->line('1', '5', 'B07', project: $other);
         $this->switchTo('estimator');
-        foreach (["movqe={$foreign->id}", 'movqe=abc', 'movqe=e999', 'movqe=99999999999999999999', 'movqe=-1', 'setir=abc', 'setir=99999999999999999999'] as $query) {
+        foreach (["movqe={$foreign->id}", 'movqe=abc', 'movqe=e999999999', 'movqe=99999999999999999999', 'movqe=-1', 'setir=abc', 'setir=99999999999999999999'] as $query) {
             $this->get(route('changes.line', $change->id)."?{$query}")->assertNotFound();
             $this->post(route('changes.line', $change->id)."?{$query}", ['way' => 'more', 'quantity' => '1'])->assertNotFound();
         }

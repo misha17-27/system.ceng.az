@@ -623,7 +623,7 @@ class ChangesTest extends TestCase
         $page = $this->switchTo('foreman')->get(route('changes', $this->project->id))->assertOk()->assertSee('Yeni dəyişiklik');
         $this->assertStringContainsString('Son gün 30.06.2027 03.07.2027 +2 iş günü Daha 1 sorğu hesablanır. Onun müddəti hələ dəqiq deyil', $this->said($page));
         $this->assertDoesNotMatchRegularExpression('/AZN|201.000|449|1.000,00/u', $this->said($page));
-        $this->assertSame(['sum' => '449.50', 'days' => 2, 'decided' => 1, 'asked' => 1, 'counting' => 1], array_map(fn (mixed $one) => is_object($one) ? (string) $one : $one, (array) Changes::waiting([$this->project->id, 999])[$this->project->id]));
+        $this->assertSame(['sum' => '449.50', 'days' => 2, 'decided' => 1, 'asked' => 1, 'counting' => 1], array_map(fn (mixed $one) => is_object($one) ? (string) $one : $one, (array) Changes::waiting([$this->project->id, 999999999])[$this->project->id]));
         $this->assertSame([], Changes::waiting([]));
     }
 
@@ -715,6 +715,6 @@ class ChangesTest extends TestCase
         $other = $this->makeProject('Başqa');
         $other->members()->attach($this->people['customer']);
         $open = fn (int $project, int $sheet) => $this->switchTo('customer')->get(route('cabinet.change', [$project, $sheet]))->getStatusCode();
-        $this->assertSame([200, 404, 404, 404], [$open($this->project->id, $sheet->id), $open($other->id, $sheet->id), $open($this->project->id, $paper->id), $open($this->project->id, 999)]);
+        $this->assertSame([200, 404, 404, 404], [$open($this->project->id, $sheet->id), $open($other->id, $sheet->id), $open($this->project->id, $paper->id), $open($this->project->id, 999999999)]);
     }
 }

@@ -377,7 +377,7 @@ class MoneyTest extends TestCase
         $this->switchTo('finance')->get(route('expenses'))->assertOk()->assertDontSee('Kateqoriyanın adını dəyiş');
         $rename('Podratçı', 'finance')->assertForbidden();
         $this->switchTo('director')->get(route('expenses'))->assertOk()->assertSee('Kateqoriyanın adını dəyiş');
-        foreach ([['', '8', 'Bu xananı doldurun.'], ['Nəqliyyat', '8', 'Bu kateqoriya artıq var.'], ['Podratçı', '', 'Bu xananı doldurun.'], ['Podratçı', '999', 'Siyahıdan seçin.']] as [$name, $id, $text]) {
+        foreach ([['', '8', 'Bu xananı doldurun.'], ['Nəqliyyat', '8', 'Bu kateqoriya artıq var.'], ['Podratçı', '', 'Bu xananı doldurun.'], ['Podratçı', '999999999', 'Siyahıdan seçin.']] as [$name, $id, $text]) {
             $this->followingRedirects()->from(route('expenses'))->put(route('expenses.category'), ['category_id' => $id, 'new_name' => $name])->assertOk()->assertSee($text);
         }
         $this->assertSame(['Subpodrat', 0], [ExpenseCategory::find(8)->name, LogEntry::where('text', 'like', '%adı dəyişdirildi%')->count()]);

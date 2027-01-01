@@ -609,7 +609,7 @@ class DrawingsTest extends TestCase
             $this->get(route('gaps.link', [$this->project->id, $gap->ref, 'movqe' => $ref]))->assertNotFound();
             $this->post(route('gaps.link', [$this->project->id, $gap->ref]), ['movqe' => $ref, 'way' => 'same', 'version' => $gap->mark()])->assertNotFound();
         }
-        foreach (['s999', 'c999', 's999999999999999'] as $ref) {
+        foreach (['s999999999', 'c999999999', 's999999999999999'] as $ref) {
             $this->get(route('gaps.show', [$this->project->id, $ref]))->assertRedirect(route('check', $this->project->id));
         }
         $this->get("/layihe/{$this->project->id}/ferq/x1")->assertNotFound();
@@ -619,7 +619,7 @@ class DrawingsTest extends TestCase
             $this->post(route($route, [$this->project->id, $gap->ref]), $form)->assertStatus(400);
         }
         // A volume of another question, or no number at all.
-        foreach ([['999'], ['x'], []] as $ticked) {
+        foreach ([['999999999'], ['x'], []] as $ticked) {
             $this->assertNotEmpty($this->linkGap($gap, $this->plaster, more: ['ticked' => $ticked])->baseResponse->getSession()->get('errors'));
         }
         $this->convertGap($gap, '1', '6')->assertSessionHasNoErrors();

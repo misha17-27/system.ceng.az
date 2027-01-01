@@ -204,7 +204,7 @@ class InvoicesTest extends TestCase
     {
         $this->switchTo('finance');
         foreach ([
-            'supplier_id' => ['supplier_id' => 999], 'number' => ['number' => ''], 'dated_on' => ['dated_on' => today()->addDay()->format('Y-m-d')],
+            'supplier_id' => ['supplier_id' => 999999999], 'number' => ['number' => ''], 'dated_on' => ['dated_on' => today()->addDay()->format('Y-m-d')],
             'due_on' => ['due_on' => today()->subDay()->format('Y-m-d')], 'total' => ['total' => '0'], 'discount' => ['discount' => '-1'], 'delivery' => ['delivery' => '1,234'],
         ] as $field => $wrong) {
             $this->post(route('invoices.create'), $this->invoiceForm('100', $wrong))->assertSessionHasErrors($field);

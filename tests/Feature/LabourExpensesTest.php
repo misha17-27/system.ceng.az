@@ -88,7 +88,7 @@ class LabourExpensesTest extends TestCase
         $this->writes(['amount' => 'min', 'whom' => $elshan->performer_id]);
         $this->assertSame((string) $elshan->performer_id, self::fields($this->get($this->page()))['whom']);
         // Somebody who works elsewhere is no answer here, and neither is anything else that was never in the list.
-        foreach ([(string) $there->performer_id, '999', '-1', 'yox', '1.0'] as $wrong) {
+        foreach ([(string) $there->performer_id, '999999999', '-1', 'yox', '1.0'] as $wrong) {
             $this->writes(['whom' => $wrong])->assertSessionHasErrors(['whom' => 'Siyahıdan seçin.']);
         }
         $this->assertSame([0, 0], [Expense::count(), MoneyOperation::count()]);
@@ -245,7 +245,7 @@ class LabourExpensesTest extends TestCase
         $this->writes(['category_id' => 3])->assertSessionHasNoErrors();
         $send([self::TOOLS => 'gas'], $fresh())->assertSessionHasErrors(['rows.'.self::TOOLS => 'Siyahıdan seçin.']);
         // What no category has for its number is nobody's.
-        $send([999 => 'labour', self::WAGES.',5' => '', '00'.self::WAGES => '', 'x' => 'labour'], $fresh())->assertRedirect()->assertSessionHasNoErrors();
+        $send([999999999 => 'labour', self::WAGES.',5' => '', '00'.self::WAGES => '', 'x' => 'labour'], $fresh())->assertRedirect()->assertSessionHasNoErrors();
         $this->assertSame([13, 'labour'], [ExpenseCategory::count(), ExpenseCategory::find(self::WAGES)->covers]);
     }
 

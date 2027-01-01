@@ -238,7 +238,7 @@ class ApprovalsTest extends TestCase
         $page = $this->switchTo('customer')->get($this->cabinet($approval))->assertSeeInOrder(['Məhsullardan birini seçin', 'Bizim təklifimiz', 'Vitra', 'Kale']);
         $this->assertDoesNotMatchRegularExpression('/<input type="radio"[^>]*checked/', $page->getContent());
         $this->customerSays($approval)->assertSessionHasErrors(['option' => 'Hansı məhsulu təsdiq edirsiniz? Seçin.']);
-        $this->customerSays($approval, more: ['option' => 999])->assertSessionHasErrors('option');
+        $this->customerSays($approval, more: ['option' => 999999999])->assertSessionHasErrors('option');
         $this->customerSays($approval, more: ['option' => $vitra->id])->assertSessionHasNoErrors();
         $approval = Approval::sole();
         $this->assertSame('Kafel, Vitra V-10', $approval->name());

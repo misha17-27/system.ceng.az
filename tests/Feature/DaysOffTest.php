@@ -118,7 +118,7 @@ class DaysOffTest extends TestCase
         }
         // Whoever is not in the list cannot be written either.
         $crew = Performer::firstWhere('kind', 'crew');
-        foreach ([self::ref($crew), self::ref($left), self::ref($this->people['customer']), 'u999', 'x1', 'p', '7'] as $whose) {
+        foreach ([self::ref($crew), self::ref($left), self::ref($this->people['customer']), 'u999999999', 'x1', 'p', '7'] as $whose) {
             $this->switchTo('manager')->from(route('days-off'))->post(route('days-off'), ['kind' => 'leave', 'whose' => $whose, 'starts_on' => '2027-02-01', 'form_key' => $this->key()])->assertSessionHasErrors(['whose' => 'Siyahıdan seçin.']);
         }
         $this->assertSame(2, DayOff::count());

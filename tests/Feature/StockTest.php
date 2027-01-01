@@ -400,7 +400,7 @@ class StockTest extends TestCase
         $item = $this->line('14', '500');
         $this->get(route('stock.item', [$this->project->id, $item->ref()]))->assertOk()->assertSee('Bu material hələ anbara gəlməyib.');
         $this->get(route('stock.item', [$this->project->id, '00'.$item->ref()]))->assertOk();
-        $this->get(route('stock.item', [$this->project->id, 'e999']))->assertNotFound();
+        $this->get(route('stock.item', [$this->project->id, 'e999999999']))->assertNotFound();
     }
 
     public function test_large_project_stays_fast(): void

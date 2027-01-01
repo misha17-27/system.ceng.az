@@ -229,11 +229,11 @@ class PerformerPaymentsTest extends TestCase
         $this->pays($deal, '100', ['account_id' => ''])->assertSessionHasErrors('account_id');
         // Somebody of the list who has nothing to do with this project.
         $this->pays($deal, '100', ['performer_id' => $this->performer('Vaqif')->id])->assertSessionHasErrors('project');
-        $this->pays($deal, '100', ['performer_id' => 999])->assertNotFound();
+        $this->pays($deal, '100', ['performer_id' => 999999999])->assertNotFound();
         // A project of somebody else.
         $this->pays($deal, '100', ['project_id' => $this->makeProject('Bağça')->id])->assertNotFound();
         $this->get(route('payments.create', ['usta' => $deal->performer_id, 'layihe' => Project::latest('id')->value('id')]))->assertNotFound();
-        $this->get(route('payments.create', ['usta' => 999]))->assertNotFound();
+        $this->get(route('payments.create', ['usta' => 999999999]))->assertNotFound();
         $this->assertSame(0, MoneyOperation::count());
     }
 
@@ -409,7 +409,7 @@ class PerformerPaymentsTest extends TestCase
         $this->leave($vaqif, '2026-12-28')->assertSessionHasNoErrors();
         $this->payList($this->cash, [$vaqif->performer_id => '50'], ['version' => $seen])->assertSessionHasErrors(['project' => 'Siz yazarkən bu siyahı dəyişib. Vaqif artıq siyahıda deyil: işi bitib və ona borc yoxdur. Yoxlayın və düyməni yenidən basın.']);
         // Nobody finds out by trying who works in other projects.
-        $this->payList($this->cash, [999 => '50'])->assertSessionHasErrors('project');
+        $this->payList($this->cash, [999999999 => '50'])->assertSessionHasErrors('project');
         $this->assertSame(4, MoneyOperation::count());
     }
 

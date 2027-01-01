@@ -122,7 +122,7 @@ class DealsTest extends TestCase
             $this->get($create('hecm', $none))->assertRedirect(route('deals.line', [$this->project->id, 'nov' => 'hecm']))->assertSessionMissing('warning');
         }
         $this->get(route('deals.line', [$this->project->id, 'nov' => 'hecm', 'q' => 'suvaq']))->assertOk()->assertSee(e($create('hecm', "&movqe={$this->plaster->id}")), false)->assertSee('name="nov" value="hecm"', false);
-        $this->get($create('hecm', '&movqe=999'))->assertRedirect()->assertSessionHas('warning', 'Bu mövqe smetada yoxdur və ya çıxarılıb. Başqa mövqe seçin.');
+        $this->get($create('hecm', '&movqe=999999999'))->assertRedirect()->assertSessionHas('warning', 'Bu mövqe smetada yoxdur və ya çıxarılıb. Başqa mövqe seçin.');
         // Whoever sees costs, but writes no wages, and the other way round.
         $this->switchTo('manager')->get($create('hecm', "&movqe={$this->plaster->id}"))->assertOk()->assertDontSee('5,00')->assertDontSee('name="price"', false)->assertSee('Qiyməti maliyyə əməkdaşı və ya şirkət rəhbəri yazacaq.');
         $this->get($create('hecm', "&movqe[]={$this->plaster->id}"))->assertStatus(400);
@@ -200,7 +200,7 @@ class DealsTest extends TestCase
         $this->assertSame([$first->id, $first->id, $other->id], [$first->refresh()->job_id, $second->job_id, $other->job_id]);
         $this->get(route('deals.show', $second->id))->assertSee('Eyni işi bölüşür')->assertSee(route('deals.show', $first->id));
         $this->post_('Elşən', 'volume', '4', $this->plaster, ['job' => (string) $first->id])->assertSessionHasErrors(['performer_id' => 'Elşən: bu iş üzrə onunla artıq razılaşma var, 20.12.2026 tarixindən. Günlər üst-üstə düşməməlidir.']);
-        $this->post_('Vaqif', 'volume', '4', $this->plaster, ['job' => '999'])->assertSessionHasErrors('job');
+        $this->post_('Vaqif', 'volume', '4', $this->plaster, ['job' => '999999999'])->assertSessionHasErrors('job');
         // The job has the number of its first terms. They go, and the others keep it under the number of the next ones.
         $third = $this->deal('Vaqif', 'volume', '3', $this->plaster, ['job' => (string) $first->id]);
         $this->delete(route('deals.drop', [$this->project->id, $first->id]), ['version' => Deals::version($first->refresh())])->assertSessionHasNoErrors();
@@ -410,7 +410,7 @@ class DealsTest extends TestCase
         $this->switchTo('director');
         $terms = fn (string $kind, array $more = []) => ['whom' => ['name' => 'Rauf'], 'kind' => $kind, 'starts_on' => '2026-12-20', 'responsible_id' => null, 'form_key' => $this->key(), ...$more];
         $this->assertRefused('project', 'Əvvəlcə smetanın mövqeyini seçin.', fn () => $deals->create($this->project, $director, $terms('volume')));
-        $this->assertRefused('project', 'Bu mövqe artıq smetada yoxdur. Başqa mövqe seçin.', fn () => $deals->create($this->project, $director, $terms('volume', ['estimate_line_id' => 999])));
+        $this->assertRefused('project', 'Bu mövqe artıq smetada yoxdur. Başqa mövqe seçin.', fn () => $deals->create($this->project, $director, $terms('volume', ['estimate_line_id' => 999999999])));
         $this->assertRefused('ends_on', 'Son gün ilk gündən əvvəl ola bilməz: 20.12.2026.', fn () => $deals->create($this->project, $director, $terms('day', ['ends_on' => '2026-12-19'])));
         // Nobody of these has a card now.
         $this->assertSame(['Elşən'], Performer::pluck('name')->all());

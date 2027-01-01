@@ -489,7 +489,7 @@ class ReportsFrameTest extends TestCase
         $this->switchTo('director');
         foreach (SummaryController::REPORTS as $report => $about) {
             $address = 'summary.'.self::NAMES[$report];
-            foreach (['bina' => 'yoxdur', 'q' => "%'_\\", 'mesul' => '99999999999999999999', 'nov' => 'k999', 'usta' => '-1', 'yazan' => 'abc', 'movqe' => '1', 'movqesiz' => 'x', 'kim' => 't99999999999999999999', 'ad' => '%', 'sifarisci' => '0', 'sehife' => '99999999999'] as $key => $odd) {
+            foreach (['bina' => 'yoxdur', 'q' => "%'_\\", 'mesul' => '99999999999999999999', 'nov' => 'k999999999', 'usta' => '-1', 'yazan' => 'abc', 'movqe' => '1', 'movqesiz' => 'x', 'kim' => 't99999999999999999999', 'ad' => '%', 'sifarisci' => '0', 'sehife' => '99999999999'] as $key => $odd) {
                 $status = $this->get(route($address, ['layihe' => $this->project->id, 'dovr' => 'butun', $key => $odd]))->getStatusCode();
                 $this->assertContains($status, [200, 404], "{$report} {$key}");
                 $status = $this->get(route('summary.excel', [$report, 'layihe' => $this->project->id, 'dovr' => 'butun', $key => $odd]))->getStatusCode();

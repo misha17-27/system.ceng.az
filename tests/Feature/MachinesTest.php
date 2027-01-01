@@ -141,7 +141,7 @@ class MachinesTest extends TestCase
         $this->assertArrayNotHasKey('whose', $form);
         $this->post($own, $form)->assertSessionHasNoErrors();
         $this->assertNull(Deal::latest('id')->first()->performer_id);
-        $this->get(route('deals.machine', [$this->project->id, 'texnika' => 999]))->assertNotFound();
+        $this->get(route('deals.machine', [$this->project->id, 'texnika' => 999999999]))->assertNotFound();
     }
 
     public function test_our_own_machine_has_neither_an_owner_nor_a_price(): void

@@ -124,8 +124,8 @@ class SupplyRightsTest extends TestCase
             ['post', route('requests.create', $id)], ['post', route('requests.send', $request)], ['post', route('requests.cancel', $request)], ['post', route('requests.line', $request)],
             ['post', route('stock.move', [$id, $item, 'ver'])], ['post', route('stock.reverse', StockMovement::first()->id)], ['post', route('receipts.create', $id)], ['post', route('receipts.save', $this->receipt->id)],
             ['get', route('receipts.uses', $uses = [$this->receipt->id, $this->receipt->lines()->value('id')])], ['post', route('receipts.uses', $uses)], ['post', route('receipts.attach', $this->receipt->id)], ['post', route('receipts.cancel', $this->receipt->id)], ['post', route('extras.approve', ExtraMaterial::first()->id)],
-            ['delete', route('receipts.drop', [$id, $this->receipt->id])], ['delete', route('receipts.drop', [$id, 999])],
-            ['delete', route('requests.drop', [$id, $request])], ['delete', route('requests.drop', [$id, 999])],
+            ['delete', route('receipts.drop', [$id, $this->receipt->id])], ['delete', route('receipts.drop', [$id, 999999999])],
+            ['delete', route('requests.drop', [$id, $request])], ['delete', route('requests.drop', [$id, 999999999])],
         ] as [$method, $url]) {
             $this->assertSame(404, $this->{$method}($url, ['reason' => 'x'])->getStatusCode(), "{$method} {$url}");
         }

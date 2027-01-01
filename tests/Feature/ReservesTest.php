@@ -1173,7 +1173,7 @@ class ReservesTest extends TestCase
         }
         // Nobody has an owner or a building that does not exist.
         $foreign = $this->line('1', '10', project: $this->makeProject('Bağça'))->site_id;
-        $this->switchTo('manager')->post($page, [...$form, 'kept' => ['nobody' => [$this->one->id => '5'], 'company' => [$foreign => '5', 999 => '5', 'x' => '5']]])->assertSessionHas('warning', 'Heç nə dəyişməyib.');
+        $this->switchTo('manager')->post($page, [...$form, 'kept' => ['nobody' => [$this->one->id => '5'], 'company' => [$foreign => '5', 999999999 => '5', 'x' => '5']]])->assertSessionHas('warning', 'Heç nə dəyişməyib.');
         $this->assertSame(0, StockReserve::where('is_claim', false)->count());
     }
 

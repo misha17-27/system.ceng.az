@@ -87,13 +87,13 @@ class LabourRightsTest extends TestCase
         [$whole, $marked] = $this->finished();
         $actions = [
             ['put', route('performers.edit', $who), self::MARKS], ['post', route('deals.leave', $deal), self::MARKS], ['post', route('deals.create', $id), self::LEADS], ['put', route('deals.edit', $deal), self::LEADS], ['post', route('deals.price', $deal), self::PRICES],
-            ['delete', route('deals.drop', [$id, 999]), self::LEADS], ['delete', route('performers.drop', 999), self::MARKS],
+            ['delete', route('deals.drop', [$id, 999999999]), self::LEADS], ['delete', route('performers.drop', 999999999), self::MARKS],
             // Who came, days off, salaries
-            ['post', route('attendance', [$id, 'gun' => '2026-12-30']), self::MARKS], ['post', route('days-off'), self::LEADS], ['delete', route('days-off.drop', 999), self::LEADS],
+            ['post', route('attendance', [$id, 'gun' => '2026-12-30']), self::MARKS], ['post', route('days-off'), self::LEADS], ['delete', route('days-off.drop', 999999999), self::LEADS],
             ['post', route('salaries', [$id, 'ay' => '2026-12']), self::LEADS],
             // Payments and expenses
             ['post', route('payments.create'), self::PRICES], ['post', route('payments.list', $id), self::PRICES], ['post', route('expenses.create'), self::PRICES], ['put', route('expenses.covers'), ['director']], ['post', route('expenses.category'), ['director']],
-            ['post', route('accruals.create', $deal), self::LEADS], ['post', route('deals.settle', $deal), self::LEADS], ['post', route('deals.stage', [$deal, 999]), self::MARKS], ['post', route('accruals.confirm', $marked->id), self::LEADS], ['post', route('accruals.refuse', $marked->id), self::LEADS], ['post', route('accruals.cancel', $marked->id), self::LEADS], ['post', route('accruals.divide', $whole->id), self::PRICES],
+            ['post', route('accruals.create', $deal), self::LEADS], ['post', route('deals.settle', $deal), self::LEADS], ['post', route('deals.stage', [$deal, 999999999]), self::MARKS], ['post', route('accruals.confirm', $marked->id), self::LEADS], ['post', route('accruals.refuse', $marked->id), self::LEADS], ['post', route('accruals.cancel', $marked->id), self::LEADS], ['post', route('accruals.divide', $whole->id), self::PRICES],
             // The one who has written it.
             ['post', route('accruals.withdraw', $whole->id), ['director']],
         ];
@@ -128,8 +128,8 @@ class LabourRightsTest extends TestCase
             [route('deals.show', $stay->id), self::SEES], [route('deals.edit', $stay->id), self::LEADS], [route('accruals.create', $stay->id), self::LEADS], [route('accruals.show', $pay->id), self::SEES],
         ];
         $actions = [
-            ['post', route('deals.machine', $id), self::MARKS], ['put', route('machines.edit', $card), self::MARKS], ['delete', route('machines.drop', 999), self::MARKS], ['post', route('deals.leave', $stay->id), self::MARKS],
-            ['put', route('deals.edit', $stay->id), self::LEADS], ['delete', route('deals.drop', [$id, 999]), self::LEADS], ['post', route('accruals.create', $stay->id), self::LEADS], ['post', route('deals.price', $stay->id), self::PRICES],
+            ['post', route('deals.machine', $id), self::MARKS], ['put', route('machines.edit', $card), self::MARKS], ['delete', route('machines.drop', 999999999), self::MARKS], ['post', route('deals.leave', $stay->id), self::MARKS],
+            ['put', route('deals.edit', $stay->id), self::LEADS], ['delete', route('deals.drop', [$id, 999999999]), self::LEADS], ['post', route('accruals.create', $stay->id), self::LEADS], ['post', route('deals.price', $stay->id), self::PRICES],
         ];
         foreach (self::ROLES as $role) {
             $this->switchTo($role);
